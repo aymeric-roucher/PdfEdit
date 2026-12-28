@@ -41,6 +41,8 @@ export function keepFocus(): () => void {
   let held: Element | null = null;
   const hand = (event: Event) => { byPointer = event.type !== "keydown"; document.documentElement.classList.toggle("by-pointer", byPointer); };
   for (const kind of ["keydown", "pointerdown", "drop"]) addEventListener(kind, hand, { capture: true, signal });
+  // Enter held a little long repeats, on the button that has the focus by then: the one that starts a tool would also stop it.
+  addEventListener("keydown", (event: KeyboardEvent) => { if (event.repeat && event.key === "Enter" && (event.target as Element).matches("button")) event.preventDefault(); }, { capture: true, signal });
   addEventListener("focusin", (event) => { held = event.target as Element; }, { signal });
   addEventListener("pointerdown", () => { if (held?.isConnected) held = null; }, { capture: true, signal });
 

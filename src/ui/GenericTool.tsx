@@ -55,7 +55,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
       setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), given, (fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal));
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
-      if ((error as Error).name === "AbortError") return say("Stopped");
+      if (current.signal.aborted) return say("Stopped");
       const words = known(error);
       setProblem(words ?? `Something went wrong with this file: ${(error as Error).message}`);
       if (words === null) throw error;
@@ -93,7 +93,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
             <div className="progress">
               <progress aria-label="Progress" value={progress.fraction || undefined} max={1} />
               <span>{progress.label ?? "Working"}</span>
-              <button type="button" className="button quiet" onClick={() => running.current!.abort()}>Stop</button>
+              <button type="button" className="button quiet" onClick={({ detail }) => { if (detail < 2) running.current!.abort(); /* a double click on the main button ends here */ }}>Stop</button>
             </div>
           ) : missing ? (
             <div className="row"><button type="button" className="button large" onClick={() => document.querySelector<HTMLInputElement>("main:not([hidden]) .drop input")!.click()}><Plus aria-hidden /> Add {missing > 1 ? `${missing} more files` : "one more file"}</button></div>

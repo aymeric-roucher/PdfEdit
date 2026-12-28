@@ -118,6 +118,21 @@ function longPdf(count: number): Buffer {
   return Buffer.from(`%PDF-1.7\n${objects.map((object, index) => `${index + 1} 0 obj${object}endobj\n`).join("")}trailer<</Size ${objects.length + 1}/Root 1 0 R>>\n%%EOF`, "latin1");
 }
 
+test("the key or the click that starts a tool does not stop it", async ({ page }) => {
+  await page.goto("/merge-pdf");
+  await page.getByTestId("file-input").setInputFiles(["tests/fixtures/chrome.pdf", "tests/fixtures/latex.pdf"]);
+  const merge = page.getByRole("button", { name: "Merge", exact: true }), stop = page.getByRole("button", { name: "Stop" });
+  await expect(merge).toBeEnabled();
+  await page.route(/mupdf-wasm[^/]*\.wasm/, async (route) => { await new Promise((done) => setTimeout(done, 1500)); await route.continue(); });
+  await merge.focus();
+  await page.keyboard.down("Enter");
+  await expect(stop).toBeFocused();
+  for (let again = 0; again < 3; again++) await page.keyboard.down("Enter"); // held: the key repeats, now on Stop
+  await page.keyboard.up("Enter");
+  await stop.dispatchEvent("click", { detail: 2 }); // the second half of a double click, on what took the place of the button
+  await expect(page.locator(".result h2")).toBeVisible();
+});
+
 test("stopping a tool gives its button back for good", async ({ page }) => {
   await page.goto("/pdf-to-jpg");
   await page.getByTestId("file-input").setInputFiles({ name: "long.pdf", mimeType: "application/pdf", buffer: longPdf(2000) });

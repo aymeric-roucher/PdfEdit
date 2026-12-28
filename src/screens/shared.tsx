@@ -94,7 +94,7 @@ export function useRun() {
       if (done) setResult(done);
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
-      if ((error as Error).name === "AbortError") return say("Stopped");
+      if (current.signal.aborted) return say("Stopped");
       const words = known(error);
       setProblem(words ?? `Something went wrong: ${(error as Error).message}`);
       if (words === null) throw error;
@@ -118,7 +118,7 @@ export function ActionBar({ run, label, disabled = false, onAction, children }: 
         <div className="progress">
           <progress aria-label="Progress" value={run.progress.fraction || undefined} max={1} />
           <span>{run.progress.label ?? "Working"}</span>
-          <button type="button" className="button quiet" onClick={run.stop}>Stop</button>
+          <button type="button" className="button quiet" onClick={({ detail }) => { if (detail < 2) run.stop(); /* a double click on the main button ends here */ }}>Stop</button>
         </div>
       ) : (
         <div className="row center">{children}<button type="button" className="button primary large" disabled={disabled} onClick={onAction}>{label}</button></div>
