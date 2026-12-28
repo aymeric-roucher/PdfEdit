@@ -104,7 +104,7 @@ export function nameOf(object: EditorObject, under: (box: Box) => string): strin
     case "note": return named("Note", object.text);
     case "stamp": return named("Stamp", object.text);
     case "mark": return named(MARKS[object.mark], object.areas.map((area) => under(middle(area))).join(" "));
-    case "redact": return named("Black zone", object.term || object.areas.map(under).join(" "));
+    case "redact": return named("Black box", object.term || object.areas.map(under).join(" "));
     case "link": return named("Link", object.url || `page ${object.page + 1}`);
     case "annotation": return named(ANNOTATIONS[object.type] ?? object.type, object.text || (/^(Highlight|Underline|StrikeOut)$/.test(object.type) ? under(middle(object.box)) : ""));
   }

@@ -225,7 +225,7 @@ function removed(objects: RedactObject[]): string {
   const terms = Map.groupBy(objects, ({ term }) => term.replace(/\s+/g, " ").trim().toLowerCase()), drawn = terms.get("")?.length ?? 0;
   terms.delete("");
   const named = [...terms.values()].map((group) => { const term = group[0]!.term.replace(/\s+/g, " ").trim(); return `“${term.length > 60 ? `${term.slice(0, 57)}…` : term}”${group.length > 1 ? ` (${group.length} times)` : ""}`; });
-  return [...(named.length ? [list(named, 5)] : []), ...(drawn ? [`what was under ${drawn === 1 ? "the black zone" : `the ${drawn} black zones`}${named.length ? " that you drew" : ""}`] : [])].join(", and ");
+  return [...(named.length ? [list(named, 5)] : []), ...(drawn ? [`what was under ${drawn === 1 ? "the black box" : `the ${drawn} black boxes`}${named.length ? " that you drew" : ""}`] : [])].join(", and ");
 }
 
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));

@@ -398,7 +398,7 @@ test("redacted words that are elsewhere are listed before saving", async ({ page
   await expect(more).toHaveCount(0);
   const [download] = await Promise.all([page.waitForEvent("download"), review.getByRole("button", { name: /^Clean/ }).click()]), after = openPdf(new Uint8Array(readFileSync(await download.path())));
   expect(after.getMetaData("info:Title") ?? "").not.toContain("quipe");
-  const warning = page.locator(".warning").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good: what was under the black zone.");
+  const warning = page.locator(".warning").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good: what was under the black box.");
   await expect(warning).toBeVisible();
   expect((await warning.boundingBox())!.y).toBeLessThan((await done.boundingBox())!.y);
 });
@@ -537,13 +537,13 @@ test("without a pointer, every tool puts its object on the page, where the arrow
   expect(mark!.box.w).toBeLessThan(0.8 * (lineRight(title, 0) - title.left));
 });
 
-test("a black zone put with the keyboard says the words under it", async ({ page }) => {
+test("a black box put with the keyboard says the words under it", async ({ page }) => {
   await open(page, "/edit-pdf", sample("libreoffice"));
   await chooseByKeys(page, "Redact", "Black box");
   await page.keyboard.press("Enter");
   await expect(page.locator("[data-frame]")).toBeVisible();
-  const zone = page.locator(".stop[aria-label^='Black zone']");
-  await expect.poll(async () => { await page.keyboard.press("ArrowUp"); return zone.getAttribute("aria-label"); }, { intervals: [50] }).toMatch(/^Black zone: .*\p{L}{3}/u); // up to the first text
+  const zone = page.locator(".stop[aria-label^='Black box']");
+  await expect.poll(async () => { await page.keyboard.press("ArrowUp"); return zone.getAttribute("aria-label"); }, { intervals: [50] }).toMatch(/^Black box: .*\p{L}{3}/u); // up to the first text
 });
 
 test("Tab also goes to the objects of a page, where Enter selects them and Delete removes them", async ({ page }) => {
@@ -562,8 +562,8 @@ test("Tab also goes to the objects of a page, where Enter selects them and Delet
   const seen: string[] = [], next = async (key = "Tab") => { await page.keyboard.press(key); return focused(page); };
   for (let index = 0; index < 6; index++) seen.push((await next()).replace(/^(div text-box( wraps)?|button stop) /, ""));
   expect(seen.map((name) => name.slice(0, 16))).toEqual(["Réunion d’équipe", "Highlight: Réuni", "Compte rendu de ", ...seen.slice(3).map((name) => name.slice(0, 16))]);
-  expect(seen.slice(3).sort()).toEqual(["Black zone", "Ellipse", "Stamp: APPROVED"]);
-  while (!(await focused(page)).includes("Black zone")) await next("Shift+Tab");
+  expect(seen.slice(3).sort()).toEqual(["Black box", "Ellipse", "Stamp: APPROVED"]);
+  while (!(await focused(page)).includes("Black box")) await next("Shift+Tab");
   await page.keyboard.press("Delete");
   await expect(page.locator(".object.redact")).toHaveCount(0);
   await page.locator(".sheets").focus();
