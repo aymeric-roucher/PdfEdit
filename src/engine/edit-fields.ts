@@ -90,7 +90,11 @@ export function createField(document: Pdf, page: mupdf.PDFObject, field: FieldOb
   const shared: Record<string, unknown> = { FT: document.newName(kinds[type]), Ff: flags, T: document.newString(field.name) };
   const own: Record<string, unknown> = { Type: document.newName("Annot"), Subtype: document.newName("Widget"), Rect: rect, F: 4, P: page, MK: { BC: [0.3], BG: [1] }, BS: { W: 1, S: document.newName("S") } };
   if (toggles) { own.AP = buttonLooks(document, field); own.AS = document.newName("Off"); }
-  else if (type !== "signature") own.DA = document.newString(`/Helv ${field.size || 0} Tf 0 g`);
+  else if (type === "signature") { // a frame to sign in: some viewers draw a flag over the ones that have no look
+    const w = Math.abs(rect[2] - rect[0]), h = Math.abs(rect[3] - rect[1]), look = document.newDictionary();
+    look.put("N", document.addStream(`0.3 G 0.5 0.5 ${w - 1} ${h - 1} re S`, { Type: document.newName("XObject"), Subtype: document.newName("Form"), BBox: [0, 0, w, h] }));
+    own.AP = look;
+  } else own.DA = document.newString(`/Helv ${field.size || 0} Tf 0 g`);
   if (type === "combo" || type === "list") shared.Opt = field.options.map((option) => document.newString(option));
   if (field.maxLength) shared.MaxLen = field.maxLength;
   if (type === "date") {

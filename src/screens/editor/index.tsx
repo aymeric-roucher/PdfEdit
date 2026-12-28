@@ -43,7 +43,7 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
   if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p role="status" className="muted center-text">Opening {file.name}</p>;
   return (
     <>
-      {result && <><ResultView result={result} onAgain={startOver} /><p className="row center"><button type="button" className="button" onClick={() => setResult(null)}><FilePen aria-hidden /> Keep editing</button></p></>}
+      {result && <><ResultView result={result} onAgain={startOver} /><p className="row center keep-editing"><button type="button" className="button" onClick={() => setResult(null)}><FilePen aria-hidden /> Keep editing</button></p></>}
       <Workspace editor={editor} file={file} away={result !== null} onClose={startOver} onSaved={setResult} />
     </>
   );

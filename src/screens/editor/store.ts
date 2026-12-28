@@ -40,6 +40,7 @@ export class Editor {
   page = 0; // the one in the middle of the screen
   message = "";
   pending: ((x: number, y: number, page: number) => EditorObject) | null = null; // what the next click places
+  signing: Place | null = null; // the field that waits for a signature
   look = { ink: "#1f4e8c", marker: "#ffd84d", shape: "#c0392b", fill: "", width: 2, stamp: "APPROVED", text: STANDARD, note: "#ffd84d" };
   readonly pictures: Record<string, Picture> = {};
   readonly contents = new Map<number, PageContent>();
@@ -353,8 +354,14 @@ export class Editor {
     return { kind: "stamp", box: { x: x - w / 2, y: y - h / 2, w, h }, text, xs, color };
   }
 
-  /** The next click places a signature. */
+  /** The next click places a signature, which goes by itself in the field that asked for it. */
   hold(make: (page: number) => { object: InkObject | PictureObject | TextBlock; box: Box }): void {
+    const field = this.object(this.signing);
+    if (field?.kind === "field") {
+      const { page } = this.signing!, { object, box } = make(page), scale = Math.min((0.9 * field.box.w) / box.w, (0.9 * field.box.h) / box.h), w = box.w * scale, h = box.h * scale;
+      this.set({ panel: "", selected: this.add(page, reframe(object, { x: field.box.x + (field.box.w - w) / 2, y: field.box.y + (field.box.h - h) / 2, w, h })), tool: "edit" });
+      return;
+    }
     this.set({
       panel: "", tool: "place", selected: null, message: "",
       pending: (x, y, page) => { const { object, box } = make(page); return reframe(object, { ...box, x: x - box.w / 2, y: y - box.h / 2 }); },

@@ -1,5 +1,6 @@
 html.editing { overflow: hidden; }
 .center-text { text-align: center; }
+.keep-editing { margin-top: 16px; }
 
 .editor-shell { position: fixed; inset: 0 0 auto; z-index: 20; height: 100dvh; display: flex; flex-direction: column; background: var(--paper); --desk: light-dark(#e6e1d6, #100f0e); user-select: none; -webkit-user-select: none; }
 .editor-shell[hidden] { display: none; }
@@ -84,19 +85,19 @@ html.editing { overflow: hidden; }
 .text-host.open .text-box, .text-host.open .text-box span { color: var(--color); }
 .text-bench { position: fixed; top: 0; left: 0; width: 100%; visibility: hidden; pointer-events: none; }
 
-.field-box { position: absolute; min-height: 0; margin: 0; padding: 0 calc(var(--pt) * 2); border: 1px solid #1f6f5466; border-radius: 1px; background: #1f6f5414; color: transparent; caret-color: #111; font: calc(var(--pt) * var(--size)) / 1.2 "Liberation Sans", Arial, sans-serif; }
-.field-box:not(:disabled):hover { border-color: #1f6f54; background: #1f6f5426; }
-.field-box:is(:focus, .changed) { color: #111; background: #f3f8f5; }
-.field-box:focus { outline: 2px solid #1f6f54; outline-offset: 0; }
-.field-box.required { border-color: #a8321f; }
-.field-box:disabled { pointer-events: none; opacity: 1; }
-.field-box:is(.check, .radio) { appearance: none; padding: 0; display: grid; place-items: center; cursor: pointer; }
-.field-box.radio { border-radius: 50%; }
-.field-box.changed.check:checked::after { content: ""; width: 38%; height: 68%; border: solid #111; border-width: 0 calc(var(--pt) * 1.6) calc(var(--pt) * 1.6) 0; rotate: 42deg; translate: 0 -8%; }
-.field-box.changed.radio:checked::after { content: ""; width: 50%; height: 50%; border-radius: 50%; background: #111; }
-.field-box.signature { color: #1f6f54; font-family: inherit; cursor: pointer; }
-textarea.field-box { resize: none; }
-select.field-box { appearance: none; }
+.sheet .field-box { position: absolute; min-height: 0; margin: 0; padding: 0 calc(var(--pt) * 2); box-shadow: none; border: 1px solid #1f6f5466; border-radius: 1px; background: #1f6f5414; color: transparent; caret-color: #111; font: calc(var(--pt) * var(--size)) / 1.2 "Liberation Sans", Arial, sans-serif; }
+.sheet .field-box:not(:disabled):hover { border-color: #1f6f54; background: #1f6f5426; }
+.sheet .field-box:is(:focus, .changed) { color: #111; background: #f3f8f5; }
+.sheet .field-box:focus { outline: 2px solid #1f6f54; outline-offset: 0; }
+.sheet .field-box.required { border-color: #a8321f; }
+.sheet .field-box:disabled { pointer-events: none; opacity: 1; }
+.sheet .field-box:is(.check, .radio) { appearance: none; padding: 0; display: grid; place-items: center; cursor: pointer; }
+.sheet .field-box.radio { border-radius: 50%; }
+.sheet .field-box.changed.check:checked::after { content: ""; width: 38%; height: 68%; border: solid #111; border-width: 0 calc(var(--pt) * 1.6) calc(var(--pt) * 1.6) 0; rotate: 42deg; translate: 0 -8%; }
+.sheet .field-box.changed.radio:checked::after { content: ""; width: 50%; height: 50%; border-radius: 50%; background: #111; }
+.sheet .field-box.signature { color: #1f6f54; font-family: inherit; cursor: pointer; }
+.sheet textarea.field-box { resize: none; }
+.sheet select.field-box { appearance: none; }
 .field-outline { position: absolute; display: grid; align-items: center; border: 1.5px solid #1f6f54; background: #1f6f541f; color: #124434; font-size: 12px; cursor: move; overflow: hidden; }
 .field-outline span { padding: 0 4px; white-space: nowrap; }
 
@@ -113,6 +114,7 @@ select.field-box { appearance: none; }
 .handle.corner { left: calc(100% + 7px); top: calc(100% + 7px); cursor: nwse-resize; }
 .grip { position: absolute; bottom: calc(100% + 7px); left: -4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; border: 0; border-radius: 8px; background: #1f6f54; color: #fff; cursor: move; touch-action: none; pointer-events: auto; }
 .grip { opacity: 0.92; }
+.grip.beside { bottom: auto; top: -4px; left: -44px; }
 .grip svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .found-box { position: absolute; margin-left: 8px; outline: 2.5px solid #d97a1d; outline-offset: 2px; border-radius: 2px; pointer-events: none; }
 

@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, stampText, symbolPath, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
+import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, stampText, symbolPath, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
 import { canMove, canResize, frameOf, keepsShape, lettersOf, move, reframe, selectText } from "./objects";
 import type { Editor, Place, ToolName } from "./store";
 import { TextBoxElement } from "./text";
@@ -98,6 +98,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active }: { 
     box.addEventListener("blur", () => {
       if (element.current !== made) return; // it was replaced while typing
       const now = editor.object(place);
+      if (box.contains(getSelection()!.anchorNode)) getSelection()!.removeAllRanges(); // it would stay blue
       if (editor.typing?.id === place.id) editor.set({ typing: null });
       if (now?.kind === "text" && now.spans && !now.spans.some(({ text }) => text.trim())) { editor.change(place, null, `type ${place.id}`); editor.set({ selected: null }); }
     });
@@ -141,7 +142,7 @@ function Field({ editor, place, field, active, changed }: { editor: Editor; plac
   if (type === "check") return <input type="checkbox" {...common} checked={value === choice} onChange={(event) => fill(event.target.checked ? choice : "")} />;
   if (type === "radio") return <input type="radio" {...common} name={`${editor.key} ${name}`} checked={value === choice} onChange={() => fill(choice)} />;
   if (type === "combo" || type === "list") return <select {...common} size={type === "list" ? Math.max(2, options.length) : undefined} value={value} onChange={(event) => fill(event.target.value)}>{!options.includes("") && <option value="" />}{options.map((option) => <option key={option}>{option}</option>)}</select>;
-  if (type === "signature") return <button type="button" {...common} onClick={() => editor.set({ panel: "sign", pending: null, selected: null })}>Sign here</button>;
+  if (type === "signature") return <button type="button" {...common} onClick={() => { editor.signing = place; editor.set({ panel: "sign", pending: null, selected: null }); }}>{Object.entries(editor.changes.pages[place.page] ?? {}).some(([id, object]) => object && id !== place.id && object.kind !== "field" && touches(frameOf(object), box)) ? "" : "Sign here"}</button>;
   if (type === "button") return null;
   return multiline ? <textarea {...common} maxLength={maxLength || undefined} value={value} onChange={(event) => fill(event.target.value)} /> : <input type="text" {...common} maxLength={maxLength || undefined} value={value} onChange={(event) => fill(event.target.value)} />;
 }
@@ -190,7 +191,7 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
   return (
     <div className={`frame ${text ? "around-text" : ""} ${canMove(object) ? "" : "still"}`} data-frame style={{ ...at(frame.x, frame.y), width: `calc(var(--pt) * ${frame.w})`, height: `calc(var(--pt) * ${frame.h})` }}
       onPointerDown={canMove(object) && !text ? drag : undefined}>
-      {text && <button type="button" className="grip" aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
+      {text && <button type="button" className={`grip ${frame.x * editor.zoom > 44 ? "beside" : ""}`} aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
       {text && !object.angle && [false, true].map((right) => <span key={String(right)} className={`handle side ${right ? "e" : "w"}`} onPointerDown={(event) => widen(event, right)} />)}
       {text && !object.angle && !object.wraps && <span className="handle corner" title="Drag to make it larger or smaller" onPointerDown={(event) => resize(event, 1, 1)} />}
       {line ? object.points.map(([x, y], index) => <span key={index} className="handle" style={{ left: `calc(var(--pt) * ${x - frame.x})`, top: `calc(var(--pt) * ${y - frame.y})` }}

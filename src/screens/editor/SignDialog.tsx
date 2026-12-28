@@ -85,7 +85,7 @@ export function SignDialog({ editor }: { editor: Editor }) {
 
   const inks = <span className="colors" role="group" aria-label="Ink">{INKS.map(([ink, name]) => <button key={ink} type="button" className="swatch" aria-label={name} aria-pressed={color === ink} style={{ "--swatch": ink } as React.CSSProperties} onClick={() => setColor(ink)} />)}</span>;
   return (
-    <dialog ref={dialog} className="sign-dialog" aria-label="Your signature" onClose={() => editor.set({ panel: "", ...(editor.tool === "sign" ? { tool: "edit" } : {}) })}>
+    <dialog ref={dialog} className="sign-dialog" aria-label="Your signature" onClose={() => { editor.signing = null; editor.set({ panel: "", ...(editor.tool === "sign" ? { tool: "edit" } : {}) }); }}>
       <header><h2>Your signature or initials</h2><button type="button" className="icon" aria-label="Close" onClick={() => dialog.current!.close()}><X aria-hidden /></button></header>
       {saved.length > 0 && (
         <ul className="signatures" aria-label="Kept on this device">

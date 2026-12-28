@@ -43,7 +43,7 @@ export function ToolBar({ editor }: { editor: Editor }) {
   return (
     <nav ref={bar} className="tool-bar" aria-label="Tools">
       {MAIN.map(button)}
-      {hidden && button(hidden)}
+      {hidden && button(hidden.tool === "fill" ? { ...hidden, name: "Fill" } : hidden)}
       <button type="button" className="tool-button" aria-expanded={panel === "more"} aria-haspopup="menu" onClick={() => editor.set({ panel: panel === "more" ? "" : "more" })}><MoreHorizontal aria-hidden /><span>More</span></button>
     </nav>
   );

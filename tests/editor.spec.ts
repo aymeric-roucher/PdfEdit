@@ -184,16 +184,26 @@ test("a form is made, then filled", async ({ page }) => {
   await page.getByRole("button", { name: "Dropdown" }).click();
   await clickAt(sheet, 120, 600);
   await page.getByLabel("Choices, one per line").fill("Red\nGreen");
+  await choose(page, "Form fields");
+  await page.getByRole("button", { name: "Signature" }).click();
+  await drag(page, sheet, [100, 640], [260, 675]);
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).click()]), made = readFileSync(await download.path());
-  expect(objects(pdfOf(made), "field").map(({ type, required }: FieldObject) => [type, required])).toEqual([["text", true], ["check", false], ["combo", false]]);
+  expect(objects(pdfOf(made), "field").map(({ type, required }: FieldObject) => [type, required])).toEqual([["text", true], ["check", false], ["combo", false], ["signature", false]]);
   const form = await open(page, "/edit-pdf", made);
   await form.getByLabel("City").click();
   await page.keyboard.type("Zürich");
   await page.keyboard.press("Tab");
   await page.keyboard.press("Space");
   await form.getByLabel("List").selectOption("Green");
-  const filled = await save(page);
-  expect(Object.values(filled.page(0).values).sort()).toEqual(["Green", "Yes", "Zürich"].sort());
+  await clickAt(form, 180, 657);
+  await page.getByRole("tab", { name: "Type" }).click();
+  await page.getByLabel("Your name").fill("Ada");
+  await page.getByRole("button", { name: "Place it on the page" }).click();
+  const filled = await save(page), signature = starting(filled, "Ada"), { box } = objects(filled, "field").find(({ type }) => type === "signature")!;
+  expect(signature.left).toBeGreaterThan(box.x);
+  expect(signature.baseline).toBeGreaterThan(box.y);
+  expect(signature.baseline).toBeLessThan(box.y + box.h);
+  expect(Object.values(filled.page(0).values).filter(Boolean).sort()).toEqual(["Green", "Yes", "Zürich"].sort());
 });
 
 test("find and replace, then find and redact", async ({ page }) => {
