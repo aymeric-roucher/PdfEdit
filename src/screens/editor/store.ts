@@ -50,6 +50,7 @@ export class Editor {
   readonly boxes = new Map<string, TextBoxElement>(); // the texts on screen
   readonly fonts: FontShelf;
   private readonly loading = new Map<number, Promise<PageContent>>();
+  private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
   private readonly listeners = new Set<() => void>();
   version = 0;
 
@@ -82,7 +83,7 @@ export class Editor {
   // Pages
 
   load(page: number): Promise<PageContent> {
-    if (!this.loading.has(page)) this.loading.set(page, this.engine.editPage(this.key, page).then((content) => { this.contents.set(page, content); this.notify(); return content; }));
+    if (!this.loading.has(page)) this.loading.set(page, this.engine.editPage(this.key, page).then((content) => { this.contents.set(page, content); return content; }));
     return this.loading.get(page)!;
   }
 
@@ -410,6 +411,14 @@ export class Editor {
   private images(): Record<string, Uint8Array> {
     const used = new Set(Object.values(this.changes.pages).flatMap((page) => Object.values(page)).flatMap((object) => (object?.kind === "picture" && object.image ? [object.image] : [])));
     return Object.fromEntries([...used].map((name) => [name, this.pictures[name]!.bytes]));
+  }
+
+  /** Prepare a page only if its paragraphs may have what is searched. */
+  async loadIf(page: number, mayHave: (plain: string) => boolean): Promise<void> {
+    if (this.contents.has(page)) return;
+    let plain = this.plain.get(page);
+    if (plain === undefined) this.plain.set(page, (plain = await this.engine.editPlain(this.key, page)));
+    if (plain === null || mayHave(plain)) await this.load(page);
   }
 
   /** Where a page of the file has some words, as it was opened. */

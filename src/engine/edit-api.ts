@@ -39,6 +39,7 @@ export const editApi = {
   editFontInfo: (key: string, id: string): FontInfo => get(key).fonts.info(id),
   editVariant: (key: string, id: string, bold: boolean, italic: boolean): string => get(key).fonts.variant(id, bold, italic),
   editSave: (key: string, changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[] }> => get(key).save(changes, images, chosen),
+  editPlain: (key: string, page: number): string | null => get(key).plain(page),
   editFind: (key: string, page: number, words: string): Found => get(key).find(page, words),
   editTraces: (key: string, changes: Changes, images: Record<string, Uint8Array>): Promise<Trace[]> => get(key).traces(changes, images),
 };

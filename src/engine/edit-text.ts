@@ -1,5 +1,5 @@
 import { mupdf } from "./pdf";
-import { nearby, transformRect, type Content, type Glyph, type Rect, type Stroke } from "./edit-content";
+import { nearby, placeOf, transformRect, type Content, type Glyph, type Rect, type Stroke } from "./edit-content";
 import { SOFT_HYPHEN, sameStyle, type Align, type Fragment, type Style, type TextBlock, type Underline } from "./edit-types";
 
 /** The text of a page as paragraphs. A PDF only knows letters at given places: lines and paragraphs are deduced. */
@@ -60,9 +60,9 @@ interface PageLink {
 }
 
 function readLines(page: mupdf.PDFPage, content: Content, fonts: FontNames, links: PageLink[]): Line[] {
-  const places = new Map<string, Glyph[]>();
+  const places = new Map<number, Glyph[]>();
   for (const glyph of content.glyphs) {
-    const key = `${Math.round(glyph.x)},${Math.round(glyph.y)}`, here = places.get(key);
+    const key = placeOf(Math.round(glyph.x), Math.round(glyph.y)), here = places.get(key);
     if (here) here.push(glyph); else places.set(key, [glyph]);
   }
   const lines: Line[] = [];
@@ -73,7 +73,7 @@ function readLines(page: mupdf.PDFPage, content: Content, fonts: FontNames, link
     const along = ({ x, y }: { x: number; y: number }) => x * dx + y * dy, height = ({ x, y }: { x: number; y: number }) => y * dx - x * dy;
     const angle = round((Math.atan2(dy, dx) * 180) / Math.PI, 1);
     const placed = chars.map((char) => {
-      const near = [...nearby(places, char.x, char.y, 0.1 * char.size)].sort((a, b) => Math.hypot(a.x - char.x, a.y - char.y) - Math.hypot(b.x - char.x, b.y - char.y));
+      const near = nearby(places, char.x, char.y, 0.1 * char.size).sort((a, b) => Math.hypot(a.x - char.x, a.y - char.y) - Math.hypot(b.x - char.x, b.y - char.y));
       const glyph = near.find(({ text }) => text === char.text || text.normalize("NFKC").startsWith(char.text)) ?? near[0];
       return { ...char, glyph, start: along(char), rise: 0 };
     }).filter(({ glyph }) => !glyph?.hidden);

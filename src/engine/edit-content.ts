@@ -314,15 +314,15 @@ export function contentsOf(page: mupdf.PDFObject): Uint8Array {
 }
 
 /** Every letter that MuPDF draws, by its place. */
-function trace(page: mupdf.PDFPage): Map<string, { x: number; y: number; gid: number; text: string }[]> {
-  const places = new Map<string, { x: number; y: number; gid: number; text: string }[]>();
+function trace(page: mupdf.PDFPage): Map<number, { x: number; y: number; gid: number; text: string }[]> {
+  const places = new Map<number, { x: number; y: number; gid: number; text: string }[]>();
   const read = (text: mupdf.Text, matrix: Matrix) => {
     let last: { text: string } | undefined;
     text.walk({
       showGlyph(_font, own, gid, unicode) {
         if (gid < 0) { if (last) last.text += String.fromCodePoint(unicode); return; } // the rest of a ligature
         const [, , , , x, y] = multiply(own, matrix);
-        const glyph = { x, y, gid, text: unicode > 0 ? String.fromCodePoint(unicode) : "\ufffd" }, key = `${Math.round(x)},${Math.round(y)}`;
+        const glyph = { x, y, gid, text: unicode > 0 ? String.fromCodePoint(unicode) : "\ufffd" }, key = placeOf(Math.round(x), Math.round(y));
         last = glyph;
         const here = places.get(key);
         if (here) here.push(glyph); else places.set(key, [glyph]);
@@ -341,12 +341,18 @@ function trace(page: mupdf.PDFPage): Map<string, { x: number; y: number; gid: nu
   return places;
 }
 
-export function* nearby<T extends { x: number; y: number }>(places: Map<string, T[]>, x: number, y: number, distance: number): Generator<T> {
-  for (let column = Math.round(x) - 1; column <= Math.round(x) + 1; column++) {
-    for (let row = Math.round(y) - 1; row <= Math.round(y) + 1; row++) {
-      for (const item of places.get(`${column},${row}`) ?? []) if (Math.hypot(item.x - x, item.y - y) < distance) yield item;
+/** The square of a page, one point wide, where things are kept to find them by their place. Two far squares can have the same number: the distance tells them apart. */
+export const placeOf = (column: number, row: number): number => 4096 * column + row;
+
+export function nearby<T extends { x: number; y: number }>(places: Map<number, T[]>, x: number, y: number, distance: number): T[] {
+  const found: T[] = [], left = Math.round(x) - 1, top = Math.round(y) - 1;
+  for (let column = left; column <= left + 2; column++) {
+    for (let row = top; row <= top + 2; row++) {
+      const here = places.get(placeOf(column, row));
+      if (here) for (const item of here) if (Math.hypot(item.x - x, item.y - y) < distance) found.push(item);
     }
   }
+  return found;
 }
 
 export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
@@ -383,8 +389,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
         const size = Math.abs(state.size) * Math.hypot(place[2], place[3]);
         const spacing = state.letterSpacing + (end - start === 1 && code === 32 ? state.wordSpacing : 0);
         const width = state.metrics.width(code) + (1000 * spacing) / state.size;
-        let drawn: { gid: number; text: string } | undefined;
-        for (drawn of nearby(places, x, y, 0.02 * size + 0.02)) break;
+        const [drawn] = nearby(places, x, y, 0.02 * size + 0.02);
         found.glyphs.push({
           stream, op, part, start, end, x, y, size, advance: width, font: state.font,
           hidden: state.mode === 3 || state.mode === 7, opacity: state.opacity,

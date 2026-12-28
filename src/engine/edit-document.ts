@@ -3,7 +3,7 @@ import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
 import { check, redact } from "./edit-redact";
-import { findOnPage, type Trace } from "./edit-traces";
+import { findOnPage, plainOf, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
 import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock } from "./edit-types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
@@ -136,6 +136,13 @@ export class EditDocument {
     const bytes = savePdf(document, "garbage=3,compress=yes");
     document.destroy();
     return { bytes, ...(redaction ? check(bytes, redaction, count) : { notes: [], warnings: [] }) };
+  }
+
+  /** The letters of a page, without its paragraphs, or nothing when they do not say enough. */
+  plain(number: number): string | null {
+    const page = this.document.loadPage(number), text = plainOf(page);
+    page.destroy();
+    return text;
   }
 
   /** Where a page has some words. */

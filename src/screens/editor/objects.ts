@@ -114,3 +114,14 @@ export function nameOf(object: EditorObject, under: (box: Box) => string): strin
 export const canResize = ({ kind }: EditorObject): boolean => !["text", "mark", "note", "annotation"].includes(kind);
 export const keepsShape = (object: EditorObject): boolean => object.kind === "text" || object.kind === "picture" || object.kind === "stamp" || object.kind === "symbol" || (object.kind === "ink" && object.content);
 export const canMove = ({ kind }: EditorObject): boolean => !["mark", "annotation"].includes(kind);
+
+export const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Whether a paragraph of a page may have some words, from its letters line by line. A word is whole in a line, or its start is before the hyphen that ends one. */
+export function mayHold(plain: string, words: string): boolean {
+  return words.trim().split(/\s+/).every((word) => {
+    const starts = [...word].map((_, index, letters) => letters.slice(0, index + 1).join("")).slice(0, -1);
+    const cut = starts.map((start) => `${escape(start)}${start.endsWith("-") ? "-?" : "-"}[^\\S\\n]*$`);
+    return new RegExp([escape(word), ...cut].join("|"), "imu").test(plain);
+  });
+}

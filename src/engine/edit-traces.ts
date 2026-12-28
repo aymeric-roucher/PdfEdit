@@ -120,7 +120,7 @@ function patternOf(words: string[], whole = true): RegExp | null {
       return [`(?<!\\d|\\d[.,'])${digits}${/[1-9]/.test(cents) ? `[.,]${cents.slice(1)}` : "(?:[.,]\\d{2})?"}(?!\\d|[.,']\\d{3})`];
     }
     const size = same(word).length, isLetter = (text: string) => /[\p{L}\p{N}\p{M}]/u.test(text);
-    return formsOf(word).map((form) => {
+    return formsOf(word).filter(Boolean).map((form) => {
       const parts = isNumber(word) ? [letters(form)] : form.split(/[\s,\-'._+·]+/).filter(Boolean), inside = isNumber(word) ? APART : `(?:-\\n${whole && size >= LONG ? `|${BETWEEN}` : ""})?`;
       const body = parts.map((part) => [...part].map((text) => text.replace(/[.*+?^${}()|[\]\\/]/, "\\$&")).join(inside)).join(`${BETWEEN}{${size >= 4 ? 0 : 1},3}`);
       return `${whole && isLetter([...form][0]!) ? `(?<!${LETTER})` : ""}${body}${whole && isLetter([...form].at(-1)!) ? `(?!${LETTER})` : ""}`;
@@ -149,6 +149,10 @@ type Range = [start: number, end: number, said: string]; // `said` without the c
 /** Where words are in a text, whatever the way its letters are written: ligatures, separate accents, hidden hyphens, the codes of addresses, and the ones of XML. */
 function find(raw: string, pattern: RegExp | null, xml = false): Range[] {
   if (!pattern) return [];
+  if (!xml && /^(?!.*%[0-9a-f]{2})[\x00-\x7f]*$/is.test(raw)) { // nothing to decode, nor to fold but the capitals
+    const said = plain(raw);
+    return [...said.toLowerCase().matchAll(pattern)].map(({ 0: hit, index }) => [index, index + hit.length, said.slice(index, index + hit.length)]);
+  }
   const units: { index: number; end: number; said: string }[] = [], found: Range[] = [];
   for (const { 0: unit, 1: codes, 2: number, 3: name, index } of plain(raw).matchAll(xml ? /((?:%[0-9a-f]{2})+)|&(?:#(x?[0-9a-f]+)|(\w+));|\P{M}\p{M}*|\p{M}/giu : /((?:%[0-9a-f]{2})+)|\P{M}\p{M}*|\p{M}/giu)) {
     const code = number ? Number(/^x/i.test(number) ? `0${number}` : number) : 0;
@@ -246,7 +250,7 @@ export function inOrder(letters: Letter[]): Letter[] {
     const { quad, size, text, origin } = letter, angle = Math.round((Math.atan2(quad[7] - quad[5], quad[6] - quad[4]) * 180) / Math.PI), cos = Math.cos((angle * Math.PI) / 180), sin = Math.sin((angle * Math.PI) / 180);
     return { letter, text, size, angle, left: quad[4] * cos + quad[5] * sin, right: quad[6] * cos + quad[7] * sin, down: origin[1] * cos - origin[0] * sin };
   });
-  const isRight = ({ text }: { text: string }) => RTL.test(text) || FORMS.test(text), lines: (typeof placed)[] = [], order = new Map(placed.map((one, index) => [one, index]));
+  const isRight = ({ text }: { text: string }) => text >= "\u0590" && (RTL.test(text) || FORMS.test(text)), lines: (typeof placed)[] = [], order = new Map(placed.map((one, index) => [one, index]));
   for (const one of placed.toSorted((a, b) => a.angle - b.angle || a.down - b.down)) { const last = lines.at(-1), first = last?.[0]; if (first && first.angle === one.angle && one.down - first.down < (last!.some(isRight) ? 0.7 : 0.3) * first.size) last!.push(one); else lines.push([one]); }
   return lines.flatMap((line) => { // the letters of Urdu go down along each word
     const isMixed = line.some(isRight), signs = (isMixed ? asDrawn(line.toSorted((a, b) => order.get(a)! - order.get(b)!)) : line).toSorted((a, b) => a.left - b.left);
@@ -285,9 +289,18 @@ function spaced(drawn: Letter[]): Letter[] {
 const boxOf = ({ quad }: Letter): Rect => { const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]]; return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
 
 /** Some words on a page, with their zones, slightly smaller than their letters so that the ones around stay. */
-function onPage(page: mupdf.PDFPage, whole: RegExp | null, longer: RegExp | null): Hit[] {
-  const letters = lettersOf(page), hits = readIn(letters, whole, longer), known = new Set(hits.flatMap((hit) => hit.letters));
-  return [...hits, ...readIn(inOrder(letters), whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
+function onPage(letters: Letter[], ordered: Letter[], whole: RegExp | null, longer: RegExp | null): Hit[] {
+  const hits = readIn(letters, whole, longer), known = new Set(hits.flatMap((hit) => hit.letters));
+  return [...hits, ...readIn(ordered, whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
+}
+
+/** The letters of a page, line by line, to know quickly that its paragraphs cannot have some words. Nothing for a page with invisible text, which they leave out. */
+export function plainOf(page: mupdf.PDFPage): string | null {
+  let hasInvisible = false;
+  const see = (): void => { hasInvisible = true; }, device = new mupdf.Device({ ignoreText: see, clipText: see, clipStrokeText: see });
+  page.runPageContents(device, mupdf.Matrix.identity);
+  device.close();
+  return hasInvisible ? null : page.toStructuredText("preserve-whitespace,ignore-actualtext").asText();
 }
 
 /** Whether a page shows large pictures with few letters over them, like a scan, or only drawings: their words are not text. */
@@ -309,8 +322,8 @@ function isPictured(page: mupdf.PDFPage, letters: Letter[]): boolean {
 /** Where a page has some words, read as they are for a redaction, whether other words of the page may be read wrongly, and whether pictures may show some. One Latin letter is everywhere: the paragraphs are enough for it. */
 export function findOnPage(document: Pdf, index: number, words: string): { found: { word: string; text: string; areas: Rect[] }[]; isUnsure: boolean; isPicture: boolean } {
   const page = document.loadPage(index), wanted = [clean(words)].filter((word) => word && !/^[a-z]$/i.test(word)), letters = lettersOf(page), text = letters.map((letter) => letter.text).join("");
-  const hits = onPage(page, patternOf(wanted), null), known = new Set(hits.flatMap((hit) => hit.letters));
-  if (same(words).length > 1) hits.push(...onPage(page, patternOf(wanted, false), null).filter((hit) => !hit.letters.some((letter) => known.has(letter)))); // the start of a word is enough
+  const ordered = inOrder(letters), hits = onPage(letters, ordered, patternOf(wanted), null), known = new Set(hits.flatMap((hit) => hit.letters));
+  if (same(words).length > 1) hits.push(...onPage(letters, ordered, patternOf(wanted, false), null).filter((hit) => !hit.letters.some((letter) => known.has(letter)))); // the start of a word is enough
   let isUnsure = false;
   if (RTL.test(text) || FORMS.test(text) || JOINED.test(text) || UNKNOWN.test(text.replaceAll("\n", ""))) {
     const isDoubtful = doubtsOn(page), doubts = letters.map((letter) => letter.text.trim() !== "" && isDoubtful(letter));
@@ -516,13 +529,13 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
     visit(document.getTrailer().resolve(), () => {}, document.newDictionary(), "", 0);
   }
   for (let index = 0; index < document.countPages(); index++) {
-    const page = document.loadPage(index);
-    for (const { word, isLonger, text, areas } of onPage(page, told, patternOf(sure.filter(inLonger), false))) {
+    const page = document.loadPage(index), letters = lettersOf(page), ordered = inOrder(letters);
+    for (const { word, isLonger, text, areas } of onPage(letters, ordered, told, patternOf(sure.filter(inLonger), false))) {
       const where = `The text of page ${index + 1}`, start = Math.max(0, text.indexOf(word));
       if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page: index, areas });
     }
-    if (deep && /\ufffd{2}/.test(lettersOf(page).map(({ text }) => text).join(""))) blind.push(index + 1);
-    for (const { word, isLonger } of deep ? onPage(page, all, longer) : []) {
+    if (deep && /\ufffd{2}/.test(letters.map(({ text }) => text).join(""))) blind.push(index + 1);
+    for (const { word, isLonger } of deep ? onPage(letters, ordered, all, longer) : []) {
       if (!isLonger) read.set(same(word), (read.get(same(word)) ?? 0) + 1);
       const name = isLonger ? (sure.some((other) => inLonger(other) && holds(word, other)) ? null : word) : find(word, told).length ? null : (maybe.find((other) => same(other) === same(word)) ?? word);
       if (name && common.get(name)?.at(-1) !== index + 1) common.set(name, [...(common.get(name) ?? []), index + 1]);

@@ -6,6 +6,7 @@ import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
+import { mayHold } from "../src/screens/editor/objects";
 
 const SAMPLES = ["chrome", "latex", "libreoffice", "macos"];
 const sample = (name: string): Uint8Array => new Uint8Array(readFileSync(`tests/fixtures/${name}.pdf`));
@@ -509,4 +510,16 @@ test("says when a drawing stays whole under the black", async () => {
   const { notes, warnings } = await save(new EditDocument(written(curve)), { zone: { kind: "redact", areas: [ZONE], term: "" } });
   expect(warnings.join(" ")).toContain("A drawing crosses the edge of a zone");
   expect(notes.join(" ")).toContain("nothing else was searched");
+});
+
+test.each(["chrome", "columns", "latex", "libreoffice", "macos", "report", "scripts/arabic", "scripts/hebrew", "scripts/chinese", "scripts/vertical"])("a search leaves out no page that has the words: %s", (name) => {
+  const pdf = new EditDocument(sample(name));
+  pdf.sizes.forEach((_, page) => {
+    const plain = pdf.plain(page)!, all = texts(pdf, page).map(([, block]) => textOf(block));
+    expect(mayHold(plain, "Zorgblatt")).toBe(false);
+    for (const text of all) for (let start = 0; start < text.length; start += 7) { // also the words cut at the end of a line
+      const words = text.slice(start, start + 12).trim();
+      if (words) expect(mayHold(plain, words), words).toBe(true);
+    }
+  });
 });

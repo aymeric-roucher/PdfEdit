@@ -2,15 +2,17 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { areaOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
 import { useSaid } from "../../ui/live";
+import { escape, mayHold } from "./objects";
 import type { Editor, Place } from "./store";
 import { layOut, replaceIn, spansOf } from "./text";
 
 /** What people hide the most, and how to be sure that it is that. */
-const KINDS: [id: string, name: string, pattern: RegExp, sure?: (text: string) => boolean][] = [
-  ["email", "Email addresses", /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g],
-  ["phone", "Phone numbers", /(?<![\w.,-])(?:\+|00)?\(?\d{1,4}\)?(?:[ .\-\u00a0\u202f]?\(?\d{1,4}\)?){2,6}(?![\w-])/g, (text) => { const digits = text.replace(/\D/g, ""); return digits.length >= 9 && digits.length <= 15 && (/^(\+|0|\()/.test(text) || /^\d{3}[ .-]\d{3}[ .-]\d{4}$/.test(text)) && !luhn(digits); }],
-  ["card", "Card numbers", /(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, (text) => luhn(text.replace(/\D/g, ""))],
-  ["iban", "Bank accounts (IBAN)", /\b[A-Z]{2}\d{2}(?:[ \u00a0]?[A-Z0-9]{2,4}){3,8}\b/g, (text) => checksum(text.replace(/\s/g, ""))],
+const NINE_DIGITS = /(?:\d\D*){9}/;
+const KINDS: [id: string, name: string, needs: RegExp, pattern: RegExp, sure?: (text: string) => boolean][] = [ // `needs` is in the letters of a page that has one
+  ["email", "Email addresses", /@/, /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g],
+  ["phone", "Phone numbers", NINE_DIGITS, /(?<![\w.,-])(?:\+|00)?\(?\d{1,4}\)?(?:[ .\-\u00a0\u202f]?\(?\d{1,4}\)?){2,6}(?![\w-])/g, (text) => { const digits = text.replace(/\D/g, ""); return digits.length >= 9 && digits.length <= 15 && (/^(\+|0|\()/.test(text) || /^\d{3}[ .-]\d{3}[ .-]\d{4}$/.test(text)) && !luhn(digits); }],
+  ["card", "Card numbers", NINE_DIGITS, /(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, (text) => luhn(text.replace(/\D/g, ""))],
+  ["iban", "Bank accounts (IBAN)", /[A-Z]{2}\d{2}/, /\b[A-Z]{2}\d{2}(?:[ \u00a0]?[A-Z0-9]{2,4}){3,8}\b/g, (text) => checksum(text.replace(/\s/g, ""))],
 ];
 
 /** The last digit of a card number proves the others. */
@@ -53,7 +55,6 @@ export function areasOf(block: TextBlock, start: number, end: number): Box[] {
 }
 
 const listed = (pages: number[]): string => pages.length > 6 ? `${pages.slice(0, 6).join(", ")} and ${pages.length - 6} more` : pages.length > 1 ? `${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}` : `${pages[0]}`;
-const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
 
 /** Write other words at some places. Returns the letters that the fonts of the PDF do not have. */
 export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | "id" | "start" | "end">[], words: string): Promise<string> {
@@ -73,49 +74,52 @@ export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | 
 }
 
 /** What the engine reads on the pages for a query, as far as it is. */
-const NOTHING: { count: number; found: Match[]; unsure: number[]; pictures: number[] } = { count: 0, found: [], unsure: [], pictures: [] };
+const NOTHING: { count: number; found: Map<number, Match[]>; unsure: number[]; pictures: number[] } = { count: 0, found: new Map(), unsure: [], pictures: [] };
 
 export function FindPanel({ editor, redacting }: { editor: Editor; redacting: boolean }) {
   const [query, setQuery] = useState(""), [words, setWords] = useState(""), [matchCase, setMatchCase] = useState(false), [kinds, setKinds] = useState<string[]>([]);
-  const [read, setRead] = useState(0), [out, setOut] = useState<Set<string>>(new Set()), [current, setCurrent] = useState(0), [done, setDone] = useState(""), [busy, setBusy] = useState(false);
+  const [out, setOut] = useState<Set<string>>(new Set()), [current, setCurrent] = useState(0), [done, setDone] = useState(""), [busy, setBusy] = useState(false);
   const [onPages, setOnPages] = useState(NOTHING);
   const input = useRef<HTMLInputElement>(null), count = editor.sizes.length, isAsked = query.trim() !== "" || kinds.length > 0;
 
-  useEffect(() => {
-    let alive = true;
-    input.current!.focus();
-    void (async () => { for (let page = 0; page < count && alive; page++) { await editor.load(page); if (alive) setRead(page + 1); } })();
-    return () => { alive = false; };
-  }, [editor]);
+  useEffect(() => input.current!.focus(), []);
 
   useEffect(() => {
-    if (!redacting || !isAsked) return;
+    if (!isAsked) return;
+    const needed = KINDS.filter(([id]) => kinds.includes(id)).map(([, , needs]) => needs), mayHave = (plain: string) => (query.trim() !== "" && mayHold(plain, query)) || needed.some((needs) => needs.test(plain));
     let alive = true;
     // One page at a time: nothing waits for a search that is no longer wanted.
     void (async () => {
-      const all: Match[] = [], unsure: number[] = [], pictures: number[] = [];
-      for (let page = 0, shown = 0; page < count && alive; page++) {
-        const { found, isUnsure, isPicture } = await editor.find(page, query);
-        if (isUnsure) unsure.push(page + 1);
-        if (isPicture) pictures.push(page + 1);
-        all.push(...found.map(({ word, text, areas }, index): Match => {
-          const at = Math.max(0, text.indexOf(word.trim()));
-          return { page, id: `read ${query}`, start: index, end: index, text: word, before: text.slice(0, at), after: text.slice(at + word.trim().length), areas };
-        }));
+      const all = new Map<number, Match[]>(), unsure: number[] = [], pictures: number[] = [];
+      for (let page = 0, shown = performance.now(); page < count && alive; page++) {
+        await editor.loadIf(page, mayHave);
+        if (redacting) {
+          const { found, isUnsure, isPicture } = await editor.find(page, query);
+          if (isUnsure) unsure.push(page + 1);
+          if (isPicture) pictures.push(page + 1);
+          all.set(page, found.map(({ word, text, areas }, index): Match => {
+            const at = Math.max(0, text.indexOf(word.trim()));
+            return { page, id: `read ${query}`, start: index, end: index, text: word, before: text.slice(0, at), after: text.slice(at + word.trim().length), areas };
+          }));
+        }
         if (!alive || (page < count - 1 && performance.now() - shown < 200)) continue;
         shown = performance.now();
-        setOnPages({ count: page + 1, found: [...all], unsure: [...unsure], pictures: [...pictures] });
+        setOnPages({ count: page + 1, found: new Map(all), unsure: [...unsure], pictures: [...pictures] });
       }
     })();
     return () => { alive = false; setOnPages(NOTHING); };
-  }, [editor, query, redacting, isAsked]);
+  }, [editor, query, redacting, kinds]);
 
+  // The pages that did not change since are not searched again.
+  const known = useRef<{ key: string; pages: Map<number, { from: unknown[]; found: Match[] }> }>({ key: "", pages: new Map() });
   const matches = useMemo(() => {
-    const patterns = [...(query.trim() ? [new RegExp(escape(query.trim()), matchCase ? "gu" : "giu")] : [])].map((pattern) => ({ pattern, sure: (_: string): boolean => true }));
-    if (redacting) for (const [id, , pattern, sure] of KINDS) if (kinds.includes(id)) patterns.push({ pattern, sure: sure ?? (() => true) });
-    const letters = (text: string) => text.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, ""), onPage = Map.groupBy(onPages.found.filter(({ text }) => !matchCase || letters(text).includes(letters(query))), ({ page }) => page), all: Match[] = [];
-    if (patterns.length) for (let page = 0; page < read; page++) {
-      const found: Match[] = [], changed = editor.changedOn(page), seen = (onPage.get(page) ?? []).filter(({ areas }) => !changed.some((box) => areas!.some((area) => touches(area, box))));
+    const patterns = [...(query.trim() ? [new RegExp(escape(query.trim()).replace(/\s+/g, "\\s+"), matchCase ? "gu" : "giu")] : [])].map((pattern) => ({ pattern, sure: (_: string): boolean => true }));
+    if (redacting) for (const [id, , , pattern, sure] of KINDS) if (kinds.includes(id)) patterns.push({ pattern, sure: sure ?? (() => true) });
+    const letters = (text: string) => text.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, ""), key = JSON.stringify([query, matchCase, kinds]);
+    if (known.current.key !== key) known.current = { key, pages: new Map() };
+
+    function search(page: number): Match[] {
+      const found: Match[] = [], changed = editor.changedOn(page), seen = (onPages.found.get(page) ?? []).filter(({ text, areas }) => (!matchCase || letters(text).includes(letters(query))) && !changed.some((box) => areas!.some((area) => touches(area, box))));
       for (const [id, block] of editor.texts(page)) {
         if (block.locked) continue;
         const text = textOf(block);
@@ -125,11 +129,17 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
           found.push({ page, id, start: index, end: index + hit.length, text: hit, before: text.slice(Math.max(0, index - 24), index), after: text.slice(index + hit.length, index + hit.length + 24) });
         }
       }
-      all.push(...seen, ...found);
+      return [...seen, ...found];
     }
-    return all;
-  }, [onPages, query, matchCase, kinds, read, editor.changes, redacting]);
-  const searched = redacting && isAsked ? Math.min(read, onPages.count) : read;
+    return Array.from({ length: patterns.length ? onPages.count : 0 }, (_, page) => {
+      const from = [editor.changes.pages[page], editor.contents.get(page), onPages.found.get(page)], before = known.current.pages.get(page);
+      if (before?.from.every((part, index) => part === from[index])) return before.found;
+      const found = search(page);
+      known.current.pages.set(page, { from, found });
+      return found;
+    }).flat();
+  }, [onPages, query, matchCase, kinds, editor.changes, redacting]);
+  const searched = isAsked ? onPages.count : count, keyOf = ({ page, id, start }: Match) => `${page} ${id} ${start}`, chosen = matches.filter((match) => !out.has(keyOf(match)));
   const status = searched < count ? `Reading page ${searched + 1} of ${count}` : isAsked ? `${matches.length} found` : "";
   const unsure = onPages.unsure.length > 0 && `Some words of page${onPages.unsure.length === 1 ? "" : "s"} ${listed(onPages.unsure)} cannot be read for certain: look at ${onPages.unsure.length === 1 ? "it" : "them"} yourself.`;
   const pictures = onPages.pictures.length > 0 && `Words inside the pictures of page${onPages.pictures.length === 1 ? "" : "s"} ${listed(onPages.pictures)} cannot be found: cover them yourself, or use OCR PDF first.`;
@@ -137,7 +147,6 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   useSaid(searched === count && unsure);
   useSaid(searched === count && pictures);
   useSaid(done);
-  const keyOf = ({ page, id, start }: Match) => `${page} ${id} ${start}`, chosen = matches.filter((match) => !out.has(keyOf(match)));
 
   const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end);
 
