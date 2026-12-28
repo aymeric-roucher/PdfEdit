@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { diff } from "../src/engine/diff";
 import { openPdf } from "../src/engine/pdf";
@@ -93,4 +94,10 @@ test("finds the wrong sum of a UBL invoice", async () => {
   const silent = await readEinvoice([{ name: "r.xml", bytes: new TextEncoder().encode(xml.replace(/(<cac:LegalMonetaryTotal>).*(?=<\/cac:LegalMonetaryTotal>)/, "$1")) }], {}, context);
   expect(silent.report![1]!.title).toBe("Sums: not checked");
   expect(Object.fromEntries(silent.report![0]!.rows)).toMatchObject({ Total: "Not said" });
+});
+
+// The sheets of the screens stay after leaving them: an unscoped rule would change the next screen.
+test.each(["Bookmarks", "Compare", "Crop", "Invoice", "Metadata", "Organize", "Reader", "Scan", "Workflow", "Write"])("the styles of %s stay in it", (screen) => {
+  const outside = readFileSync(`src/screens/${screen}.css`, "utf8").split("\n").filter((line) => /^[^\s}@/]/.test(line));
+  expect(outside.filter((line) => !new RegExp(`screen-${screen.toLowerCase()}|^\\.reader-(show|print|preparing)\\b`).test(line))).toEqual([]);
 });

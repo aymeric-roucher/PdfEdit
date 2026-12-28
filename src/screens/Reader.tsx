@@ -48,7 +48,7 @@ function Show({ file, start, onClose }: { file: OpenFile; start: number; onClose
   const size = file.pages[page]!;
   const scale = Math.min(screen.width / size.width, screen.height / size.height);
   return createPortal(
-    <div ref={root} className="show" tabIndex={-1} role="dialog" aria-label="Presentation" onKeyDown={key} onClick={(event) => go(event.clientX < innerWidth / 3 ? -1 : 1)}>
+    <div ref={root} className="reader-show" tabIndex={-1} role="dialog" aria-label="Presentation" onKeyDown={key} onClick={(event) => go(event.clientX < innerWidth / 3 ? -1 : 1)}>
       <LivePage key={page} pdf={file.key} page={page} size={size} width={Math.floor(size.width * scale)} label={`Page ${page + 1}`} />
       <button type="button" className="button" onClick={(event) => { event.stopPropagation(); onClose(page); }}><X aria-hidden /> {page + 1} / {file.pages.length}</button>
     </div>, document.body);
@@ -86,8 +86,8 @@ function Print({ file, onDone }: { file: OpenFile; onDone: () => void }) {
   return createPortal(
     <>
       <style>{[...sizes].map(([name, { width, height }]) => `@page ${name} { size: ${width}pt ${height}pt; margin: 0; }`).join("\n")}</style>
-      <div ref={images} className="print-pages">{urls.map((url, page) => <img key={url} src={url} alt="" style={{ page: `p${Math.round(file.pages[page]!.width)}x${Math.round(file.pages[page]!.height)}` }} />)}</div>
-      {urls.length < count && <div className="preparing panel" role="status"><p>Preparing page {urls.length + 1} of {count}</p><progress value={urls.length} max={count} /><button type="button" className="button" onClick={onDone}>Cancel</button></div>}
+      <div ref={images} className="reader-print">{urls.map((url, page) => <img key={url} src={url} alt="" style={{ page: `p${Math.round(file.pages[page]!.width)}x${Math.round(file.pages[page]!.height)}` }} />)}</div>
+      {urls.length < count && <div className="reader-preparing panel" role="status"><p>Preparing page {urls.length + 1} of {count}</p><progress value={urls.length} max={count} /><button type="button" className="button" onClick={onDone}>Cancel</button></div>}
     </>, document.body);
 }
 
