@@ -1,6 +1,6 @@
-# PdfEdit
+# EveryPDF
 
-A free website to edit, sign, convert and organize PDFs. No account, no limits, no watermark. The work is done inside the browser: files are not sent to a server.
+[everypdf.io](https://everypdf.io) is a free website to edit, sign, convert and organize PDFs. No account, no limits, no watermark. The work is done inside the browser: files are not sent to a server.
 
 - What it does, next to what the leading sites offer: [docs/features.md](docs/features.md)
 - How it is built, and the rules to follow: [docs/building.md](docs/building.md)

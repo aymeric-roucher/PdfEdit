@@ -1,6 +1,6 @@
 /** Drafts and settings, kept in the browser of this device. */
 const database = new Promise<IDBDatabase>((resolve, reject) => {
-  const opening = indexedDB.open("pdfedit", 1);
+  const opening = indexedDB.open("everypdf", 1);
   opening.onupgradeneeded = () => opening.result.createObjectStore("kept");
   opening.onsuccess = () => resolve(opening.result);
   opening.onerror = () => reject(opening.error);
