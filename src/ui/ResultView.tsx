@@ -4,8 +4,11 @@ import { TOOLS } from "../tools";
 import type { OutputFile, Result } from "../types";
 import { extension, formatSize, save, zip } from "./files";
 import { go } from "./router";
+import { PdfImage } from "./Thumbnail";
 
 const NEXT = ["compress-pdf", "merge-pdf", "edit-pdf", "sign-pdf", "protect-pdf", "organize-pdf", "pdf-to-word"];
+
+const shows = (file: OutputFile): boolean => file.type.startsWith("image/") && file.type !== "image/tiff";
 
 function Preview({ file }: { file: OutputFile }) {
   const [url, setUrl] = useState("");
@@ -28,8 +31,10 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
     <section className="result" aria-live="polite">
       {files.length > 0 && (
         <>
+          {files.length === 1 && pdfs.length === 1 && <PdfImage file={files[0]!} width={260} />}
+          {files.length === 1 && shows(files[0]!) && <Preview file={files[0]!} />}
           <h2><Check aria-hidden /> Your {files.length > 1 ? `${files.length} files are` : "file is"} ready</h2>
-          <p className="muted">{files.length === 1 && `${files[0]!.name}, `}{formatSize(total)}{before > 0 && total < before && `, ${Math.round(100 - (100 * total) / before)}% smaller`}</p>
+          <p className="muted">{files.length === 1 && <b>{files[0]!.name}</b>}{formatSize(total)}{before > 0 && total < before && `, ${Math.round(100 - (100 * total) / before)}% smaller`}</p>
           <div className="row center">
             <button type="button" className="button primary large" onClick={async () => save(files.length === 1 ? files[0]! : await zip("files.zip", files))}><Download aria-hidden /> Download{files.length > 1 && " all (ZIP)"}</button>
             {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
@@ -46,7 +51,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
       {files.length > 1 && (
         <ul className="outputs">
           {files.map((file, index) => (
-            <li key={index}>{file.type.startsWith("image/") && file.type !== "image/tiff" && files.length <= 60 && <Preview file={file} />}<span className="file-name">{file.name}</span><small>{formatSize(file.bytes.length)}</small><button type="button" className="icon" aria-label={`Download ${file.name}`} onClick={() => save(file)}><Download /></button></li>
+            <li key={index}>{shows(file) && files.length <= 60 && <Preview file={file} />}<span className="file-name">{file.name}</span><small>{formatSize(file.bytes.length)}</small><button type="button" className="icon" aria-label={`Download ${file.name}`} onClick={() => save(file)}><Download /></button></li>
           ))}
         </ul>
       )}

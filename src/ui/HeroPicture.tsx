@@ -2,7 +2,7 @@
 export function HeroPicture() {
   const line = (x: number, y: number, width: number) => <rect key={`${x}-${y}`} x={x} y={y} width={width} height="9" rx="4.5" fill="#d9dfeb" />;
   return (
-    <svg className="picture-hero" viewBox="0 0 560 560" role="img" aria-label="A document whose text is being changed, highlighted and signed">
+    <svg className="picture-hero" viewBox="0 0 560 560" preserveAspectRatio="xMidYMin slice" role="img" aria-label="A document whose text is being changed, highlighted and signed">
       <defs><clipPath id="hero-field"><rect width="560" height="560" rx="28" /></clipPath></defs>
       <g clipPath="url(#hero-field)">
         <rect width="560" height="560" fill="#1a56ff" />

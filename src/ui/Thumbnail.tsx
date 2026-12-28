@@ -1,6 +1,6 @@
 import { File as FileIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { drawPage } from "../engine/client";
+import { drawPage, engine, isUserError, openFile } from "../engine/client";
 import { extension } from "./files";
 import type { InputFile } from "../types";
 
@@ -21,7 +21,26 @@ export function PageImage({ pdf, page, width, label }: { pdf: string; page: numb
     observer.observe(canvas.current!);
     return () => { alive = false; observer.disconnect(); };
   }, [pdf, page, width]);
-  return <canvas ref={canvas} role="img" aria-label={label} className="page-image" />;
+  return <canvas ref={canvas} width={210} height={297} role="img" aria-label={label} className="page-image" />;
+}
+
+/** The first page of a PDF that is not among the open files, like a result. A new one takes the place of the last once it is ready. */
+export function PdfImage({ file, width }: { file: InputFile; width: number }) {
+  const [shown, setShown] = useState("");
+  const last = useRef("");
+  useEffect(() => {
+    let alive = true;
+    const key = crypto.randomUUID();
+    void openFile(key, file.bytes).then(({ locked, pages }) => {
+      if (!alive || locked || !pages.length) return void engine().close(key);
+      if (last.current) void engine().close(last.current);
+      last.current = key;
+      setShown(key);
+    }, (error: unknown) => { if (!isUserError(error)) throw error; }); // a damaged file has no picture, and the tool will say why
+    return () => { alive = false; };
+  }, [file.bytes]);
+  useEffect(() => () => { if (last.current) void engine().close(last.current); }, []);
+  return shown ? <PageImage pdf={shown} page={0} width={width} label={`First page of ${file.name}`} /> : null;
 }
 
 const PICTURES = new Set([".jpg", ".jpeg", ".jfif", ".png", ".webp", ".avif", ".gif", ".bmp", ".svg"]);
@@ -35,7 +54,7 @@ export function FileImage({ file, pdf }: { file: InputFile; pdf: string | null }
     setUrl(made);
     return () => URL.revokeObjectURL(made);
   }, [file]);
-  if (pdf) return <PageImage pdf={pdf} page={0} width={150} label={`First page of ${file.name}`} />;
+  if (pdf) return <PageImage pdf={pdf} page={0} width={300} label={`First page of ${file.name}`} />;
   if (url) return <img src={url} alt="" />;
   return <span className="file-icon"><FileIcon aria-hidden /><b>{extension(file.name).slice(1)}</b></span>;
 }

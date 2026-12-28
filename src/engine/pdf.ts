@@ -51,7 +51,7 @@ export function openPdf(bytes: Uint8Array, asWritten = false): Pdf {
     return document;
   } catch (error) {
     const isPdf = new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF");
-    throw isPdf ? explainDamage(error) : new UserError("This file is not a PDF, whatever its name says.", { cause: error });
+    throw isPdf ? explainDamage(error) : new UserError("This file is not a PDF.", { cause: error });
   }
 }
 

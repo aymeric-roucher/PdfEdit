@@ -12,22 +12,30 @@ export interface Entry {
   name: string;
   blurb: string;
   section: (typeof SECTIONS)[number];
+  color: string; // of its icon and of its page
   choice?: string; // the question that picks a variant. Without it, variants are only other addresses
   tools: Tool[]; // the first one opens by default
 }
 
-const entry = (section: Entry["section"], icon: LucideIcon, name: string, blurb: string, ids: string[], choice?: string): Entry => ({ section, icon, name, blurb, choice, tools: ids.map((id) => toolById.get(id)!) });
+/** All dark enough for white letters. */
+const COLORS = { blue: "#1a56ff", pink: "#d6246e", teal: "#00788a", orange: "#d14b00", green: "#07804f", gold: "#a16500", olive: "#5b7a00", slate: "#3d4c6b" };
+const SECTION_COLORS = { Everyday: "blue", Pages: "orange", Finish: "green", Understand: "pink", More: "gold" } as const;
+
+const entry = (place: Entry["section"] | [Entry["section"], keyof typeof COLORS], icon: LucideIcon, name: string, blurb: string, ids: string[], choice?: string): Entry => {
+  const [section, color] = typeof place === "string" ? [place, SECTION_COLORS[place]] : place;
+  return { section, icon, name, blurb, choice, color: COLORS[color], tools: ids.map((id) => toolById.get(id)!) };
+};
 const group = (name: Tool["group"], except: string[] = []) => TOOLS.filter((tool) => tool.group === name && !except.includes(tool.id)).map((tool) => tool.id);
 
 export const CATALOG: Entry[] = [
-  entry("Everyday", PenLine, "Edit PDF", "Click any text to change it. Add text, pictures, drawings, notes and links.", ["edit-pdf", "annotate-pdf", "add-text", "add-image", "whiteout-pdf", "edit-links", "replace-text"]),
-  entry("Everyday", Signature, "Sign PDF", "Draw, type or import your signature, and place it.", ["sign-pdf"]),
-  entry("Everyday", ClipboardList, "Forms", "Fill a form, create one, or gather the answers.", ["fill-pdf", "create-form", "fill-from-list", "form-to-csv"], "What to do"),
-  entry("Everyday", Combine, "Merge PDF", "Combine PDFs and pictures into one file.", ["merge-pdf", "mix-pdf", "overlay-pdf", "attach-files"], "How to combine"),
-  entry("Everyday", Shrink, "Compress PDF", "Make a PDF lighter while keeping it sharp.", ["compress-pdf", "web-optimize"], "Goal"),
-  entry("Everyday", FileInput, "Convert to PDF", "Word, Excel, PowerPoint, pictures, web pages, books: drop any file.", ["convert-to-pdf", ...group("Convert to PDF", ["convert-to-pdf"]), "read-einvoice"]),
-  entry("Everyday", FileOutput, "Convert a PDF", "Turn a PDF into Word, Excel, PowerPoint, pictures, text and more.", group("Convert from PDF", ["form-to-csv"]), "Convert to"),
-  entry("Everyday", Camera, "Scan to PDF", "Use your camera as a scanner.", ["scan-to-pdf"]),
+  entry(["Everyday", "blue"], PenLine, "Edit PDF", "Click any text to change it. Add text, pictures, drawings, notes and links.", ["edit-pdf", "annotate-pdf", "add-text", "add-image", "whiteout-pdf", "edit-links", "replace-text"]),
+  entry(["Everyday", "pink"], Signature, "Sign PDF", "Draw, type or import your signature, and place it.", ["sign-pdf"]),
+  entry(["Everyday", "teal"], ClipboardList, "Forms", "Fill a form, create one, or gather the answers.", ["fill-pdf", "create-form", "fill-from-list", "form-to-csv"], "What to do"),
+  entry(["Everyday", "orange"], Combine, "Merge PDF", "Combine PDFs and pictures into one file.", ["merge-pdf", "mix-pdf", "overlay-pdf", "attach-files"], "How to combine"),
+  entry(["Everyday", "green"], Shrink, "Compress PDF", "Make a PDF lighter while keeping it sharp.", ["compress-pdf", "web-optimize"], "Goal"),
+  entry(["Everyday", "gold"], FileInput, "Convert to PDF", "Word, Excel, PowerPoint, pictures, web pages, books: drop any file.", ["convert-to-pdf", ...group("Convert to PDF", ["convert-to-pdf"]), "read-einvoice"]),
+  entry(["Everyday", "olive"], FileOutput, "Convert a PDF", "Turn a PDF into Word, Excel, PowerPoint, pictures, text and more.", group("Convert from PDF", ["form-to-csv"]), "Convert to"),
+  entry(["Everyday", "slate"], Camera, "Scan to PDF", "Use your camera as a scanner.", ["scan-to-pdf"]),
 
   entry("Pages", Scissors, "Split PDF", "Cut a PDF into several files.", ["split-pdf"]),
   entry("Pages", LayoutGrid, "Organize pages", "Move, duplicate, delete, extract and add pages.", ["organize-pdf", "delete-pages", "extract-pages"]),

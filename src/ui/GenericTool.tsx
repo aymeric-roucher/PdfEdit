@@ -1,3 +1,4 @@
+import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { isUserError, runTool } from "../engine/client";
 import { maxFiles } from "../tools";
@@ -5,6 +6,7 @@ import type { Result, Tool } from "../types";
 import { DropZone } from "./DropZone";
 import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
+import { canPreview, LivePreview } from "./LivePreview";
 import { accepts } from "./files";
 import { ResultView } from "./ResultView";
 import { useFiles } from "./useFiles";
@@ -56,13 +58,17 @@ export function GenericTool({ tool }: { tool: Tool }) {
     <div className={`work ${tool.fields?.length ? "" : "plain"}`}>
       {max > 0 && (
         <div className="stage">
-          <FileList files={files} sortable onOrder={setFiles} onRemove={remove} onUnlock={unlock} />
+          <FileList files={files} sortable preview={canPreview(tool, files) ? <LivePreview tool={tool} file={files[0]!} options={options} /> : undefined} onOrder={setFiles} onRemove={remove} onUnlock={unlock} />
           {files.length < max && <DropZone compact accept={tool.accept} multiple={max > 1} onFiles={(added) => add(added.slice(0, max - files.length))} />}
         </div>
       )}
       <form className="panel" onSubmit={(event) => { event.preventDefault(); void run(); }}>
         {tool.fields && <Fields fields={tool.fields} options={options} onChange={setOptions} />}
-        {problem && <p role="alert" className="error">{problem}</p>}
+        {problem && (
+          <div role="alert" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
+            {max > 0 && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
+          </div>
+        )}
         {progress ? (
           <div className="progress" role="status">
             <progress value={progress.fraction || undefined} max={1} />

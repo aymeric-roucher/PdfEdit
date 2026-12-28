@@ -22,7 +22,7 @@ function Control({ field, id, value, onChange }: { field: Field; id: string; val
     case "choice":
       if (field.choices.length <= 4) {
         return (
-          <span role="radiogroup" aria-labelledby={`${id}-label`} className="choices">
+          <span role="radiogroup" aria-labelledby={`${id}-label`} className={`choices ${field.choices.length === 2 && field.choices.every(([, label]) => label.length <= 14) ? "pair" : ""}`}>
             {field.choices.map(([key, label]) => (
               <label key={key} className={value === key ? "chosen" : ""}><input type="radio" name={id} checked={value === key} onChange={() => onChange(key)} />{label}</label>
             ))}
@@ -64,9 +64,9 @@ function Control({ field, id, value, onChange }: { field: Field; id: string; val
 
 export function Fields({ fields, options, onChange }: { fields: Field[]; options: Options; onChange: (options: Options) => void }) {
   const prefix = useId();
-  return (
-    <div className="fields">
-      {fields.filter(({ when }) => !when || when.slice(1).includes(options[when[0]]!)).map((field) => {
+  const all = fields.filter(({ when }) => !when || when.slice(1).includes(options[when[0]]!));
+  const first = all.length > 5 ? 3 : all.length; // the usual choices come first in src/tools.ts
+  const show = (some: Field[]) => some.map((field) => {
         const id = `${prefix}${field.id}`;
         return (
           <div key={field.id} className={`field ${field.kind}`}>
@@ -75,7 +75,11 @@ export function Fields({ fields, options, onChange }: { fields: Field[]; options
             {field.help && <small>{field.help}</small>}
           </div>
         );
-      })}
+      });
+  return (
+    <div className="fields">
+      {show(all.slice(0, first))}
+      {all.length > first && <details className="more"><summary>More options</summary><div className="fields">{show(all.slice(first))}</div></details>}
     </div>
   );
 }
