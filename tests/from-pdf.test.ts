@@ -140,10 +140,11 @@ test("old Excel files keep their values, formulas, formats and merged cells", as
 });
 
 test("drawings keep their old lines and turned texts, and say what is missing", async () => {
-  const pairs = [0, "SECTION", 2, "ENTITIES", 0, "POLYLINE", 8, "0", 66, 1, 70, 1, 0, "VERTEX", 8, "0", 10, 0, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 40, 0, "SEQEND", 8, "0", 0, "TEXT", 8, "0", 10, 20, 20, 10, 40, 5, 1, "45%%d", 50, 90, 0, "SHAPE", 8, "0", 10, 0, 20, 0, 40, 1, 2, "X", 0, "ENDSEC", 0, "EOF"];
+  const pairs = [0, "SECTION", 2, "ENTITIES", 0, "POLYLINE", 8, "0", 66, 1, 70, 1, 0, "VERTEX", 8, "0", 10, 0, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 40, 0, "SEQEND", 8, "0", 0, "TEXT", 8, "0", 10, 20, 20, 10, 40, 5, 1, "45%%d", 50, 90, 0, "MTEXT", 8, "0", 10, 0, 20, 60, 40, 4, 41, 20, 71, 1, 1, "First words here\\PEnd", 0, "SHAPE", 8, "0", 10, 0, 20, 0, 40, 1, 2, "X", 0, "ENDSEC", 0, "EOF"];
   const { svg, notes } = await cadToSvg({ name: "plan.dxf", bytes: new TextEncoder().encode(`${pairs.join("\n")}\n`) });
   const drawn = strFromU8(svg);
   expect(drawn).toContain('<path d="M0,0L90,0L90,40L0,0Z"');
   expect(drawn).toMatch(/rotate\(90 20 10\)[^]*>45°<\/text>/);
+  for (const line of ["First", "words here", "End"]) expect(drawn).toMatch(new RegExp(`>${line}<`));
   expect(notes).toEqual(["Some parts of plan.dxf are not drawn: shape."]);
 });

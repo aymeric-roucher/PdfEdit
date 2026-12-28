@@ -9,6 +9,13 @@ const DRAWN = /^(ARC|CIRCLE|DIMENSION|ELLIPSE|INSERT|LINE|LWPOLYLINE|MTEXT|RAY|S
 const SILENT = /^(ATTDEF|POINT|VIEWPORT)$/;
 const BOTTOM_LEFT = 7;
 
+/** How long a text is without the codes of its look. */
+const letters = (text: string): number => text.replace(/\\[^;\\]*;|[{}]/g, "").length;
+/** Cuts the paragraphs at the width of their box, when they have one. */
+function wrapped(text: string, most: number): string {
+  return text.split(/\r?\n|\\P/).map((paragraph) => paragraph.split(" ").reduce((line, word) => (letters(`${line.split("\\P").at(-1)} ${word}`) > most ? `${line}\\P${word}` : `${line} ${word}`))).join("\\P");
+}
+
 /** The model of an AutoCAD drawing, in black on white like a print. */
 export async function cadToSvg(file: InputFile): Promise<{ svg: Uint8Array; notes: string[] }> {
   const { createModule, Dwg_File_Type, LibreDwg } = await import("@mlightcad/libredwg-web");
@@ -29,7 +36,7 @@ export async function cadToSvg(file: InputFile): Promise<{ svg: Uint8Array; note
   /** Lines of text from the start of the first one, and dots at their corners so that they are inside the page. */
   function text(entity: DwgEntity, words: string, start: DwgPoint2D, size: number, angle: number, side: number): DwgEntity[] {
     const lines = words.split("\\P");
-    const width = Math.max(...lines.map((line) => line.replace(/\\[^;\\]*;|[{}]/g, "").length)) * size * 0.6; // without the codes of its look
+    const width = Math.max(...lines.map(letters)) * size * 0.6;
     const handle = `text${added++}`;
     if (angle) turned.set(handle, (angle * 180) / Math.PI);
     const corner = (x: number, y: number): DwgEntity => {
@@ -57,12 +64,13 @@ export async function cadToSvg(file: InputFile): Promise<{ svg: Uint8Array; note
       case "3DFACE": return [path(entity, [own.corner1, own.corner2, own.corner3, own.corner4 ?? own.corner3], true)];
       case "TEXT": return line(entity, own);
       case "MTEXT": {
-        const { insertionPoint: { x, y }, attachmentPoint = 1, rotation = 0 } = entity as unknown as { insertionPoint: DwgPoint2D; attachmentPoint?: number; rotation?: number };
+        const { insertionPoint: { x, y }, attachmentPoint = 1, rotation = 0, rectWidth } = entity as unknown as { insertionPoint: DwgPoint2D; rectWidth?: number; attachmentPoint?: number; rotation?: number };
         const [row, side] = [Math.floor((attachmentPoint - 1) / 3), ((attachmentPoint - 1) % 3) / 2];
         const size = own.textHeight;
-        const above = (own.text.split("\\P").length - 1) * size * 1.5;
+        const words = wrapped(own.text, rectWidth ? rectWidth / size / 0.5 : Infinity);
+        const above = (words.split("\\P").length - 1) * size * 1.5;
         const down = row === 0 ? size : row === 1 ? size / 2 - above / 2 : -above;
-        return text(entity, own.text, { x: x + down * Math.sin(rotation), y: y - down * Math.cos(rotation) }, size, rotation, side);
+        return text(entity, words, { x: x + down * Math.sin(rotation), y: y - down * Math.cos(rotation) }, size, rotation, side);
       }
       case "INSERT": return [entity, ...(own.attribs ?? []).filter(({ flags }) => !(flags & 1)).flatMap((one) => line(one, one.text))];
       default:
