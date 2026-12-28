@@ -11,7 +11,7 @@ export const ORGANIZE: Record<string, Guide> = {
       "Two forms with fields of the same name both keep their answers: the second set of fields gets new names.",
     ],
     questions: [
-      ["Can I merge PDF and JPG files together?", "Yes. JPG, PNG, HEIC, WebP, TIFF and other pictures can be mixed with PDFs. Each picture becomes a page."],
+      ["Can I merge PDF and JPG files together?", "Yes. JPG, PNG, HEIC, WebP, TIFF and other pictures can be mixed with PDFs. Each picture becomes a page, and a TIFF with several pages gives several."],
       ["How many files can I combine?", "There is no fixed number. The files are joined by your own device, so its memory is the only limit."],
       ["What if one of the PDFs has a password?", "You are asked for it when you add the file. The merged PDF has no password: add one with Protect PDF."],
       ["Does a signed PDF stay signed after a merge?", "No. A merged file is a new document, so a digital signature no longer counts, and the tool says so."],
@@ -25,7 +25,7 @@ export const ORGANIZE: Record<string, Guide> = {
     facts: [
       "Splitting by size puts as many pages as fit in each file, which helps with the limit of an email.",
       "Splitting where a text appears starts a new file at each page with that text. It suits a pile of invoices in one PDF.",
-      "Files made from bookmarks are named after them.",
+      "By bookmarks cuts at those of the first level, and names the files after them.",
     ],
     questions: [
       ["How do I split a PDF into single pages?", "Leave the box of the pages empty and press Split. You get one file for each page."],
@@ -68,7 +68,7 @@ export const ORGANIZE: Record<string, Guide> = {
   "extract-pages": {
     title: "Extract pages from a PDF, in one file or many",
     description: "Take pages out of a PDF: click the ones to keep and save them together, or as one file per page. Free, without limits, and your PDF stays on your device.",
-    steps: ["Choose the PDF.", "Click the pages you want, in one go or a few at a time.", "Choose one file, or one file per page, and press Extract."],
+    steps: ["Choose the PDF.", "Click the pages you want, in one go or a few at a time.", "Tick One file per page if you want them apart, and press Extract."],
     facts: ["The pages keep their text, links and quality: they are copied, not drawn again.", "The document you started from is not changed."],
     questions: [
       ["What is the difference with Split PDF?", "Here you pick pages by looking at them. Split PDF cuts a whole document by a rule, such as every 10 pages."],
@@ -113,7 +113,7 @@ export const ORGANIZE: Record<string, Guide> = {
     title: "Split PDF pages in half, for scanned books",
     description: "Cut double-page scans into single pages. Cut across the long side, or choose left and right or top and bottom. For books read from the right too. Free.",
     steps: ["Choose the PDF with double pages.", "Keep the automatic cut, or choose its direction.", "Press Split pages."],
-    facts: ["Each half becomes a page of its own, in the order of reading.", "Right half first is for books in Arabic, Hebrew or Japanese, which start on the right."],
+    facts: ["Each half becomes a page of its own, in the order of reading.", "The other half is hidden, not deleted: it is still in the file, and another program can show it.", "Right half first is for books in Arabic, Hebrew or Japanese, which start on the right."],
     questions: [
       ["Is the cut always in the middle?", "Yes. If the fold is not in the middle of the scan, crop the pages first with Crop PDF."],
       ["Can I put the halves back together?", "Pages per sheet with 2 pages puts two pages side by side again."],
@@ -146,7 +146,7 @@ export const ORGANIZE: Record<string, Guide> = {
     title: "Print a PDF as a poster on several sheets",
     description: "Enlarge a PDF page over several sheets of A4 or US Letter to print a large poster at home. Choose the rows, the columns and the overlap to glue. Free.",
     steps: ["Choose the PDF.", "Write how many sheets go across and down, and choose the paper.", "Press Create poster, print the sheets at their real size and assemble them."],
-    facts: ["Sheets overlap by 15 points, about 5 mm, unless you change it. That strip helps to line them up.", "Text and drawings stay sharp at any size. A photo can look coarse when it is enlarged a lot."],
+    facts: ["Links are not kept, since the result is made to be printed.", "Sheets overlap by 15 points, about 5 mm, unless you change it. That strip helps to line them up.", "Text and drawings stay sharp at any size. A photo can look coarse when it is enlarged a lot."],
     questions: [
       ["In which order do the sheets come?", "From left to right, then top to bottom."],
       ["How many sheets make an A2 poster?", "Four A4 sheets, 2 across and 2 down, give a little less than A2 because of the overlap."],
@@ -157,7 +157,7 @@ export const ORGANIZE: Record<string, Guide> = {
     title: "Overlay two PDFs: letterhead or background",
     description: "Put one PDF on top of or behind another, like a letterhead, a stamp or a background. On every page or page by page. Free, right in your browser.",
     steps: ["Choose the document.", "Add the other PDF, and say if it goes on top or behind.", "Press Overlay."],
-    facts: ["With Repeat it on every page off, page 1 of the second file goes on page 1 of the first, and so on.", "Both files keep their text, which can still be selected."],
+    facts: ["With Repeat it on every page on, the pages of the second file are used in turn. With it off, page 1 of the second file goes on page 1 of the first, and so on.", "Both files keep their text, which can still be selected."],
     questions: [
       ["How do I add a letterhead to a PDF?", "Choose your letter first, then the letterhead as the other PDF, placed behind and repeated on every page."],
       ["Why is my background hidden?", "The pages of your document may be painted white. Place the other PDF on top instead."],
@@ -188,7 +188,7 @@ export const ORGANIZE: Record<string, Guide> = {
   },
   "rename-pdf": {
     title: "Rename PDF files by their content, in bulk",
-    description: "Rename many PDFs at once after their title, their first line or what follows a word such as Invoice number. The files themselves do not change. Free.",
+    description: "Rename many PDFs at once after their title, largest text, first line or what follows a word such as Invoice number. The content does not change. Free.",
     steps: ["Choose the PDFs.", "Choose what to name them after.", "Press Rename and download them, together in a ZIP if you like."],
     facts: ["Two files that would get the same name are numbered.", "A file where nothing is found keeps its name, and you are told which."],
     questions: [

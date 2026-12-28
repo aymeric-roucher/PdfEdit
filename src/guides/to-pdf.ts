@@ -2,16 +2,16 @@ import type { Guide } from "./index";
 
 export const TO_PDF: Record<string, Guide> = {
   "convert-to-pdf": {
-    title: "Convert files to PDF: 80 file types, free",
+    title: "Convert files to PDF: 90 file extensions, free",
     description: "Convert almost any file to PDF: Word, Excel, PowerPoint, pictures, books, emails, web pages, CAD drawings and more. Free, no account, nothing uploaded.",
     steps: ["Drop your files, of any kind and all together.", "Press Convert to PDF.", "Download a PDF for each file."],
     facts: [
-      "The kind of a file is read from its content, so a wrong extension is not a problem.",
+      "Pictures, Office files and PDFs are recognized by their content, even with a wrong extension.",
       "One damaged file does not stop the others: it is named with the reason.",
       "What the PDF could not show is listed under the result.",
     ],
     questions: [
-      ["Which files cannot be converted?", "Recent Pages and Keynote files, Publisher, Visio, WordPerfect and Hangul. The tool says how to save each of them as PDF."],
+      ["Which files cannot be converted?", "Videos and sounds, and also recent Pages and Keynote files, Publisher, Visio, WordPerfect and Hangul. For these documents, the tool says how to save them in a way that works."],
       ["Can I get a single PDF from many files?", "Convert them, then press Merge PDF under the result. For pictures, JPG to PDF puts them together at once."],
       ["Are my documents sent to a server?", "No. Your browser reads them and writes the PDF on your device."],
     ],
@@ -23,12 +23,12 @@ export const TO_PDF: Record<string, Guide> = {
     steps: ["Choose your Word files.", "Press Convert to PDF.", "Download a PDF for each document."],
     facts: [
       "Text stays text: it can be selected, searched and read aloud. Headings become bookmarks.",
-      "Tracked changes are shown as accepted, and comments are left out.",
+      "Tracked changes are shown as accepted. Comments and macros are left out.", "Some diagrams, and pictures in old Windows formats, cannot be shown. The result says so.",
       "When a font is not available, a similar one with the same widths takes its place where possible, and you are told which.",
     ],
     questions: [
-      ["Can I convert a .doc from an old Word?", "Yes, from Word 97 to 2003, and .docx, .docm and templates."],
-      ["Will the pages look the same?", "Most documents do. A line can end at another word when a font is replaced. Equations are written on one line."],
+      ["Can I convert a .doc from an old Word?", "Yes, from Word 97 to 2003. For an older file, save it as .docx first."],
+      ["Will the pages look the same?", "They are close, but not always the same. A line can end at another word when a font is replaced, and equations are written on one line. Look through the PDF before you send it."],
       ["My file has a password. What should I do?", "Open it in Word, take the password off and save it, then convert it here."],
       ["How do I go back to Word?", "PDF to Word makes an editable document from a PDF."],
     ],
@@ -36,9 +36,9 @@ export const TO_PDF: Record<string, Guide> = {
   },
   "powerpoint-to-pdf": {
     title: "PowerPoint to PDF converter: PPTX and PPT",
-    description: "Convert PowerPoint to PDF, a page for each slide, with charts, pictures and fonts in place. Reads .pptx and old .ppt files. Free, without an account.",
+    description: "Convert PowerPoint to PDF, a page for each slide, with its charts, tables and pictures. Reads .pptx and old .ppt files. Free, without an account.",
     steps: ["Choose your presentation.", "Press Convert to PDF.", "Download the PDF, ready to send or print."],
-    facts: ["Charts stay sharp drawings, and their words can be searched.", "Hidden slides are left out.", "Films and sounds are shown as their picture."],
+    facts: ["Charts stay sharp drawings, and their words can be searched.", "Hidden slides are left out.", "Films and sounds are shown as their picture.", "Fonts that are missing here are replaced by similar ones. In old .ppt files, charts may be shown in part only."],
     questions: [
       ["Can I print several slides on one page?", "Yes. Convert first, then use Pages per sheet with 2, 4 or 6 slides."],
       ["Are the notes of the speaker in the PDF?", "No, only the slides."],
@@ -48,7 +48,7 @@ export const TO_PDF: Record<string, Guide> = {
   },
   "excel-to-pdf": {
     title: "Excel to PDF converter: XLSX and XLS, free",
-    description: "Convert Excel sheets to PDF with their print area, orientation, headers and charts. Reads .xlsx, .xlsb and old .xls files. Free, no Excel, no upload.",
+    description: "Convert Excel sheets to PDF with their print area, orientation, headers and charts. Best with .xlsx, and reads .xlsb and .xls too. Free, no upload.",
     steps: ["Choose your workbook.", "Press Convert to PDF.", "Check the pages and download."],
     facts: [
       "The print settings of .xlsx files are followed: paper, orientation, scale and print area.",
@@ -56,19 +56,19 @@ export const TO_PDF: Record<string, Guide> = {
       "Colors that depend on the value of cells are not shown.",
     ],
     questions: [
-      ["How do I fit my sheet on one page?", "In Excel, set Fit to one page wide in the page setup, save, and convert again. The setting is in the file."],
-      ["Why do old .xls files look plainer?", "Only their values, widths, merged cells and background colors are read. Save the file as .xlsx to keep the fonts, borders and charts."],
-      ["Are formulas computed?", "The result saved in the file is used. If there is none, it is computed here, and you are told."],
+      ["How do I fit my sheet on one page?", "A wide sheet is made smaller by itself, down to 55%. If it is still cut, set a lower scale in the page setup of Excel, save, and convert again."],
+      ["Why do .xls and .xlsb files look plainer?", "Only their values, column widths and merged cells are read, and the background colors of .xls. Save the file as .xlsx to keep the fonts, borders and charts."],
+      ["Are formulas computed?", "The result saved in the file is used. If there is none, it is computed here when that is possible, or left empty, and you are told which cells to check."],
     ],
     related: ["pdf-to-excel", "word-to-pdf", "csv-to-pdf", "ods-to-pdf"],
   },
   "jpg-to-pdf": {
     title: "JPG to PDF: turn pictures into one PDF free",
-    description: "Convert JPG and other pictures to one PDF, in the order you want. Choose A4, US Letter or the size of the picture. No loss of quality, no sign up, no upload.",
+    description: "Convert JPG and other pictures to one PDF, in the order you want. Choose A4, US Letter or the size of the picture. JPG photos keep their quality. No upload.",
     steps: ["Choose your pictures, or paste a screenshot.", "Drag them in order, and choose the page size and margin.", "Press Convert to PDF."],
     facts: [
       "JPG photos go into the PDF as they are, without any new compression.",
-      "PNG, HEIC, WebP, TIFF, GIF, BMP, SVG and Photoshop files can be mixed in.",
+      "PNG, HEIC, WebP, TIFF, GIF, BMP, SVG and Photoshop files can be mixed in. HEIC and most WebP pictures become fine JPEG inside the PDF.",
       "Photos taken sideways are turned upright, as the camera says.",
     ],
     questions: [
@@ -148,7 +148,7 @@ export const TO_PDF: Record<string, Guide> = {
   },
   "bmp-to-pdf": {
     title: "BMP to PDF: old bitmaps in a light PDF",
-    description: "Convert BMP pictures from old Windows programs and machines to PDF. The result keeps every pixel and is far lighter. Free, many files at once.",
+    description: "Convert BMP pictures from old Windows programs and machines to PDF. The result keeps every pixel and is usually far lighter. Free, many files at once.",
     steps: ["Choose your BMP files.", "Press Convert to PDF.", "Download a PDF for each picture."],
     facts: ["A BMP is not compressed. Inside the PDF it is, without any loss."],
     questions: [["Can I choose the page size?", "Use JPG to PDF, which takes BMP too, and has A4, US Letter and margins."]],
@@ -173,7 +173,7 @@ export const TO_PDF: Record<string, Guide> = {
     facts: [
       "The styles made for print are used, and the size in an @page rule is followed.",
       "Scripts do not run, so what a page writes with JavaScript is missing.",
-      "Pictures that are on the web and not in the file are left out.",
+      "Pictures that are on the web and not in the file are left out. Fonts that a page brings along are replaced by usual ones.",
     ],
     questions: [
       ["How do I convert a page that is online?", "Use Web page to PDF and paste its address."],
@@ -184,12 +184,12 @@ export const TO_PDF: Record<string, Guide> = {
   },
   "webpage-to-pdf": {
     title: "Web page to PDF: save a URL as a PDF",
-    description: "Paste the address of a web page and get it as a PDF, with its text, pictures and links. For articles, recipes and receipts. Free, without an account.",
+    description: "Paste the address of a web page and get it as a PDF, with its text, pictures and links. For articles, recipes and other public pages. Free, no account.",
     steps: ["Paste the address of the page.", "Choose the paper.", "Press Convert to PDF."],
     facts: [
-      "This is the one tool that needs our server: browsers do not let a site read another, so the address goes through a small relay, which keeps nothing.",
+      "This is the one tool that needs our server: browsers do not let a site read another, so the addresses of the page and of its pictures go through our small relay. It reads them for you, and does not save them.",
       "Links in the PDF still work, and the text can be selected.",
-      "The scripts of the page do not run.",
+      "The scripts of the page do not run, and its own fonts are replaced by usual ones.",
     ],
     questions: [
       ["Can I save a page that needs a login?", "No. The relay sees what any visitor sees. Open the page yourself and print it to PDF from your browser."],
@@ -238,7 +238,7 @@ export const TO_PDF: Record<string, Guide> = {
     facts: ["Commas, semicolons, tabs and bars are recognized by themselves.", "The page is turned to landscape when the table is wide."],
     questions: [
       ["Can I leave out some columns?", "Not here. Delete them in a spreadsheet first, or turn the file into Excel with CSV to Excel."],
-      ["Is there a limit on lines?", "No, but a table of many thousand lines makes a very long PDF, and takes some time."],
+      ["Is there a limit on lines?", "Not on lines, but many thousands make a very long PDF, and take some time. A table can have up to 1,000 columns."],
     ],
     related: ["csv-to-excel", "excel-to-pdf", "pdf-to-csv", "text-to-pdf"],
   },
@@ -268,7 +268,7 @@ export const TO_PDF: Record<string, Guide> = {
     title: "ODT to PDF without LibreOffice, free online",
     description: "Convert ODT documents from LibreOffice or OpenOffice to PDF, on a computer or phone that has neither. Keeps styles, tables, headers and notes. Free.",
     steps: ["Choose your ODT files.", "Press Convert to PDF.", "Download a PDF for each document."],
-    facts: ["Templates (.ott) and flat files (.fodt) are read too.", "Headings become bookmarks in the PDF."],
+    facts: ["Templates (.ott) and flat files (.fodt) are read too.", "Headings become bookmarks in the PDF.", "Comments, charts and other inserted objects are not shown, and you are told."],
     questions: [
       ["Someone sent me an ODT. How do I open it?", "Convert it here, and read the PDF on any device."],
       ["Are tracked changes shown?", "No. The document is shown as if they were accepted."],
@@ -279,7 +279,7 @@ export const TO_PDF: Record<string, Guide> = {
     title: "ODS to PDF: OpenDocument spreadsheets",
     description: "Convert ODS spreadsheets from LibreOffice Calc or OpenOffice to PDF, with their fonts, borders and colors. No office program needed. Free.",
     steps: ["Choose your ODS files.", "Press Convert to PDF.", "Check the pages and download."],
-    facts: ["Hidden sheets are left out.", "A sheet that is wider than the paper goes on over several pages."],
+    facts: ["Hidden sheets are left out.", "A sheet that is wider than the paper goes on over several pages.", "Charts and other objects laid over the cells are not shown."],
     questions: [
       ["How do I print only a part of the sheet?", "Convert it, then keep the pages you need with Extract pages. The print ranges set in Calc are not followed."],
       ["Can I convert it to Excel?", "Not directly. Open it in a spreadsheet program and save it as .xlsx."],
@@ -290,7 +290,7 @@ export const TO_PDF: Record<string, Guide> = {
     title: "ODP to PDF: LibreOffice slides, free online",
     description: "Convert ODP presentations from LibreOffice Impress or OpenOffice to PDF, one page per slide, without any office program. Free, no sign up.",
     steps: ["Choose your ODP file.", "Press Convert to PDF.", "Download the PDF."],
-    facts: ["The slides keep their size and their background.", "Animations are not in a PDF: each slide is shown whole."],
+    facts: ["The slides keep their size and their background. Hidden slides are left out.", "Animations are not in a PDF: each slide is shown whole."],
     questions: [
       ["Can I print four slides on a page?", "Yes. Use Pages per sheet on the result."],
       ["Does it read PowerPoint files?", "PowerPoint to PDF does, for .pptx and .ppt."],
@@ -321,9 +321,9 @@ export const TO_PDF: Record<string, Guide> = {
   },
   "xps-to-pdf": {
     title: "XPS to PDF: convert XPS and OXPS, free",
-    description: "Convert XPS and OXPS files from the Windows printer Microsoft XPS Document Writer to PDF. Pages look the same and stay sharp. Free and online.",
+    description: "Convert XPS and OXPS files from the Windows printer Microsoft XPS Document Writer to PDF. Text and drawings stay sharp. Many files at once, free and online.",
     steps: ["Choose your XPS files.", "Press Convert to PDF.", "Download a PDF for each one."],
-    facts: ["Letters, shapes and pictures are placed exactly where the XPS has them.", "It works on a Mac, a phone and recent Windows, where the XPS viewer is often missing."],
+    facts: ["Letters, shapes and pictures keep the place that they have in the XPS.", "It works on a Mac, a phone and recent Windows, where the XPS viewer is often missing."],
     questions: [
       ["What is an XPS file?", "Microsoft's own kind of page document, close to a PDF. Few programs open it today."],
       ["Can I print to PDF directly?", "Yes. On Windows, choose Microsoft Print to PDF instead of the XPS writer."],
@@ -381,9 +381,9 @@ export const TO_PDF: Record<string, Guide> = {
   },
   "email-to-pdf": {
     title: "Email to PDF: convert EML and MSG files",
-    description: "Save emails as PDF: convert .eml and Outlook .msg files with the sender, date, subject and pictures. For records and proof. Free, nothing uploaded.",
+    description: "Save emails as PDF: convert .eml and Outlook .msg files with the sender, date, subject and pictures. To file or print them. Free, nothing uploaded.",
     steps: ["Save the email as .eml or .msg and choose it.", "Choose the paper.", "Press Convert to PDF."],
-    facts: ["The attached files are listed by name. They are not converted.", "Pictures inside the email are shown. Those loaded from the web are left out, so no sender learns that you opened it."],
+    facts: ["The attached files are listed by name. They are not converted.", "The date is written in the time zone of your device.", "Pictures inside the email are shown. Those loaded from the web are left out, so no sender learns that you opened it."],
     questions: [
       ["How do I get the .eml of an email?", "In most mail programs, drag the email to a folder or use Save as. In Gmail, choose Download message in the menu of the email."],
       ["Can I convert many emails at once?", "Yes. Add them all, then join the PDFs with Merge PDF if you want a single file."],
@@ -416,9 +416,10 @@ export const TO_PDF: Record<string, Guide> = {
     title: "DICOM to PDF: medical images, kept private",
     description: "Convert DICOM (.dcm) files such as X-rays and scans to PDF, to print or show them. The images never leave your device. Free, no program to install.",
     steps: ["Choose your .dcm files.", "Press Convert to PDF.", "Download the PDF, with a page for each image."],
-    facts: ["The contrast written in the file is used.", "A file with several images gives several pages."],
+    facts: ["The contrast written in the file is used, except for pictures stored as JPEG.", "The name of the patient is not copied from the file, but it can be written on the picture itself.", "A file with several images gives several pages."],
     questions: [
       ["Can a doctor use the PDF for a diagnosis?", "No. It is a copy to look at. Give the DICOM files themselves to a doctor."],
+      ["Why was my file refused?", "Some scanners compress their pictures in rare ways, such as JPEG-LS or RLE, that cannot be read here."],
       ["How do I convert a whole CD?", "Add all its .dcm files at once. The files without an extension may need .dcm at the end of their name."],
     ],
     related: ["jpg-to-pdf", "protect-pdf", "merge-pdf", "zip-to-pdf"],

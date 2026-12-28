@@ -25,7 +25,7 @@ export const IMPROVE: Record<string, Guide> = {
     steps: ["Choose the scan.", "Choose the language of the text.", "Press Recognize text, and download the searchable PDF or a text file."],
     facts: [
       "The recognized words are laid, invisible, over the picture of the page.",
-      "Pages that already have text are skipped.",
+      "Pages that already have text are skipped, unless you turn that off.",
       "Pages that lie on their side are read too.",
     ],
     questions: [
@@ -62,9 +62,9 @@ export const IMPROVE: Record<string, Guide> = {
     title: "Convert a PDF to grayscale, black and white",
     description: "Turn a color PDF to shades of gray, to save color ink or follow a printing rule. Text stays text and stays sharp. Free, online, no sign up.",
     steps: ["Choose the PDF.", "Press Convert.", "Print or send the gray version."],
-    facts: ["Text, drawings and pictures are all converted.", "Form fields become part of the page, so fill the form first."],
+    facts: ["Text, drawings and pictures are all converted.", "Form fields become part of the page, so fill the form first. The marks for screen readers are left out."],
     questions: [
-      ["Will a print shop count it as black and white?", "The file has no color left in it. How pages are charged is up to the shop."],
+      ["Will a print shop count it as black and white?", "The pages are turned to shades of gray, but how they are charged is up to the shop. Ask before a large order."],
       ["How do I get pure black without gray?", "Clean a scan has a black and white setting for scanned text."],
     ],
     related: ["pdf-to-cmyk", "adjust-colors", "clean-scan", "compress-pdf"],
@@ -73,7 +73,7 @@ export const IMPROVE: Record<string, Guide> = {
     title: "Invert PDF colors: dark mode for any PDF",
     description: "Invert the colors of a PDF to read light text on a dark page at night, or turn a dark document white before you print it. Free and online.",
     steps: ["Choose the PDF.", "Press Invert.", "Download the PDF with its new colors."],
-    facts: ["The text can still be selected and searched.", "The change is saved in the file, so it shows in every reader."],
+    facts: ["Text, drawings and photos are all inverted, so photos look like negatives.", "The text can still be selected and searched. Form fields become part of the page.", "The change is saved in the file, so it shows in every reader."],
     questions: [
       ["Can I read in dark mode without changing the file?", "Yes. The PDF reader of this site has dark pages."],
       ["How do I save ink with dark slides?", "Invert them: the dark background becomes white."],
@@ -95,9 +95,9 @@ export const IMPROVE: Record<string, Guide> = {
     title: "Clean a scanned PDF: white paper, dark text",
     description: "Remove shadows, gray paper and yellow light from scans and photos of pages. Keep the colors, or go black and white. Free, on your own device.",
     steps: ["Choose the scan or the PDF of photos.", "Choose color, gray or black and white.", "Press Clean."],
-    facts: ["The light is measured over the page, so a shadow on one side disappears.", "Text that was recognized before stays searchable.", "Black and white gives the lightest file."],
+    facts: ["The light is measured over the page, so a shadow on one side disappears.", "Each page becomes a picture, at 150 to 300 dpi. Text that could be selected before stays searchable, invisible over it.", "Black and white gives the lightest file."],
     questions: [
-      ["Will photos on the page look worse?", "They can turn paler. Leave out the pages with photos, or keep the color setting."],
+      ["Will photos on the page look worse?", "They can turn paler. Keep the color setting, and compare the result with your first file."],
       ["Should I clean before or after recognizing the text?", "Before, when the scan is dark or gray: letters are then easier to read."],
     ],
     related: ["deskew-pdf", "ocr-pdf", "adjust-colors", "scan-to-pdf"],
@@ -117,7 +117,7 @@ export const IMPROVE: Record<string, Guide> = {
     title: "Convert PDF text to outlines (curves)",
     description: "Turn the letters of a PDF into vector shapes, so that a print shop or a cutting machine needs no font. The look does not change. Free and online.",
     steps: ["Choose the PDF.", "Press Convert.", "Send the result to the printer."],
-    facts: ["Letters stay sharp at any size, since they are shapes and not pixels.", "The text can no longer be selected, searched or edited: keep the first file."],
+    facts: ["Letters stay sharp at any size, since they are shapes and not pixels.", "The text can no longer be selected, searched or edited: keep the first file.", "A long text can make the file much larger."],
     questions: [
       ["When do I need this?", "When a print shop says that a font is missing or cannot be used."],
       ["Does it protect my text?", "It stops a simple copy. Someone can still recognize the letters with a text reader."],
@@ -126,9 +126,9 @@ export const IMPROVE: Record<string, Guide> = {
   },
   "pdf-to-cmyk": {
     title: "Convert PDF from RGB to CMYK for printing",
-    description: "Convert the colors of a PDF to CMYK, the four inks of a print shop, with black text in black ink only. Text stays sharp. Free, without any program.",
+    description: "Convert the colors of a PDF to CMYK, the four inks of a print shop, with pure black text in black ink only. Text stays sharp. Free, without any program.",
     steps: ["Choose the PDF.", "Press Convert to CMYK.", "Look at the colors, then send the file to the printer."],
-    facts: ["Text, drawings and pictures are converted.", "Black text uses the black ink alone, so it prints crisp."],
+    facts: ["Text, drawings and pictures are converted.", "Text in pure black uses the black ink alone, so it prints crisp.", "A general ink profile is used. If your print shop asks for its own, let them convert the file."],
     questions: [
       ["Why do the colors look duller?", "Ink cannot show the brightest colors of a screen. Strong blues and greens change most."],
       ["Does it add bleed and crop marks?", "No. If your printer wants bleed, set it in the program that made the document."],
@@ -161,7 +161,7 @@ export const IMPROVE: Record<string, Guide> = {
     title: "Flatten PDF: lock form fields and comments",
     description: "Make the answers of a form and the annotations part of the page, so that they print everywhere and cannot be changed by a click. Free, no sign up.",
     steps: ["Choose the PDF.", "Choose what to flatten: fields, annotations or both.", "Press Flatten."],
-    facts: ["The text of the page stays text, and the quality does not change.", "What was typed in the fields stays visible, as normal text."],
+    facts: ["The text of the page stays text, and the quality does not change.", "What was typed in the fields stays visible, as normal text.", "Notes that open in a small window are not drawn on the page, so their words are lost. Save them first with Comments to CSV."],
     questions: [
       ["When should I flatten a form?", "Once it is filled, before you send it: some readers do not show the answers of fields."],
       ["Can I undo it?", "No. Keep the form with its fields if you may need to change an answer."],

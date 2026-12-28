@@ -24,7 +24,7 @@ export const FROM_PDF: Record<string, Guide> = {
     steps: ["Choose the PDF.", "Choose one sheet for each page, or everything in one.", "Press Convert to Excel."],
     facts: [
       "Amounts, percentages and dates become real values, written the way of the document's language.",
-      "Codes and phone numbers stay as text, so that no zero is lost.",
+      "Codes, phone numbers and dates that could be read in two ways stay as text.",
       "The texts around the tables are kept, each on a row of its own.",
     ],
     questions: [
@@ -52,7 +52,7 @@ export const FROM_PDF: Record<string, Guide> = {
     facts: ["At 300 dpi, an A4 page gives a picture of about 2480 by 3508 pixels, good for print.", "At 96 dpi the pictures are light, for a screen or an email."],
     questions: [
       ["How do I save only one page as JPG?", "Write its number in Pages, for example 3."],
-      ["How do I get the photos that are inside the PDF?", "Use Extract images: it takes them out in their original quality instead of picturing the page."],
+      ["How do I get the photos that are inside the PDF?", "Use Extract images: it takes them out as they are stored, instead of picturing the page."],
       ["JPG or PNG?", "JPG is lighter for pages with photos. PNG is sharper for text and drawings."],
     ],
     related: ["pdf-to-png", "extract-images", "jpg-to-pdf", "pdf-to-long-image"],
@@ -70,7 +70,7 @@ export const FROM_PDF: Record<string, Guide> = {
   },
   "pdf-to-webp": {
     title: "PDF to WebP: light page pictures for the web",
-    description: "Convert PDF pages to WebP, the light picture format of the web. Choose the resolution and the pages. Works in every browser, free and without sign up.",
+    description: "Convert PDF pages to WebP, the light picture format of the web. Choose the resolution and the pages. Works in all current browsers, free and without sign up.",
     steps: ["Choose the PDF.", "Choose the resolution and the pages.", "Press Convert to WebP."],
     facts: ["WebP pictures are usually lighter than JPG at the same quality.", "The site brings its own encoder, so it also works in browsers that cannot write WebP."],
     questions: [
@@ -81,9 +81,9 @@ export const FROM_PDF: Record<string, Guide> = {
   },
   "pdf-to-tiff": {
     title: "PDF to TIFF: all pages in one TIFF file",
-    description: "Convert a PDF to a single TIFF with all its pages, at 300 dpi for archives, print and fax programs. No loss of quality. Free, on your own device.",
+    description: "Convert a PDF to a single TIFF with all its pages, at 96, 150 or 300 dpi, for archives and print. Compressed without loss. Free, on your own device.",
     steps: ["Choose the PDF.", "Choose the resolution and the pages.", "Press Convert to TIFF."],
-    facts: ["One PDF gives one TIFF, with a page after the other inside.", "The pictures are compressed without any loss."],
+    facts: ["One PDF gives one TIFF, with a page after the other inside.", "The pictures are compressed without loss, with Deflate. Some old fax programs do not read this kind."],
     questions: [
       ["Why do I only see the first page?", "Some picture viewers only show one. Programs made for scans and faxes show them all."],
       ["Is the text still selectable?", "No. A TIFF only holds pictures."],
@@ -127,7 +127,7 @@ export const FROM_PDF: Record<string, Guide> = {
     title: "PDF to text: extract the words of a PDF",
     description: "Extract the text of a PDF to a plain .txt file, in reading order, column after column. Many files at once. Free, without sign up or limits.",
     steps: ["Choose one or more PDFs.", "Press Convert to text.", "Download a .txt for each PDF."],
-    facts: ["Paragraphs cut by the end of a line or a page are joined again.", "Headers and footers that come back on every page are left out, and quoted in the result so that you know."],
+    facts: ["Paragraphs cut by the end of a line or a page are joined again.", "Headers and footers that come back on every page are left out, and quoted under the result so that you know."],
     questions: [
       ["Why is the text file empty?", "The PDF is a scan. OCR PDF reads its pages, and can give a text file directly."],
       ["Can I keep the headings and tables?", "Yes, with PDF to Markdown or PDF to Word."],
@@ -141,7 +141,7 @@ export const FROM_PDF: Record<string, Guide> = {
     facts: ["Titles become # headings by their level in the document.", "Tables are written with bars, with numbers on the right.", "Page headers and footers are left out, so they do not cut the text."],
     questions: [
       ["Why use Markdown for a language model?", "It keeps the structure of the document, in fewer characters than HTML."],
-      ["What happens to the pictures?", "They are left out. If a picture has a description in the PDF, the description is written."],
+      ["What happens to the pictures?", "They are left out. The words of a drawing, such as the labels of a chart, are written as text."],
       ["Does it work with papers in two columns?", "Yes. Columns are read one after the other."],
     ],
     related: ["pdf-to-text", "pdf-to-html", "markdown-to-pdf", "chat-pdf"],
@@ -181,7 +181,7 @@ export const FROM_PDF: Record<string, Guide> = {
   },
   "pdf-to-mobi": {
     title: "PDF to MOBI: books for older Kindles",
-    description: "Convert a PDF to MOBI, the format that every Kindle opens by cable, with chapters, pictures and a cover. The text adapts to the screen. Free.",
+    description: "Convert a PDF to MOBI, a format that Kindles take by cable, old ones too, with chapters, pictures and a cover. The text adapts to the screen. Free.",
     steps: ["Choose the PDF.", "Press Convert to MOBI.", "Copy the book to the documents folder of your Kindle with a cable."],
     facts: ["It is the older kind of MOBI, which has simple styles: no colors and no boxes.", "Chapters come from the bookmarks or the largest titles."],
     questions: [
@@ -258,9 +258,9 @@ export const FROM_PDF: Record<string, Guide> = {
   },
   "pdf-to-pdfa": {
     title: "Convert PDF to PDF/A for archiving, free",
-    description: "Convert a PDF to PDF/A-1b, 2b or 3b, the archive format asked by courts, libraries and offices. The result is checked for common problems. Free.",
+    description: "Convert a PDF to PDF/A-1b, 2b or 3b, the archive format that many offices and libraries ask for. The result is checked for common problems. Free.",
     steps: ["Choose the PDF.", "Choose the version. PDF/A-2b suits most uses.", "Press Convert to PDF/A and read what the check says."],
-    facts: ["Fonts are put inside the file, so that it opens the same way later.", "Form fields become part of the page, and attached files are left out.", "The result is checked here for the most common problems, and you are told what remains."],
+    facts: ["Fonts are put inside the file, so that it opens the same way later.", "Form fields and comments become part of the page. Attached files, digital signatures and the marks for screen readers are left out.", "Colors are converted to the usual colors of screens (sRGB).", "The result is checked here for the most common problems, and you are told what remains."],
     questions: [
       ["Which version should I choose?", "The one you are asked for. Without any request, take PDF/A-2b, which allows transparency."],
       ["Is the result certified?", "No tool of this kind can certify it. For a legal archive, confirm it with a certified validator such as veraPDF."],
@@ -268,8 +268,8 @@ export const FROM_PDF: Record<string, Guide> = {
     related: ["check-pdfa", "ocr-pdf", "flatten-pdf", "certify-pdf"],
   },
   "extract-images": {
-    title: "Extract images from a PDF in original quality",
-    description: "Get the photos and pictures out of a PDF as they were put in, without taking a screenshot. Small icons can be ignored. Free, for many files at once.",
+    title: "Extract images from a PDF, all at once, free",
+    description: "Get the photos and pictures out of a PDF as they are stored in it, without a screenshot. Small icons can be ignored. Free, for many files at once.",
     steps: ["Choose the PDF.", "Set the smallest size, to leave out icons and lines.", "Press Extract images, then download them in a ZIP."],
     facts: ["JPEG photos come out exactly as they are stored, without any new compression.", "Pictures with clear parts become PNG, and keep them.", "Names say which page each picture comes from."],
     questions: [

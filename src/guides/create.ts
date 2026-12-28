@@ -15,7 +15,7 @@ export const CREATE: Record<string, Guide> = {
   "scan-to-pdf": {
     title: "Scan to PDF with your phone, without an app",
     description: "Use the camera of your phone or your photos to make a clean PDF: the paper is found, straightened and whitened. Free, no app, no watermark, no upload.",
-    steps: ["Take a photo of each page, or add photos that you have.", "Check the corners, and choose color, gray, or black and white.", "Press Create PDF."],
+    steps: ["Take a photo of each page, or add photos that you have.", "Check the corners, and choose color, gray, black and white, or the photo as it is.", "Press Create PDF."],
     facts: ["The edges of the paper are found by themselves, and you can drag the corners.", "Pages come out in A4, US Letter or the shape of the paper.", "Pages can be turned, moved and deleted before you save."],
     questions: [
       ["How do I scan with an iPhone or an Android phone?", "Open this page in the browser of the phone and allow the camera. There is nothing to install."],
@@ -38,8 +38,8 @@ export const CREATE: Record<string, Guide> = {
   "create-invoice": {
     title: "Free invoice generator with PDF and Factur-X",
     description: "Fill in an invoice and download it as a PDF, with taxes and totals computed. Can add the Factur-X or ZUGFeRD electronic version. Free, no account.",
-    steps: ["Write your details and those of your customer.", "Add the lines with their price and tax.", "Press Create invoice."],
-    facts: ["The electronic version is a file inside the PDF, which accounting programs read by themselves.", "The invoice can be written in 5 languages.", "Your details can stay on this device for the next invoice. They are not sent."],
+    steps: ["Write your details and those of your customer.", "Add the lines with their price and tax.", "Turn on Electronic invoice if you need it, and press Create invoice."],
+    facts: ["The electronic version is a file inside the PDF, which accounting programs read by themselves.", "The invoice can be written in 5 languages.", "Your details, your customers and your last invoice are kept on this device for next time. They are not sent."],
     questions: [
       ["What is Factur-X?", "A normal PDF invoice that also carries its data in XML. It is the same standard as ZUGFeRD in Germany."],
       ["Does it send the invoice to a tax platform?", "No. It makes the file, and you send it."],
@@ -74,7 +74,7 @@ export const CREATE: Record<string, Guide> = {
     title: "Compress images: JPG, PNG and WebP, free",
     description: "Make pictures lighter for the web or an email, many at once. Choose the quality and the largest side in pixels. Free, and your photos stay with you.",
     steps: ["Choose your pictures.", "Set the quality, and a largest side if you want them smaller.", "Press Compress, and download them in a ZIP."],
-    facts: ["A PNG stays a PNG, with at most 256 colors, and keeps its clear parts.", "WebP stays WebP. Other pictures become JPG."],
+    facts: ["A PNG stays a PNG, with at most 256 colors, and keeps its clear parts.", "WebP stays WebP. GIF and SVG become PNG, and other pictures JPG.", "Only the first picture of an animated GIF is kept."],
     questions: [
       ["How do I send photos by email?", "Set the largest side to 1600 pixels and keep the quality at 75. They look good on a screen and weigh little."],
       ["Does it change my own files?", "No. You download lighter copies."],
@@ -84,11 +84,11 @@ export const CREATE: Record<string, Guide> = {
   "png-to-jpg": {
     title: "PNG to JPG converter, many files at once",
     description: "Convert PNG pictures to JPG to make them lighter or to upload them where only JPG is accepted. Clear parts become white. Free, no upload.",
-    steps: ["Choose your PNG files.", "Press Convert.", "Download the JPG files, one by one or in a ZIP."],
+    steps: ["Choose your PNG files.", "Set the quality, and press Convert.", "Download the JPG files, one by one or in a ZIP."],
     facts: ["JPG has no transparency, so clear parts are painted white."],
     questions: [
       ["When should I keep the PNG?", "For logos, drawings and screenshots with small text, which stay sharper in PNG."],
-      ["How do I make the files even lighter?", "Compress images lets you choose the quality and the size in pixels."],
+      ["How do I make the files even lighter?", "Lower the quality before you convert. To make them smaller in pixels too, use Compress images."],
     ],
     related: ["jpg-to-png", "compress-images", "png-to-webp", "png-to-pdf"],
   },
@@ -96,7 +96,7 @@ export const CREATE: Record<string, Guide> = {
     title: "JPG to PNG converter, free and without loss",
     description: "Convert JPG photos to PNG without any new loss of quality, before you edit them or when a site asks for PNG. Many at once, free, in your browser.",
     steps: ["Choose your JPG files.", "Press Convert.", "Download the PNG files."],
-    facts: ["A PNG is heavier than the JPG it comes from: every pixel is kept as it is."],
+    facts: ["A PNG is usually much heavier than the JPG it comes from: every pixel is kept as it is."],
     questions: [
       ["Does PNG make my photo sharper?", "No. What the JPG lost does not come back, but nothing more is lost."],
       ["Will the background be transparent?", "No. The format changes, not the picture."],
@@ -106,7 +106,7 @@ export const CREATE: Record<string, Guide> = {
   "heic-to-jpg": {
     title: "HEIC to JPG: convert iPhone photos, free",
     description: "Convert HEIC photos from an iPhone to JPG, to open them on Windows or upload them anywhere. Many at once, free, and no photo leaves your device.",
-    steps: ["Choose your HEIC photos.", "Press Convert.", "Download the JPG files, together in a ZIP if you like."],
+    steps: ["Choose your HEIC photos.", "Set the quality, 90% at first, and press Convert.", "Download the JPG files, together in a ZIP if you like."],
     facts: ["The photos keep their full number of pixels.", "It works in browsers that cannot show HEIC, since the site brings its own decoder."],
     questions: [
       ["Can I open HEIC on Windows without this?", "Only with an extension from the Microsoft store. A JPG opens everywhere."],
@@ -129,7 +129,7 @@ export const CREATE: Record<string, Guide> = {
   "webp-to-jpg": {
     title: "WebP to JPG: open web pictures anywhere",
     description: "Convert WebP pictures saved from the web to JPG, for programs and sites that do not take WebP. Many files at once, free, with no upload.",
-    steps: ["Choose your WebP files.", "Press Convert.", "Download the JPG files."],
+    steps: ["Choose your WebP files.", "Choose the quality, then press Convert.", "Download the JPG files."],
     facts: ["Clear parts of the picture become white, since JPG has no transparency."],
     questions: [
       ["How do I keep the transparent background?", "Use WebP to PNG."],
@@ -144,7 +144,7 @@ export const CREATE: Record<string, Guide> = {
     facts: ["Every pixel of the WebP is kept, with its transparency."],
     questions: [
       ["Why is the PNG heavier?", "PNG packs photos less tightly than WebP. For photos, WebP to JPG gives lighter files."],
-      ["Does it turn stickers into PNG?", "Yes. Those of messaging apps are often WebP files. Moving ones are not supported."],
+      ["Does it turn stickers into PNG?", "Yes. Those of messaging apps are often WebP files. A moving one gives a still picture."],
     ],
     related: ["webp-to-jpg", "png-to-webp", "webp-to-pdf", "add-image"],
   },
@@ -152,7 +152,7 @@ export const CREATE: Record<string, Guide> = {
     title: "PNG to WebP and JPG to WebP, for the web",
     description: "Convert PNG and JPG pictures to WebP to make a website load faster. Transparency is kept. Many files at once, free, with nothing uploaded.",
     steps: ["Choose your PNG or JPG files.", "Press Convert.", "Download the WebP files."],
-    facts: ["WebP is usually much lighter than PNG for photos.", "It works in every browser, since the site brings its own encoder."],
+    facts: ["WebP is usually much lighter than PNG for photos. It is saved at a quality of 90%, where the loss is hard to see.", "It works in every browser, since the site brings its own encoder."],
     questions: [
       ["Do all browsers show WebP?", "All current ones do."],
       ["Should I also reduce the size in pixels?", "Yes, when a picture is larger than its place on the page. Compress images has a setting for the largest side."],
@@ -162,7 +162,7 @@ export const CREATE: Record<string, Guide> = {
   "svg-to-jpg": {
     title: "SVG to JPG: turn a drawing into a picture",
     description: "Convert SVG drawings and logos to JPG pictures of at least 2,000 pixels, on a white background. For sites that refuse SVG. Free, many at once.",
-    steps: ["Choose your SVG files.", "Press Convert.", "Download the JPG files."],
+    steps: ["Choose your SVG files.", "Pick a quality and press Convert.", "Download the JPG files."],
     facts: ["The longest side has at least 2,000 pixels, so small drawings come out large and sharp.", "The background is white."],
     questions: [
       ["How do I keep a clear background?", "Use SVG to PNG."],

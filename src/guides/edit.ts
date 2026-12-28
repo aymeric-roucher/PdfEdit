@@ -4,7 +4,7 @@ export const EDIT: Record<string, Guide> = {
   "edit-pdf": {
     title: "Edit PDF text online free, without sign up",
     description: "Edit a PDF for free: click any text to change it, then add text, pictures, shapes, notes or a signature. No account, no watermark, no upload.",
-    steps: ["Choose your PDF. It opens on this page.", "Click a text to change its words, or pick a tool to add something.", "Press Save PDF and download it."],
+    steps: ["Choose your PDF. It opens on this page.", "Click a text to change its words, or pick a tool to add something.", "Press Save PDF: the new file downloads at once."],
     facts: [
       "Existing text is really changed: it is not covered with a white box.",
       "New letters use the font of the document. When the PDF does not have a letter, the closest font draws it, and you are told.",
@@ -22,8 +22,8 @@ export const EDIT: Record<string, Guide> = {
   "annotate-pdf": {
     title: "Annotate PDF: highlight, comment and draw",
     description: "Highlight and underline a PDF, write notes and draw on it, on a computer, a tablet or a phone. Free, without an account, and saved in the file itself.",
-    steps: ["Choose the PDF.", "Pick Highlight, Underline, a note or the pen, and mark the page.", "Press Save PDF."],
-    facts: ["Highlights and notes are standard annotations: other PDF readers show them, and can change or delete them.", "You can also strike out text, and add arrows, boxes and circles."],
+    steps: ["Choose the PDF.", "Pick Highlight, Draw or Shapes, or find Note and Stamp under More, and mark the page.", "Press Save PDF."],
+    facts: ["Highlights and notes are standard annotations: other PDF readers show them, and can change or delete them.", "Underline and Strike out are options of Highlight. Arrows, lines, boxes and circles are in Shapes."],
     questions: [
       ["Can other people see my notes?", "Yes, whoever opens the saved file. To take the notes out later, use Remove annotations."],
       ["How do I get a list of all the comments?", "Comments to CSV writes them in a table, with their page and the passage they mark."],
@@ -84,7 +84,7 @@ export const EDIT: Record<string, Guide> = {
     title: "Create a fillable PDF form, free online",
     description: "Turn a PDF into a form to fill: add text fields, check boxes, choices, lists, dates and a place to sign. Works in usual PDF readers. No account needed.",
     steps: ["Choose the PDF that will become a form.", "Pick a kind of field and draw it on the page.", "Give each field a name, then save."],
-    facts: ["Choices with the same name go together, so that only one can be chosen.", "A text field can have a largest number of letters.", "The fields are standard ones, so people can fill them in other PDF programs."],
+    facts: ["Choices with the same name go together, so that only one can be chosen.", "A text field can have several lines, and a field can be marked as required.", "The fields are standard ones, so people can fill them in other PDF programs."],
     questions: [
       ["Do I need to start from a PDF?", "Yes. Write the questions in any program and save it as PDF, or start with Create PDF."],
       ["How do I collect the answers?", "Ask for the filled files back, then use Form answers to CSV: each PDF becomes a line of a table."],
@@ -96,10 +96,10 @@ export const EDIT: Record<string, Guide> = {
     title: "Fill a PDF form from a list (CSV mail merge)",
     description: "Fill the same PDF form for many people: one filled PDF for each line of a CSV file. For certificates, letters or contracts. Free, on your own device.",
     steps: ["Choose a PDF that has form fields.", "Add a CSV file whose first line has the names of the fields.", "Press Fill and download one PDF for each line."],
-    facts: ["Each file is named after its number and the first column.", "A check box is ticked by yes, true, x or 1.", "Columns that match no field are left out, and named."],
+    facts: ["Each file is named after its line number and the first column that is a field of the form.", "A check box is ticked by yes, true, x or 1.", "Columns that match no field are left out, and named."],
     questions: [
       ["How do I know the names of the fields?", "Run Form answers to CSV on the form: it writes a table with all the names, ready to complete."],
-      ["Can I use an Excel file?", "Save it as CSV first, from the Save as menu of your spreadsheet."],
+      ["Can I use an Excel file?", "Save it as CSV first. In Excel, choose CSV UTF-8 in the Save as menu, or accents will be wrong."],
     ],
     related: ["form-to-csv", "create-form", "fill-pdf", "merge-pdf"],
   },
@@ -131,7 +131,7 @@ export const EDIT: Record<string, Guide> = {
     steps: ["Choose the PDF.", "Drag the frame, or press Trim white margins.", "Press Crop."],
     facts: ["The same frame can be used for all the pages, or each page can have its own.", "You can write the exact cut in millimeters, inches or points."],
     questions: [
-      ["Is the part outside the frame deleted?", "Not by default: it is only hidden, and another program could show it. Turn on Really delete what is outside to remove it."],
+      ["Is the part outside the frame deleted?", "Not by default: it is only hidden, and another program could show it. Turn on Really delete what is outside to remove it. A drawing that is only partly outside stays whole in the file, and you are told."],
       ["How do I crop a PDF for an e-reader?", "Trim white margins takes away the empty edges, so that the text looks larger on a small screen."],
     ],
     related: ["resize-pages", "halve-pages", "rotate-pdf", "redact-pdf"],
@@ -140,7 +140,7 @@ export const EDIT: Record<string, Guide> = {
     title: "Add a watermark to a PDF: text or logo",
     description: "Put a text such as CONFIDENTIAL or a logo across the pages of a PDF. Set the size, angle, color and opacity. Many files at once, free, no account.",
     steps: ["Choose one or more PDFs.", "Write the text or choose a picture, and set how it looks.", "Press Add watermark."],
-    facts: ["With one PDF, a preview shows the watermark as you change the settings.", "It can be repeated over the whole page, or go behind the text.", "You can choose the pages that get it."],
+    facts: ["With a single PDF of up to 40 pages, a preview shows the watermark as you change the settings.", "It can be repeated over the whole page, or go behind the text.", "You can choose the pages that get it."],
     questions: [
       ["Can a watermark be removed by others?", "Someone with the right tool can take it away. Rasterize PDF makes it much harder, since each page becomes one picture."],
       ["Does this site add its own watermark?", "No. The only mark on the pages is the one you choose."],
@@ -154,7 +154,7 @@ export const EDIT: Record<string, Guide> = {
     steps: ["Choose the PDF.", "Choose the style and the position.", "Press Add page numbers."],
     facts: ["Numbering can start at any number.", "You can number only some pages, for example 2-20 to leave out the cover.", "The numbers stay upright on turned pages."],
     questions: [
-      ["How do I start numbering on the second page?", "Write 2- and the last page in Pages, such as 2-20, and set the first number."],
+      ["How do I start numbering on the second page?", "Write 2- in Pages, which means from page 2 to the end, and set the first number."],
       ["Can I use Roman numerals?", "Yes, in small letters: i, ii, iii."],
       ["Can the numbers go on across several files?", "Merge the files first and number the result, or use Bates numbering, which runs on from file to file."],
     ],
@@ -197,7 +197,7 @@ export const EDIT: Record<string, Guide> = {
     title: "Remove a watermark from a PDF, free",
     description: "Take a text or logo watermark off your own PDF, such as DRAFT once a document is final. The page under it stays as it was. Free and without sign up.",
     steps: ["Choose the PDF.", "Write the text of the watermark, or leave it empty to look for what repeats on every page.", "Press Remove, then look through the result."],
-    facts: ["The mark is taken out of the page, not covered.", "It cannot clean a watermark that is part of a scanned picture."],
+    facts: ["The mark is taken out of the page, not covered.", "Looking for what repeats needs at least two pages. On a single page, write the text.", "It cannot clean a watermark that is part of a scanned picture."],
     questions: [
       ["Why was no watermark found?", "Write its exact text. If the pages are pictures, the mark cannot be told apart from the rest."],
       ["Am I allowed to remove a watermark?", "From your own documents, yes. A mark that protects someone else's work should stay."],
@@ -211,7 +211,7 @@ export const EDIT: Record<string, Guide> = {
     facts: ["The details are written in both places where a PDF keeps them, so that all programs show the same.", "Pages are not changed."],
     questions: [
       ["Why does my browser show another title than the file name?", "It shows the title kept inside the PDF. Change it here."],
-      ["How do I erase every detail at once?", "Remove metadata does it, and also cleans what programs leave in the pictures and pages."],
+      ["How do I erase every detail at once?", "Remove metadata does it, and also cleans the details that cameras leave in photos."],
     ],
     related: ["remove-metadata", "pdf-info", "rename-pdf", "viewer-preferences"],
   },
