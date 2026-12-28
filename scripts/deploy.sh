@@ -15,7 +15,7 @@ sleep 120
 (cd dist && ls assets/* engines/ocr/*) | xargs -P 12 -I{} curl -sf --retry 3 --retry-all-errors --retry-delay 5 -o /dev/null "https://everypdf.io/{}"
 
 rm -rf tmp/release
-cp -R dist tmp/release
+cp -cR dist tmp/release # on a Mac this shares the blocks, and takes no space
 rsync -a --ignore-existing tmp/published/ tmp/release/assets/
 npx wrangler deploy --assets tmp/release
 cp dist/assets/* tmp/published/
