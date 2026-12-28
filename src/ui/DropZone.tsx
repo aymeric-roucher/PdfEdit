@@ -7,6 +7,7 @@ interface Props {
   accept: string[];
   multiple: boolean;
   compact?: boolean; // once files are there
+  label?: string; // of the button, instead of "Add files"
   room?: number; // how many more files fit
   onFiles: (files: InputFile[]) => void;
   onLeftOut?: (message: string) => void; // for a page that removes this area once it has files
@@ -17,7 +18,7 @@ const named = (files: File[]): string => files.map((file) => file.name).join(", 
 export const Refused = ({ message }: { message: string }) => <div role="alert" className="problem"><TriangleAlert aria-hidden /><p>{message}</p></div>;
 
 /** Takes files from the picker, from a drop anywhere on the page, or pasted. */
-export function DropZone({ accept, multiple, compact = false, room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
+export function DropZone({ accept, multiple, compact = false, label = "Add files", room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [refused, setRefused] = useState("");
@@ -66,7 +67,7 @@ export function DropZone({ accept, multiple, compact = false, room = multiple ? 
   return (
     <div className={`drop ${compact ? "compact" : ""} ${over ? "over" : ""}`}>
       <button type="button" className={compact ? "button" : "button primary large"} onClick={() => input.current!.click()}>
-        <FileUp aria-hidden /> {compact ? "Add files" : multiple ? "Choose files" : "Choose a file"}
+        <FileUp aria-hidden /> {compact ? label : multiple ? "Choose files" : "Choose a file"}
       </button>
       {!compact && <p>or drop {multiple ? "them" : "it"} anywhere on this page</p>}
       <input ref={input} type="file" hidden multiple={multiple} accept={accept.join(",")} data-testid="file-input"

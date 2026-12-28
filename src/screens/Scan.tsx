@@ -242,7 +242,7 @@ export default function Scan({ tool }: { tool: Tool }) {
         <div className="scan-start">
           {!TOUCH && <DropZone accept={tool.accept} multiple onFiles={addFiles} />}
           <button type="button" className={`button ${TOUCH ? "primary large" : ""}`} onClick={() => { setProblem(""); setCamera(true); }}><Camera aria-hidden /> Use the camera</button>
-          {TOUCH && <DropZone compact accept={tool.accept} multiple onFiles={addFiles} />}
+          {TOUCH && <DropZone compact label="Add photos" accept={tool.accept} multiple onFiles={addFiles} />}
           {run.progress && <p role="status" className="muted">{run.progress.label}</p>}
           {run.problem && <p role="alert" className="error">{run.problem}</p>}
         </div>
