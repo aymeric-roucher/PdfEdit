@@ -25,8 +25,8 @@ const overlap = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1
 const numberOf = (object: mupdf.PDFObject): number => object.asIndirect();
 
 /** The lines of text whose middle is in one of these zones, as they are read, then as they are drawn when it is another order. */
-function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
-  const letters = lettersOf(page), read = linesIn(inOrder(letters), areas), isKnown = (line: string) => read.some((other) => other.replace(/\s/g, "").includes(line.replace(/\s/g, "")));
+export function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
+  const letters = lettersOf(page), read = linesIn(inOrder(letters), areas), isKnown = (line: string) => read.some((other) => ` ${other.replace(/\s+/g, " ").trim()} `.includes(` ${line.replace(/\s+/g, " ").trim()} `));
   return [...read.filter((line) => !/[\u0590-\u08ff]/.test(line)), ...linesIn(letters, areas).filter((line) => /[\u0590-\u08ff]/.test(line) || !isKnown(line))];
 }
 
@@ -230,9 +230,10 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText }: Redac
       ...notes,
       ...(shapes.size ? [`${shapes.size} simple shape${shapes.size === 1 ? "" : "s"} (a line, a frame or a background) that go${shapes.size === 1 ? "es" : ""} past the edge of a zone stay${shapes.size === 1 ? "s" : ""} whole under the black.`] : []),
       looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy written this way."}`
+        : words.hasOrdinary ? "There were only ordinary words under the zone, so nothing else was searched in the file. Use “Find words” to look for them."
         : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
         : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
-      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, days and amounts written in another form (like 90k), single letters, words with spaces between their letters or parted between zones, longer words around one of less than 5 letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one, " : ""}coded text, hidden text whose font uses its own codes, and what is packed inside attached files.`] : []),
+      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, days and amounts written in another form (like 90k), single letters, words parted between zones, words of less than 5 letters inside longer ones or with spaces between their letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one (like “the”), " : ""}coded text, hidden text whose font uses its own codes, the tables of fonts, and what is packed inside attached files.`] : []),
     ],
   };
 }

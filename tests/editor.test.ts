@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
+import { linesUnder } from "../src/engine/edit-redact";
+import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 
@@ -338,7 +340,9 @@ test("the same words elsewhere are only taken out where the person agrees", asyn
 
 const second = (content: string): Record<number, Part> => ({ 2: "<</Type/Pages/Kids[3 0 R 11 0 R]/Count 2>>", 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>>>/Contents 12 0 R>>", 12: ["", content] });
 test.each<[string, Uint8Array, RegExp]>([
-  ["a short word on another page", written(line("of"), second(line("One of them"))), /“of” \(page 2\)/],
+  ["a very common word with a capital, on another page", written(line("The"), second(line("The end"))), /only ordinary words/],
+  ["a very common word that starts a line", written(line("The Kowalczyk"), second(line("The end")), { info: "/Title(Kowalczyks)" }), /“Kowalczyk”[^]*Not searched[^]*ordinary words/],
+  ["a short word on another page", written(line("of"), second(line("One of them"))), /only ordinary words/],
   ["a word that starts the zone on another page", written(line("Kim wrote"), second(line("Ask Kim"))), /“Kim” \(page 2\)/],
   ["words in a mask, when the same ones are read twice on a page", written(`/G0 gs ${line(SECRET)}`, { ...second(line(SECRET) + line(`Again ${SECRET}`, 500)), 6: [`/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Group<</S/Transparency/CS/DeviceGray>>/Resources ${HELVETICA}`, line(SECRET, 100)] }, { resources: "/ExtGState<</G0<</SMask<</S/Luminosity/G 6 0 R>>>>>>" }), /Still there: words drawn outside the text of the pages/],
   ["a stamp on another place", written(line(SECRET), { 8: "<</Type/Annot/Subtype/Stamp/Rect[50 500 250 520]/AP<</N 9 0 R>>>>", 9: look }, { page: "/Annots[8 0 R]" }), /Still there: words drawn outside the text of the pages/],
@@ -362,6 +366,61 @@ test.each<[string, Uint8Array, RegExp]>([
   const { notes, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
   expect([...warnings, ...notes].join("\n")).toMatch(told);
   expect(notes.join("\n")).not.toContain("found no other copy");
+});
+
+// Two ways to write the same thing. One is under the zone, the other is the title of the document, then the other way around.
+const ALIKE: [string, string][] = [
+  ["Zoé", "Zoe"], ["Noé", "NOE"], ["Weiß", "Weiss"], ["Strauß", "STRAUSS"], ["Müller", "Mueller"], ["Lebœuf", "Leboeuf"], ["Sørensen", "Soerensen"], ["Sørensen", "Sorensen"], ["Håkansson", "Haakansson"], ["Kjær", "Kjaer"], ["Wałęsa", "Walesa"], ["Yıldız", "YILDIZ"], ["DEMİR", "Demir"],
+  ...["‐", "‑", "–", "—", "−", " - ", " – ", " ", ""].map((dash): [string, string] => ["Dupré-Martin", `Dupré${dash}Martin`]), ...["’", "´", "ʻ", "ʼ", "`", " "].map((mark): [string, string] => ["O'Neil", `O${mark}Neil`]),
+  ["McDonald", "Mc Donald"], ["El-Amrani", "Elamrani"], ["06 12 34 56 78", "06·12·34·56·78"], ["0612345678", "٠٦١٢٣٤٥٦٧٨"], ["Schwarzkopf", "Schwarz\u2060kopf"], ["Pascal", "P\u0430sc\u0430l"], ["Novak", "\u039dovak"], ["Moulin", "ᴍᴏᴜʟɪɴ"], ["Pascal Moulin", "P a s c a l M o u l i n"],
+];
+test.each(ALIKE.flatMap(([one, other]) => [[one, other], [other, one]]))("“%s” under the zone finds “%s”", async (term, other) => {
+  const bytes = written(line("X"), {}, { info: `/Title<FEFF${[...`File ${other} end`].map((letter) => letter.charCodeAt(0).toString(16).padStart(4, "0")).join("")}>` });
+  const pdf = new EditDocument(bytes), traces = await pdf.traces({ pages: { 0: { zone: { kind: "redact", areas: [ZONE], term } } }, values: {} }, {});
+  expect(traces.map(({ where }) => where)).toEqual(["The title of the document"]);
+});
+test.each([["Together", "sent to get here"], ["Zorg", "Zo rg"], ["Сара", "Capa"], ["The", "The end"]])("“%s” under the zone does not find “%s”", async (term, other) => {
+  const { sure, maybe } = wordsOf([term], [], () => false);
+  const document = openPdf(written(line("X"), {}, { info: `/Title(${other})` }));
+  expect([...search(document, { sure, maybe, hasOrdinary: false }, () => false).traces]).toEqual([]);
+});
+
+const FIXTURES = ["chrome", "columns", "invoice", "latex", "libreoffice", "macos", "report", "slides"];
+/** The lines of a page as MuPDF reads them, with their zones. */
+function linesOf(page: mupdf.PDFPage): { text: string; box: Box }[] {
+  const lines: { text: string; box: Box }[] = [];
+  let text = "", x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  page.toStructuredText("").walk({
+    beginLine() { text = ""; [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity]; },
+    onChar(letter, _origin, _font, _size, quad) { text += letter; if (letter.trim()) [x0, y0, x1, y1] = [Math.min(x0, quad[0], quad[4]), Math.min(y0, quad[1], quad[3]), Math.max(x1, quad[2], quad[6]), Math.max(y1, quad[5], quad[7])]; },
+    endLine() { if (text.trim()) lines.push({ text, box: { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } }); },
+  });
+  return lines;
+}
+const split = (text: string): string[] => text.normalize("NFKC").match(/\p{L}+|\d{2,}/gu) ?? []; // without the marks of notes, which are above their line
+
+test.each(FIXTURES)("%s: the words under a zone are read as they are written", (name) => {
+  const page = openPdf(sample(name)).loadPage(0), wrong: string[] = [];
+  for (const { text, box: { x, y, w, h } } of linesOf(page)) {
+    if (w < h) continue; // turned
+    const middle = y + h / 2, read = linesUnder(page, [[x - 0.5, middle - 0.2 * h, x + w + 0.5, middle + 0.2 * h]]).flatMap(split);
+    for (const word of split(text)) if (!read.includes(word)) wrong.push(`${word} in ${read.join(" ")}`);
+  }
+  expect(wrong).toEqual([]);
+});
+
+test.each(FIXTURES)("%s: each word under a zone is removed elsewhere, or announced", async (name) => {
+  const bytes = sample(name), document = openPdf(bytes), lines = linesOf(document.loadPage(0)), others = Array.from({ length: document.countPages() - 1 }, (_, index) => ({ place: new RegExp(`page ${index + 2}\\b|pages [\\d, and]*\\b${index + 2}\\b|other places|longer words`), text: document.loadPage(index + 1).toStructuredText("").asText() }));
+  const names = split(document.getMetaData("info:Author") ?? "").map((word) => word.replace(/\W/g, "")), wrong: string[] = [];
+  const isIn = (text: string, word: string) => split(text).map((other) => other.replace(/^\P{L}+|\P{L}+$/gu, "")).includes(word);
+  for (const { text, box } of lines.filter((one, index) => names.some((part) => part && one.text.includes(part)) || index % Math.ceil(lines.length / 6) === 0)) {
+    const { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [box], term: "" } }), after = openPdf(saved), told = warnings.join("\n");
+    for (const word of split(text).map((part) => part.replace(/^\P{L}+|\P{L}+$/gu, "")).filter((part) => /^\p{Lu}\p{L}{2,}$/u.test(part) && !COMMON.has(part.toLowerCase()))) {
+      for (const key of ["Title", "Author", "Subject", "Keywords"]) if (isIn(after.getMetaData(`info:${key}`) ?? "", word) && !/of the document|other places/.test(told)) wrong.push(`${word} in ${key}`);
+      for (const { place, text: other } of others) if (isIn(other, word) && !place.test(told)) wrong.push(`${word} on ${place.source}`);
+    }
+  }
+  expect(wrong).toEqual([]);
 });
 
 test.each(["chrome", "latex", "libreoffice"])("%s: what is left of a line does not move", async (name) => {
