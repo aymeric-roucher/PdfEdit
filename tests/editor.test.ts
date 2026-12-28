@@ -549,6 +549,10 @@ test.each<[string, string | string[], string[]]>([
   ["a box for each digit", boxes(ACCOUNT), [ACCOUNT]],
   ["a wide box for each digit", boxes(PHONE, 55), [PHONE]],
   ["text recognition", [`IBAN ${ACCOUNT}`, "Call 06 12 34", "56 78 please", `Card ${CARD}`, MAIL], [ACCOUNT, PHONE, CARD, MAIL]],
+  ["the end of a long number", lines(["Ring 0171 234 567 89 or", "+49 171 234 567 89 now", "0049 151 23456712", "Fax.0612345678 Fax_0712345678"]), ["0171 234 567 89", "+49 171 234 567 89", "0049 151 23456712", "0612345678", "0712345678"]],
+  ["other ways to write a phone", lines(["0475/12.34.56", "030/12345678", "1-800-555-0199", "612 345 678", "06/12/34/56/78", "write or call 07", "12 34 56 79 soon"]), ["0475/12.34.56", "030/12345678", "1-800-555-0199", "612 345 678", "06/12/34/56/78", "07 12 34 56 79"]],
+  ["dates and amounts are not phones", lines(["01.02.2024 03.04.2024", "05/06/2024 1 250,00", "from 01-02-2024 to 07-08-2025", "0.20 1500.00 2400.00"]), []],
+  ["an address cut after a dot", lines(["Write to", "anna.", "martin@north.com"]), ["anna.martin@north.com"]],
   ["neighbours stay apart", lines([PHONE, "01 44 55 66 77"]) + lines(["07 98 76 54 32", "02 11 22 33 44"], 220) + lines(["thank you for the invoice.", "anna@north.com", "bob@south.org", "We remain"], 50, 600) + lines(["1 250,00", "2 400,00"], 400, 600), [PHONE, "01 44 55 66 77", "07 98 76 54 32", "02 11 22 33 44", "anna@north.com", "bob@south.org"]],
 ])("numbers and addresses to hide: %s", async (_, page, values) => {
   const { found, isRecognized } = new EditDocument(typeof page === "string" ? written(page) : await recognized(page)).find(0, "", ["email", "phone", "card", "iban"]);

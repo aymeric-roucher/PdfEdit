@@ -470,11 +470,15 @@ test("find words names the pages whose words are only pictures", async ({ page }
   await expect(notice).toHaveText(said);
   await page.getByLabel("Email addresses").uncheck();
   await page.getByLabel("Phone numbers").check();
+  await expect(page.locator(".find-panel .other")).toBeVisible();
   await expect(page.locator(".find-panel li", { hasText: "Page 4" })).toContainText("06 12 34 56 78"); // over the end of a line
+  await expect(page.getByRole("button", { name: /^Redact \d/ })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: `tmp/editor/notes-${test.info().project.name}.png` });
   await page.getByRole("button", { name: /^Redact \d/ }).click();
   const after = await save(page);
   expect(words(after, 3)).toMatch(/Call[^\d]*in the morning/);
   await expect(page.locator(".result")).toContainText(said);
+  await expect(page.locator(".result")).toContainText("Numbers written in other ways, or cut between two columns or pages, are not found: look at the pages yourself.");
 });
 
 const focused = (page: Page): Promise<string> => page.evaluate(() => { const element = document.activeElement!; return `${element.localName} ${element.className} ${element.getAttribute("aria-label") ?? element.textContent}`; });

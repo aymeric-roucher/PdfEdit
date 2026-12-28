@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { checksum, luhn, type Kind } from "../../engine/edit-kinds";
+import { checksum, isDate, luhn, type Kind } from "../../engine/edit-kinds";
 import { areaOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
 import { say } from "../../ui/live";
 import { useTold } from "./Bars";
@@ -12,7 +12,7 @@ const NINE_DIGITS = /(?:\d\D*){9}/;
 /** What people hide the most. The engine finds it on the pages of the file, and these patterns in the paragraphs, also in what was typed since. */
 const KINDS: [id: Kind, name: string, needs: RegExp, pattern: RegExp, sure?: (text: string) => boolean][] = [ // `needs` is in the letters of a page that has one
   ["email", "Email addresses", /@/, /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g],
-  ["phone", "Phone numbers", NINE_DIGITS, /(?<![\w.,-])(?:\+|00)?\(?\d{1,4}\)?(?:[ .\-\u00a0\u202f]?\(?\d{1,4}\)?){2,6}(?![\w-])/g, (text) => { const digits = text.replace(/\D/g, ""); return digits.length >= 9 && digits.length <= 15 && (/^(\+|0|\()/.test(text) || /^\d{3}[ .-]\d{3}[ .-]\d{4}$/.test(text)) && !luhn(digits); }],
+  ["phone", "Phone numbers", NINE_DIGITS, /(?<![\w.,-])(?:\+|00)?\(?\d{1,4}\)?(?:[ .\-\u00a0\u202f]?\(?\d{1,4}\)?){2,6}(?![\w-])/g, (text) => { const digits = text.replace(/\D/g, ""); return digits.length >= 9 && digits.length <= 15 && (/^(\+|0|\()/.test(text) || /^\d{3}[ .-]\d{3}[ .-]\d{4}$/.test(text)) && !isDate(text) && !luhn(digits); }],
   ["card", "Card numbers", NINE_DIGITS, /(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, (text) => luhn(text.replace(/\D/g, ""))],
   ["iban", "Bank accounts (IBAN)", /[A-Z]{2}\d{2}/, /\b[A-Z]{2}\d{2}(?:[ \u00a0]?[A-Z0-9]{2,4}){3,8}\b/g, (text) => checksum(text.replace(/\s/g, ""))],
 ];
@@ -137,14 +137,15 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   const unsure = onPages.unsure.length > 0 && `Some words of ${pagesOf(onPages.unsure)} cannot be read for certain: look at ${onPages.unsure.length === 1 ? "it" : "them"} yourself.`;
   const pictures = onPages.pictures.length > 0 && `Words inside the pictures of ${pagesOf(onPages.pictures)} cannot be found: cover them yourself, or use OCR PDF first.`;
   const recognized = onPages.recognized.length > 0 && `The words of ${pagesOf(onPages.recognized)} come from text recognition, which can misread a letter or a digit: look at ${onPages.recognized.length === 1 ? "it" : "them"} yourself.`;
+  const other = redacting && kinds.some((kind) => kind !== "email") && "Numbers written in other ways, or cut between two columns or pages, are not found: look at the pages yourself.";
   const isRead = redacting && isAsked && searched === count;
-  useEffect(() => { if (isRead) editor.unread = [unsure, pictures, recognized].filter((note) => note !== false); }, [isRead, unsure, pictures, recognized]);
+  useEffect(() => { if (isRead) editor.unread = [unsure, pictures, recognized, other].filter((note) => note !== false); }, [isRead, unsure, pictures, recognized, other]);
   // What was found is told once the person stops typing, even when it is the same as before.
   useEffect(() => {
     if (!isAsked || searched < count) return;
-    const later = setTimeout(() => say([`${status}.`, unsure, pictures, recognized].filter(Boolean).join(" ").replace(/\.$/, "")), 700);
+    const later = setTimeout(() => say([`${status}.`, unsure, pictures, recognized, other].filter(Boolean).join(" ").replace(/\.$/, "")), 700);
     return () => clearTimeout(later);
-  }, [query, matchCase, kinds, searched === count, status, unsure, pictures, recognized]);
+  }, [query, matchCase, kinds, searched === count, status, unsure, pictures, recognized, other]);
   useTold(done);
 
   const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end);
@@ -190,6 +191,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
           <button type="button" className="icon" aria-label="Previous" disabled={!matches.length} onClick={() => show(current - 1)}><ChevronUp aria-hidden /></button>
           <button type="submit" className="icon" aria-label="Next" disabled={!matches.length}><ChevronDown aria-hidden /></button>
         </div>
+        {other && <p className="other note">{other}</p>}
         {unsure && <p className="unsure note">{unsure}</p>}
         {pictures && <p className="pictures note">{pictures}</p>}
         {recognized && <p className="recognized note">{recognized}</p>}
