@@ -127,10 +127,14 @@ function cards(text: string): Range[] {
 
 // Phone numbers
 
-const LENGTHS: [string, number][] = [["1", 11], ["32", 10], ["33", 11], ["34", 11], ["352", 9], ["41", 11], ["44", 12], ["45", 10], ["46", 10], ["47", 10]]; // of some countries, with their code
-const PHONE_GAP = /^[ .()\-/\t\n]{1,6}$/, DATE = /^\d{1,2}([./-])\d{1,2}\1(?:19|20)\d\d(?![./-]?\d)/;
-/** Whether some words that look like a phone number start with a date. */
-export const isDate = (text: string): boolean => DATE.test(text);
+const FIXED: [string, number][] = [["1", 11], ["31", 11], ["33", 11], ["34", 11], ["351", 12], ["41", 11], ["45", 10], ["47", 10], ["48", 11]]; // the countries where all the numbers are as long, with their code
+const PHONE_GAP = /^[ .()\-/\t\n]{1,6}$/, DATE = /^\d{1,2}([./-])\d{1,2}\1(?:19|20)\d\d(?![./-]?\d)/, SHORT = /^(\d\d)([./-])(\d\d)(?:\2\d\d)?[ -]{1,3}(\d\d)[./-](\d\d)(?!\d)/;
+/** Whether some digits start with a date, or two when they are short, or are a code filled up with zeros: this is not a phone number. */
+export function isOther(text: string): boolean {
+  const short = SHORT.exec(text), isDay = (one: string, other: string) => Math.min(Number(one), Number(other)) <= 12 && Math.max(Number(one), Number(other)) <= 31;
+  return DATE.test(text) || text.startsWith("000") || (short !== null && isDay(short[1]!, short[3]!) && isDay(short[4]!, short[5]!));
+}
+const EXTENSION = /^[ ,;]{0,3}(?:ext|extension|poste|x|dw|durchwahl)\.? ?\d{1,5}(?!\d)/i;
 const AMERICAN = /(?<![\p{L}\p{N}_.,-])(?<!\d[ \t\n])(?:1[ .\-\n])?\(?[2-9]\d{2}\)?[ .\-\n]{1,3}\d{3}[ .\-\n]{1,3}\d{4}(?![\p{L}\p{N}_-])/gu;
 // As in Spain, Portugal or Poland, without a 0 at the start.
 const NINE = /(?<![\p{L}\p{N}_,-])(?<!\d[ \t\n.])[5-9]\d{2}(?:([ -])\d{3}\1\d{3}|([ -])\d{2}\2\d{2}\2\d{2})(?![ -]?\d)(?![.,]\d)(?! ?[€$£%])/gu;
@@ -140,29 +144,32 @@ function phones(text: string): Range[] {
   groups.forEach((first, from) => {
     if (found.some(([, end]) => first.start < end)) return;
     const [sign] = /(?:\+ ?)?\(?$/.exec(text.slice(Math.max(0, first.start - 3), first.start))!, isAbroad = sign.startsWith("+"), start = first.start - sign.length;
-    if (isDate(text.slice(first.start)) || (!isAbroad && (first.digits[0] !== "0" || /^0[.,]\d/.test(text.slice(first.start))))) return;
+    if (isOther(text.slice(first.start)) || (!isAbroad && (first.digits[0] !== "0" || /^0[.,]\d/.test(text.slice(first.start))))) return;
     if (/[\p{L}\p{N}]-$|\d[.,]?$/u.test(text.slice(0, start)) || (!isAbroad && /^[ .()/-]+$/.test(first.gap) && !found.some(([, end]) => end === groups[from - 1]?.end))) return; // it goes on with a number
     const taken = [first];
     let digits = first.digits;
-    const isOver = (next: Group) => { // the usual length is reached, and what follows is not the end of a longer number
-      if (digits.length < enough()) return false;
-      const code = isAbroad ? digits : digits.startsWith("00") ? digits.slice(2) : null, isFixed = code === null ? /^\d\d(\d\d){4}$/.test(digits) && taken.length === 5 : LENGTHS.some(([own]) => code.startsWith(own));
-      return isFixed || !/^[ .-]$/.test(next.gap) || next.digits.length > 4 || digits.length + next.digits.length > (code === null ? 12 : 15) || /^[.,]\d| ?[€$£%]/.test(text.slice(next.end, next.end + 2));
+    /** Whether the number is whole before the next digits. A number never ends right before digits that may be its own. */
+    const isOver = (next: Group) => {
+      if (digits.length < 9) return false;
+      const code = isAbroad ? digits : digits.startsWith("00") ? digits.slice(2) : null, length = code === null ? undefined : FIXED.find(([own]) => code.startsWith(own))?.[1], arePairs = taken.length > 4 && taken.every((group) => group.digits.length === 2);
+      if (length !== undefined ? code!.length >= length : arePairs && (next.gap.includes("\n") || next.digits.length !== 2)) return true;
+      if (length !== undefined) return false;
+      return (!next.gap.includes("\n") && next.digits.length > Math.max(4, ...taken.map((group) => group.digits.length))) || /^[.,]\d|^ ?[€$£%]|^[.)] /.test(text.slice(next.end, next.end + 2));
     };
-    const enough = () => { const code = isAbroad ? digits : digits.startsWith("00") ? digits.slice(2) : null; return code === null ? 10 : (LENGTHS.find(([own]) => code.startsWith(own))?.[1] ?? 11) + (isAbroad ? 0 : 2); };
     for (let to = from + 1; to < groups.length && !isOver(groups[to]!); to++) {
       const next = groups[to]!, isShort = [...taken, next].every((group) => group.digits.length < 3);
       if (!PHONE_GAP.test(next.gap) || digits.length + next.digits.length > 15) break;
       if (next.gap.includes("\t") && !isAbroad && !(isShort && taken.every((group) => group.digits.length === next.digits.length))) break; // another cell, but for a box for each digit or each pair
-      if (isDate(text.slice(next.start))) break;
+      if (isOther(text.slice(next.start))) break;
       let line = next.digits.length;
       for (let at = to + 1; at < groups.length && /^[ .()/-]+$/.test(groups[at]!.gap); at++) line += groups[at]!.digits.length;
       if (next.gap.includes("\n") && !isAbroad && taken.length < 2 && digits.length < 4 && line < 6) break; // a column of small numbers
-      if (next.digits[0] === "0" && line >= 9 && (next.gap.includes("\n") || digits.length >= 9)) break; // a number of its own
+      if (line >= 9 && (next.digits[0] === "0" ? digits.length >= 9 || (next.gap.includes("\n") && digits.length > 4) : next.gap.includes("\n") && digits.length >= 9)) break; // a number of its own
       taken.push(next);
       digits += next.digits;
     }
-    if (digits.length >= 9 && digits.length <= 15) found.push([start, taken.at(-1)!.end]);
+    const end = taken.at(-1)!.end;
+    if (digits.length >= 9 && digits.length <= 15) found.push([start, end + (EXTENSION.exec(text.slice(end, end + 24))?.[0].length ?? 0)]);
   });
   for (const shape of [AMERICAN, NINE]) for (const { 0: said, index } of text.matchAll(shape)) if (said.split("\n").length < 3 && !found.some(([start, end]) => index < end && start < index + said.length)) found.push([index, index + said.length]);
   return found;

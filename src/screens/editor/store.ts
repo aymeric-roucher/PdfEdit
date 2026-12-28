@@ -56,7 +56,7 @@ export class Editor {
   readonly contents = new Map<number, PageContent>();
   readonly boxes = new Map<string, TextBoxElement>(); // the texts on screen, by nameOfPlace
   readonly fonts: FontShelf;
-  unread: string[] = []; // what the last search could not read, told again once the file is saved
+  unread: Pick<Told, "warnings" | "notes"> = { warnings: [], notes: [] }; // what the last search could not read, told again once the file is saved
   readonly told = new Set<string>(); // the fonts whose missing letters the person knows about
   private readonly loading = new Map<number, Promise<PageContent>>();
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
@@ -468,7 +468,7 @@ export class Editor {
     const { changes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
     this.notify();
-    return { ...saved, warnings: [...saved.warnings, ...this.unread] };
+    return { ...saved, warnings: [...saved.warnings, ...this.unread.warnings], notes: [...saved.notes, ...this.unread.notes] };
   }
 
   close(): void {

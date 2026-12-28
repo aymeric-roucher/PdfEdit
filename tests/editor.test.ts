@@ -550,8 +550,9 @@ test.each<[string, string | string[], string[]]>([
   ["a wide box for each digit", boxes(PHONE, 55), [PHONE]],
   ["text recognition", [`IBAN ${ACCOUNT}`, "Call 06 12 34", "56 78 please", `Card ${CARD}`, MAIL], [ACCOUNT, PHONE, CARD, MAIL]],
   ["the end of a long number", lines(["Ring 0171 234 567 89 or", "+49 171 234 567 89 now", "0049 151 23456712", "Fax.0612345678 Fax_0712345678"]), ["0171 234 567 89", "+49 171 234 567 89", "0049 151 23456712", "0612345678", "0712345678"]],
+  ["with an extension", lines(["020 7946 0958 ext. 204"]), ["020 7946 0958 ext. 204"]],
   ["other ways to write a phone", lines(["0475/12.34.56", "030/12345678", "1-800-555-0199", "612 345 678", "06/12/34/56/78", "write or call 07", "12 34 56 79 soon"]), ["0475/12.34.56", "030/12345678", "1-800-555-0199", "612 345 678", "06/12/34/56/78", "07 12 34 56 79"]],
-  ["dates and amounts are not phones", lines(["01.02.2024 03.04.2024", "05/06/2024 1 250,00", "from 01-02-2024 to 07-08-2025", "0.20 1500.00 2400.00"]), []],
+  ["dates and amounts are not phones", lines(["01.02.2024 03.04.2024", "05/06/2024 1 250,00", "from 01-02-2024 to 07-08-2025", "0.20 1500.00 2400.00", "01.10.26 02.10", "01/12 02/12 03", "code 0001234 13"]), []],
   ["an address cut after a dot", lines(["Write to", "anna.", "martin@north.com"]), ["anna.martin@north.com"]],
   ["neighbours stay apart", lines([PHONE, "01 44 55 66 77"]) + lines(["07 98 76 54 32", "02 11 22 33 44"], 220) + lines(["thank you for the invoice.", "anna@north.com", "bob@south.org", "We remain"], 50, 600) + lines(["1 250,00", "2 400,00"], 400, 600), [PHONE, "01 44 55 66 77", "07 98 76 54 32", "02 11 22 33 44", "anna@north.com", "bob@south.org"]],
 ])("numbers and addresses to hide: %s", async (_, page, values) => {
@@ -627,5 +628,16 @@ test.each<[string, number, boolean]>([["over a picture", 22, true], ["over a pic
     expect(plain(openPdf(saved).loadPage(0).toStructuredText("").asText())).toBe(plain(`${all.join("").replace(PHONE, "")}NEIGHBOR`));
     const shown = openPdf(saved).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false);
     expect(shown.getPixels()[Math.round(100 + leading - 6) * shown.getStride() + 200]).toBeLessThan(60); // black in the middle of the words
+  }
+});
+
+// As they are written in 20 countries, with their code or without it.
+test.each(["+352 621 123 456", "+49 171 234 567 89", "0171 234 567 89", "+33 6 12 34 56 78", "06 12 34 56 78", "+32 475 12 34 56", "0475/12.34.56", "+44 7911 123456", "020 7946 0958", "+39 347 123 4567", "+34 612 345 678", "+351 912 345 678", "+31 6 12345678", "+41 79 123 45 67", "+43 664 123 45 678", "+45 20 12 34 56", "+46 70 123 45 67", "+47 412 34 567", "+48 512 345 678", "+420 601 123 456", "+30 691 234 5678", "+353 85 123 4567", "+1 212 555 0199", "+90 532 123 45 67", "+212 612 345 678", "0049 151 23456712", "089 123 45 67 - 12"])("no digit is left at the end of a phone number, wherever the line ends: %s", (phone) => {
+  const digits = (text: string): string => text.replace(/\D/g, "");
+  for (let cut = phone.startsWith("+") ? 2 : 1; cut <= phone.length; cut++) {
+    const parts = [phone.slice(0, cut).trimEnd(), phone.slice(cut).trimStart()];
+    if (!/\d$/.test(parts[0]!) || !/^(\d|$)/.test(parts[1]!)) continue;
+    const found = new EditDocument(written(lines([`Call Anna on ${parts[0]}`, `${parts[1]} in the morning`]))).find(0, "", ["phone"]).found;
+    expect(found.map(({ word }) => digits(word)), parts.join(" / ")).toEqual([digits(phone)]);
   }
 });

@@ -1,6 +1,6 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { checksum, isDate, luhn, type Kind } from "../../engine/edit-kinds";
+import { checksum, isOther, luhn, type Kind } from "../../engine/edit-kinds";
 import { areaOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
 import { say } from "../../ui/live";
 import { useTold } from "./Bars";
@@ -12,7 +12,7 @@ const NINE_DIGITS = /(?:\d\D*){9}/;
 /** What people hide the most. The engine finds it on the pages of the file, and these patterns in the paragraphs, also in what was typed since. */
 const KINDS: [id: Kind, name: string, needs: RegExp, pattern: RegExp, sure?: (text: string) => boolean][] = [ // `needs` is in the letters of a page that has one
   ["email", "Email addresses", /@/, /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g],
-  ["phone", "Phone numbers", NINE_DIGITS, /(?<![\w.,-])(?:\+|00)?\(?\d{1,4}\)?(?:[ .\-\u00a0\u202f]?\(?\d{1,4}\)?){2,6}(?![\w-])/g, (text) => { const digits = text.replace(/\D/g, ""); return digits.length >= 9 && digits.length <= 15 && (/^(\+|0|\()/.test(text) || /^\d{3}[ .-]\d{3}[ .-]\d{4}$/.test(text)) && !isDate(text) && !luhn(digits); }],
+  ["phone", "Phone numbers", NINE_DIGITS, /(?<![\w.,-])(?:\+|00)?\(?\d{1,4}\)?(?:[ .\-\u00a0\u202f]?\(?\d{1,4}\)?){2,6}(?![\w-])/g, (text) => { const digits = text.replace(/\D/g, ""); return digits.length >= 9 && digits.length <= 15 && (/^(\+|0|\()/.test(text) || /^\d{3}[ .-]\d{3}[ .-]\d{4}$/.test(text)) && !isOther(text) && !luhn(digits); }],
   ["card", "Card numbers", NINE_DIGITS, /(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, (text) => luhn(text.replace(/\D/g, ""))],
   ["iban", "Bank accounts (IBAN)", /[A-Z]{2}\d{2}/, /\b[A-Z]{2}\d{2}(?:[ \u00a0]?[A-Z0-9]{2,4}){3,8}\b/g, (text) => checksum(text.replace(/\s/g, ""))],
 ];
@@ -117,7 +117,9 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
         const text = textOf(block);
         for (const { pattern, sure } of patterns) for (const { index, 0: hit } of text.matchAll(pattern)) {
           if (!hit || !sure(hit) || found.some((other) => other.id === id && other.start < index + hit.length && index < other.end)) continue;
-          if (seen.length && areasOf(block, index, index + hit.length).some((area) => seen.some(({ areas }) => areas!.some((other) => touches(area, other))))) continue; // read on the page already
+          const places = seen.length ? areasOf(block, index, index + hit.length) : [], known = seen.filter(({ areas }) => areas!.some((other) => places.some((area) => touches(area, other)))), [only] = known;
+          if (known.length > 1 || (only && !(only.isKind && letters(hit).length > letters(only.text).length && letters(hit).includes(letters(only.text))))) continue; // read on the page already
+          if (only) seen.splice(seen.indexOf(only), 1); // the longer of the two
           found.push({ page, id, start: index, end: index + hit.length, text: hit, before: text.slice(Math.max(0, index - 24), index), after: text.slice(index + hit.length, index + hit.length + 24) });
         }
       }
@@ -139,7 +141,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   const recognized = onPages.recognized.length > 0 && `The words of ${pagesOf(onPages.recognized)} come from text recognition, which can misread a letter or a digit: look at ${onPages.recognized.length === 1 ? "it" : "them"} yourself.`;
   const other = redacting && kinds.some((kind) => kind !== "email") && "Numbers written in other ways, or cut between two columns or pages, are not found: look at the pages yourself.";
   const isRead = redacting && isAsked && searched === count;
-  useEffect(() => { if (isRead) editor.unread = [unsure, pictures, recognized, other].filter((note) => note !== false); }, [isRead, unsure, pictures, recognized, other]);
+  useEffect(() => { if (isRead) editor.unread = { warnings: [unsure, pictures, recognized].filter((note) => note !== false), notes: other ? [other] : [] }; }, [isRead, unsure, pictures, recognized, other]);
   // What was found is told once the person stops typing, even when it is the same as before.
   useEffect(() => {
     if (!isAsked || searched < count) return;
@@ -191,10 +193,6 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
           <button type="button" className="icon" aria-label="Previous" disabled={!matches.length} onClick={() => show(current - 1)}><ChevronUp aria-hidden /></button>
           <button type="submit" className="icon" aria-label="Next" disabled={!matches.length}><ChevronDown aria-hidden /></button>
         </div>
-        {other && <p className="other note">{other}</p>}
-        {unsure && <p className="unsure note">{unsure}</p>}
-        {pictures && <p className="pictures note">{pictures}</p>}
-        {recognized && <p className="recognized note">{recognized}</p>}
       </form>
       <ul>
         {matches.slice(0, 500).map((match, index) => (
@@ -204,7 +202,11 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
           </li>
         ))}
       </ul>
+      {unsure && <p className="unsure note">{unsure}</p>}
+      {pictures && <p className="pictures note">{pictures}</p>}
+      {recognized && <p className="recognized note">{recognized}</p>}
       <div className="panel-end">
+        {other && <p className="other">{other}</p>}
         {done && <p className="note">{done}</p>}
         <button type="button" className="button primary" disabled={!chosen.length || busy || searched < count} onClick={() => (redacting ? redact(chosen) : void replace(chosen))}>{redacting ? "Redact" : "Replace"} {chosen.length || ""}</button>
       </div>
