@@ -112,14 +112,17 @@ export function findCharts<Text extends Label>({ rules, panels, arts }: Drawings
     found.push({ box: around([chart, ...names.map((name) => name.box)]), own });
   }
   for (const bars of barsOf(fills, 1)) {
-    if (bars.length < 3 || found.some((chart) => isIn(bars[0]!.box, chart.box))) continue;
+    // Without an axis, wide ones may be cards.
+    if (bars.length < 3 || Math.max(...bars.map(({ box }) => span(box, 1))) < 1.2 * span(bars[0]!.box, 0) || found.some((chart) => isIn(bars[0]!.box, chart.box))) continue;
     // Several bars of one color or more stand side by side, and others may stand on them.
     const own = shapes.filter(({ box }) => bars.some((bar) => box[3] < bar.box[3] + 1 && box[0] > bar.box[0] - 1 && box[2] < bar.box[2] + 1 && box[3] > bar.box[1] - page[3] / 4));
     found.push({ box: around(own.map((shape) => shape.box)), own });
   }
-  // Parts of a circle, or other shapes of several colors: with a legend they are a chart.
+  // Parts of a circle, or other shapes of several colors: with a legend they are a chart. A quarter of a circle is read as a panel with a round corner. Rectangles may be the cells of a table.
+  const quarters = panels.filter(({ box, radius }) => radius > 0.2 * Math.max(span(box, 0), span(box, 1)));
+  const isPart = ({ box }: Shape): boolean => span(box, 0) > 8 && span(box, 1) > 8 && !found.some((chart) => isIn(box, chart.box));
   const groups: Shape[][] = [];
-  for (const art of [...arts.filter(({ filled }) => filled), ...fills].filter(({ box }) => span(box, 0) > 8 && span(box, 1) > 8 && !found.some((chart) => isIn(box, chart.box)))) {
+  for (const art of [...arts.filter(({ filled }) => filled), ...fills.filter(({ box }) => quarters.some((panel) => panel.box === box))].filter(isPart)) {
     const joined = groups.filter((group) => group.some(({ box }) => box[0] < art.box[2] + 3 && box[2] > art.box[0] - 3 && box[1] < art.box[3] + 3 && box[3] > art.box[1] - 3));
     for (const group of joined) groups.splice(groups.indexOf(group), 1);
     groups.push([art, ...joined.flat()]);

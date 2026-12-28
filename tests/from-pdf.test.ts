@@ -475,11 +475,23 @@ test("a large word across a page is apart from the texts over it, and alone in i
   expect([has(255, 0), has(0, 255)]).toEqual([true, false]);
 });
 
-test("cells with colors and numbers are a table, not a chart", () => {
+test.each<[kind: string, drawn: string[], texts: string[]]>([
+  ["a table with colors", ["Lyon", "Nantes", "Lille", "Paris"].flatMap((name, row) => [write(70, 560 - 20 * row, name), ...[5, 4, 3].map((value, column) => `0.${7 + (row + column) % 3} 1 0.8 rg ${200 + 80 * column} ${554 - 20 * row} 80 20 re f ${write(230 + 80 * column, 560 - 20 * row, 10 * (value - row))}`)]), ["Nantes", "40", "30", "20"]],
+  ["a calendar with a key", [
+    ...Array.from({ length: 20 }, (_, day) => `${day % 5 > 2 ? "1 0.7 0.5" : "0.8 0.9 1"} rg ${100 + 50 * (day % 5)} ${560 - 22 * Math.floor(day / 5)} 50 22 re f ${write(120 + 50 * (day % 5), 567 - 22 * Math.floor(day / 5), day + 1)}`),
+    `1 0.7 0.5 rg 100 470 7 7 re f ${write(111, 470, "Holidays")} 0.8 0.9 1 rg 180 470 7 7 re f ${write(191, 470, "Work days")}`,
+  ], ["6", "7", "8", "9", "10"]],
+])("%s is a table, not a chart", (_, drawn, texts) => {
   const pdf = new mupdf.PDFDocument();
-  const cells = ["Lyon", "Nantes", "Lille", "Paris"].map((name, row) => `${write(70, 560 - 20 * row, name)} ${[5, 4, 3].map((value, column) => `0.${7 + (row + column) % 3} 1 0.8 rg ${200 + 80 * column} ${554 - 20 * row} 80 20 re f ${write(230 + 80 * column, 560 - 20 * row, 10 * (value - row))}`).join(" ")}`);
-  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, cells.join(" ")));
-  expect(grid(readDocument(pdf))).toContainEqual(["Nantes", "40", "30", "20"]);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, drawn.join(" ")));
+  expect(grid(readDocument(pdf))).toContainEqual(texts);
+});
+
+test("cards of several heights with numbers are not a chart", () => {
+  const pdf = new mupdf.PDFDocument();
+  const cards = [82, 60, 45, 71].map((tall, index) => `0.1 0.2 0.4 rg ${50 + 100 * index} 500 90 ${tall} re f 1 g BT /F 18 Tf ${80 + 100 * index} 515 Td (${tall}) Tj ET ${write(75 + 100 * index, 485, "Orders")}`);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, cards.join(" ")));
+  expect(texts(readDocument(pdf))).toEqual(expect.arrayContaining(["82", "60", "45", "71"]));
 });
 
 test("titles with a color behind them are a row of their own, and show the columns", () => {
