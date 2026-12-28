@@ -364,9 +364,11 @@ test("keys on a button act on the button, not on the text that was changed", asy
 
 test("leaving with unsaved changes asks first", async ({ page }) => {
   const sheet = await open(page, "/edit-pdf", sample("macos")), questions: string[] = [];
-  page.on("dialog", (dialog) => { questions.push(dialog.message()); void (questions.length <= 2 ? dialog.dismiss() : dialog.accept()); });
+  page.on("dialog", (dialog) => { questions.push(dialog.type()); void (questions.length <= 3 ? dialog.dismiss() : dialog.accept()); });
   await sheet.locator(".text-box").first().click();
   await page.keyboard.type("x");
+  await page.evaluate(() => location.reload());
+  await expect.poll(() => questions).toEqual(["beforeunload"]);
   await page.goBack();
   await expect(sheet).toBeVisible();
   const behind = page.locator("header.top a[href='/merge-pdf']");
@@ -375,7 +377,7 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
   await expect(sheet).toBeVisible();
   await page.getByRole("button", { name: "Close the editor" }).click();
   await expect(page.getByTestId("file-input")).toBeAttached();
-  expect(questions).toHaveLength(3);
+  expect(questions).toEqual(["beforeunload", "confirm", "confirm", "confirm"]);
 });
 
 test("redacted words that are elsewhere are listed before saving", async ({ page }) => {
