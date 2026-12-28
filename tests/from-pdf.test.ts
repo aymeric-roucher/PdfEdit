@@ -443,3 +443,15 @@ test("a chart with lines behind its bars is a drawing, not a table", async () =>
   expect(tablesOf(layout.pages[0]!.blocks)).toEqual([]);
   expect(layout.pages[0]!.blocks.flatMap((block) => (block.kind === "picture" ? [block.words] : []))).toEqual(["0 100 200 300 120 250 180"]);
 });
+
+test("a large word across a page is apart from the texts over it, and alone in its picture", () => {
+  const pdf = new mupdf.PDFDocument();
+  const lines = ["The supplier carries out the services", "that are described in the schedule", "with all the care of a professional"].map((text, row) => `BT /F 10 Tf 60 ${540 - 14 * row} Td (${text}) Tj ET`).join(" ");
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, `1 0 0 rg BT /F 120 Tf 50 490 Td (DRAFT) Tj ET 0 0 1 rg ${lines}`));
+  const [page] = readDocument(pdf).pages;
+  expect(paragraphsOf(page!.blocks).map(plain)).toEqual(["The supplier carries out the services that are described in the schedule with all the care of a professional"]);
+  expect(page!.turned.map(({ picture }) => picture.words)).toEqual(["DRAFT"]);
+  const pixmap = new mupdf.Image(page!.turned[0]!.picture.bytes).toPixmap(), pixels = pixmap.getPixels(), parts = pixmap.getNumberOfComponents();
+  const has = (red: number, blue: number): boolean => pixels.some((_, index) => index % parts === 0 && pixels[index] === red && pixels[index + 2] === blue);
+  expect([has(255, 0), has(0, 255)]).toEqual([true, false]);
+});

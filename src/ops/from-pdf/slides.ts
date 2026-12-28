@@ -20,13 +20,16 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
   return {
     width: wide, height: tall,
     slides: layout.pages.map((page) => {
+      /** The watermarks are behind the other texts. */
+      const turned = (behind: boolean): Item[] => page.turned.filter(({ paragraph }) => (paragraph.angle === 0) === behind).map(({ paragraph }) => ({ kind: "text", box: paragraph.box, paragraphs: [paragraph], angle: paragraph.angle }));
       const scale = Math.min(wide / page.width, tall / page.height);
       return {
         page, scale, left: (wide - page.width * scale) / 2, top: (tall - page.height * scale) / 2,
         items: stacked([
           ...page.backdrop.map(drawingOf),
+          ...turned(true),
           ...itemsOf([...page.header, ...page.blocks, ...page.footer]),
-          ...page.turned.map(({ paragraph }): Item => ({ kind: "text", box: paragraph.box, paragraphs: [paragraph], angle: paragraph.angle })),
+          ...turned(false),
         ]),
       };
     }),

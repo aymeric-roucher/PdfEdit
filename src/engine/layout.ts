@@ -1365,6 +1365,11 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     return true;
   }
 
+  // A large text under others, like "DRAFT" across the page, is not one of their lines.
+  const watermarks = pieces.filter(({ box, size }) => size > 2.5 * context.bodySize && pieces.some((other) => other.size < 0.5 * size && holds(box, middle(other.box))));
+  pieces = pieces.filter((piece) => !watermarks.includes(piece));
+  const turned = [...raw.turned, ...watermarks.map((piece): Paragraph => ({ kind: "paragraph", box: piece.box, lines: [{ box: piece.box, baseline: piece.baseline, size: piece.size, runs: runsOf(piece.glyphs) }], runs: runsOf(piece.glyphs), align: "left", wraps: false, right: piece.box[2], indent: 0, leading: 1.2 * piece.size, angle: 0, tabs: [], level: 0 }))];
+
   // Bullets that are drawn.
   const bullets = new Set<Art>();
   for (const art of drawings.arts) {
@@ -1414,7 +1419,13 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape, order: Math.max(...seeds.filter((seed) => holds(box, middle(seed))).flatMap((seed) => drawings.order.get(seed) ?? [])), words: drawn && labels.length ? labels.map(textOf).join(" ") : undefined };
     (drawn ? pictures : backdrop).push(picture);
   }
-  function pictureOf(box: Box, text: boolean): Picture {
+  /** The picture of a turned or a large text. Over other texts it is alone in it, and its letters may be taller than its size. */
+  function pictureOfText({ box, lines: [line] }: Paragraph): Picture {
+    const { size } = line!;
+    const isOver = raw.pieces.some((piece) => piece.size < 0.5 * size && holds(box, middle(piece.box)));
+    return isOver ? pictureOf(grow(box, 0.1 * size, 0.3 * size), size) : pictureOf(box, true);
+  }
+  function pictureOf(box: Box, text: boolean | number): Picture {
     return { kind: "picture", box, ...(withPictures ? renderRegion(page, box, { text }) : { bytes: new Uint8Array(), type: "image/png" }) };
   }
   const drawnOver = (rule: Rule): boolean => pictures.some((picture) => holds(grow(picture.box, 2), rule.flat ? [(rule.from + rule.to) / 2, rule.at] : [rule.at, (rule.from + rule.to) / 2]));
@@ -1439,7 +1450,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   };
   calm(blocks);
   const ink = raw.pieces.reduce((sum, piece) => sum + inkOf(piece), 0);
-  return { number, width: x1 - x0, height: y1 - y0, background, backdrop, blocks, header: side(header), footer: side(footer), turned: raw.turned.map((paragraph) => ({ paragraph, picture: { ...pictureOf(paragraph.box, true), words: plain(paragraph) } })), scanned: outlined || (ink < 10 && drawings.images.some((image) => width(image) * height(image) > 0.4 * width(area) * height(area))) };
+  return { number, width: x1 - x0, height: y1 - y0, background, backdrop, blocks, header: side(header), footer: side(footer), turned: turned.map((paragraph) => ({ paragraph, picture: { ...pictureOfText(paragraph), words: plain(paragraph) } })), scanned: outlined || (ink < 10 && drawings.images.some((image) => width(image) * height(image) > 0.4 * width(area) * height(area))) };
 }
 
 /** Boxes that touch, together. */

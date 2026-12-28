@@ -1,8 +1,8 @@
 import { mupdf } from "./pdf";
 import type { Box, Picture } from "./layout";
 
-/** A part of a page as a picture, at the resolution of the images in it. Without `text`, only what is behind the text is drawn. */
-export function renderRegion(page: mupdf.PDFPage, box: Box, { text }: { text: boolean }): Pick<Picture, "bytes" | "type"> {
+/** A part of a page as a picture, at the resolution of the images in it. Without `text`, only what is behind the text is drawn. With a size, only the texts of this size. */
+export function renderRegion(page: mupdf.PDFPage, box: Box, { text }: { text: boolean | number }): Pick<Picture, "bytes" | "type"> {
   const [width, height] = [box[2] - box[0], box[3] - box[1]];
   const bounds = page.getBounds();
   const isPage = (path: mupdf.Path, matrix: mupdf.Matrix): boolean => {
@@ -23,14 +23,20 @@ export function renderRegion(page: mupdf.PDFPage, box: Box, { text }: { text: bo
   const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, area, true);
   pixmap.clear();
   const draw = new mupdf.DrawDevice(mupdf.Matrix.scale(scale, scale), pixmap);
+  const sized = (own: mupdf.Text, matrix: mupdf.Matrix): boolean => {
+    let found = false;
+    own.walk({ showGlyph: (_font, place) => { const [a, b, c, d] = mupdf.Matrix.concat(place, matrix); found ||= Math.abs(Math.sqrt(Math.abs(a * d - b * c)) - Number(text)) < 1; } });
+    return found;
+  };
+  const shows = (own: mupdf.Text, matrix: mupdf.Matrix): boolean => (typeof text === "number" ? sized(own, matrix) : text);
   const color = (parts: number[]) => parts as mupdf.Color;
   const kept = new mupdf.Device({
-    fillPath: (path, evenOdd, matrix, space, paint, alpha) => { if (!isPage(path, matrix)) draw.fillPath(path, evenOdd, matrix, space, color(paint), alpha); },
-    strokePath: (path, stroke, matrix, space, paint, alpha) => draw.strokePath(path, stroke, matrix, space, color(paint), alpha),
+    fillPath: (path, evenOdd, matrix, space, paint, alpha) => { if (typeof text !== "number" && !isPage(path, matrix)) draw.fillPath(path, evenOdd, matrix, space, color(paint), alpha); },
+    strokePath: (path, stroke, matrix, space, paint, alpha) => { if (typeof text !== "number") draw.strokePath(path, stroke, matrix, space, color(paint), alpha); },
     clipPath: (...all) => draw.clipPath(...all),
     clipStrokePath: (...all) => draw.clipStrokePath(...all),
-    fillText: (own, matrix, space, paint, alpha) => { if (text) draw.fillText(own, matrix, space, color(paint), alpha); },
-    strokeText: (own, stroke, matrix, space, paint, alpha) => { if (text) draw.strokeText(own, stroke, matrix, space, color(paint), alpha); },
+    fillText: (own, matrix, space, paint, alpha) => { if (shows(own, matrix)) draw.fillText(own, matrix, space, color(paint), alpha); },
+    strokeText: (own, stroke, matrix, space, paint, alpha) => { if (shows(own, matrix)) draw.strokeText(own, stroke, matrix, space, color(paint), alpha); },
     clipText: (...all) => draw.clipText(...all),
     clipStrokeText: (...all) => draw.clipStrokeText(...all),
     fillShade: (...all) => draw.fillShade(...all),
