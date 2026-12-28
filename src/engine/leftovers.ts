@@ -170,10 +170,40 @@ export function cutShared(pdf: Pdf, pages: number[], shared: Set<number>, before
   return hiding;
 }
 
-/** How many drawings cross a frame after a cut, whole, and how many repeated patterns are left. */
-export function crossing(pdf: Pdf, index: number, frame: Box): { drawings: number; patterns: number } {
+/** Whether something draws more than boxes and gradients, itself or in what it places. */
+function hasContent(part: Obj, seen = new Set<number>()): boolean {
+  if (!part.isStream() || seen.has(numberOf(part))) return false;
+  seen.add(numberOf(part));
+  return parseContent(part.readStream().asUint8Array().slice()).some(({ name, operands }) => {
+    if (name !== "Do") return /^(Tj|TJ|'|"|BI|l|c|v|y)$/.test(name);
+    const drawing = part.get("Resources", "XObject", written(operands[0]!));
+    return !isKind(drawing, "Subtype", "Form") || hasContent(drawing, seen);
+  });
+}
+
+/** What a cut leaves whole: drawings that cross the frame, and patterns and masks, which are drawn from a part of their own. Unused ones must be gone. */
+export function crossing(pdf: Pdf, index: number, frame: Box): { drawings: number; patterns: number; masks: number } {
   const page = pdf.loadPage(index);
-  const found = { drawings: 0, patterns: 0 };
+  const found = { drawings: 0, patterns: 0, masks: 0 };
+  const seen = new Set<number>();
+  const count = (resources: Obj): void => {
+    // An empty pattern stands for one that is no longer painted.
+    for (const [, pattern] of entries(resources.get("Pattern"))) if (pattern.isStream() && !seen.has(numberOf(pattern))) {
+      seen.add(numberOf(pattern));
+      if (parseContent(pattern.readStream().asUint8Array().slice()).length) found.patterns++;
+    }
+    for (const [, state] of entries(resources.get("ExtGState"))) {
+      const mask = state.get("SMask", "G");
+      if (!mask.isStream() || seen.has(numberOf(mask))) continue;
+      seen.add(numberOf(mask));
+      if (hasContent(mask)) found.masks++;
+    }
+    for (const [, drawing] of entries(resources.get("XObject"))) if (isKind(drawing, "Subtype", "Form") && !seen.has(numberOf(drawing))) {
+      seen.add(numberOf(drawing));
+      count(drawing.get("Resources"));
+    }
+  };
+  count(page.getObject().getInheritable("Resources"));
   const look = (path: mupdf.Path, ctm: Matrix) => {
     const points: [number, number][] = [];
     const add = (x: number, y: number) => { points.push([ctm[0] * x + ctm[2] * y + ctm[4], ctm[1] * x + ctm[3] * y + ctm[5]]); };
@@ -184,7 +214,6 @@ export function crossing(pdf: Pdf, index: number, frame: Box): { drawings: numbe
   };
   const device = new mupdf.Device({
     fillPath: (path, _evenOdd, ctm) => look(path, ctm), strokePath: (path, _stroke, ctm) => look(path, ctm), clipPath: (path, _evenOdd, ctm) => look(path, ctm), clipStrokePath: (path, _stroke, ctm) => look(path, ctm),
-    beginTile: () => { found.patterns++; return 0; },
   });
   page.runPageContents(device, mupdf.Matrix.identity);
   device.close();

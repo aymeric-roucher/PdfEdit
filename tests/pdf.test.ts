@@ -175,6 +175,10 @@ describe("organize", () => {
     ["an entry that a program added", two({ 9: "<</Holder 7 0 R>>" }, { first: "/Extra 9 0 R", root: "/Company(Secret)" })],
     ["a bookmark that leads nowhere", two(MARK(""), { root: "/Outlines 8 0 R" })],
     ["a bookmark that runs a script", two(MARK("/A<</S/JavaScript/JS(this.pageNum=1)>>"), { root: "/Outlines 8 0 R" })],
+    ["the name of a layer", two({ 8: "<</Type/OCG/Name(Secret)>>", 9: "<</Type/OCG/Name(Kept)>>", 4: ["", `/OC /A BDC ${line("Public")}EMC`] }, { own: "/Resources<</Font<</F 5 0 R>>/Properties<</A 9 0 R>>>>", second: "/Annots[<</Type/Annot/Subtype/Square/Rect[0 0 9 9]/OC 8 0 R>>]", root: "/OCProperties<</OCGs[8 0 R 9 0 R]/D<</ON[9 0 R]/Order[[(Secret)8 0 R]9 0 R]>>>>" })],
+    ["the choice of a group of buttons", two({ 8: "<</FT/Btn/Ff 49152/T(b)/V/Secret/Kids[9 0 R 10 0 R]>>", 9: "<</Type/Annot/Subtype/Widget/Parent 8 0 R/Rect[0 0 10 10]/AS/Off>>", 10: "<</Type/Annot/Subtype/Widget/Parent 8 0 R/Rect[0 0 10 10]/AS/Secret>>" }, { first: "/Annots[9 0 R]", second: "/Annots[10 0 R]", root: "/AcroForm<</Fields[8 0 R]>>" })],
+    ["the old list of named places", two({ 8: "<</D[6 0 R/Fit]/T(Secret)>>" }, { root: "/Dests<</Secret 8 0 R/Kept[3 0 R/Fit]>>" })],
+    ["the parts of a print run", two({ 8: "<</Type/DPartRoot/DPartRootNode 9 0 R>>", 9: "<</Type/DPart/Parent 8 0 R/DParts[[10 0 R 11 0 R]]>>", 10: "<</Type/DPart/Parent 9 0 R/Start 3 0 R>>", 11: "<</Type/DPart/Parent 9 0 R/Start 6 0 R/DPM<</Name(Secret)>>>>" }, { first: "/DPart 10 0 R", second: "/DPart 11 0 R", root: "/DPartRoot 8 0 R" })],
     ["the summary of a table", two({ 11: "<</Type/StructTreeRoot/K 12 0 R>>", 12: "<</Type/StructElem/S/Table/P 11 0 R/K[13 0 R 14 0 R]/A[<</O/Table/Summary(Secret)>>0]>>", 13: "<</Type/StructElem/S/P/P 12 0 R/K<</Type/MCR/Pg 6 0 R/MCID 0>>>>", 14: "<</Type/StructElem/S/P/P 12 0 R/Pg 3 0 R/K 0>>" }, { root: "/StructTreeRoot 11 0 R" })],
     ["one drawing of which each page shows a part", two({ 4: ["", "/X Do"], 7: ["", "1 0 0 1 0 600 cm /X Do"], 8: [`/Type/XObject/Subtype/Form/BBox[0 -600 400 600]${FONT}`, line("Public") + line("Secret", -100)] }, { own: "/Resources<</XObject<</X 8 0 R>>>>" })],
     ["one content of which each page shows a part", writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R 6 0 R]/Count 2>>", 3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 600]${FONT}/Contents 4 0 R>>`, 6: `<</Type/Page/Parent 2 0 R/MediaBox[200 0 400 600]${FONT}/Contents 4 0 R>>`, 4: ["", `${line("Public")}1 0 0 1 200 0 cm ${line("Secret")}`], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>" })],
@@ -189,12 +193,20 @@ describe("organize", () => {
     }
   });
 
+  test("a script that can name a field of another page is announced", async () => {
+    const bytes = two({ 8: "<</Type/Annot/Subtype/Widget/FT/Tx/T(total)/Rect[0 0 100 20]/AA<</C<</S/JavaScript/JS(getField\\('Secret'\\))>>>>>>" }, { first: "/Annots[8 0 R]", root: "/AcroForm<</Fields[8 0 R]>>" });
+    for (const [tool, options] of [["split-pdf", {}], ["delete-pages", plan(0)]] as const) expect((await run(tool, [file(bytes)], options)).notes!.join()).toContain("The scripts of the fields that are kept can name fields of the other pages. Remove metadata takes them out.");
+  });
+
   const cropped = (objects: Objects, content = "", page = "", root = "", resources = "") => writePdf({ 1: `<</Type/Catalog/Pages 2 0 R${root}>>`, 2: "<</Type/Pages/Kids[3 0 R]/Count 1>>", 3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Resources<</Font<</F 5 0 R>>${resources}>>/Contents 4 0 R${page}>>`, 4: ["", line("Public", 300) + content], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>", ...objects });
   const PATTERN: [string, string] = [`/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 99 40]/XStep 99/YStep 40${FONT}`, line("Secret", 10)];
   test.each<[string, Uint8Array, RegExp | null]>([
     ["a field", cropped({ 8: FIELD.replace("[0 0 100 20]", "[50 550 150 570]/P 3 0 R") }, "", "/Annots[8 0 R]", "/AcroForm<</Fields[8 0 R]>>"), null],
     ["a repeated pattern", cropped({ 8: PATTERN }, "/Pattern cs /P scn 50 550 99 40 re f", "", "", "/Pattern<</P 8 0 R>>"), null],
-    ["a pattern across the edge", cropped({ 8: PATTERN }, "/Pattern cs /P scn 50 100 99 400 re f", "", "", "/Pattern<</P 8 0 R>>"), /1 repeated pattern/],
+    ["a pattern across the edge", cropped({ 8: PATTERN }, "/Pattern cs /P scn 50 100 99 400 re f", "", "", "/Pattern<</P 8 0 R>>"), /1 pattern/],
+    ["a pattern that shows once", cropped({ 8: PATTERN }, "/Pattern cs /P scn 50 260 40 200 re f", "", "", "/Pattern<</P 8 0 R>>"), /1 pattern/],
+    ["words in a mask", cropped({ 8: "<</Type/ExtGState/SMask<</S/Alpha/G 9 0 R>>>>", 9: [`/Type/XObject/Subtype/Form/BBox[0 0 400 600]/Group<</S/Transparency>>${FONT}`, line("Secret")] }, "/G gs 50 290 100 30 re f", "", "", "/ExtGState<</G 8 0 R>>"), /1 mask/],
+    ["the bookmark of a part", cropped({ 8: "<</First 9 0 R/Last 9 0 R/Count 1>>", 9: "<</Title(Secret)/Parent 8 0 R/Dest[3 0 R/XYZ 0 520 0]>>" }, line("Other"), "", "/Outlines 8 0 R"), /1 bookmark leads to a part that was cut off/],
     ["a drawing across the edge", cropped({}, "100 300 m 110 310 l 177 555 l 33 566 l h f"), /1 drawing/],
   ])("cropping for good takes away %s, or says that it stays", async (_, bytes, stays) => {
     const { files, notes } = await run("crop-pdf", [file(bytes)], { frames: JSON.stringify([[0, 250, 400, 350]]), remove: true });
@@ -805,10 +817,39 @@ describe("security", () => {
     });
     const { files, notes } = await run("remove-metadata", [file(bytes)]);
     expect(everythingIn(files[0]!.bytes).match(/.*Secret.*/g)).toBeNull();
-    for (const part of ["2 scripts and actions", "1 digital signature", "hidden data in 3 pictures", "comments in the code", "What can still say something"]) expect(notes![0]).toContain(part);
+    for (const part of ["2 scripts and actions", "1 digital signature", "hidden data in 3 pictures", "comments in the code", "Not looked at"]) expect(notes![0]).toContain(part);
     expect(difference(bytes, checked(files[0]!.bytes))).toBe(0);
     expect(open(files[0]!.bytes).loadPage(0).getLinks()).toHaveLength(1);
     expect(everythingIn(files[0]!.bytes)).toContain("(100% kept)");
+  });
+
+  const LINK = "/Type/Annot/Subtype/Link/Rect[0 0 9 9]";
+  test.each<[string, string, string, string, string]>([
+    ["included figures", "", "", "/PTEX.FileName(Secret.pdf)/PTEX.InfoDict<</Author(Secret)>>/OPI<</2.0<</F(Secret)>>>>/Ref<</F(Secret)>>/Author(Secret)", ""],
+    ["comments and links", "", `/Annots[<</Type/Annot/Subtype/Square/Rect[0 0 9 9]/NM(Secret)/Company(Secret)>><<${LINK}/A<</S/URI/URI(https://example.com/)/By(Secret)>>/PA<</S/URI/URI(https://Secret)>>>>]`, "", ""],
+    ["marks in the page", "", "", "", "/PlacedGraphic<</Author(Secret)/MCID 0/ActualText(\\200\u20ac)>>BDC EMC /Listed/M BDC EMC"],
+    ["the structure", "/StructTreeRoot<</Type/StructTreeRoot/K<</Type/StructElem/S/P/P 1 0 R/Pg 3 0 R/K 0/T(Secret)/A<</O/UserProperties/P[<</N(Author)/V(Secret)>>]>>>>>>", "", "", ""],
+    ["the parts of a print run", "/DPartRoot 9 0 R", "/DPart 9 0 R", "", ""],
+    ["settings of the document", "/Legal<</Attestation(Secret)>>/URI<</Base(https://Secret)>>/ViewerPreferences<</DisplayDocTitle true/Company(Secret)>>/Collection<</Schema<</A<</N(Secret)>>>>>>/OCProperties<</OCGs[]/D<</Name(Secret)>>>>/AcroForm<</Fields[]/Maker(Secret)>>", "", "", ""],
+  ])("remove metadata from %s", async (_, root, page, drawing, content) => {
+    const bytes = writePdf({
+      1: `<</Type/Catalog/Pages 2 0 R${root}>>`, 2: "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+      3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Contents 4 0 R/Resources<</XObject<</X 5 0 R/I 6 0 R>>/Properties<</M<</Lang(fr)${content && "/Author(Secret)"}>>>>>>${page}>>`,
+      4: ["", Buffer.from(`${content} /X Do q 50 0 0 50 9 9 cm /I Do Q`.replace("\u20ac", "\x80"), "latin1")],
+      5: [`/Type/XObject/Subtype/Form/BBox[0 0 400 600]${drawing}`, "1 0 0 rg 90 90 50 50 re f"], 6: [`/Type/XObject/Subtype/Image/Width 1/Height 1/BitsPerComponent 8/ColorSpace/DeviceGray${drawing}`, "a"],
+      9: "<</Type/DPart/Start 3 0 R/DPM<</Name(Secret)>>>>",
+    });
+    expect(everythingIn(bytes)).toContain("Secret");
+    const { files, notes } = await run("remove-metadata", [file(bytes)]);
+    const all = everythingIn(checked(files[0]!.bytes));
+    expect(all.match(/.*Secret.*/g)).toBeNull();
+    expect(notes![0]).toContain("Removed: notes that programs left in the file.");
+    expect(difference(bytes, files[0]!.bytes)).toBe(0);
+    if (content) {
+      for (const word of ["/MCID 0", "Lang"]) expect(all).toContain(word);
+      expect(Buffer.from(open(files[0]!.bytes).findPage(0).get("Contents").readStream().asUint8Array()).toString("latin1")).toContain("/ActualText (\\200\x80)");
+    }
+    if (page.includes("Link")) expect(open(files[0]!.bytes).loadPage(0).getLinks()[0]!.getURI()).toBe("https://example.com/");
   });
 
   test.each<[string, Options, string]>([

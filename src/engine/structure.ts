@@ -1,5 +1,6 @@
+import { forgetUnknown, kindOf } from "./known";
 import { mupdf, type Pdf } from "./pdf";
-import { pageContent, parseContent } from "../ops/content";
+import { latinBytes, pageContent, parseContent } from "../ops/content";
 import { entries, items, rootOf, type Obj } from "../ops/objects";
 
 const isKind = (value: Obj, key: string, name: string): boolean => value.get(key).toString() === `/${name}`;
@@ -123,7 +124,7 @@ function forgetHiddenText(pdf: Pdf, page: Obj, memory: Memory): void {
     }
     if (!at) continue;
     text += latin.decode(content.subarray(at));
-    const bytes = Uint8Array.from(text, (char) => LATIN.get(char) ?? char.charCodeAt(0));
+    const bytes = latinBytes(text);
     if (holder.isStream()) holder.writeStream(bytes);
     else holder.put("Contents", pdf.addStream(bytes, {}));
     // A list of properties that nothing names any more would keep the text.
@@ -131,9 +132,6 @@ function forgetHiddenText(pdf: Pdf, page: Obj, memory: Memory): void {
     for (const [name] of entries(resources.get("Properties"))) if (!used.has(`/${name}`)) resources.get("Properties").delete(name);
   }
 }
-
-/** The decoder reads some bytes as other letters, as browsers do. */
-const LATIN = new Map(Array.from({ length: 256 }, (_, byte) => [latin.decode(Uint8Array.of(byte)), byte]));
 
 // Everything that leads to something
 
@@ -220,7 +218,23 @@ export function prune(pdf: Pdf, pages: Obj[] = Array.from({ length: pdf.countPag
     }
   }
 
-  if (isLess || memory) for (const holder of [root, ...pages]) forgetCustom(holder);
+  if (isLess || memory) {
+    forgetUnknown(root, "root");
+    for (const page of pages) forgetUnknown(page, "page");
+  }
+  if (isLess) {
+    // What each part of a print run is for, such as the name of who receives it.
+    for (const holder of [root, ...pages]) for (const key of ["DPartRoot", "DPart"]) holder.delete(key);
+    const layers = unusedLayers(root, pages);
+    for (const layer of layers) gone.add(numberOf(layer));
+    const settings = root.get("OCProperties");
+    if (layers.length && layers.length === settings.get("OCGs").length) root.delete("OCProperties");
+    else if (layers.length) for (const setting of [settings.get("D"), ...items(settings.get("Configs"))]) {
+      const order = setting.get("Order");
+      dropFrom(order, isGone);
+      forgetHeadings(order);
+    }
+  }
   /** When pages went away, a bookmark that does not say where it leads could speak of them. */
   const isUnsure = (item: Obj): boolean => {
     if (!isLess || !item.get("Dest").isNull()) return false;
@@ -232,12 +246,13 @@ export function prune(pdf: Pdf, pages: Obj[] = Array.from({ length: pdf.countPag
   if (!root.get("Outlines").isNull() && root.get("Outlines", "First").isNull()) root.delete("Outlines");
   pruneThreads(root.get("Threads"), (bead) => isDeadPage(bead.get("P")), gone);
   // The second copy of a form, called XFA, has the values of all the fields.
-  if (pruneFields(root.get("AcroForm", "Fields"), isGone, gone)) root.get("AcroForm").delete("XFA");
+  if (pruneFields(pdf, root.get("AcroForm", "Fields"), isGone, gone)) root.get("AcroForm").delete("XFA");
   const tree = root.get("StructTreeRoot");
   if (tree.isDictionary()) {
     const left = pruneStructure(pdf, tree, pages, { live, isGone, gone, memory });
     if (!left) for (const key of ["StructTreeRoot", "MarkInfo"]) root.delete(key);
   }
+  for (const [name, place] of entries(root.get("Dests"))) if (isDeadPlace(place)) root.get("Dests").delete(name);
   const places = root.get("Names", "Dests");
   if (places.isDictionary()) writePairs(pdf, places, "Names", pairsOf(places, "Names").filter(([, place]) => !isDeadPlace(place)));
   if (memory) for (const page of pages) if (memory.numbered.has(numberOf(page))) forgetHiddenText(pdf, page, memory);
@@ -277,6 +292,14 @@ export function prune(pdf: Pdf, pages: Obj[] = Array.from({ length: pdf.countPag
       } else if (isGone(value) || (/^(Dest|OpenAction|A|Next|D)$/.test(key) ? isDeadPlace(value) : value.isArray() && isDeadPlace(value))) holder.delete(key);
       else visit(value);
     }
+  }
+}
+
+/** Takes what is gone out of a list, and out of the lists in it. */
+function dropFrom(list: Obj, isGone: (value: Obj) => boolean): void {
+  for (let at = items(list).length - 1; at >= 0; at--) {
+    if (isGone(list.get(at))) list.delete(at);
+    else dropFrom(list.get(at), isGone);
   }
 }
 
@@ -340,14 +363,16 @@ function pruneThreads(threads: Obj, isDead: (bead: Obj) => boolean, gone: Set<nu
 }
 
 /** Returns whether a field went away. */
-function pruneFields(list: Obj, isGone: (value: Obj) => boolean, gone: Set<number>, depth = 0): boolean {
+function pruneFields(pdf: Pdf, list: Obj, isGone: (value: Obj) => boolean, gone: Set<number>, depth = 0): boolean {
   if (depth > 50) return false;
   let lost = false;
   for (let at = items(list).length - 1; at >= 0; at--) {
     const field = list.get(at);
     const kids = field.get("Kids");
     if (kids.isArray() && kids.length) {
-      lost = pruneFields(kids, isGone, gone, depth + 1) || lost;
+      const hasLost = pruneFields(pdf, kids, isGone, gone, depth + 1);
+      lost ||= hasLost;
+      if (hasLost && kids.length) forgetChoice(pdf, field);
       if (kids.length) continue;
     } else if (!isGone(field)) continue;
     if (field.isIndirect()) gone.add(numberOf(field));
@@ -357,19 +382,41 @@ function pruneFields(list: Obj, isGone: (value: Obj) => boolean, gone: Set<numbe
   return lost;
 }
 
-/** What the PDF standard has for a document and for a page. Programs add entries of their own, which no reader shows. */
-const KNOWN = {
-  root: new Set("Type Version Extensions Pages PageLabels Names Dests ViewerPreferences PageLayout PageMode Outlines Threads OpenAction AA URI AcroForm Metadata StructTreeRoot MarkInfo Lang OutputIntents OCProperties Perms Legal Requirements Collection NeedsRendering DSS AF DPartRoot".split(" ")),
-  page: new Set("Type Parent LastModified Resources MediaBox CropBox BleedBox TrimBox ArtBox BoxColorInfo Contents Rotate Group Thumb B Dur Trans Annots AA Metadata PieceInfo StructParents Tabs TemplateInstantiated PresSteps UserUnit VP AF OutputIntents DPart".split(" ")),
-  list: new Set("Type Parent Kids Count Resources MediaBox CropBox Rotate".split(" ")),
-};
+/** The choice of a group of buttons can be a button that went away, and its list gives the names of them all. */
+function forgetChoice(pdf: Pdf, field: Obj): void {
+  if (field.getInheritable("FT").toString() !== "/Btn") return;
+  const states = new Set(items(field.get("Kids")).flatMap((kid) => [...entries(kid.get("AP", "N")).map(([name]) => name), kid.get("AS").isName() ? kid.get("AS").asName() : "Off"]));
+  for (const key of ["V", "DV"]) if (field.get(key).isName() && !states.has(field.get(key).asName())) field.put(key, pdf.newName("Off"));
+  for (const [index] of items(field.get("Opt")).entries()) if (!states.has(String(index))) field.get("Opt").put(index, pdf.newString(""));
+}
 
-/** Takes away the entries that programs added to the document or to a page, and the addresses of captured web pages. Returns how many there were. */
-export function forgetCustom(holder: Obj): number {
-  const known = isKind(holder, "Type", "Page") ? KNOWN.page : isKind(holder, "Type", "Pages") ? KNOWN.list : KNOWN.root;
-  const others = entries(holder).filter(([key]) => !known.has(key));
-  for (const [key] of others) holder.delete(key);
-  return others.length;
+/** The layers that nothing on these pages is on. */
+function unusedLayers(root: Obj, pages: Obj[]): Obj[] {
+  const layers = items(root.get("OCProperties", "OCGs"));
+  if (!layers.length) return [];
+  const seen = new Set<number>();
+  const waiting = pages.flatMap((page) => [page.getInheritable("Resources"), page.get("Annots")]);
+  for (let holder = waiting.pop(); holder; holder = waiting.pop()) {
+    if (holder.isIndirect()) {
+      if (seen.has(numberOf(holder))) continue;
+      seen.add(numberOf(holder));
+    }
+    if (holder.isArray()) waiting.push(...items(holder));
+    // From a comment, these lead out of the page.
+    const isComment = kindOf(holder) === "comment";
+    for (const [key, value] of entries(holder)) if (!(isComment && /^(Parent|P|Dest|A|AA|Popup|IRT)$/.test(key)) && (value.isArray() || value.isDictionary())) waiting.push(value);
+  }
+  return layers.filter((layer) => !seen.has(numberOf(layer)));
+}
+
+/** The list of layers can have headings, which go with the last of their layers. */
+function forgetHeadings(order: Obj): void {
+  for (let at = items(order).length - 1; at >= 0; at--) {
+    const group = order.get(at);
+    if (!group.isArray()) continue;
+    forgetHeadings(group);
+    if (items(group).every((item) => item.isString() || item.isNull())) order.delete(at);
+  }
 }
 
 /** What the attributes of an element say in words: the summary of a table, the name of a field. */

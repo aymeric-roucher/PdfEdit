@@ -13,6 +13,11 @@ const DELIMITERS = new Set([..."()<>[]{}/%"].map((char) => char.charCodeAt(0)));
 const latin = new TextDecoder("latin1");
 const encoder = new TextEncoder();
 
+/** The decoder reads some bytes as other letters, as browsers do. */
+const LATIN = new Map(Array.from({ length: 256 }, (_, byte) => [latin.decode(Uint8Array.of(byte)), byte]));
+/** The bytes that were read as this text. */
+export const latinBytes = (text: string): Uint8Array => Uint8Array.from(text, (char) => LATIN.get(char) ?? char.charCodeAt(0));
+
 /** Reads the drawing instructions of a page. Comments are not instructions: `onComment` gets their places. */
 export function parseContent(bytes: Uint8Array, onComment?: (start: number, end: number) => void): Operation[] {
   const operations: Operation[] = [];

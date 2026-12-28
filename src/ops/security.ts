@@ -1,7 +1,8 @@
 import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
-import { forgetCustom, prune } from "../engine/structure";
+import { forgetUnknown, isKnownMark, kindOf } from "../engine/known";
+import { prune } from "../engine/structure";
 import { UserError, type Op } from "../types";
-import { join, pageContent, parseContent, type Operation } from "./content";
+import { join, latinBytes, pageContent, parseContent } from "./content";
 import { COMPACT, eachPdf, entries, everyDictionary, formFields, items, plural, rootOf, type Obj } from "./objects";
 import { qpdf } from "./wasm";
 
@@ -98,12 +99,22 @@ const isEmbedded = (filter: string): boolean => /^\/(DCTDecode|DCT|JPXDecode)$/.
 const LONG: Record<string, string> = { AHx: "ASCIIHexDecode", A85: "ASCII85Decode", LZW: "LZWDecode", Fl: "FlateDecode", RL: "RunLengthDecode" };
 
 /** Cleans what draws a page: comments between the instructions, and the files of pictures written among them. Gives null when there was nothing. */
-function cleanDrawing(pdf: Pdf, bytes: Uint8Array): { bytes: Uint8Array; comments: number; pictures: number } | null {
+function cleanDrawing(pdf: Pdf, bytes: Uint8Array): { bytes: Uint8Array; comments: number; pictures: number; marks: number } | null {
   const changes: { start: number; end: number; put: Uint8Array }[] = [];
   const nothing = new Uint8Array();
-  const pictures: Operation[] = parseContent(bytes, (start, end) => changes.push({ start, end, put: nothing })).filter(({ name }) => name === "BI");
+  const operations = parseContent(bytes, (start, end) => changes.push({ start, end, put: nothing }));
   const comments = changes.length;
-  for (const { operands, start, end, data } of pictures) {
+  let marks = 0;
+  for (const { name, operands, start, end, data } of operations) {
+    const own = operands[1];
+    if ((name === "BDC" || name === "DP") && own?.startsWith("<<")) {
+      const inner = parseContent(latinBytes(`${own.slice(2, -2)} X`))[0]!.operands;
+      const kept = inner.flatMap((key, index) => (index % 2 || !isKnownMark(key.slice(1)) ? [] : [key, inner[index + 1]!]));
+      if (kept.length === inner.length) continue;
+      marks++;
+      changes.push({ start, end, put: latinBytes(`${operands[0]} <<${kept.join(" ")}>> ${name}`) });
+    }
+    if (name !== "BI") continue;
     const pairs = new Map(Array.from({ length: operands.length >> 1 }, (_, index) => [operands[index * 2]!, operands[index * 2 + 1]!]));
     const filters = (pairs.get("/F") ?? pairs.get("/Filter") ?? "").match(/\/\w+/g) ?? [];
     if (!isEmbedded(filters.at(-1) ?? "")) continue;
@@ -112,8 +123,8 @@ function cleanDrawing(pdf: Pdf, bytes: Uint8Array): { bytes: Uint8Array; comment
     const cleaned = cleanJpeg(raw);
     if (!cleaned) continue;
     for (const key of ["/F", "/Filter", "/DP", "/DecodeParms", "/L", "/Length"]) pairs.delete(key);
-    const head = new TextEncoder().encode(`BI ${[...pairs].flat().join(" ")} /F /DCT ID `);
-    changes.push({ start, end, put: join([head, cleaned, new TextEncoder().encode("\nEI")]) });
+    const head = latinBytes(`BI ${[...pairs].flat().join(" ")} /F /DCT ID `);
+    changes.push({ start, end, put: join([head, cleaned, latinBytes("\nEI")]) });
   }
   if (!changes.length) return null;
   const parts: Uint8Array[] = [];
@@ -124,7 +135,7 @@ function cleanDrawing(pdf: Pdf, bytes: Uint8Array): { bytes: Uint8Array; comment
     at = end;
   }
   parts.push(bytes.subarray(at));
-  return { bytes: join(parts), comments, pictures: changes.length - comments };
+  return { bytes: join(parts), comments, marks, pictures: changes.length - comments - marks };
 }
 
 /** Cleans the file of a picture, also when it was packed a second time. */
@@ -205,16 +216,38 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
     root.get("Names").delete(key);
     count.traces++;
   }
-  count.traces += forgetCustom(root);
+  // What each part of a print run is for, such as the name of who receives it.
+  for (const holder of [root, ...Array.from({ length: pdf.countPages() }, (_, index) => pdf.findPage(index))]) for (const key of ["DPartRoot", "DPart"]) if (!holder.get(key).isNull()) {
+    holder.delete(key);
+    count.traces++;
+  }
+  // Links that say only a part of their address need the rest.
+  let isPartial = false;
+  everyDictionary(pdf, (object) => { isPartial ||= object.get("S").toString() === "/URI" && object.get("URI").isString() && !/^[a-z][a-z\d+.-]*:/i.test(object.get("URI").asString()); });
+  if (!isPartial && !root.get("URI").isNull()) {
+    root.delete("URI");
+    count.traces++;
+  }
+  // The names of the columns in the list of attached files.
+  if (options.attachments && !root.get("Collection").isNull()) {
+    root.delete("Collection");
+    count.traces++;
+  }
+  count.traces += forgetUnknown(root, "root") + forgetUnknown(root.get("ViewerPreferences"), "view") + forgetUnknown(root.get("AcroForm"), "form") + forgetUnknown(pdf.getTrailer(), "end");
+  for (const { field } of formFields(pdf)) for (const holder of [field, field.get("Parent")]) count.traces += forgetUnknown(holder, "comment");
+  for (const settings of [root.get("OCProperties", "D"), ...items(root.get("OCProperties", "Configs"))]) if (!settings.get("Name").isNull()) {
+    settings.delete("Name");
+    count.traces++;
+  }
   for (let index = 0; index < pdf.countPages(); index++) {
     const page = pdf.findPage(index);
-    count.traces += forgetCustom(page);
     // The streams of a page are read as one, since an instruction can go on from one to the next.
     const clean = page.get("Contents").isNull() ? null : cleanDrawing(pdf, pageContent(page));
     if (!clean) continue;
     page.put("Contents", pdf.addStream(clean.bytes, {}));
     count.comments += clean.comments;
     count.pictures += clean.pictures;
+    count.traces += clean.marks;
   }
   for (const thread of items(root.get("Threads"))) if (!thread.get("I").isNull()) {
     thread.delete("I");
@@ -231,7 +264,14 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
       for (const file of [object.get("AF"), ...items(object.get("AF"))]) addFile(file);
       object.delete("AF");
     }
-    if (object.get("Type").toString() === "/Pages") count.traces += forgetCustom(object);
+    const kind = kindOf(object);
+    if (kind) count.traces += forgetUnknown(object, kind);
+    // What the marks in a page say of its content. Layers are in the same list.
+    for (const [, mark] of entries(object.get("Properties"))) if (!/^\/OC(G|MD)$/.test(mark.get("Type").toString())) count.traces += forgetUnknown(mark, "mark");
+    if (object.get("O").toString() === "/UserProperties" && object.get("P").length) {
+      object.put("P", []);
+      count.traces++;
+    }
     if (!object.get("OutputConditionIdentifier").isNull() && !object.get("Info").isNull()) {
       object.delete("Info");
       count.traces++;
@@ -243,6 +283,7 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
       drawing.writeStream(clean.bytes);
       count.comments += clean.comments;
       count.pictures += clean.pictures;
+      count.traces += clean.marks;
     }
     if (object.get("Type").toString() === "/OCG" || !object.get("OCGs").isNull()) {
       for (const [holder, key] of [[object.get("Usage"), "CreatorInfo"], [object.get("Usage"), "User"], [object.get("D"), "Creator"]] as const) if (!holder.get(key).isNull()) {
@@ -290,7 +331,7 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
     count.pictures && `hidden data in ${plural(count.pictures, "picture")}`,
   ].filter(Boolean);
   const kept = count.authors ? ` ${plural(count.authors, "comment")} still ${count.authors > 1 ? "show" : "shows"} who wrote ${count.authors > 1 ? "them" : "it"}: use Remove annotations to delete comments.` : "";
-  return `${all.length ? `Removed: ${all.join(", ")}.` : "There was nothing to remove."}${kept} What can still say something: the text, links and bookmarks, what pictures show, the names of fields and layers, and the insides of fonts${options.attachments ? "" : " and attached files"}.`;
+  return `${all.length ? `Removed: ${all.join(", ")}.` : "There was nothing to remove."}${kept} Not looked at, and can still say something: the text, links and bookmarks, what pictures show, the names of fields, layers and colors, the insides of fonts${options.attachments ? "" : " and attached files"}, and what programs hide in ways that this tool does not know.`;
 });
 
 export const removeAnnotations = eachPdf("-clean", (pdf, options) => {
