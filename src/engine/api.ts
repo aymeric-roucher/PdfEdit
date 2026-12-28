@@ -1,6 +1,7 @@
 import * as Comlink from "comlink";
 import { OPS } from "../ops";
 import type { InputFile, Options, Result } from "../types";
+import { editApi } from "./edit-api";
 import { mupdf, openPdf, savePdf } from "./pdf";
 import { viewsApi } from "./views";
 
@@ -19,6 +20,7 @@ function get(key: string): mupdf.PDFDocument {
 
 const api = {
   ...viewsApi(get),
+  ...editApi,
   /** Open a PDF to show its pages. The key is chosen by the caller, who closes it. */
   open(key: string, bytes: Uint8Array): PdfSummary {
     const document = openPdf(bytes);

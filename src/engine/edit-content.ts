@@ -1,0 +1,591 @@
+import { mupdf, type Pdf } from "./pdf";
+
+/** What a page draws, read from its content streams, so that a letter or a picture is removed exactly, and nothing else. */
+
+export type Matrix = mupdf.Matrix;
+export type Rect = mupdf.Rect;
+
+export class Name {
+  constructor(readonly value: string) {}
+}
+type Arg = number | string | Name | Uint8Array | Arg[] | Map<string, Arg>;
+
+export interface Op {
+  name: string;
+  args: Arg[];
+  start: number; // where it is written, with its arguments
+  end: number;
+}
+
+/** A content stream as it is used once: a form drawn twice gives two of them. */
+export interface Stream {
+  bytes: Uint8Array;
+  ops: Op[];
+  resources: mupdf.PDFObject;
+  form: mupdf.PDFObject | null; // null for the page itself
+  parent: { stream: Stream; op: number } | null;
+}
+
+export interface Glyph {
+  stream: Stream;
+  op: number;
+  part: number; // in the array of a TJ
+  start: number; // in its string
+  end: number;
+  advance: number; // in thousandths of the font size, with the spacing after it
+  x: number; // on the page as it is shown, from its top left
+  y: number;
+  size: number;
+  font: number; // the number of its object
+  hidden: boolean; // like the text that a scanner puts under its image
+  opacity: number;
+  stroke: number; // the width of the outline that makes it bold
+  text: string; // empty when MuPDF does not draw it
+  gid: number;
+}
+
+export interface Picture {
+  stream: Stream;
+  op: number;
+  matrix: Matrix; // from the unit square to the page
+  clip: Rect | null;
+  box: Rect; // the visible part
+  color: string; // of a stencil
+  opacity: number;
+}
+
+/** A thin stroke, which may underline a text. */
+export interface Stroke {
+  stream: Stream;
+  from: number;
+  to: number;
+  box: Rect;
+  color: string;
+}
+
+export interface Content {
+  streams: Stream[];
+  glyphs: Glyph[];
+  pictures: Picture[];
+  strokes: Stroke[];
+}
+
+const SPACES = new Set([0, 9, 10, 12, 13, 32]);
+const DELIMITERS = new Set([...SPACES, ...[..."()<>[]{}/%"].map((character) => character.charCodeAt(0))]);
+const ESCAPES: Record<string, number> = { n: 10, r: 13, t: 9, b: 8, f: 12 };
+const latin1 = new TextDecoder("latin1");
+export const toBytes = (text: string): Uint8Array => Uint8Array.from(text, (character) => character.charCodeAt(0));
+
+class Reader {
+  at = 0;
+  constructor(readonly bytes: Uint8Array) {}
+
+  skipSpaces(): void {
+    while (this.at < this.bytes.length) {
+      if (this.bytes[this.at] === 37) while (this.at < this.bytes.length && this.bytes[this.at] !== 10 && this.bytes[this.at] !== 13) this.at++;
+      else if (SPACES.has(this.bytes[this.at]!)) this.at++;
+      else return;
+    }
+  }
+
+  private word(): string {
+    const start = this.at;
+    while (this.at < this.bytes.length && !DELIMITERS.has(this.bytes[this.at]!)) this.at++;
+    return latin1.decode(this.bytes.subarray(start, this.at));
+  }
+
+  private literal(): Uint8Array {
+    const bytes: number[] = [];
+    this.at++;
+    for (let depth = 1; this.at < this.bytes.length; ) {
+      let byte = this.bytes[this.at++]!;
+      if (byte === 40) depth++;
+      else if (byte === 41 && !--depth) break;
+      else if (byte === 13) { byte = 10; if (this.bytes[this.at] === 10) this.at++; }
+      else if (byte === 92) {
+        const next = this.bytes[this.at++]!;
+        if (next === 13) { if (this.bytes[this.at] === 10) this.at++; continue; }
+        if (next === 10) continue;
+        if (next >= 48 && next < 56) {
+          let code = next - 48;
+          for (let digits = 1; digits < 3 && this.bytes[this.at]! >= 48 && this.bytes[this.at]! < 56; digits++) code = code * 8 + this.bytes[this.at++]! - 48;
+          byte = code & 255;
+        } else byte = ESCAPES[String.fromCharCode(next)] ?? next;
+      }
+      bytes.push(byte);
+    }
+    return Uint8Array.from(bytes);
+  }
+
+  private hexadecimal(): Uint8Array {
+    const end = this.bytes.indexOf(62, this.at);
+    const digits = latin1.decode(this.bytes.subarray(this.at + 1, end)).replace(/[^0-9a-f]/gi, "");
+    this.at = end + 1;
+    return Uint8Array.from((digits + "0").match(/../g) ?? [], (pair) => parseInt(pair, 16));
+  }
+
+  /** The next value, or an operator as a string. Undefined at the end. */
+  next(): Arg | undefined {
+    this.skipSpaces();
+    if (this.at >= this.bytes.length) return undefined;
+    const byte = this.bytes[this.at]!;
+    if (byte === 47) {
+      this.at++;
+      return new Name(this.word().replace(/#([0-9a-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16))));
+    }
+    if (byte === 40) return this.literal();
+    if (byte === 60 && this.bytes[this.at + 1] !== 60) return this.hexadecimal();
+    if (byte === 60) {
+      this.at += 2;
+      const dictionary = new Map<string, Arg>();
+      for (let key = this.next(); key !== undefined && key !== ">>"; key = this.next()) dictionary.set((key as Name).value, this.next()!);
+      return dictionary;
+    }
+    if (byte === 62) { this.at += 2; return ">>"; }
+    if (byte === 91) {
+      this.at++;
+      const list: Arg[] = [];
+      for (let item = this.next(); item !== undefined && item !== "]"; item = this.next()) list.push(item);
+      return list;
+    }
+    if (DELIMITERS.has(byte)) { this.at++; return String.fromCharCode(byte); }
+    const word = this.word();
+    return /^[+-]*[\d.]/.test(word) ? Number.parseFloat(word.replace(/^[+-]*(?=[+-])/, "")) || 0 : word;
+  }
+
+  /** The end of an inline image, whose data can hold anything. */
+  skipImage(): void {
+    this.at++;
+    for (; this.at < this.bytes.length; this.at++) {
+      if (this.bytes[this.at] !== 69 || this.bytes[this.at + 1] !== 73 || !SPACES.has(this.bytes[this.at - 1]!)) continue;
+      const after = this.bytes.subarray(this.at + 2, this.at + 12);
+      if ((!after.length || SPACES.has(after[0]!)) && after.every((byte) => (byte >= 32 && byte < 127) || SPACES.has(byte))) break;
+    }
+    this.at += 2;
+  }
+}
+
+export function parse(bytes: Uint8Array): Op[] {
+  const reader = new Reader(bytes);
+  const ops: Op[] = [];
+  let args: Arg[] = [];
+  reader.skipSpaces();
+  let start = reader.at;
+  for (let arg = reader.next(); arg !== undefined; arg = reader.next()) {
+    if (typeof arg !== "string" || ["true", "false", "null"].includes(arg)) { args.push(arg); continue; }
+    if (arg === "ID") reader.skipImage();
+    if (arg !== "BI") { // its keys are the arguments of the image that follows
+      ops.push({ name: arg === "ID" ? "BI" : arg, args, start, end: reader.at });
+      args = [];
+      reader.skipSpaces();
+      start = reader.at;
+    }
+  }
+  return ops;
+}
+
+export const multiply = mupdf.Matrix.concat;
+export const apply = ([a, b, c, d, e, f]: Matrix, x: number, y: number): [number, number] => [a * x + c * y + e, b * x + d * y + f];
+export const around = (points: [number, number][]): Rect => {
+  const xs = points.map(([x]) => x), ys = points.map(([, y]) => y);
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+};
+export const cornersOf = ([x0, y0, x1, y1]: Rect): [number, number][] => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+export const transformRect = (matrix: Matrix, rect: Rect): Rect => around(cornersOf(rect).map(([x, y]) => apply(matrix, x, y)));
+export const intersect = (a: Rect, b: Rect | null): Rect => (b ? [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])] : a);
+
+const numbers = (object: mupdf.PDFObject): number[] => Array.from({ length: object.length }, (_, index) => object.get(index).asNumber());
+const hex = (rgb: number[]): string => `#${rgb.map((share) => Math.round(255 * Math.min(1, Math.max(0, share))).toString(16).padStart(2, "0")).join("")}`;
+
+function colorOf(args: Arg[]): string {
+  const values = args.filter((arg) => typeof arg === "number");
+  if (values.length === 1) return hex([values[0]!, values[0]!, values[0]!]);
+  if (values.length === 3) return hex(values);
+  if (values.length === 4) return hex(values.slice(0, 3).map((ink) => (1 - ink) * (1 - values[3]!)));
+  return "#000000";
+}
+
+interface Metrics {
+  codes: (text: Uint8Array) => [start: number, end: number, code: number][];
+  width: (code: number) => number; // in thousandths
+}
+
+const code16 = (text: Uint8Array): [number, number, number][] => Array.from({ length: text.length >> 1 }, (_, index) => [2 * index, 2 * index + 2, text[2 * index]! * 256 + text[2 * index + 1]!]);
+const toNumber = (bytes: Uint8Array): number => bytes.reduce((sum, byte) => sum * 256 + byte, 0);
+
+/** The codes of a composite font that brings its own character map. */
+function readCharacterMap(data: Uint8Array): { codes: Metrics["codes"]; cid: (code: number) => number } {
+  const spaces: { size: number; low: number; high: number }[] = [];
+  const ranges: [low: number, high: number, cid: number][] = [];
+  for (const { name, args } of parse(data)) {
+    const list = args as [Uint8Array, Uint8Array, number];
+    if (name === "endcodespacerange") for (let i = 0; i < args.length; i += 2) spaces.push({ size: (args[i] as Uint8Array).length, low: toNumber(args[i] as Uint8Array), high: toNumber(args[i + 1] as Uint8Array) });
+    if (name === "endcidrange") for (let i = 0; i < args.length; i += 3) ranges.push([toNumber(list[i] as Uint8Array), toNumber(list[i + 1] as Uint8Array), list[i + 2] as number]);
+    if (name === "endcidchar") for (let i = 0; i < args.length; i += 2) ranges.push([toNumber(args[i] as Uint8Array), toNumber(args[i] as Uint8Array), args[i + 1] as number]);
+  }
+  return {
+    codes(text) {
+      const found: [number, number, number][] = [];
+      for (let start = 0; start < text.length; ) {
+        const space = spaces.find(({ size, low, high }) => { const code = toNumber(text.subarray(start, start + size)); return code >= low && code <= high; });
+        const end = start + (space?.size ?? 1);
+        found.push([start, end, toNumber(text.subarray(start, end))]);
+        start = end;
+      }
+      return found;
+    },
+    cid(code) {
+      const range = ranges.find(([low, high]) => code >= low && code <= high);
+      return range ? range[2] + code - range[0] : 0;
+    },
+  };
+}
+
+function compositeMetrics(font: mupdf.PDFObject): Metrics {
+  const inner = font.get("DescendantFonts", 0), encoding = font.get("Encoding");
+  const map = encoding.isStream() ? readCharacterMap(encoding.readStream().asUint8Array()) : { codes: code16, cid: (code: number) => code };
+  const usual = inner.get("DW").isNumber() ? inner.get("DW").asNumber() : 1000;
+  const widths = new Map<number, number>();
+  const list = inner.get("W");
+  for (let index = 0; index < list.length; ) {
+    const first = list.get(index).asNumber(), second = list.get(index + 1);
+    if (second.isArray()) {
+      numbers(second).forEach((width, offset) => widths.set(first + offset, width));
+      index += 2;
+    } else {
+      const width = list.get(index + 2).asNumber();
+      for (let cid = first; cid <= second.asNumber(); cid++) widths.set(cid, width);
+      index += 3;
+    }
+  }
+  return { codes: map.codes, width: (code) => widths.get(map.cid(code)) ?? usual };
+}
+
+function simpleMetrics(font: mupdf.PDFObject): Metrics {
+  const codes = (text: Uint8Array): [number, number, number][] => Array.from(text, (code, index) => [index, index + 1, code]);
+  const widths = font.get("Widths"), first = font.get("FirstChar").valueOf() as number;
+  if (widths.isArray()) {
+    const values = numbers(widths), missing = font.get("FontDescriptor", "MissingWidth");
+    const unit = font.get("Subtype").asName() === "Type3" ? 1000 * font.get("FontMatrix", 0).asNumber() : 1;
+    return { codes, width: (code) => (values[code - first] ?? (missing.isNumber() ? missing.asNumber() : 0)) * unit };
+  }
+  // One of the 14 fonts that every reader knows, so the PDF does not give its widths.
+  const known = new mupdf.Font(font.get("BaseFont").asName());
+  const letters = new TextDecoder("windows-1252");
+  return { codes, width: (code) => 1000 * known.advanceGlyph(known.encodeCharacter(letters.decode(Uint8Array.of(code)))) };
+}
+
+interface State {
+  matrix: Matrix;
+  clip: Rect | null;
+  font: number;
+  metrics: Metrics | null;
+  size: number;
+  letterSpacing: number;
+  wordSpacing: number;
+  stretch: number;
+  leading: number;
+  rise: number;
+  mode: number;
+  fill: string;
+  stroke: string;
+  opacity: number;
+  lineWidth: number;
+}
+
+export function contentsOf(page: mupdf.PDFObject): Uint8Array {
+  const contents = page.get("Contents");
+  const parts = contents.isArray() ? Array.from({ length: contents.length }, (_, index) => contents.get(index)) : [contents];
+  const buffer = new mupdf.Buffer();
+  for (const part of parts) if (part.isStream()) { buffer.writeBuffer(part.readStream()); buffer.write("\n"); }
+  return buffer.asUint8Array().slice();
+}
+
+/** Every letter that MuPDF draws, by its place. */
+function trace(page: mupdf.PDFPage): Map<string, { x: number; y: number; gid: number; text: string }[]> {
+  const places = new Map<string, { x: number; y: number; gid: number; text: string }[]>();
+  const read = (text: mupdf.Text, matrix: Matrix) => {
+    let last: { text: string } | undefined;
+    text.walk({
+      showGlyph(_font, own, gid, unicode) {
+        if (gid < 0) { if (last) last.text += String.fromCodePoint(unicode); return; } // the rest of a ligature
+        const [, , , , x, y] = multiply(own, matrix);
+        const glyph = { x, y, gid, text: unicode > 0 ? String.fromCodePoint(unicode) : "\ufffd" }, key = `${Math.round(x)},${Math.round(y)}`;
+        last = glyph;
+        const here = places.get(key);
+        if (here) here.push(glyph); else places.set(key, [glyph]);
+      },
+    });
+  };
+  const device = new mupdf.Device({
+    fillText: read,
+    strokeText: (text, _, matrix) => read(text, matrix),
+    clipText: read,
+    clipStrokeText: (text, _, matrix) => read(text, matrix),
+    ignoreText: read,
+  });
+  page.runPageContents(device, mupdf.Matrix.identity);
+  device.close();
+  return places;
+}
+
+export function* nearby<T extends { x: number; y: number }>(places: Map<string, T[]>, x: number, y: number, distance: number): Generator<T> {
+  for (let column = Math.round(x) - 1; column <= Math.round(x) + 1; column++) {
+    for (let row = Math.round(y) - 1; row <= Math.round(y) + 1; row++) {
+      for (const item of places.get(`${column},${row}`) ?? []) if (Math.hypot(item.x - x, item.y - y) < distance) yield item;
+    }
+  }
+}
+
+export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
+  const found: Content = { streams: [], glyphs: [], pictures: [], strokes: [] };
+  const metrics = new Map<number, Metrics>();
+  const places = trace(page);
+
+  function loadMetrics(font: mupdf.PDFObject): Metrics {
+    const number = font.asIndirect(), known = metrics.get(number);
+    if (known && number) return known;
+    const read = font.get("Subtype").asName() === "Type0" ? compositeMetrics(font) : simpleMetrics(font);
+    metrics.set(number, read);
+    return read;
+  }
+
+  function run(stream: Stream, initial: State, depth: number): void {
+    found.streams.push(stream);
+    const { resources } = stream;
+    let state = { ...initial };
+    const saved: State[] = [];
+    let line: Matrix = mupdf.Matrix.identity, text: Matrix = line;
+    let path: { from: number; to: number; points: [number, number][] }[] = [];
+    let clipping = false;
+
+    const move = (x: number, y: number) => { line = multiply([1, 0, 0, 1, x, y], line); text = line; };
+    const advance = (thousandths: number) => { text = multiply([1, 0, 0, 1, (thousandths / 1000) * state.size * state.stretch, 0], text); };
+
+    function show(string: Uint8Array, op: number, part: number): void {
+      if (!state.metrics || !state.size) return;
+      for (const [start, end, code] of state.metrics.codes(string)) {
+        const place = multiply(text, state.matrix);
+        const [x, y] = apply(place, 0, state.rise);
+        const size = Math.abs(state.size) * Math.hypot(place[2], place[3]);
+        const spacing = state.letterSpacing + (end - start === 1 && code === 32 ? state.wordSpacing : 0);
+        const width = state.metrics.width(code) + (1000 * spacing) / state.size;
+        let drawn: { gid: number; text: string } | undefined;
+        for (drawn of nearby(places, x, y, 0.02 * size + 0.02)) break;
+        found.glyphs.push({
+          stream, op, part, start, end, x, y, size, advance: width, font: state.font,
+          hidden: state.mode === 3 || state.mode === 7, opacity: state.opacity,
+          stroke: state.mode === 2 ? state.lineWidth * Math.hypot(state.matrix[0], state.matrix[1]) : 0,
+          text: drawn?.text ?? "", gid: drawn?.gid ?? -1,
+        });
+        advance(width);
+      }
+    }
+
+    function paint(fills: boolean, strokes: boolean): void {
+      if ((fills || strokes) && !clipping) {
+        for (const { from, to, points } of path) {
+          const box = around(points.map(([x, y]) => apply(state.matrix, x, y)));
+          const half = strokes ? (state.lineWidth * Math.hypot(state.matrix[0], state.matrix[1])) / 2 : 0;
+          const flat = box[3] - box[1] < box[2] - box[0];
+          box[flat ? 1 : 0] -= half;
+          box[flat ? 3 : 2] += half;
+          if (Math.min(box[3] - box[1], box[2] - box[0]) < 3 && Math.max(box[3] - box[1], box[2] - box[0]) > 3) found.strokes.push({ stream, from, to, box, color: fills ? state.fill : state.stroke });
+        }
+      }
+      if (clipping && path.length) state.clip = intersect(around(path.flatMap(({ points }) => points).map(([x, y]) => apply(state.matrix, x, y))), state.clip);
+      path = [];
+      clipping = false;
+    }
+
+    for (const [index, { name, args }] of stream.ops.entries()) {
+      const values = args as number[];
+      switch (name) {
+        case "q": saved.push({ ...state }); break;
+        case "Q": state = saved.pop() ?? state; break;
+        case "cm": state.matrix = multiply(values as Matrix, state.matrix); break;
+        case "w": state.lineWidth = values[0]!; break;
+        case "g": case "rg": case "k": case "sc": case "scn": state.fill = colorOf(args); break;
+        case "G": case "RG": case "K": case "SC": case "SCN": state.stroke = colorOf(args); break;
+        case "gs": {
+          const settings = resources.get("ExtGState", (args[0] as Name).value);
+          if (!settings.isDictionary()) break;
+          if (settings.get("ca").isNumber()) state.opacity = settings.get("ca").asNumber();
+          if (settings.get("LW").isNumber()) state.lineWidth = settings.get("LW").asNumber();
+          const font = settings.get("Font");
+          if (font.isArray()) { state.font = font.get(0).asIndirect(); state.metrics = loadMetrics(font.get(0)); state.size = font.get(1).asNumber(); }
+          break;
+        }
+        case "BT": line = text = mupdf.Matrix.identity; break;
+        case "Tc": state.letterSpacing = values[0]!; break;
+        case "Tw": state.wordSpacing = values[0]!; break;
+        case "Tz": state.stretch = values[0]! / 100; break;
+        case "TL": state.leading = values[0]!; break;
+        case "Ts": state.rise = values[0]!; break;
+        case "Tr": state.mode = values[0]!; break;
+        case "Tf": {
+          const font = resources.get("Font", (args[0] as Name).value);
+          state.font = font.asIndirect();
+          state.metrics = font.isDictionary() ? loadMetrics(font) : null;
+          state.size = values[1]!;
+          break;
+        }
+        case "Td": move(values[0]!, values[1]!); break;
+        case "TD": state.leading = -values[1]!; move(values[0]!, values[1]!); break;
+        case "Tm": line = text = values as Matrix; break;
+        case "T*": move(0, -state.leading); break;
+        case "Tj": show(args[0] as Uint8Array, index, 0); break;
+        case "'": move(0, -state.leading); show(args[0] as Uint8Array, index, 0); break;
+        case '"': state.wordSpacing = values[0]!; state.letterSpacing = values[1]!; move(0, -state.leading); show(args[2] as Uint8Array, index, 0); break;
+        case "TJ": (args[0] as Arg[]).forEach((part, number) => (typeof part === "number" ? advance(-part) : show(part as Uint8Array, index, number))); break;
+        case "m": path.push({ from: index, to: index, points: [[values[0]!, values[1]!]] }); break;
+        case "re": path.push({ from: index, to: index, points: cornersOf([values[0]!, values[1]!, values[0]! + values[2]!, values[1]! + values[3]!]) }); break;
+        case "l": case "c": case "v": case "y": case "h": {
+          const last = path.at(-1);
+          if (!last) break;
+          last.to = index;
+          for (let i = 0; i < values.length; i += 2) last.points.push([values[i]!, values[i + 1]!]);
+          break;
+        }
+        case "W": case "W*": clipping = true; break;
+        case "n": paint(false, false); break;
+        case "f": case "F": case "f*": paint(true, false); break;
+        case "S": case "s": paint(false, true); break;
+        case "B": case "B*": case "b": case "b*": paint(true, true); break;
+        case "BI": picture(index); break;
+        case "Do": {
+          const object = resources.get("XObject", (args[0] as Name).value), kind = object.isStream() ? object.get("Subtype").asName() : "";
+          if (kind === "Image") picture(index);
+          if (kind === "Form" && depth < 12) {
+            const own = object.get("Matrix"), matrix = own.isArray() ? multiply(numbers(own) as Matrix, state.matrix) : state.matrix;
+            const box = object.get("BBox"), bytes = object.readStream().asUint8Array().slice(), inside = object.get("Resources");
+            const clip = box.isArray() ? intersect(transformRect(matrix, numbers(box) as Rect), state.clip) : state.clip;
+            run({ bytes, ops: parse(bytes), resources: inside.isDictionary() ? inside : resources, form: object, parent: { stream, op: index } }, { ...state, matrix, clip }, depth + 1);
+          }
+        }
+      }
+    }
+
+    function picture(op: number): void {
+      const box = intersect(transformRect(state.matrix, [0, 0, 1, 1]), state.clip);
+      if (box[2] - box[0] > 0.5 && box[3] - box[1] > 0.5) found.pictures.push({ stream, op, matrix: state.matrix, clip: state.clip, box, color: state.fill, opacity: state.opacity });
+    }
+  }
+
+  const bytes = contentsOf(page.getObject());
+  const resources = page.getObject().getInheritable("Resources");
+  run({ bytes, ops: parse(bytes), resources: resources.isDictionary() ? resources : document.newDictionary(), form: null, parent: null }, {
+    matrix: page.getTransform(), clip: null, font: 0, metrics: null, size: 0, letterSpacing: 0, wordSpacing: 0, stretch: 1, leading: 0, rise: 0,
+    mode: 0, fill: "#000000", stroke: "#000000", opacity: 1, lineWidth: 1,
+  }, 0);
+  return found;
+}
+
+export const hexString = (bytes: Uint8Array): string => `<${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}>`;
+
+function writeArg(arg: Arg): string {
+  if (typeof arg === "number") return String(+arg.toFixed(5));
+  if (typeof arg === "string") return arg;
+  if (arg instanceof Name) return `/${arg.value.replace(/[^!-~]|[#()<>[\]{}/%]/g, (character) => `#${character.charCodeAt(0).toString(16).padStart(2, "0")}`)}`;
+  if (arg instanceof Uint8Array) return hexString(arg);
+  if (Array.isArray(arg)) return `[${arg.map(writeArg).join(" ")}]`;
+  return `<<${[...arg].map(([key, value]) => `${writeArg(new Name(key))} ${writeArg(value)}`).join(" ")}>>`;
+}
+
+/** A text operator without some of its letters: the others stay exactly where they were. */
+function withoutLetters({ name, args }: Op, gone: Glyph[]): string {
+  const parts = name === "TJ" ? (args[0] as Arg[]) : [args.at(-1)!];
+  const kept: Arg[] = parts.flatMap((part, number): Arg[] => {
+    const here = gone.filter((glyph) => glyph.part === number);
+    if (!(part instanceof Uint8Array) || !here.length) return [part];
+    const pieces: Arg[] = [];
+    let at = 0;
+    for (const glyph of here) {
+      if (glyph.start > at) pieces.push(part.subarray(at, glyph.start));
+      pieces.push(-glyph.advance);
+      at = glyph.end;
+    }
+    if (at < part.length) pieces.push(part.subarray(at));
+    return pieces;
+  });
+  const before = name === "'" ? "T* " : name === '"' ? `${writeArg(args[0]!)} Tw ${writeArg(args[1]!)} Tc T* ` : "";
+  return `${before}${writeArg(kept)} TJ`;
+}
+
+export interface Erased {
+  glyphs: Set<Glyph>;
+  pictures: Set<Picture>;
+  strokes: Set<Stroke>;
+}
+
+/** Rewrite a page without some of what it draws. Only the operators concerned change. */
+export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, erased: Erased): void {
+  const changes = new Map<Stream, Map<number, string>>();
+  const change = (stream: Stream, op: number, text: string) => {
+    if (!changes.has(stream)) changes.set(stream, new Map());
+    changes.get(stream)!.set(op, text);
+  };
+  for (const { stream, op } of erased.pictures) change(stream, op, "");
+  for (const { stream, from, to } of erased.strokes) for (let op = from; op <= to; op++) change(stream, op, "");
+  const byOp = Map.groupBy(erased.glyphs, ({ stream }) => stream);
+  for (const [stream, glyphs] of byOp) {
+    for (const [op, gone] of Map.groupBy(glyphs, (glyph) => glyph.op)) change(stream, op, withoutLetters(stream.ops[op]!, gone.sort((a, b) => a.part - b.part || a.start - b.start)));
+    dropDescriptions(stream, content.glyphs.filter((glyph) => glyph.stream === stream), erased.glyphs, change);
+  }
+  const renamed = new Map<Stream, [name: string, form: mupdf.PDFObject][]>();
+  // From the innermost: a form is written after the forms it draws, since it is found before them.
+  for (const stream of content.streams.toReversed()) {
+    const mine = changes.get(stream);
+    if (!mine) continue;
+    const buffer = new mupdf.Buffer();
+    let at = 0;
+    for (const [op, text] of [...mine].sort(([a], [b]) => a - b)) {
+      const { start, end } = stream.ops[op]!;
+      buffer.writeBuffer(stream.bytes.slice(at, start));
+      buffer.write(text);
+      at = end;
+    }
+    buffer.writeBuffer(stream.bytes.slice(at));
+    const forms = renamed.get(stream);
+    let { resources } = stream;
+    if (forms) {
+      resources = copyDictionary(document, resources);
+      const objects = copyDictionary(document, resources.get("XObject"));
+      for (const [name, form] of forms) objects.put(name, form);
+      resources.put("XObject", objects);
+    }
+    if (!stream.form) {
+      page.put("Contents", document.addStream(buffer, {}));
+      if (forms) page.put("Resources", resources);
+      continue;
+    }
+    const dictionary = copyDictionary(document, stream.form);
+    for (const key of ["Length", "Filter", "DecodeParms"]) dictionary.delete(key);
+    dictionary.put("Resources", resources);
+    const { stream: parent, op } = stream.parent!, name = `Edited${op}`;
+    change(parent, op, `/${name} Do`);
+    renamed.set(parent, [...(renamed.get(parent) ?? []), [name, document.addStream(buffer, dictionary)]]);
+  }
+}
+
+/** Some PDFs also say in words what a group of letters means. It goes away with any of these letters. */
+function dropDescriptions(stream: Stream, glyphs: Glyph[], gone: Set<Glyph>, change: (stream: Stream, op: number, text: string) => void): void {
+  const touched = new Set(glyphs.filter((glyph) => gone.has(glyph)).map(({ op }) => op));
+  const open: { op: number; touched: boolean }[] = [];
+  for (const [index, { name }] of stream.ops.entries()) {
+    if (name === "BDC" || name === "BMC") open.push({ op: index, touched: false });
+    if (touched.has(index)) for (const group of open) group.touched = true;
+    if (name !== "EMC") continue;
+    const group = open.pop(), properties = group && stream.ops[group.op]!.args[1];
+    if (group?.touched && properties instanceof Map && (properties.has("ActualText") || properties.has("Alt"))) {
+      const kept = new Map([...properties].filter(([key]) => key !== "ActualText" && key !== "Alt" && key !== "E"));
+      change(stream, group.op, `${writeArg(stream.ops[group.op]!.args[0]!)} ${writeArg(kept)} BDC`);
+    }
+  }
+}
+
+export function copyDictionary(document: Pdf, source: mupdf.PDFObject): mupdf.PDFObject {
+  const copy = document.newDictionary();
+  if (source.isDictionary() || source.isStream()) source.forEach((value, key) => copy.put(key, value));
+  return copy;
+}
