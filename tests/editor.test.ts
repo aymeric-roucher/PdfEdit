@@ -371,7 +371,7 @@ test.each<[string, Uint8Array, RegExp]>([
 // Two ways to write the same thing. One is under the zone, the other is the title of the document, then the other way around.
 const ALIKE: [string, string][] = [
   ["Zoé", "Zoe"], ["Noé", "NOE"], ["Weiß", "Weiss"], ["Strauß", "STRAUSS"], ["Müller", "Mueller"], ["Lebœuf", "Leboeuf"], ["Sørensen", "Soerensen"], ["Sørensen", "Sorensen"], ["Håkansson", "Haakansson"], ["Kjær", "Kjaer"], ["Wałęsa", "Walesa"], ["Yıldız", "YILDIZ"], ["DEMİR", "Demir"],
-  ...["‐", "‑", "–", "—", "−", " - ", " – ", " ", ""].map((dash): [string, string] => ["Dupré-Martin", `Dupré${dash}Martin`]), ...["’", "´", "ʻ", "ʼ", "`", " "].map((mark): [string, string] => ["O'Neil", `O${mark}Neil`]),
+  ...["‐", "‑", "–", "\u2014", "−", " - ", " – ", " ", ""].map((dash): [string, string] => ["Dupré-Martin", `Dupré${dash}Martin`]), ...["’", "´", "ʻ", "ʼ", "`", " "].map((mark): [string, string] => ["O'Neil", `O${mark}Neil`]),
   ["McDonald", "Mc Donald"], ["El-Amrani", "Elamrani"], ["06 12 34 56 78", "06·12·34·56·78"], ["0612345678", "٠٦١٢٣٤٥٦٧٨"], ["Schwarzkopf", "Schwarz\u2060kopf"], ["Pascal", "P\u0430sc\u0430l"], ["Novak", "\u039dovak"], ["Moulin", "ᴍᴏᴜʟɪɴ"], ["Pascal Moulin", "P a s c a l M o u l i n"],
 ];
 test.each(ALIKE.flatMap(([one, other]) => [[one, other], [other, one]]))("“%s” under the zone finds “%s”", async (term, other) => {
