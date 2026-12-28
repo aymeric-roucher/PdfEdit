@@ -6,6 +6,7 @@ import * as XLSX from "xlsx";
 import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout } from "../src/engine/layout";
 import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
+import { pdfOps } from "../src/ops/pdf";
 import { cadToSvg } from "../src/ops/to-pdf/cad";
 import { conventionsOf, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
@@ -142,11 +143,11 @@ test("old Excel files keep their values, formulas, formats and merged cells", as
 });
 
 test("drawings keep their old lines and turned texts, and say what is missing", async () => {
-  const pairs = [0, "SECTION", 2, "ENTITIES", 0, "POLYLINE", 8, "0", 66, 1, 70, 1, 0, "VERTEX", 8, "0", 10, 0, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 40, 0, "SEQEND", 8, "0", 0, "TEXT", 8, "0", 10, 20, 20, 10, 40, 5, 1, "45%%d", 50, 90, 0, "MTEXT", 8, "0", 10, 0, 20, 60, 40, 4, 41, 20, 71, 1, 1, "First words here\\PEnd", 0, "SHAPE", 8, "0", 10, 0, 20, 0, 40, 1, 2, "X", 0, "ENDSEC", 0, "EOF"];
+  const pairs = [0, "SECTION", 2, "ENTITIES", 0, "POLYLINE", 8, "0", 66, 1, 70, 1, 0, "VERTEX", 8, "0", 10, 0, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 40, 0, "SEQEND", 8, "0", 0, "TEXT", 8, "0", 10, 20, 20, 10, 40, 5, 1, "é 45%%d%%178", 50, 90, 0, "MTEXT", 8, "0", 10, 0, 20, 60, 40, 4, 41, 20, 71, 1, 1, "First words here\\PEnd", 0, "SHAPE", 8, "0", 10, 0, 20, 0, 40, 1, 2, "X", 0, "ENDSEC", 0, "EOF"];
   const { svg, notes } = await cadToSvg({ name: "plan.dxf", bytes: new TextEncoder().encode(`${pairs.join("\n")}\n`) });
   const drawn = strFromU8(svg);
   expect(drawn).toContain('<path d="M0,0L90,0L90,40L0,0Z"');
-  expect(drawn).toMatch(/rotate\(90 20 10\)[^]*>45°<\/text>/);
+  expect(drawn).toMatch(/rotate\(90 20 10\)[^]*>é 45°²<\/text>/);
   for (const line of ["First", "words here", "End"]) expect(drawn).toMatch(new RegExp(`>${line}<`));
   expect(notes).toEqual(["Some parts of plan.dxf are not drawn: shape."]);
 });
@@ -232,4 +233,19 @@ test("Arabic is read from right to left, with its numbers, its brackets and its 
   const document = inside((await convert("pdf-to-word", "arabic", arabic())).files[0]!);
   expect(document).toMatch(/<w:bidi\/>/);
   expect(document.replace(/<\/w:p>.*/s, "").replace(/<[^>]*>/g, "")).toContain(line);
+});
+
+/** "Hello", which the file says to read as "Bonjour". */
+const spoken = (): Uint8Array => writePdf({
+  1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>",
+  4: ["", "/Span <</ActualText(Bonjour)>> BDC BT /F 20 Tf 20 500 Td (Hello) Tj ET EMC"], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
+});
+
+test.each([["slides", false], ["macos", false], ["a text to be read in another way", true]])("PDF/A keeps the letters of %s, or says that it does not", async (name, changed) => {
+  const bytes = name.includes(" ") ? spoken() : fixture(name);
+  const { files, notes } = await (await pdfOps["pdf-to-pdfa"]!())([{ name: "file.pdf", bytes }], { level: "2" }, { progress: () => {} });
+  const read = (pdf: Uint8Array): string => openPdf(pdf).loadPage(name === "slides" ? 1 : 0).toStructuredText("preserve-whitespace").asText();
+  if (changed) expect(read(files[0]!.bytes)).toContain("Hello");
+  else expect(read(files[0]!.bytes).split(/\s+/)).toEqual(read(bytes).split(/\s+/));
+  expect(notes!.some((note) => note.includes("page 1 look the same, but searching"))).toBe(changed);
 });

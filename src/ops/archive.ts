@@ -2,6 +2,7 @@ import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import type { Op, Result } from "../types";
 import { carryOver, isTagged, shortenTitles, TAGS_LOST } from "./carry";
 import { KEEP } from "./colors";
+import { changedPages, keepLetters } from "./letters";
 import { entries, everyDictionary, formFields, items, rootOf, type Obj } from "./objects";
 import { ghostscript } from "./wasm";
 
@@ -137,10 +138,13 @@ export const toArchive: Op = async (files, options, { progress }) => {
     const result = openPdf(await ghostscript(savePdf(pdf, "garbage=2,decrypt=yes"), [
       ...KEEP, `-dPDFA=${part}`, "-dPDFACompatibilityPolicy=1", "-sColorConversionStrategy=RGB", "-dProcessColorModel=/DeviceRGB", "/definition.ps", "/input",
     ], { "/definition.ps": DEFINITION(part) }));
+    keepLetters(pdf, result);
     const bytes = carryOver(pdf, result);
-    pdf.destroy();
     result.destroy();
     const saved = openPdf(bytes);
+    const changed = changedPages(pdf, saved);
+    pdf.destroy();
+    if (changed.length) notes.add(`${file.name}: some letters of page${changed.length > 1 ? "s" : ""} ${changed.join(", ")} look the same, but searching for them or copying them may give others.`);
     const problems = archiveChecks(saved, Number(part)).filter(([, problem]) => problem);
     saved.destroy();
     for (const [name, problem] of problems) notes.add(`${file.name} still has a problem. ${name}: ${problem}.`);
