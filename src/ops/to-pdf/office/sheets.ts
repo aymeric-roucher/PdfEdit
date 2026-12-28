@@ -2,14 +2,15 @@ import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { extension } from "../../../ui/files";
 import { chart, type Values } from "./chart";
-import { themeOf, tinted, type Theme } from "./color";
+import { drawnColor, themeOf, tinted, type Theme } from "./color";
 import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
 import { escape, type Flow, type Section } from "./flow";
+import { readOds } from "./odf";
 
-interface Look { css: string; font: string; size: number; wrap: boolean; align?: string; turn: number }
+export interface Look { css: string; font: string; size: number; wrap: boolean; align?: string; turn: number }
 interface Drawn { html: string; row: number; column: number; x: number; y: number; width: number; height: number }
 /** What the values do not tell: how cells look, and how the sheet is printed. */
-interface Looks {
+export interface Looks {
   cell(row: number, column: number): Look | undefined;
   widths: Map<number, number>; // in points
   heights: Map<number, number>;
@@ -26,6 +27,7 @@ interface Looks {
   breaks: Set<number>; // a page starts at these rows
 }
 
+const dark = (color: string): boolean => 0.3 * parseInt(color.slice(0, 2), 16) + 0.6 * parseInt(color.slice(2, 4), 16) + 0.1 * parseInt(color.slice(4), 16) < 110;
 const PLAIN: Look = { css: "", font: "Calibri", size: 11, wrap: false, turn: 0 };
 const SIZES: Record<string, [number, number]> = { 1: [612, 792], 3: [792, 1224], 5: [612, 1008], 8: [841.89, 1190.55], 9: [595.28, 841.89], 11: [419.53, 595.28] };
 const usualPaper = (): [number, number] => (/-(US|CA|MX|PH)$/.test(navigator.language) ? [612, 792] : [595.28, 841.89]);
@@ -150,7 +152,15 @@ function readDrawings(pack: Package, name: string, theme: Theme, notes: Set<stri
     }
     const drawn = kid(holder, "graphicFrame", "graphic", "graphicData", "chart");
     if (drawn) return [{ html: `chart:${links.get(attr(drawn, "id")!)!.target}`, ...place, ...end }];
-    if (holder.localName.endsWith("Anchor")) notes.add("Shapes drawn over the cells are not shown.");
+    const shape = kid(holder, "sp");
+    if (shape) {
+      const look = kid(shape, "spPr");
+      const [fill, line] = [drawnColor(kid(look, "solidFill"), theme), drawnColor(kid(look, "ln", "solidFill"), theme)];
+      const words = kids(kid(shape, "txBody"), "p").map((paragraph) => `<div${attr(kid(paragraph, "pPr"), "algn") === "ctr" ? ` style="text-align:center"` : ""}>${kids(paragraph, "r").map((run) => { const own = kid(run, "rPr"); const color = drawnColor(kid(own, "solidFill"), theme); return `<span style="font-size:${(number(attr(own, "sz")) || 1100) / 100}pt;${attr(own, "b") === "1" ? "font-weight:700;" : ""}${attr(own, "i") === "1" ? "font-style:italic;" : ""}${color ? `color:${color}` : ""}">${escape(kid(run, "t")?.textContent ?? "")}</span>`; }).join("") || "<br>"}</div>`).join("");
+      if (!/^(rect|roundRect|)$/.test(attr(kid(look, "prstGeom"), "prst") ?? "")) notes.add("Shapes drawn over the cells are shown as rectangles.");
+      return [{ html: `<div style="box-sizing:border-box;width:100%;height:100%;padding:3.6pt 7.2pt;font-family:Calibri;${fill ? `background:${fill};` : ""}${line ? `border:0.75pt solid ${line};` : ""}">${words}</div>`, ...place, ...end }];
+    }
+    if (holder.localName.endsWith("Anchor")) notes.add("Some shapes drawn over the cells are not shown.");
     return [];
   }).map((one) => (one.html.startsWith("chart:") ? { ...one, html: chart(pack.xml(one.html.slice(6))!, 480, 288, theme, values) ?? (notes.add("A chart of a rare kind is not shown."), "") } : one));
 }
@@ -167,6 +177,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
     book = read(file.bytes, { cellStyles: true, cellNF: true, cellDates: false });
   } catch (error) {
     if (error instanceof Error && /password|encrypt/i.test(error.message)) throw new UserError(`${file.name} is protected with a password. Open it, take the password off, then save it again.`);
+    if (error instanceof Error && /Unsupported NUMBERS/.test(error.message)) throw new UserError(`${file.name} comes from a version of Numbers that is too old. Export it as .xlsx first.`);
     throw error;
   }
   /** The values that a chart takes from the sheets, such as 'My sales'!$B$2:$B$9. */
@@ -177,9 +188,11 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const { s, e } = utils.decode_range(area.replaceAll("$", ""));
     return Array.from({ length: Math.min(5000, (e.r - s.r + 1) * (e.c - s.c + 1)) }, (_, at) => { const wide = e.c - s.c + 1; const cell = sheet[utils.encode_cell({ r: s.r + Math.floor(at / wide), c: s.c + (at % wide) })]; return cell?.v === undefined ? undefined : String(cell.v); });
   };
-  const looks = /^\.xls[mx]$|^\.xlt[mx]$/.test(extension(file.name)) && file.bytes[0] === 0x50 ? readLooks(file, notes, cells) : new Map<string, Looks>();
-  if (!looks.size) notes.add("Only the values, widths and merged cells of this format are read: fonts, colors and borders are left out.");
+  const kind = extension(file.name);
+  const looks = /^\.o[dt]s$/.test(kind) ? new Map(readOds(file, notes)) : /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? readLooks(file, notes, cells) : new Map<string, Looks>();
+  if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts and borders, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors and borders, save the file as .xlsx first.`);
   const sections: Section[] = [];
+  let uncounted = false;
   const context = document.createElement("canvas").getContext("2d")!;
   const defined = (name: string, index: number): string | undefined => book.Workbook?.Names?.find((one) => one.Name === `_xlnm.${name}` && one.Sheet === index)?.Ref;
 
@@ -188,10 +201,11 @@ export async function sheets(file: InputFile): Promise<Flow> {
     if (book.Workbook?.Sheets?.[index]?.Hidden) { notes.add("Hidden sheets are left out."); continue; }
     if (!sheet["!ref"] && !looks.get(name)?.drawings.length) continue;
     const own: Looks = looks.get(name) ?? {
-      cell: () => undefined, drawings: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
+      cell: (row, column) => { const color = (sheet[utils.encode_cell({ r: row - 1, c: column - 1 })]?.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined); return color?.patternType === "solid" && color.fgColor?.rgb ? { ...PLAIN, css: `background:#${color.fgColor.rgb.slice(-6)};color:${dark(color.fgColor.rgb.slice(-6)) ? "#fff" : "#000"}` } : undefined; }, drawings: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
       widths: new Map((sheet["!cols"] ?? []).flatMap((column, at) => (column?.wpx ? [[at + 1, column.wpx * 0.75] as [number, number]] : []))),
       hiddenColumns: new Set((sheet["!cols"] ?? []).flatMap((column, at) => (column?.hidden ? [at + 1] : []))), hiddenRows: new Set((sheet["!rows"] ?? []).flatMap((row, at) => (row?.hidden ? [at + 1] : []))),
     };
+    uncounted ||= Object.values(sheet).some((cell) => cell?.f && cell.t === "z");
     const whole = utils.decode_range(sheet["!ref"] ?? "A1");
     const area = defined("Print_Area", index)?.split(",").map((one) => utils.decode_range(one.replace(/^.*!/, "").replace(/\$/g, "")))[0];
     const range = area ?? whole;
@@ -278,7 +292,9 @@ export async function sheets(file: InputFile): Promise<Flow> {
               // Text goes over the empty cells beside it, and stops at the next one that is filled.
               let free = width;
               for (let next = at + across; next < group.length && free < needed && !joined && textOf(row, group[next]!) === "" && !merged.has(`${row} ${group[next]!}`); next++) free += widthOf(group[next]!);
-              inner = `<div style="width:${size(width - 4)};overflow:visible;white-space:pre"><div style="overflow:hidden;width:${size(Math.min(needed, free) - 3)};${align === "right" ? `margin-left:${size(width - Math.min(needed, free))}` : align === "center" && free === width ? "" : ""}">${inner}</div></div>`;
+              // At the last column of the sheet, the text goes on to the edge of the page.
+              if (free < needed && !joined && group === groups.at(-1) && group.slice(at + across).every((one) => textOf(row, one) === "")) free = Math.min(needed, room / scale - place(row, column).x);
+              inner = `<div style="width:${size(width - 4)};overflow:visible;white-space:pre"><div style="overflow:hidden;width:${size(Math.min(needed, free) - 3)};${align === "right" ? `margin-left:${size(width - Math.min(needed, free))}` : ""}">${inner}</div></div>`;
             }
           }
           if (look.turn && text) inner = `<div style="position:relative;height:${size(Math.min(150, text.length * look.size * 0.55 + 4))};width:${size(look.size * 1.3)};margin:auto"><div style="position:absolute;bottom:0;left:${size(look.size * 1.2)};white-space:pre;line-height:1;transform-origin:0 100%;transform:rotate(${-look.turn}deg)">${inner}</div></div>`;
@@ -307,7 +323,8 @@ export async function sheets(file: InputFile): Promise<Flow> {
     if (groups.length > 1) notes.add(`The sheet "${name}" is wider than a page: its columns go on over several pages.`);
     sections.push({ body: `<style>td{padding:0 ${size(2)};line-height:1.15}</style>${tables.join("")}`, paper, header: {}, footer: {}, headerAt: 0, footerAt: 0, titlePage: false, heading: name });
   }
+  if (uncounted) notes.add("Some formulas have no result in the file, and are left empty. Open it in your spreadsheet program and save it, then convert it again.");
   if (!sections.length) throw new UserError(`${file.name} has nothing to print: its sheets are empty or hidden.`);
-  if (extension(file.name) === ".xlsm") notes.add("The macros are left out.");
+  if (kind === ".xlsm") notes.add("The macros are left out.");
   return { sections, evenAndOdd: false, title: "", notes: [...notes] };
 }

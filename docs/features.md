@@ -30,7 +30,7 @@ Read on the sites' own pages on 28 December 2026. 100 features over 20 sites, mo
 | HTML or web page to PDF | 12 | iLovePDF, Smallpdf, Sejda, PDF24, PDF2Go, FreePDFConvert, PDF Candy, pdftool.io, Soda PDF, LightPDF, TinyWow, DeftPDF | HTML to PDF, Web page to PDF |
 | Add images | 11 | iLovePDF, Sejda, PDF24, PDF Candy, pdftool.io, Soda PDF, HiPDF, PDFescape, pdfFiller, DocHub, PDF Guru | Add image |
 | Page numbers | 11 | iLovePDF, Smallpdf, Sejda, PDF24, PDF2Go, Adobe Acrobat online, PDF Candy, pdftool.io, TinyWow, PDFescape, CleverPDF | Add page numbers |
-| Rarer formats to PDF (XPS, DjVu, PostScript, Publisher, HWP...) | 11 | Smallpdf, PDF24, PDF2Go, Adobe Acrobat online, FreePDFConvert, PDF Candy, pdftool.io, HiPDF, LightPDF, TinyWow, DeftPDF | XPS to PDF, OFD to PDF, DjVu to PDF, PostScript to PDF, Illustrator to PDF, Publisher to PDF, Visio to PDF, HWP to PDF, Works to PDF, XML to PDF, CHM to PDF, DICOM to PDF, ZIP to PDF |
+| Rarer formats to PDF (XPS, DjVu, PostScript, CHM...) | 11 | Smallpdf, PDF24, PDF2Go, Adobe Acrobat online, FreePDFConvert, PDF Candy, pdftool.io, HiPDF, LightPDF, TinyWow, DeftPDF | XPS to PDF, DjVu to PDF, PostScript to PDF, Illustrator to PDF, XML to PDF, CHM to PDF, DICOM to PDF, ZIP to PDF |
 | PDF to PDF/A | 10 | iLovePDF, Smallpdf, PDF24, PDF2Go, FreePDFConvert, PDF Candy, pdftool.io, Xodo, LightPDF, DeftPDF | PDF to PDF/A |
 | Books and comics to PDF | 10 | Smallpdf, PDF24, PDF2Go, FreePDFConvert, PDF Candy, pdftool.io, LightPDF, TinyWow, CleverPDF, DeftPDF | EPUB to PDF, Comic book to PDF |
 | Translate | 10 | iLovePDF, Smallpdf, PDF2Go, PDF Candy, Soda PDF, HiPDF, LightPDF, TinyWow, PDF Guru, DeftPDF | Translate PDF |
@@ -65,7 +65,7 @@ Read on the sites' own pages on 28 December 2026. 100 features over 20 sites, mo
 | Remove a watermark | 3 | LightPDF, TinyWow, PDF Guru | Remove watermark |
 | Split pages in half | 3 | Sejda, PDF24, DeftPDF | Split pages in half |
 | Check PDF/A | 3 | PDF24, PDF2Go, Xodo | Check PDF/A |
-| Apple Pages, Numbers, Keynote to PDF | 3 | Smallpdf, FreePDFConvert, PDF Candy | Apple Pages to PDF, Apple Numbers to PDF, Apple Keynote to PDF |
+| Apple Pages, Numbers, Keynote to PDF | 3 | Smallpdf, FreePDFConvert, PDF Candy | Apple Numbers to PDF |
 | Email to PDF | 3 | PDF24, PDF Candy, TinyWow | Email to PDF |
 | Invoices, electronic invoices | 3 | PDF24, LightPDF, DeftPDF | Create invoice, Read e-invoice |
 | Mind map | 3 | Adobe Acrobat online, HiPDF, LightPDF | Mind map |

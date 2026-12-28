@@ -30,6 +30,7 @@ const imageOps: Record<string, () => Promise<Op>> = {
   "photo-collage": async () => (await import("./image-tools")).collage,
   "compress-images": async () => (await import("./image-tools")).compressImages,
   ...Object.fromEntries((["png-to-jpg", "heic-to-jpg", "webp-to-jpg", "svg-to-jpg", "jpg-to-png", "heic-to-png", "webp-to-png", "svg-to-png", "png-to-webp"]).map((id) => [id, async () => (await import("./image-tools")).imageTo(id.split("-to-")[1] as "jpg" | "png" | "webp")])),
+  "xls-to-xlsx": async () => (await import("./xls-to-xlsx")).xlsToXlsx,
   "csv-to-excel": async () => (await import("./csv-to-excel")).csvToExcel,
 };
 

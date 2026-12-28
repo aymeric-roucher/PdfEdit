@@ -123,7 +123,7 @@ export const TOOLS: Tool[] = [
   fromPdf("pdf-to-markdown", "Markdown", "Get clean Markdown with headings, lists and tables.", [], ["md", "llm"]),
   fromPdf("pdf-to-html", "HTML", "Get a web page.", [{ id: "style", label: "Page", kind: "choice", default: "flow", choices: [["flow", "Text that adapts to the screen"], ["exact", "Same look as the PDF"]] }], ["web"]),
   fromPdf("pdf-to-epub", "EPUB", "Read a PDF comfortably on an e-reader.", [], ["ebook", "kindle", "kobo"]),
-  fromPdf("pdf-to-csv", "CSV", "Get the tables as CSV files.", [], ["tables", "data"]),
+  fromPdf("pdf-to-csv", "CSV", "Get the tables as CSV files.", [{ id: "separator", label: "Between the cells", kind: "choice", default: "comma", choices: [["comma", "Comma"], ["semicolon", "Semicolon, for Excel in French, German, Spanish..."]] }], ["tables", "data"]),
   fromPdf("pdf-to-mobi", "MOBI", "Get a book for older Kindles.", [], ["kindle", "azw3"]),
   fromPdf("pdf-to-xml", "XML", "Get the text with its place and style, for programs.", [], ["data"]),
   fromPdf("pdf-to-long-image", "long image", "Put all the pages in one tall picture.", [dpi("96"), pages], ["stitch", "scroll"]),
@@ -137,9 +137,9 @@ export const TOOLS: Tool[] = [
 
   // Convert to PDF
   { id: "convert-to-pdf", name: "Anything to PDF", group: "Convert to PDF", accept: [], action: "Convert to PDF", also: ["converter", "file converter"], blurb: "Drop any file: documents, pictures, books, emails and more." },
-  toPdf("word-to-pdf", "Word", [".docx", ".doc", ".docm", ".dotx", ".dot"], ["docx", "doc"], true),
-  toPdf("powerpoint-to-pdf", "PowerPoint", [".pptx", ".ppt", ".ppsx", ".pps", ".pptm"], ["pptx", "ppt", "slides"], true),
-  toPdf("excel-to-pdf", "Excel", [".xlsx", ".xls", ".xlsm", ".xlsb"], ["xlsx", "xls", "spreadsheet"], true),
+  toPdf("word-to-pdf", "Word", [".docx", ".docm", ".dotx", ".dotm", ".doc", ".dot"], ["docx"], true),
+  toPdf("powerpoint-to-pdf", "PowerPoint", [".pptx", ".ppsx", ".pptm", ".potx", ".ppsm", ".ppt", ".pps", ".pot"], ["pptx", "ppt", "slides"], true),
+  toPdf("excel-to-pdf", "Excel", [".xlsx", ".xlsm", ".xltx", ".xls", ".xlsb"], ["xlsx", "xls", "spreadsheet"], true),
   { ...toPdf("jpg-to-pdf", "JPG", IMAGES, ["image to pdf", "photo", "picture", "screenshot", "jpeg"], true), blurb: "Put your pictures in one PDF, in the order you want.",
     fields: [{ id: "paper", label: "Page size", kind: "choice", default: "fit", choices: [["fit", "Same as the picture"], ["a4", "A4"], ["letter", "US Letter"]] }, orientation, { ...margin, label: "Margin", default: 0 }, { id: "together", label: "All in one PDF", kind: "toggle", default: true }] },
   toPdf("png-to-pdf", "PNG", [".png"]), toPdf("heic-to-pdf", "HEIC", [".heic", ".heif"], ["iphone photo"]), toPdf("webp-to-pdf", "WebP", [".webp"]),
@@ -149,9 +149,8 @@ export const TOOLS: Tool[] = [
   onPaper(toPdf("text-to-pdf", "Text", [".txt", ".log", ".text"], ["txt"])), onPaper(toPdf("markdown-to-pdf", "Markdown", [".md", ".markdown"])), toPdf("rtf-to-pdf", "RTF", [".rtf"]), onPaper(toPdf("csv-to-pdf", "CSV", [".csv", ".tsv"])),
   { ...toPdf("epub-to-pdf", "EPUB", [".epub", ".mobi", ".azw3", ".azw", ".fb2", ".prc"], ["ebook", "mobi", "fb2", "kindle"]), blurb: "Turn EPUB, MOBI and FB2 books into PDF.", fields: [{ id: "paper", label: "Page size", kind: "choice", default: "a5", choices: [["a5", "A5"], ["a4", "A4"], ["letter", "US Letter"]] }, { id: "size", label: "Text size", kind: "number", default: 11, min: 6, max: 30, unit: "pt" }] },
   toPdf("comic-to-pdf", "Comic book", [".cbz", ".cbr", ".cb7", ".cbt"], ["cbz", "cbr"]),
-  toPdf("odt-to-pdf", "ODT", [".odt", ".ott", ".fodt"], ["openoffice"]), toPdf("ods-to-pdf", "ODS", [".ods", ".ots", ".fods"], ["openoffice"]), toPdf("odp-to-pdf", "ODP", [".odp", ".otp", ".fodp"], ["openoffice"]), toPdf("odg-to-pdf", "ODG", [".odg"], ["openoffice"]),
-  toPdf("pages-to-pdf", "Apple Pages", [".pages"], ["iwork"]), toPdf("numbers-to-pdf", "Apple Numbers", [".numbers"], ["iwork"]), toPdf("keynote-to-pdf", "Apple Keynote", [".key"], ["iwork"]),
-  toPdf("publisher-to-pdf", "Publisher", [".pub"], ["pub"]), toPdf("visio-to-pdf", "Visio", [".vsd", ".vsdx"]), toPdf("hwp-to-pdf", "HWP", [".hwp", ".hwpx"], ["hangul"]), toPdf("wps-to-pdf", "Works", [".wps"], ["wps"]),
+  toPdf("odt-to-pdf", "ODT", [".odt", ".ott", ".fodt"], ["openoffice"]), toPdf("ods-to-pdf", "ODS", [".ods", ".ots"], ["openoffice"]), toPdf("odp-to-pdf", "ODP", [".odp", ".otp", ".fodp"], ["openoffice"]), toPdf("odg-to-pdf", "ODG", [".odg", ".fodg"], ["openoffice"]),
+  toPdf("numbers-to-pdf", "Apple Numbers", [".numbers"], ["iwork"]),
   toPdf("xps-to-pdf", "XPS", [".xps", ".oxps"]), toPdf("djvu-to-pdf", "DjVu", [".djvu", ".djv"]), toPdf("ps-to-pdf", "PostScript", [".ps", ".eps"], ["eps"]), toPdf("ai-to-pdf", "Illustrator", [".ai"]),
   toPdf("dxf-to-pdf", "AutoCAD", [".dxf", ".dwg"], ["dwg", "dxf", "cad"]), onPaper(toPdf("email-to-pdf", "Email", [".eml", ".msg"], ["eml", "outlook"])), onPaper(toPdf("xml-to-pdf", "XML", [".xml"])), onPaper(toPdf("chm-to-pdf", "CHM", [".chm"])), toPdf("dicom-to-pdf", "DICOM", [".dcm", ".dicom"], ["medical"]),
   { ...toPdf("zip-to-pdf", "ZIP", [".zip"]), blurb: "Turn all the files of a ZIP into one PDF." },
@@ -207,7 +206,7 @@ export const TOOLS: Tool[] = [
   { id: "compress-images", name: "Compress images", group: "Create", accept: IMAGES, action: "Compress", blurb: "Make pictures lighter, many at once.", fields: [{ id: "quality", label: "Quality", kind: "slider", default: 75, min: 20, max: 95, step: 5, unit: "%" }, { id: "widest", label: "Largest side", kind: "number", default: 0, min: 0, unit: "px", help: "0 keeps the size" }] },
   imageTo("png-to-jpg", "PNG to JPG", [".png"]), imageTo("jpg-to-png", "JPG to PNG", [".jpg", ".jpeg", ".jfif"]), imageTo("heic-to-jpg", "HEIC to JPG", [".heic", ".heif"]), imageTo("heic-to-png", "HEIC to PNG", [".heic", ".heif"]), imageTo("webp-to-jpg", "WebP to JPG", [".webp"]), imageTo("webp-to-png", "WebP to PNG", [".webp"]), imageTo("png-to-webp", "PNG to WebP", [".png", ".jpg", ".jpeg"]), imageTo("svg-to-jpg", "SVG to JPG", [".svg"]), imageTo("svg-to-png", "SVG to PNG", [".svg"]),
   { id: "csv-to-excel", name: "CSV to Excel", group: "Create", accept: [".csv", ".tsv"], action: "Convert", blurb: "Turn CSV files into a spreadsheet." },
-  { id: "xls-to-xlsx", name: "XLS to XLSX", group: "Create", accept: [".xls"], action: "Convert", blurb: "Update old Excel files." },
+  { id: "xls-to-xlsx", name: "XLS to XLSX", group: "Create", accept: [".xls"], action: "Convert", blurb: "Bring the values and formulas of old Excel files into the new format." },
 
   // Smart
   { id: "chat-pdf", name: "Chat with PDF", group: "Smart", accept: PDF, max: 1, action: "Ask", screen: "chat", mode: "chat", also: ["ai", "ask", "assistant", "question"], blurb: "Ask questions about a PDF. The model runs on your device." },

@@ -21,7 +21,8 @@
   "dependencies": {
     "@aiden0z/pptx-renderer": "^1.4.0",
     "@cantoo/pdf-lib": "^2.11.1",
-    "@fontsource-variable/instrument-sans": "^6.0.0",
+    "@file-viewer/ppt": "^1.0.2",
+    "@fontsource-variable/figtree": "^6.0.0",
     "@huggingface/transformers": "^4.3.2",
     "@jspawn/ghostscript-wasm": "^0.0.2",
     "@jsquash/webp": "^1.5.0",

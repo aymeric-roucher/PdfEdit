@@ -85,10 +85,11 @@ export const markdown = documentOp({ extension: "md", type: "text/markdown", pic
   return encode(parts.join("").trimStart());
 });
 
-const quoted = (value: string): string => (/[",\n;]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value);
+const quoted = (value: string, separator: string): string => (/["\n]/.test(value) || value.includes(separator) ? `"${value.replaceAll('"', '""')}"` : value);
 
 /** A file for each table. One cut by the end of a page is whole again. */
-export const csv: Op = async (files, _options, { progress }) => {
+export const csv: Op = async (files, options, { progress }) => {
+  const separator = options.separator === "semicolon" ? ";" : ",";
   const made = [];
   const notes: string[] = [];
   for (const [index, file] of files.entries()) {
@@ -96,9 +97,9 @@ export const csv: Op = async (files, _options, { progress }) => {
     const tables = tablesOf(flowOf(layout.pages));
     if (!tables.length) throw new UserError(`No table was found in ${file.name}. Use "PDF to text" to get its text.`);
     for (const [number, table] of tables.entries()) {
-      const rows = gridOf(table, (cell) => quoted(cellText(cell).replace(/\u00a0|\u202f/g, " ")));
+      const rows = gridOf(table, (cell) => quoted(cellText(cell).replace(/\u00a0|\u202f/g, " "), separator));
       // The first character tells Excel how the letters are written.
-      made.push({ name: rename(file.name, tables.length > 1 ? `-table-${number + 1}` : "", "csv"), bytes: encode(`\ufeff${rows.map((row) => row.join(",")).join("\r\n")}\r\n`), type: "text/csv" });
+      made.push({ name: rename(file.name, tables.length > 1 ? `-table-${number + 1}` : "", "csv"), bytes: encode(`\ufeff${rows.map((row) => row.join(separator)).join("\r\n")}\r\n`), type: "text/csv" });
     }
   }
   return { files: made, notes };

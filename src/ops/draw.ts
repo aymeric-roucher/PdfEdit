@@ -5,6 +5,7 @@ import { locate } from "../engine/paginate";
 import { appendPages } from "../engine/append";
 import { subsetFonts } from "../engine/subset";
 import { mupdf, openPdf, savePdf } from "../engine/pdf";
+import { copier, pageDrawing } from "./objects";
 
 interface Face {
   name: string;
@@ -25,6 +26,7 @@ export async function drawScenes([first, ...others]: Scene[]): Promise<Uint8Arra
   return savePdf(document, "garbage=4,compress=yes");
 }
 
+const PLACE_WIDTH = 7919; // no real picture has this width
 const layersOf = (scene: Scene): Scene[] => (scene.under ? [scene, scene.under] : [scene]);
 
 /** Write a page laid out by the browser as a PDF, with text that can be selected. */
@@ -46,6 +48,9 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
   const { svgToPdf } = await import("../engine/svg");
   const drawings = new Map<Item, mupdf.Document>();
   for (const item of everything) if (item.kind === "image" && item.svg) drawings.set(item, mupdf.Document.openDocument(await svgToPdf(item.bytes), "application/pdf"));
+  // Drawings go in the finished PDF as they are, with their text. A strange picture keeps the place of each until then.
+  const waiting = new Map([...drawings.values()].map((drawing, index) => [index + 1, drawing as mupdf.PDFDocument]));
+  const places = new Map([...drawings.keys()].map((item, index) => [item, new mupdf.Image(new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, PLACE_WIDTH, index + 1], false))]));
   const images = new Map<Item, mupdf.Image>();
   for (const item of everything) if (item.kind === "image" && !item.svg) images.set(item, new mupdf.Image(item.bytes));
 
@@ -131,11 +136,7 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
           device.clipPath(clip, false, place);
         }
         if (item.kind === "box") device.fillPath(roundedBox(item, item.radius), false, place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
-        else if (item.svg) {
-          const drawing = drawings.get(item)!.loadPage(0);
-          const [left, up, right, down] = drawing.getBounds();
-          drawing.run(device, mupdf.Matrix.concat([item.width / (right - left), 0, 0, item.height / (down - up), item.x, item.y], place));
-        } else device.fillImage(images.get(item)!, mupdf.Matrix.concat([item.width, 0, 0, item.height, item.x, item.y], place), 1);
+        else device.fillImage((item.svg ? places : images).get(item)!, mupdf.Matrix.concat([item.width, 0, 0, item.height, item.x, item.y], place), 1);
         if (item.clip) device.popClip();
       }
       flush();
@@ -149,7 +150,7 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
     writer.endPage();
   }
   writer.close();
-  return finish(buffer, scene, [...faces.values()]);
+  return finish(buffer, scene, [...faces.values()], waiting);
 }
 
 function roundedBox({ x, y, width, height }: Item, radius: number): mupdf.Path {
@@ -175,7 +176,7 @@ function roundedBox({ x, y, width, height }: Item, radius: number): mupdf.Path {
 }
 
 /** Add the links, the bookmarks and what each glyph means, and keep only the letters used of each font. */
-async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[]): Promise<Uint8Array> {
+async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawings: Map<number, mupdf.PDFDocument>): Promise<Uint8Array> {
   const document = mupdf.Document.openDocument(buffer, "application/pdf") as mupdf.PDFDocument;
   const pageAt = (y: number): number => locate(scene.pages, y).page;
   for (const { links, pages, paper, scale } of layersOf(scene)) {
@@ -188,6 +189,22 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[]): Promis
       const uri = typeof link.to === "string" ? link.to : `#page=${pageAt(link.to) + 1}`;
       document.loadPage(page).createLink([x, y, x + link.width * scale, y + link.height * scale], uri);
     }
+  }
+  const forms = new Map<number, mupdf.PDFObject>();
+  for (let page = 0; page < document.countPages(); page++) {
+    const pictures = document.findPage(page).get("Resources", "XObject");
+    pictures.forEach((picture, name) => {
+      const number = picture.get("Height").asNumber();
+      if (picture.get("Width").asNumber() !== PLACE_WIDTH || !drawings.has(number)) return;
+      if (!forms.has(number)) {
+        const drawing = drawings.get(number)!.loadPage(0);
+        const [left, up, right, down] = drawing.getBounds();
+        const form = pageDrawing(document, drawing, copier(document));
+        form.put("Matrix", mupdf.Matrix.concat(form.get("Matrix").asJS() as mupdf.Matrix, [1 / (right - left), 0, 0, 1 / (down - up), 0, 0])); // as large as a picture: 1 by 1
+        forms.set(number, form);
+      }
+      pictures.put(name, forms.get(number)!);
+    });
   }
   const outline = document.outlineIterator();
   let depth = 0;

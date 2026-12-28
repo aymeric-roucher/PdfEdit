@@ -1,6 +1,7 @@
 import { layOut, type Paper, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from "./dom";
+import type { Look as CellLook, Looks } from "./sheets";
 import { escape, letters, lineHeight, PAGE, PAGES, pageOf, roman, type Flow, type Running, type Section } from "./flow";
 
 type Look = Record<string, Record<string, string>>; // the settings of a style by kind: text, paragraph, graphic...
@@ -453,6 +454,69 @@ export function odt(file: InputFile): Flow {
     return { body: body + reader.footnotes.slice(before).join(""), paper, header, footer, headerAt: paper.margins![0], footerAt: paper.margins![2], titlePage: Boolean(next || kid(master, "header-first") || kid(master, "footer-first")), ...(first && { firstPage: number(first) }) };
   });
   return { sections, evenAndOdd: sections.some(({ header, footer }) => header.even || footer.even), title: reader.title, notes: [...reader.notes] };
+}
+
+/** The looks of the sheets of an .ods file. */
+export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] {
+  const reader = new Reader(file);
+  const LAST = 2000; // the styles of the empty rows and columns that end a sheet are not followed further
+  const looks = new Map<string, CellLook>();
+  const lookOf = (name: string): CellLook => {
+    if (!looks.has(name)) {
+      const { text = {}, paragraph = {}, "table-cell": cell = {} } = reader.look(name, "table-cell");
+      const align = cell["text-align-source"] === "value-type" ? undefined : paragraph["text-align"];
+      const css = [reader.textCss(text).replace(/font-(family|size):[^;]*;?/g, ""), reader.boxCss(cell), `vertical-align:${cell["vertical-align"]?.replace("automatic", "bottom") || "bottom"}`];
+      if (align === "start" && length(paragraph["margin-left"])) css.push(`padding-left:${2 + length(paragraph["margin-left"])}pt`);
+      looks.set(name, { css: css.filter(Boolean).join(";"), font: reader.font({ "font-name": "Liberation Sans", ...text }), size: length(text["font-size"] ?? "10pt"), wrap: cell["wrap-option"] === "wrap", turn: ((number(cell["rotation-angle"]) + 180) % 360) - 180, ...(align && { align }) });
+    }
+    return looks.get(name)!;
+  };
+  const deep = (parent: Element, name: string): Element[] => kids(parent).flatMap((child) => (child.localName === name ? [child] : /^table-(columns|column-group|header-columns|rows|row-group|header-rows)$/.test(child.localName) ? deep(child, name) : []));
+  return kids(reader.body, "table").map((table): [string, Looks] => {
+    const [cells, widths, heights, hiddenColumns, hiddenRows, usual, breaks] = [new Map<string, CellLook>(), new Map<number, number>(), new Map<number, number>(), new Set<number>(), new Set<number>(), new Map<number, string>(), new Set<number>()];
+    const drawings: Looks["drawings"] = [];
+    const each = (element: Element, what: "columns" | "rows", from: number, act: (at: number) => void): number => {
+      const end = from + (number(attr(element, `number-${what}-repeated`)) || 1);
+      for (let at = from; at < Math.min(end, LAST); at++) act(at);
+      return end;
+    };
+    let at = 1;
+    for (const column of deep(table, "table-column")) at = each(column, "columns", at, (place) => {
+      widths.set(place, length(reader.look(attr(column, "style-name"), "table-column")["table-column"]?.["column-width"]) || 64);
+      if (attr(column, "default-cell-style-name")) usual.set(place, attr(column, "default-cell-style-name")!);
+      if (/^(collapse|filter)$/.test(attr(column, "visibility") ?? "")) hiddenColumns.add(place);
+    });
+    let rowAt = 1;
+    for (const row of deep(table, "table-row")) {
+      const own = reader.look(attr(row, "style-name"), "table-row")["table-row"] ?? {};
+      const first = rowAt;
+      rowAt = each(row, "rows", rowAt, (place) => {
+        if (own["row-height"]) heights.set(place, length(own["row-height"]));
+        if (/^(collapse|filter)$/.test(attr(row, "visibility") ?? "")) hiddenRows.add(place);
+      });
+      if (own["break-before"] === "page") breaks.add(first);
+      if (rowAt - first > LAST / 2) continue;
+      let columnAt = 1;
+      for (const cell of kids(row)) {
+        const style = attr(cell, "style-name") ?? attr(row, "default-cell-style-name");
+        const start = columnAt;
+        columnAt = each(cell, "columns", columnAt, (column) => { if (style) for (let line = first; line < rowAt; line++) cells.set(`${line} ${column}`, lookOf(style)); });
+        for (const frame of kids(cell, "frame")) {
+          const image = kid(frame, "image");
+          const url = image && !kid(frame, "object") ? reader.picture(image) : undefined;
+          if (url) drawings.push({ html: `<img src="${url}" style="width:100%;height:100%;display:block">`, row: first, column: start, x: length(attr(frame, "x")), y: length(attr(frame, "y")), width: length(attr(frame, "width")), height: length(attr(frame, "height")) });
+          else notes.add("Charts and other objects over the cells are not shown.");
+        }
+      }
+    }
+    const master = reader.masters.get(attr(reader.style(attr(table, "style-name"), "table"), "master-page-name") ?? "");
+    const page = attributes(kid(reader.layouts.get(attr(master, "page-layout-name") ?? ""), "page-layout-properties"));
+    const [wide, high] = [length(page["page-width"]), length(page["page-height"])];
+    return [attr(table, "name")!, {
+      cell: (row, column) => cells.get(`${row} ${column}`) ?? (usual.has(column) ? lookOf(usual.get(column)!) : undefined), widths, heights, hiddenColumns, hiddenRows, breaks, drawings, usualWidth: 64, usualHeight: 12.8,
+      gridlines: false, right: Boolean(reader.look(attr(table, "style-name"), "table").table?.["writing-mode"]?.startsWith("rl")), ...(wide && { paper: [Math.min(wide, high), Math.max(wide, high)] as [number, number] }), ...(page["print-orientation"] === "landscape" && { landscape: true }),
+    }];
+  });
 }
 
 /** Lay out slides or drawings, .odp, .odg and the like, a page for each. */

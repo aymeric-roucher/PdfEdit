@@ -37,7 +37,17 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       // Drawn anew as lines and letters instead of dots.
       const holder = document.createElement("div");
       const drawing = echarts.init(holder, null, { renderer: "svg", width: chart.getWidth(), height: chart.getHeight() });
-      drawing.setOption({ ...chart.getOption(), animation: false });
+      const option = chart.getOption() as { series?: { type?: string; center?: string[]; radius?: string | string[] }[]; title?: { text?: string }[] };
+      // Pies stay inside their frame, and below their title.
+      for (const pie of option.series?.filter(({ type }) => type === "pie") ?? []) {
+        const [x, y] = (pie.center ?? ["50%", "50%"]).map(Number.parseFloat) as [number, number];
+        const [wide, high] = [chart.getWidth(), chart.getHeight()];
+        const most = (200 * Math.min((x / 100) * wide - 4, (y / 100) * high - (option.title?.some(({ text }) => text) ? 26 : 4), (1 - y / 100) * high - 4)) / Math.min(wide, high);
+        const rings = [pie.radius ?? "75%"].flat().map((radius) => Number.parseFloat(radius));
+        const part = Math.min(1, most / Math.max(...rings));
+        pie.radius = [...(rings.length < 2 ? [0] : []), ...rings].map((ring) => `${ring * part}%`);
+      }
+      drawing.setOption({ ...option, animation: false });
       drawing.getZr().flush();
       chart.getDom().replaceChildren(holder.querySelector("svg")!.cloneNode(true));
       drawing.dispose();

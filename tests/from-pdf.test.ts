@@ -65,12 +65,15 @@ test.each<[tool: string, options: Options, extension: string, content: (string |
   for (const part of content) typeof part === "string" ? expect(text).toContain(part) : expect(text).toMatch(part);
 });
 
-test("writes a table cut by a page as one CSV file", async () => {
-  const { files } = await convert("pdf-to-csv", "report", fixture("report"));
+test.each([
+  ["comma", '06/09/2026,FA-1033,Prestation numéro 34,"4 245,75 €"'],
+  ["semicolon", "06/09/2026;FA-1033;Prestation numéro 34;4 245,75 €"],
+])("writes a table cut by a page as one CSV file, with a %s between the cells", async (separator, last) => {
+  const { files } = await convert("pdf-to-csv", "report", fixture("report"), { separator });
   expect(files.map((file) => file.name)).toEqual(["report-table-1.csv", "report-table-2.csv"]);
   const rows = inside(files[1]!).trim().split("\r\n");
   expect(rows).toHaveLength(35);
-  expect(rows[34]).toBe('06/09/2026,FA-1033,Prestation numéro 34,"4 245,75 €"');
+  expect(rows[34]).toBe(last);
 });
 
 test("books start their chapters at the bookmarks", async () => {

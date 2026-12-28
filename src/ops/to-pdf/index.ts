@@ -27,11 +27,21 @@ const WEB: Record<string, (file: InputFile, options: Options, api: Engine) => Pr
 /** The Office documents, read here and laid out by the browser. */
 const OFFICE: Record<string, (file: InputFile) => Promise<{ scenes: Scene[]; notes: string[] }>> = {
   ...every([".docx", ".docm", ".dotx", ".dotm"], async (file) => flowing((await import("./office/docx")).docx(file))),
-  ...every([".xlsx", ".xlsm", ".xltx", ".xls", ".xlsb", ".ods", ".fods", ".ots", ".numbers"], async (file) => flowing(await (await import("./office/sheets")).sheets(file))),
+  ...every([".xlsx", ".xlsm", ".xltx", ".xls", ".xlsb", ".ods", ".ots", ".numbers"], async (file) => flowing(await (await import("./office/sheets")).sheets(file))),
   ...every([".pptx", ".ppsx", ".pptm", ".potx", ".ppsm"], async (file) => (await import("./office/slides")).slides(file)),
+  ...every([".ppt", ".pps", ".pot"], async (file) => (await import("./office/ppt")).ppt(file)),
   ...every([".odt", ".ott", ".fodt"], async (file) => flowing((await import("./office/odf")).odt(file))),
   ".rtf": async (file) => flowing((await import("./office/rtf")).rtf(file)),
   ...every([".odp", ".otp", ".fodp", ".odg", ".fodg"], async (file) => (await import("./office/odf")).odp(file)),
+};
+/** What to do with the files that no light program reads well. */
+const REFUSED: Record<string, string> = {
+  ...every([".doc", ".dot", ".wps", ".wpd"], "Open it in Word, Pages or Google Docs, save it as .docx, then convert it here."),
+  ...every([".pages", ".key"], "Open it in Pages or Keynote, on a Mac, an iPhone or iCloud.com, and choose Export to PDF."),
+  ".pub": "Open it in Publisher and save it as PDF.",
+  ...every([".vsd", ".vsdx"], "Open it in Visio and save it as PDF."),
+  ...every([".hwp", ".hwpx"], "Open it in Hangul and save it as .docx or PDF."),
+  ".fods": "Open it in your spreadsheet program, save it as .ods or .xlsx, then convert it here.",
 };
 const flowing = async (flow: Flow): Promise<{ scenes: Scene[]; notes: string[] }> => ({ scenes: await (await import("./office/flow")).flowScenes(flow), notes: flow.notes });
 
@@ -55,14 +65,29 @@ async function drawWeb({ pages, paper }: Web, api: Engine): Promise<Uint8Array> 
   return api.drawScenes(scenes);
 }
 
-async function convert(file: InputFile, options: Options, api: Engine, notes: string[]): Promise<Uint8Array> {
+/** Many files called .doc or .xls are in fact in another format: their first letters tell. */
+function kindOf(file: InputFile): string {
   const kind = extension(file.name);
+  const start = new TextDecoder("latin1").decode(file.bytes.subarray(0, 200)).trimStart();
+  if (/^\.(doc|dot)$/.test(kind)) return start.startsWith("{\\rtf") ? ".rtf" : start.startsWith("PK") ? ".docx" : /^(\xef\xbb\xbf)?<(!doctype html|html)/i.test(start) ? ".html" : kind;
+  return kind;
+}
+
+async function convert(file: InputFile, options: Options, api: Engine, notes: string[]): Promise<Uint8Array> {
+  const kind = kindOf(file);
   if (DRAWN.includes(kind)) return api.toPdf(file, options);
   const office = OFFICE[kind];
   if (office) {
     const { scenes, notes: own } = await office(file);
     notes.push(...own);
     return api.drawScenes(scenes);
+  }
+  const refused = REFUSED[kind];
+  if (refused) {
+    // Older files of Pages and Keynote carry a PDF of all their pages.
+    const preview = file.bytes[0] === 0x50 ? unzipSync(file.bytes, { filter: ({ name }) => name === "QuickLook/Preview.pdf" })["QuickLook/Preview.pdf"] : undefined;
+    if (preview) return preview;
+    throw new UserError(`${file.name}: ${kind} files cannot be read here. ${refused}`);
   }
   const read = WEB[kind];
   if (!read) throw new UserError(`${file.name} cannot be turned into PDF: ${kind ? `${kind} files are` : "a file without an extension is"} not known here.`);
