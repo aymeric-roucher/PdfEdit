@@ -36,7 +36,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
           <h2><Check aria-hidden /> Your {files.length > 1 ? `${files.length} files are` : "file is"} ready</h2>
           <p className="muted">{files.length === 1 && <b>{files[0]!.name}</b>}{formatSize(total)}{before > 0 && total < before && `, ${Math.round(100 - (100 * total) / before)}% smaller`}</p>
           <div className="row center">
-            <button type="button" className="button primary large" onClick={async () => save(files.length === 1 ? files[0]! : await zip("files.zip", files))}><Download aria-hidden /> Download{files.length > 1 && " all (ZIP)"}</button>
+            <button type="button" className="button primary large" onClick={async () => save(files.length === 1 ? files[0]! : await zip(`${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip`, files))}><Download aria-hidden /> Download{files.length > 1 && " all (ZIP)"}</button>
             {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
           </div>
         </>

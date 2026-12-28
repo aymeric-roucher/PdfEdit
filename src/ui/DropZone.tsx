@@ -7,11 +7,15 @@ interface Props {
   accept: string[];
   multiple: boolean;
   compact?: boolean; // once files are there
+  room?: number; // how many more files fit
   onFiles: (files: InputFile[]) => void;
+  onLeftOut?: (message: string) => void; // for a page that removes this area once it has files
 }
 
+const named = (files: File[]): string => files.map((file) => file.name).join(", ");
+
 /** Takes files from the picker, from a drop anywhere on the page, or pasted. */
-export function DropZone({ accept, multiple, compact = false, onFiles }: Props) {
+export function DropZone({ accept, multiple, compact = false, room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [refused, setRefused] = useState("");
@@ -21,8 +25,12 @@ export function DropZone({ accept, multiple, compact = false, onFiles }: Props) 
     const all = Array.from(files);
     const good = all.filter((file) => accepts(accept, file.name));
     const bad = all.filter((file) => !good.includes(file));
-    setRefused(bad.length ? `${bad.map((file) => file.name).join(", ")} cannot be used here. This tool takes ${accept.join(", ")}.` : "");
-    if (good.length) onFiles(await readFiles(multiple ? good : good.slice(0, 1)));
+    const extra = good.slice(room);
+    (onLeftOut ?? setRefused)([
+      bad.length ? `${named(bad)} cannot be used here. This tool takes ${accept.join(", ")}.` : "",
+      extra.length ? `${named(extra)} left out: there is room for ${room === 1 ? "one file" : `${room} files`}.` : "",
+    ].filter(Boolean).join(" "));
+    if (good.length) onFiles(await readFiles(good.slice(0, room)));
   };
 
   useEffect(() => {

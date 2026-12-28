@@ -40,3 +40,13 @@ for (const [slow, file, sign] of [["open", heavyPdf, "Opening"], ["draw", slowPd
   await page.getByRole("button", { name: "Remove heavy.pdf" }).click();
   await expect(page.getByText("1 page, 89 kB")).toBeVisible();
 });
+
+for (const [tool, names, message] of [
+  ["word-to-pdf", ["word.doc", "chart.xls"], /chart\.xls cannot be used here/],
+  ["watermark-pdf", ["invoice.pdf", "chart.xls"], /chart\.xls cannot be used here/],
+] as const) test(`${tool} names the dropped files that it leaves out`, async ({ page }) => {
+  await page.goto(`/${tool}`);
+  await page.getByTestId("file-input").first().setInputFiles(names.map((name) => `tests/fixtures/${name}`));
+  await expect(page.getByRole("alert")).toHaveText(message);
+  await expect(page.getByText(names[0]).first()).toBeVisible();
+});

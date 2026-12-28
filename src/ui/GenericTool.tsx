@@ -18,12 +18,14 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const [progress, setProgress] = useState<{ fraction: number; label?: string } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [problem, setProblem] = useState("");
+  const [leftOut, setLeftOut] = useState("");
   const running = useRef<AbortController | null>(null);
   const [shown, setShown] = useState(tool);
   if (shown !== tool) {
     setShown(tool);
     setOptions(defaults(tool.fields));
     setProblem("");
+    setLeftOut("");
     setResult(null);
     setFiles(files.filter((file) => accepts(tool.accept, file.name)).slice(0, maxFiles(tool)));
   }
@@ -50,16 +52,18 @@ export function GenericTool({ tool }: { tool: Tool }) {
     }
   }
 
-  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onAgain={() => { setResult(null); setFiles([]); }} />;
+  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onAgain={() => { setResult(null); setLeftOut(""); setFiles([]); }} />;
 
-  if (max > 0 && !files.length) return <DropZone accept={tool.accept} multiple={max > 1} onFiles={add} />;
+  const said = leftOut && <p role="alert" className="error">{leftOut}</p>;
+  if (max > 0 && !files.length) return <><DropZone accept={tool.accept} multiple={max > 1} room={max} onFiles={add} onLeftOut={setLeftOut} />{said}</>;
 
   return (
     <div className={`work ${tool.fields?.length ? "" : "plain"}`}>
       {max > 0 && (
         <div className="stage">
           <FileList files={files} sortable preview={canPreview(tool, files) ? <LivePreview tool={tool} file={files[0]!} options={options} /> : undefined} onOrder={setFiles} onRemove={remove} onUnlock={unlock} />
-          {files.length < max && <DropZone compact accept={tool.accept} multiple={max > 1} onFiles={(added) => add(added.slice(0, max - files.length))} />}
+          {files.length < max && <DropZone compact accept={tool.accept} multiple={max > 1} room={max - files.length} onFiles={add} onLeftOut={setLeftOut} />}
+          {said}
         </div>
       )}
       <form className="panel" onSubmit={(event) => { event.preventDefault(); void run(); }}>

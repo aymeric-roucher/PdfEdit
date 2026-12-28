@@ -35,6 +35,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 svg.lucide { width: 1.2em; height: 1.2em; flex: none; }
 .muted, small { color: var(--muted); }
 .error { color: var(--danger); }
+.stage > .error { text-align: center; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .center { justify-content: center; }
 
