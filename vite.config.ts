@@ -22,7 +22,7 @@ const relayPlugin: Plugin = {
 export default defineConfig({
   plugins: [react(), relayPlugin],
   resolve: { conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions] }, // its engine is in public/, packed
-  server: { port: 5199, strictPort: true, headers },
+  server: { port: 5199, strictPort: true, headers, watch: { ignored: ["**/tmp/**"] } },
   preview: { port: 5198, strictPort: true, headers: published },
   worker: { format: "es" },
   build: { target: "es2024" },
