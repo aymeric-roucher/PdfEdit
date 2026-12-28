@@ -567,12 +567,17 @@ describe("security", () => {
     pdf.findPage(0).get("Resources").put("XObject", { Im: image });
     const before = pdf.saveToBuffer("").asUint8Array().slice();
     expect(Buffer.from(before).toString("latin1")).toContain("Secret");
-    const result = await run("remove-metadata", [file(before)]);
-    const bytes = only(result);
-    const plain = execFileSync("mutool", ["clean", "-d", "-a", `${FOLDER}/${process.pid}-${written - 1}.pdf`, "-"], { maxBuffer: 1e8 }).toString("latin1");
-    expect(plain).not.toMatch(/Secret|CreationDate|Producer/);
-    expect(textOf(bytes, 0)).toContain("Page 1");
-    expect(result.notes!.join()).toContain("1 script or action, 1 attached file, camera data in 1 picture");
+    // A file ready for the web says everything twice.
+    for (const sample of [before, only(await run("web-optimize", [file(before)]))]) {
+      const result = await run("remove-metadata", [file(sample)]);
+      const bytes = only(result);
+      execFileSync("mutool", ["clean", "-d", `${FOLDER}/${process.pid}-${written - 1}.pdf`, `${FOLDER}/plain.pdf`]);
+      const plain = readFileSync(`${FOLDER}/plain.pdf`, "latin1");
+      expect(plain).toContain("(Page 1) Tj");
+      expect(plain.match(/.*(Secret|CreationDate|Producer).*/g)).toBeNull();
+      expect(textOf(bytes, 0)).toContain("Page 1");
+      expect(result.notes!.join()).toContain("1 script or action, 1 attached file, camera data in 1 picture");
+    }
   });
 
   test.each([[false, 1], [true, 0]])("remove annotations, links too: %s", async (links, left) => {

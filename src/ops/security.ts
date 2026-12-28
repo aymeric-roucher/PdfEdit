@@ -1,7 +1,7 @@
 import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
 import { UserError, type Op } from "../types";
 import { join } from "./content";
-import { COMPACT, eachPdf, items, plural, rootOf, type Obj } from "./objects";
+import { COMPACT, eachPdf, entries, items, plural, rootOf, type Obj } from "./objects";
 import { qpdf } from "./wasm";
 
 export const protect: Op = async (files, options, { progress }) => {
@@ -63,7 +63,10 @@ const RISKY = /^\/(JavaScript|Launch|SubmitForm|ImportData|Rendition|GoToE)$/;
 export const removeMetadata = eachPdf("-clean", (pdf, options) => {
   const root = rootOf(pdf);
   const count = { pictures: 0, scripts: 0, attachments: 0, authors: 0 };
-  pdf.getTrailer().delete("Info");
+  // Files ready for the web lead to it from two places, so it is emptied too.
+  const info = pdf.getTrailer().get("Info");
+  for (const [key] of entries(info)) info.delete(key);
+  for (const holder of [pdf.getTrailer(), root]) holder.delete("Info");
   if (options.attachments) {
     count.attachments += Object.keys(pdf.getEmbeddedFiles()).length;
     root.get("Names").delete("EmbeddedFiles");
