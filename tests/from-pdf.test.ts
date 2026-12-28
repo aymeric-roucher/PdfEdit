@@ -110,3 +110,16 @@ test.each(["a picture", "words drawn as shapes"])("says that a scan needs OCR fi
   const bytes = document.saveToBuffer("").asUint8Array().slice();
   for (const tool of ["pdf-to-word", "pdf-to-text", "pdf-to-csv", "pdf-to-epub"]) await expect(convert(tool, "scan", bytes)).rejects.toThrow("scan.pdf is a scan");
 });
+
+test.each(["pdf-to-html", "pdf-to-epub", "pdf-to-markdown", "pdf-to-word", "pdf-to-xml", "pdf-to-odt", "pdf-to-rtf", "pdf-to-powerpoint"])("%s keeps only the links that are safe to open", async (tool) => {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const addresses = ["https://good.example/a", "mailto:good@example.com", "tel:+33123456789", "javascript:alert(1)", " JavaScript:alert(1)", "java\nscript:alert(1)", "data:text/html,<b>evil</b>", "vbscript:evil", "file:///etc/evil", "\\\\evil\\share"];
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, addresses.map((_, index) => `BT /F 12 Tf 60 ${760 - index * 40} Td (This is the link number ${index} of the page) Tj ET`).join("\n")));
+  pdf.findPage(0).put("Annots", addresses.map((address, index) => pdf.addObject({ Type: pdf.newName("Annot"), Subtype: pdf.newName("Link"), Rect: [55, 752 - index * 40, 300, 776 - index * 40], A: { S: pdf.newName("URI"), URI: pdf.newString(address) } })));
+  const { files } = await convert(tool, "links", pdf.saveToBuffer("").asUint8Array().slice());
+  const text = files.map(inside).join("\n");
+  expect(text).toMatch(/link number 3/);
+  expect(text).toContain("https://good.example/a");
+  expect(text).not.toMatch(/script:|evil|data:text/i);
+});

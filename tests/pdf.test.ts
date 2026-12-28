@@ -1,11 +1,13 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { deflateSync } from "node:zlib";
 import * as mupdf from "mupdf";
 import { beforeAll, describe, expect, test } from "vitest";
+import { explainDamage } from "../src/engine/pdf";
 import { OPS } from "../src/ops/index";
 import { toolById } from "../src/tools";
 import type { InputFile, Options, Result } from "../src/types";
-import { everythingIn, makePdf, makeTagged, TAGGED_WORDS } from "./make-pdf";
+import { everythingIn, makePdf, makeTagged, TAGGED_WORDS, writePdf } from "./make-pdf";
 
 const FOLDER = "tmp/pdfops/tests";
 beforeAll(() => { mkdirSync(FOLDER, { recursive: true }); });
@@ -415,6 +417,26 @@ describe("colors", () => {
     }
   });
 
+  test.each(["pdf-to-pdfa", "grayscale-pdf", "text-to-outlines"])("%s keeps links, page numbers and language", async (tool) => {
+    const [latex, tagged] = [fixture("latex"), file(makeTagged())];
+    const links = (bytes: Uint8Array) => open(bytes).loadPage(0).getLinks().map((link) => [link.isExternal() ? link.getURI() : open(bytes).resolveLink(link), ...link.getBounds().map(Math.round)]);
+    expect(links(latex.bytes)).toHaveLength(12);
+    expect(links((await run(tool, [latex])).files[0]!.bytes)).toEqual(links(latex.bytes));
+    const { files, notes } = await run(tool, [tagged]);
+    const made = checked(files[0]!.bytes), root = open(made).getTrailer().get("Root");
+    expect(links(made)).toEqual(links(tagged.bytes));
+    expect(root.get("Lang").asString()).toBe("fr-FR");
+    expect([0, 1, 2].map((page) => open(made).loadPage(page).getLabel())).toEqual(["i", "A-5", "A-6"]);
+    expect(notes!.join()).toContain("tags for screen readers were left out");
+  });
+
+  test("outlines say when they make a file much larger", async () => {
+    const { files, notes } = await run("text-to-outlines", [fixture("columns")]);
+    const grew = files[0]!.bytes.length > 3 * fixture("columns").bytes.length && files[0]!.bytes.length > 1e6;
+    expect(grew).toBe(true);
+    expect(notes!.join()).toMatch(/grew from 90 kB to \d/);
+  });
+
   test("outlines keep the look without fonts", async () => {
     const sample = fixture("latex");
     const bytes = only(await run("text-to-outlines", [sample]));
@@ -471,6 +493,17 @@ describe("files", () => {
     await expect(run("repair-pdf", [file(new TextEncoder().encode("%PDF-1.4 nothing here"))])).rejects.toThrow(/cannot be recovered/);
   });
 
+  test.each<[string, Uint8Array, RegExp]>([
+    ["a list of pages that goes in circles", writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R 2 0 R]/Count 5>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]>>" }), /damaged.*Repair PDF/],
+    ["nothing after the first line", new TextEncoder().encode("%PDF-1.4 nothing here"), /damaged.*Repair PDF/],
+    ["another kind of file", new TextEncoder().encode("hello"), /not a PDF/],
+    ["an empty file", new Uint8Array(), /empty/],
+  ])("%s is refused in words that help", async (_, bytes, words) => {
+    const problem = await run("split-pdf", [file(bytes)]).catch(explainDamage);
+    expect(problem).toMatchObject({ name: "UserError", message: expect.stringMatching(words) });
+    if (/circles/.test(_)) expect(open(only(await run("repair-pdf", [file(bytes)]))).countPages()).toBe(1);
+  });
+
   test("optimize for web", async () => {
     const bytes = only(await run("web-optimize", [file(makePdf(20))]));
     writeFileSync(`${FOLDER}/web.pdf`, bytes);
@@ -503,6 +536,19 @@ describe("files", () => {
     const rows = Object.fromEntries(report![0]!.rows);
     expect(rows).toMatchObject({ Result: "Not PDF/A", Metadata: "Missing", "No scripts or forbidden actions": "JavaScript", Form: "Relies on the reader to draw its fields" });
     expect(notes!.join()).toContain("not a full validation");
+  });
+
+  test("check-pdfa looks at what is written inside other parts, and into the color profile", async () => {
+    const bytes = writePdf({
+      1: "<</Type/Catalog/Pages 2 0 R/Metadata 6 0 R/OutputIntents[<</Type/OutputIntent/S/GTS_PDFA1/DestOutputProfile 7 0 R>>]>>",
+      2: "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+      3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Contents 4 0 R/Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Annots[<</Type/Annot/Subtype/Movie/Rect[0 0 50 50]/A<</S/JavaScript/JS(x)>>>>]>>",
+      4: ["", "BT /F 20 Tf 50 500 Td (Hello) Tj ET"],
+      6: ["/Type/Metadata/Subtype/XML", '<x pdfaid:part="2" pdfaid:conformance="B"/>'],
+      7: ["/N 3", "not a color profile"],
+    });
+    const rows = Object.fromEntries((await run("check-pdfa", [file(bytes)])).report![0]!.rows);
+    expect(rows).toMatchObject({ Result: "Says it is PDF/A-2b, but has problems", "Color profile": expect.stringContaining("is not one"), "Fonts inside the file": "Missing: Helvetica", "No scripts or forbidden actions": "JavaScript", Annotations: expect.stringContaining("Movie") });
   });
 
   test("extract images as they were, with their transparency", async () => {
@@ -606,8 +652,57 @@ describe("security", () => {
       expect(plain).toContain("(Page 1) Tj");
       expect(plain.match(/.*(Secret|CreationDate|Producer).*/g)).toBeNull();
       expect(textOf(bytes, 0)).toContain("Page 1");
-      expect(result.notes!.join()).toContain("1 script or action, 1 attached file, camera data in 1 picture");
+      expect(result.notes!.join()).toContain("1 script or action, 1 attached file, hidden data in 1 picture");
     }
+  });
+
+  test("a password that readers would cut is refused", async () => {
+    for (const [field, password] of [["password", "a".repeat(128)], ["owner", "é".repeat(64)]] as const) await expect(run("protect-pdf", [file(makePdf(1))], { [field]: password })).rejects.toThrow(/too long/);
+    await run("protect-pdf", [file(makePdf(1))], { password: "a".repeat(127) });
+  });
+
+  test("remove metadata from the places that are easy to forget", async () => {
+    const jpeg = pixmapOf(photo(64, 64, 3), 64, 64, 3).asJPEG(90, false).slice();
+    const part = (marker: number, text: string) => [0xff, marker, 0, text.length + 2, ...new TextEncoder().encode(text)];
+    const picture = Uint8Array.from([...jpeg.subarray(0, 2), ...part(0xe1, "Exif Secret"), ...part(0xe2, "MPF Secret"), ...part(0xec, "Ducky Secret"), ...part(0xfe, "Secret"), ...jpeg.subarray(2), ...new TextEncoder().encode("Secret preview")]);
+    const image = "/Type/XObject/Subtype/Image/Width 64/Height 64/BitsPerComponent 8/ColorSpace/DeviceRGB";
+    const script = "<</S/JavaScript/JS(Secret)>>";
+    const bytes = writePdf({
+      1: `<</Type/Catalog/Pages 2 0 R/Threads[<</I<</Author(Secret)>>/F 9 0 R>>]/OCProperties<</OCGs[8 0 R]/D<</Creator(Secret)/ON[8 0 R]>>>>/AcroForm<</SigFlags 3/Fields[10 0 R]>>>>`,
+      2: "<</Type/Pages/Kids[3 0 R]/Count 1>>",
+      3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Contents 4 0 R/Resources<</XObject<</One 5 0 R/Two 6 0 R>>/Properties<</Layer 8 0 R/Words<</Metadata 7 0 R>>>>>>/Annots[10 0 R<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/A<</S/URI/URI(https://example.com/)/Next[${script}<</S/GoTo/D[3 0 R/Fit]/Next ${script}>>]>>>>]>>`,
+      4: ["", "/One Do /Two Do"],
+      5: [`${image}/Filter[/DCTDecode]`, picture],
+      6: [`${image}/Filter[/FlateDecode/DCTDecode]`, deflateSync(picture)],
+      7: ["/Type/Metadata/Subtype/XML", "<x>Secret</x>"],
+      8: "<</Type/OCG/Name(Plan)/Usage<</CreatorInfo<</Creator(Secret)/Subtype/Artwork>>/User<</Type/Ind/Name(Secret)>>>>>>",
+      9: "<</T 1 0 R/N 9 0 R/V 9 0 R/P 3 0 R/R[0 0 9 9]>>",
+      10: "<</Type/Annot/Subtype/Widget/FT/Sig/T(Signature)/Rect[0 0 0 0]/F 4/V<</Type/Sig/Name(Secret)/Location(Secret)/Contents<00>/ByteRange[0 0 0 0]>>>>",
+    });
+    const { files, notes } = await run("remove-metadata", [file(bytes)]);
+    expect(everythingIn(files[0]!.bytes).match(/.*Secret.*/g)).toBeNull();
+    for (const part of ["2 scripts and actions", "1 digital signature", "hidden data in 2 pictures"]) expect(notes![0]).toContain(part);
+    expect(difference(bytes, checked(files[0]!.bytes))).toBe(0);
+    expect(open(files[0]!.bytes).loadPage(0).getLinks()).toHaveLength(1);
+  });
+
+  test.each<[string, Options, string]>([
+    ["remove-annotations", {}, "3 annotations removed."],
+    ["flatten-pdf", {}, "3 fields and 3 annotations became part of the page. The words of 3 comments only showed in a window of the reader, so they are not on the page and were removed."],
+  ])("%s leaves nothing of the comments of a tagged file", async (tool, options, note) => {
+    const { files, notes } = await run(tool, [file(makeTagged())], options);
+    expect(everythingIn(checked(files[0]!.bytes)).match(/(Comment|Author)[123]/g)).toBeNull();
+    expect(textOf(files[0]!.bytes, 0)).toContain("Drawn1");
+    expect(notes).toEqual([note]);
+  });
+
+  test("what is cut off for good leaves the whole file", async () => {
+    // Page 1 keeps its lower half, where "Drawn1" is. "Body1" is above.
+    const frames = JSON.stringify([[0, 200, 400, 600], null, null]);
+    const result = await (await OPS["crop-pdf"]!())([file(makeTagged())], { frames, remove: true }, { progress: () => {} });
+    const all = everythingIn(only(result));
+    expect(all.match(/(Body|Inline|Actual|Alternate|Thumbnail|Piece)1/g)).toBeNull();
+    for (const word of ["Drawn1", "Body2", "Actual2", "Piece2"]) expect(all).toContain(word);
   });
 
   test.each([[false, 1], [true, 0]])("remove annotations, links too: %s", async (links, left) => {
@@ -635,7 +730,12 @@ describe("security", () => {
 
     const twice = only(await run("certify-pdf", [file(once)], { certificate: joe, password: "open" }));
     const both = (await run("verify-signatures", [file(twice)])).report!.map(({ title, rows }) => [title, rows[0]![1].slice(0, 5), rows.find(([name]) => name === "Added since")![1].slice(0, 9)]);
-    expect(both).toEqual([["Signature 1, Jane, Acme", "Valid", "Something"], ["Signature 2, Joe, Acme", "Valid", "Nothing"]]);
+    expect(both).toEqual([["Signature 1, Jane, Acme: changed after signing, then signed again", "The P", "Something"], ["Signature 2, Joe, Acme: valid", "Valid", "Nothing"]]);
+
+    const more = open(once);
+    more.loadPage(0).createAnnotation("Square").setRect([100, 300, 200, 400]);
+    const later = (await run("verify-signatures", [file(more.saveToBuffer("incremental").asUint8Array().slice())])).report![0]!;
+    expect([later.title, later.rows[0]![1]]).toEqual(["Signature 1, Jane, Acme: CHANGED AFTER SIGNING", expect.stringMatching(/^The PDF was changed after signing/)]);
 
     const changed = once.slice();
     const at = Buffer.from(once).indexOf("(value 1)");

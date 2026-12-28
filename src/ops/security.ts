@@ -1,7 +1,8 @@
-import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
+import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { prune } from "../engine/structure";
 import { UserError, type Op } from "../types";
 import { join } from "./content";
-import { COMPACT, eachPdf, entries, items, plural, rootOf, type Obj } from "./objects";
+import { COMPACT, eachPdf, entries, everyDictionary, formFields, items, plural, rootOf, type Obj } from "./objects";
 import { qpdf } from "./wasm";
 
 export const protect: Op = async (files, options, { progress }) => {
@@ -10,6 +11,8 @@ export const protect: Op = async (files, options, { progress }) => {
   const restricted = !options.print || !options.copy || !options.modify;
   if (!password && !owner && !restricted) throw new UserError("Write a password, or choose something to forbid.");
   if (restricted && owner && owner === password) throw new UserError("Use two different passwords. Otherwise whoever opens the PDF can also change what is allowed.");
+  // Readers cut a longer one, each in its own way, so nobody could open the file.
+  for (const each of [password, owner]) if (new TextEncoder().encode(each).length > 127) throw new UserError("This password is too long. A PDF takes up to 127 letters, and fewer with accents or other alphabets.");
   const notes: string[] = [];
   if (!owner && !restricted) owner = password;
   if (!owner) {
@@ -40,16 +43,32 @@ export const unlock: Op = async (files, _options, { progress }) => ({
   }),
 });
 
-const EXIF = new Set([0xe1, 0xed, 0xfe]); // camera and place, press information, comments
+/** Whether a part of a JPEG is needed to show it: its kind, its color profile and how Adobe programs write colors. */
+function isNeeded(bytes: Uint8Array, marker: number, at: number): boolean {
+  const says = (text: string) => [...text].every((char, index) => bytes[at + 4 + index] === char.charCodeAt(0));
+  if (marker === 0xe0) return says("JFIF");
+  if (marker === 0xe2) return says("ICC_PROFILE");
+  if (marker === 0xee) return says("Adobe");
+  return marker !== 0xfe && !(marker >= 0xe0 && marker <= 0xef);
+}
 
-/** A JPEG without what cameras and programs write in it, or null when there is nothing. */
-function cleanJpeg(bytes: Uint8Array): Uint8Array | null {
+/** A JPEG without what cameras and programs write in it and after it, or null when there is nothing. */
+export function cleanJpeg(bytes: Uint8Array): Uint8Array | null {
   const kept: Uint8Array[] = [];
   let from = 0;
   let at = 2;
-  while (bytes[at] === 0xff && bytes[at + 1] !== 0xda && at + 4 < bytes.length) {
+  while (at + 1 < bytes.length) {
+    const marker = bytes[at + 1]!;
+    if (bytes[at] !== 0xff || marker === 0xff || marker === 0 || (marker >= 0xd0 && marker <= 0xd7)) {
+      at++; // the pixels
+      continue;
+    }
+    if (marker === 0xd9) {
+      if (!bytes.subarray(at + 2).some((byte) => ![0, 10, 13, 32].includes(byte))) break;
+      return join([...kept, bytes.subarray(from, at + 2)]);
+    }
     const end = at + 2 + bytes[at + 2]! * 256 + bytes[at + 3]!;
-    if (EXIF.has(bytes[at + 1]!)) {
+    if (!isNeeded(bytes, marker, at)) {
       kept.push(bytes.subarray(from, at));
       from = end;
     }
@@ -58,69 +77,152 @@ function cleanJpeg(bytes: Uint8Array): Uint8Array | null {
   return kept.length ? join([...kept, bytes.subarray(from)]) : null;
 }
 
+/** The same for a JPEG 2000 picture, which is a row of boxes. */
+function cleanJpeg2000(bytes: Uint8Array): Uint8Array | null {
+  if (bytes[4] !== 0x6a || bytes[5] !== 0x50) return null; // only the pixels, without boxes
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.length);
+  const kept: Uint8Array[] = [];
+  let dropped = false;
+  for (let at = 0; at + 8 <= bytes.length; ) {
+    const size = view.getUint32(at);
+    const length = size === 1 ? Number(view.getBigUint64(at + 8)) : size || bytes.length - at;
+    if (length < 8) return null;
+    if (["uuid", "xml ", "uinf", "jp2i"].includes(String.fromCharCode(...bytes.subarray(at + 4, at + 8)))) dropped = true;
+    else kept.push(bytes.subarray(at, at + length));
+    at += length;
+  }
+  return dropped ? join(kept) : null;
+}
+
+/** Cleans the file of a picture, also when it was packed a second time. */
+function cleanPicture(pdf: Pdf, picture: Obj): boolean {
+  const filters = picture.get("Filter").isArray() ? items(picture.get("Filter")) : [picture.get("Filter")];
+  const kind = filters.at(-1)?.toString();
+  const clean = kind === "/DCTDecode" || kind === "/DCT" ? cleanJpeg : kind === "/JPXDecode" ? cleanJpeg2000 : null;
+  if (!clean) return false;
+  let raw = picture.readRawStream().asUint8Array().slice();
+  const settings = picture.get("DecodeParms");
+  if (filters.length > 1) {
+    const outer = pdf.addRawStream(raw, { Filter: filters.slice(0, -1), ...(settings.isArray() ? { DecodeParms: items(settings).slice(0, -1).map((each) => (each.isDictionary() ? each : {})) } : {}) });
+    raw = outer.readStream().asUint8Array().slice();
+  }
+  const cleaned = clean(raw);
+  if (!cleaned) return false;
+  if (filters.length > 1) {
+    picture.put("Filter", filters.at(-1));
+    const own = settings.isArray() ? settings.get(filters.length - 1) : settings;
+    if (own.isDictionary()) picture.put("DecodeParms", own);
+    else picture.delete("DecodeParms");
+  }
+  picture.writeRawStream(cleaned);
+  return true;
+}
+
 const RISKY = /^\/(JavaScript|Launch|SubmitForm|ImportData|Rendition|GoToE)$/;
+const INFO: Record<string, string> = { Title: "title", Author: "author", Subject: "subject", Keywords: "keywords", CreationDate: "dates", ModDate: "dates", Creator: "program names", Producer: "program names" };
+
+/** What programs and people leave in the parts of a PDF. */
+const TRACES = ["Metadata", "PieceInfo", "LastModified", "Thumb"];
 
 export const removeMetadata = eachPdf("-clean", (pdf, options) => {
   const root = rootOf(pdf);
-  const count = { pictures: 0, scripts: 0, attachments: 0, authors: 0 };
+  const removed = new Set<string>();
+  const count = { pictures: 0, scripts: 0, signatures: 0, authors: 0, traces: 0 };
   // Files ready for the web lead to it from two places, so it is emptied too.
   const info = pdf.getTrailer().get("Info");
-  for (const [key] of entries(info)) info.delete(key);
+  for (const [key, value] of entries(info)) {
+    if (value.isString() ? value.asString() : !value.isNull()) removed.add(INFO[key] ?? "other properties");
+    info.delete(key);
+  }
   for (const holder of [pdf.getTrailer(), root]) holder.delete("Info");
+  if (root.get("Metadata").isStream()) removed.add("the description of the document");
+  root.delete("Metadata");
+
+  const files = new Set<number | Obj>();
+  const addFile = (file: Obj) => { if (file.isDictionary()) files.add(file.isIndirect() ? file.asIndirect() : file); };
   if (options.attachments) {
-    count.attachments += Object.keys(pdf.getEmbeddedFiles()).length;
+    for (const file of Object.values(pdf.getEmbeddedFiles())) addFile(file);
     root.get("Names").delete("EmbeddedFiles");
     for (let index = 0; index < pdf.countPages(); index++) {
       const list = pdf.findPage(index).get("Annots");
       for (let at = items(list).length - 1; at >= 0; at--) {
         if (list.get(at).get("Subtype").toString() !== "/FileAttachment") continue;
+        addFile(list.get(at).get("FS"));
         list.delete(at);
-        count.attachments++;
       }
     }
   }
+  let hasXfa = false;
   if (options.scripts) {
-    const scripts = root.get("Names", "JavaScript");
-    if (!scripts.isNull()) count.scripts++;
+    count.scripts += Object.keys(pdf.loadNameTree("JavaScript")).length;
     root.get("Names").delete("JavaScript");
+    hasXfa = !root.get("AcroForm", "XFA").isNull();
     root.get("AcroForm").delete("XFA");
   }
-  const dropActions = (holder: Obj, keys: string[]) => {
-    if (!holder.get("AA").isNull()) count.scripts++;
-    holder.delete("AA");
-    for (const key of keys) {
-      const action = holder.get(key);
-      if (!action.isDictionary()) continue;
-      if (RISKY.test(action.get("S").toString())) {
-        holder.delete(key);
-        count.scripts++;
-      } else dropActions(action, ["Next"]);
+  // A signature names who signed, in its certificate too, and does not count any more once the file has changed.
+  for (const { field } of formFields(pdf)) {
+    if (field.getInheritable("FT").toString() !== "/Sig" || !field.getInheritable("V").isDictionary()) continue;
+    for (const holder of [field, field.get("Parent")]) holder.delete("V");
+    count.signatures++;
+  }
+  if (count.signatures) root.get("AcroForm").delete("SigFlags");
+  for (const key of ["Perms", "DSS"]) root.delete(key);
+  for (const thread of items(root.get("Threads"))) if (!thread.get("I").isNull()) {
+    thread.delete("I");
+    count.traces++;
+  }
+
+  const isRisky = (action: Obj) => action.isDictionary() && RISKY.test(action.get("S").toString());
+  everyDictionary(pdf, (object) => {
+    for (const key of TRACES) if (!object.get(key).isNull()) {
+      object.delete(key);
+      count.traces++;
     }
-  };
-  for (let number = 1; number < pdf.countObjects(); number++) {
-    const object = pdf.newIndirect(number);
-    if (!object.isDictionary()) continue;
-    for (const key of ["Metadata", "PieceInfo", "LastModified", "Thumb", ...(options.attachments ? ["AF"] : [])]) object.delete(key);
-    if (!object.get("Subtype").isNull() && object.get("Rect").isArray()) {
+    if (options.attachments && !object.get("AF").isNull()) {
+      for (const file of [object.get("AF"), ...items(object.get("AF"))]) addFile(file);
+      object.delete("AF");
+    }
+    if (object.get("Type").toString() === "/OCG" || !object.get("OCGs").isNull()) {
+      for (const [holder, key] of [[object.get("Usage"), "CreatorInfo"], [object.get("Usage"), "User"], [object.get("D"), "Creator"]] as const) if (!holder.get(key).isNull()) {
+        holder.delete(key);
+        count.traces++;
+      }
+    }
+    if (object.get("Rect").isArray() && object.get("Subtype").isName()) {
       for (const key of ["M", "CreationDate"]) object.delete(key);
       if (object.get("T").isString() && object.get("FT").isNull() && object.get("Subtype").toString() !== "/Widget") count.authors++;
     }
-    if (options.scripts) dropActions(object, ["A", "OpenAction"]);
-    if (object.isStream() && object.get("Filter").toString() === "/DCTDecode") {
-      const clean = cleanJpeg(object.readRawStream().asUint8Array());
-      if (clean) {
-        object.writeRawStream(clean);
-        count.pictures++;
+    if (options.scripts) {
+      if (object.get("AA").isDictionary()) {
+        count.scripts += entries(object.get("AA")).length;
+        object.delete("AA");
+      }
+      for (const key of ["A", "OpenAction", "Next"]) {
+        const action = object.get(key);
+        if (isRisky(action)) {
+          object.delete(key);
+          count.scripts++;
+        }
+        for (let at = items(action).length - 1; at >= 0; at--) if (isRisky(action.get(at))) {
+          action.delete(at);
+          count.scripts++;
+        }
       }
     }
-  }
-  const more = [
+    if (object.isStream() && !object.get("Filter").isNull() && cleanPicture(pdf, object)) count.pictures++;
+  });
+  if (options.attachments) prune(pdf);
+  const all = [
+    ...removed,
+    count.traces && "notes that programs left in the file",
     count.scripts && plural(count.scripts, "script or action", "scripts and actions"),
-    count.attachments && plural(count.attachments, "attached file"),
-    count.pictures && `camera data in ${plural(count.pictures, "picture")}`,
+    hasXfa && "the XFA copy of the form",
+    files.size && plural(files.size, "attached file"),
+    count.signatures && `${plural(count.signatures, "digital signature")}, which no longer counted in a changed file`,
+    count.pictures && `hidden data in ${plural(count.pictures, "picture")}`,
   ].filter(Boolean);
   const kept = count.authors ? ` ${plural(count.authors, "comment")} still ${count.authors > 1 ? "show" : "shows"} who wrote ${count.authors > 1 ? "them" : "it"}: use Remove annotations to delete comments.` : "";
-  return `Removed: author, title, dates and program names${more.length ? `, ${more.join(", ")}` : ""}.${kept}`;
+  return `${all.length ? `Removed: ${all.join(", ")}.` : "There was nothing to remove."}${kept}`;
 });
 
 export const removeAnnotations = eachPdf("-clean", (pdf, options) => {
@@ -134,5 +236,6 @@ export const removeAnnotations = eachPdf("-clean", (pdf, options) => {
       if (kind !== "/Popup") removed++;
     }
   }
+  if (removed) prune(pdf);
   return removed ? `${plural(removed, options.links ? "annotation or link" : "annotation", options.links ? "annotations and links" : undefined)} removed.` : "There were no annotations.";
 });

@@ -3,7 +3,7 @@ import { OPS } from "../ops";
 import type { InputFile, Options, Result } from "../types";
 import { editApi } from "./edit-api";
 import type { Scene } from "./html";
-import { mupdf, openPdf, savePdf } from "./pdf";
+import { explainDamage, mupdf, openPdf, savePdf } from "./pdf";
 import { viewsApi } from "./views";
 
 export interface PdfSummary {
@@ -27,11 +27,15 @@ const api = {
     const document = openPdf(bytes);
     opened.set(key, document);
     if (document.needsPassword()) return { pages: [], locked: true };
-    const pages = Array.from({ length: document.countPages() }, (_, index) => {
-      const [left, top, right, bottom] = document.loadPage(index).getBounds();
-      return { width: right - left, height: bottom - top };
-    });
-    return { pages, locked: false };
+    try {
+      const pages = Array.from({ length: document.countPages() }, (_, index) => {
+        const [left, top, right, bottom] = document.loadPage(index).getBounds();
+        return { width: right - left, height: bottom - top };
+      });
+      return { pages, locked: false };
+    } catch (error) {
+      throw explainDamage(error);
+    }
   },
   close(key: string): void {
     opened.get(key)?.destroy();
@@ -74,7 +78,7 @@ const api = {
   async run(tool: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void): Promise<Result> {
     const load = OPS[tool];
     if (!load) throw new Error(`The tool ${tool} has no operation`);
-    const result = await (await load())(files, options, { progress });
+    const result = await (await load())(files, options, { progress }).catch((error: unknown) => { throw explainDamage(error); });
     return Comlink.transfer(result, result.files.map((file) => file.bytes.buffer as ArrayBuffer));
   },
 };

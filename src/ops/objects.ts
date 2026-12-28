@@ -30,6 +30,7 @@ export const eachPdf = (suffix: string, work: Work): Op => async (files, options
 
 export const numbers = (values: number[]): string => values.map((value) => Number(value.toFixed(5))).join(" ");
 export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
+export const megabytes = (size: number): string => (size < 1e6 ? `${Math.max(1, Math.round(size / 1000))} kB` : `${(size / 1e6).toFixed(2)} MB`);
 export const rootOf = (pdf: Pdf): Obj => pdf.getTrailer().get("Root");
 export const items = (array: Obj): Obj[] => Array.from({ length: array.isArray() ? array.length : 0 }, (_, index) => array.get(index));
 export const entries = (dictionary: Obj): [string, Obj][] => {
@@ -99,6 +100,20 @@ export function copier(target: Pdf): (value: Obj) => Obj {
     }
     return made;
   };
+}
+
+/** Goes through every list of properties that is really used in a file, each once, and before what it holds. What `visit` takes away is not gone through. */
+export function everyDictionary(pdf: Pdf, visit: (dictionary: Obj) => void): void {
+  const seen = new Set<number>();
+  const waiting: Obj[] = [rootOf(pdf)];
+  for (let holder = waiting.pop(); holder; holder = waiting.pop()) {
+    if (holder.isIndirect()) {
+      if (seen.has(holder.asIndirect())) continue;
+      seen.add(holder.asIndirect());
+    }
+    if (holder.isDictionary()) visit(holder);
+    for (const value of holder.isArray() ? items(holder) : entries(holder).map(([, value]) => value)) if (value.isArray() || value.isDictionary()) waiting.push(value);
+  }
 }
 
 export function outlineItems(pdf: Pdf): Obj[] {

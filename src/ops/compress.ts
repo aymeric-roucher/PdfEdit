@@ -1,7 +1,7 @@
 import { mupdf, openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import { UserError, type Op } from "../types";
 import { encodeFax } from "./fax";
-import { rootOf, type Obj, type Size } from "./objects";
+import { megabytes, rootOf, type Obj, type Size } from "./objects";
 import { encodePicture, firstColor, isGray, readPixels, resample, shownSizes } from "./pictures";
 import { qpdf } from "./wasm";
 
@@ -115,8 +115,6 @@ async function squeeze(bytes: Uint8Array, level: Level | null, progress: (fracti
   mupdf.emptyStore();
   return qpdf(saved, ["--object-streams=generate", "--recompress-flate", "--compression-level=9"]);
 }
-
-const megabytes = (size: number): string => (size < 1e6 ? `${Math.max(1, Math.round(size / 1000))} kB` : `${(size / 1e6).toFixed(2)} MB`);
 
 export const compress: Op = async (files, options, { progress }) => {
   const notes: string[] = [];

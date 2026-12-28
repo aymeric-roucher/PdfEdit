@@ -9,7 +9,8 @@ type Node = forge.asn1.Asn1;
 
 const latin = new TextDecoder("latin1");
 const encoder = new TextEncoder();
-const toBinary = (bytes: Uint8Array): string => util.binary.raw.encode(bytes);
+/** One letter for each byte, in pieces, since too many at once overflow the stack. */
+const toBinary = (bytes: Uint8Array): string => Array.from({ length: Math.ceil(bytes.length / 8192) }, (_, piece) => String.fromCharCode(...bytes.subarray(piece * 8192, (piece + 1) * 8192))).join("");
 const fromBinary = (text: string): Uint8Array<ArrayBuffer> => Uint8Array.from(text, (char) => char.charCodeAt(0));
 
 // Signing
@@ -175,12 +176,12 @@ async function verifyWith(key: Node, algorithm: Node, hash: string, signature: s
   return crypto.subtle.verify({ name, saltLength: fromBinary(saltLength).reduce((sum, byte) => sum * 256 + byte, 0) }, imported, fromBinary(signature), data);
 }
 
-interface Checked { rows: [string, string][]; name: string }
+interface Checked { headline: string; rows: [string, string][]; name: string }
 
 async function checkSignature(signature: Obj, bytes: Uint8Array, ends: number[]): Promise<Checked> {
   const said = (key: string) => (signature.get(key).isString() ? signature.get(key).asString() : "");
   const kind = signature.get("SubFilter").toString().slice(1);
-  const failed = (problem: string): Checked => ({ name: said("Name") || "Unknown signer", rows: [["Result", problem]] });
+  const failed = (problem: string): Checked => ({ name: said("Name") || "Unknown signer", headline: "NOT VALID", rows: [["Result", problem]] });
   const range = toNumbers(signature.get("ByteRange"));
   const [start, before, after, length] = range as [number, number, number, number];
   const end = after + length;
@@ -238,20 +239,22 @@ async function checkSignature(signature: Obj, bytes: Uint8Array, ends: number[])
   const day = (value: Date) => value.toISOString().slice(0, 10);
   const selfSigned = der(issuer) === der(subject);
   const valid = intact && genuine;
+  // Line ends after the last signed byte change nothing.
+  const added = bytes.subarray(end).some((byte) => byte !== 10 && byte !== 13);
+  const coveredLater = ends.includes(bytes.length);
+  const headline = genuine === null ? "not checked" : !intact ? "NOT VALID, changed after signing" : !genuine ? "NOT VALID" : !added ? "valid" : coveredLater ? "changed after signing, then signed again" : "CHANGED AFTER SIGNING";
   const rows: [string, string][] = [
-    ["Result", genuine === null ? "Not checked: this kind of key is not supported." : valid ? "Valid. The part that was signed has not changed." : intact ? "NOT VALID. The signature was not made with this certificate." : "NOT VALID. The document was changed after it was signed."],
+    ["Result", valid && added ? (coveredLater ? "The PDF was changed after signing, for example to add another signature, which covers the change. This signature is valid for the version that was signed." : "The PDF was changed after signing. The signature is valid for the version that was signed, not for all that you see now.") : genuine === null ? "Not checked: this kind of key is not supported." : valid ? "Valid. The part that was signed has not changed." : intact ? "NOT VALID. The signature was not made with this certificate." : "NOT VALID. The document was changed after it was signed."],
     ["Signed by", nameOf(subject)],
   ];
   if (kind === "ETSI.RFC3161") rows.push(["Kind", "Time stamp: it proves when the document existed, not who wrote it."]);
   if (date) rows.push(["Date", `${date.toISOString().slice(0, 16).replace("T", " ")} UTC, as stated by the signer`]);
   if (said("Reason")) rows.push(["Reason", said("Reason")]);
   if (said("Location")) rows.push(["Place", said("Location")]);
-  // Line ends after the last signed byte change nothing.
-  const added = bytes.subarray(end).some((byte) => byte !== 10 && byte !== 13);
-  rows.push(["Added since", !added ? "Nothing" : ends.includes(bytes.length) ? "Something was added to the file later, such as another signature. A later signature covers it." : "Something was added to the file after this signature, and it does not cover it."]);
+  rows.push(["Added since", !added ? "Nothing" : coveredLater ? "Something was added to the file later, such as another signature. A later signature covers it." : "Something was added to the file after this signature, and it does not cover it."]);
   rows.push(["Certificate", `${selfSigned ? "Self-signed: its owner made it, and anyone can make one with any name." : `Issued by ${nameOf(issuer)}.`} Valid from ${day(from)} to ${day(to)}${date && (date < from || date > to) ? ", which does not include the date of the signature" : ""}.`]);
   rows.push(["Trust", "Not checked against a list of trusted authorities, nor whether the certificate was cancelled. Make sure that you know the signer."]);
-  return { name: nameOf(subject), rows };
+  return { name: nameOf(subject), headline, rows };
 }
 
 export const verify: Op = async (files, _options, { progress }) => {
@@ -265,8 +268,8 @@ export const verify: Op = async (files, _options, { progress }) => {
       return after + length;
     });
     for (const [place, signature] of signatures.entries()) {
-      const { name, rows } = await checkSignature(signature, file.bytes, ends);
-      report.push({ title: `${files.length > 1 ? `${file.name}: ` : ""}Signature ${place + 1}, ${name}`, rows });
+      const { name, headline, rows } = await checkSignature(signature, file.bytes, ends);
+      report.push({ title: `${files.length > 1 ? `${file.name}: ` : ""}Signature ${place + 1}, ${name}: ${headline}`, rows });
     }
     pdf.destroy();
     progress((index + 1) / files.length);

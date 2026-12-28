@@ -89,4 +89,8 @@ test("finds the wrong sum of a UBL invoice", async () => {
   expect(notes).toEqual(["r.xml: 1 amount does not match the sums."]);
   expect(report![1]!.rows).toContainEqual(["Total with tax", "€129.00 is written, but it should be €119.00"]);
   expect(Object.fromEntries(report![0]!.rows)).toMatchObject({ Format: "UBL, XRechnung", From: "M&S GmbH", To: "Kunde" });
+
+  const silent = await readEinvoice([{ name: "r.xml", bytes: new TextEncoder().encode(xml.replace(/(<cac:LegalMonetaryTotal>).*(?=<\/cac:LegalMonetaryTotal>)/, "$1")) }], {}, context);
+  expect(silent.report![1]!.title).toBe("Sums: not checked");
+  expect(Object.fromEntries(silent.report![0]!.rows)).toMatchObject({ Total: "Not said" });
 });

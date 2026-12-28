@@ -348,12 +348,12 @@ interface Rest { live: Set<number>; isGone: (value: Obj) => boolean; gone: Set<n
 function pruneStructure(pdf: Pdf, tree: Obj, pages: Obj[], { live, isGone, gone, memory }: Rest): boolean {
   const now = memory && remember(pages.filter((page) => memory.numbered.has(numberOf(page))));
   /** Whether a numbered piece is as it was, changed, or gone. */
-  const stateOf = (holder: Obj, number: number, isDrawing: boolean): "same" | "changed" | "gone" => {
+  const stateOf = (holder: Obj, number: number): "same" | "changed" | "gone" => {
     const before = memory?.numbered.get(numberOf(holder));
+    if (!before) return "same";
     // A drawing that was changed is copied, and nothing may keep the old one.
-    if (!before) return isDrawing && memory && now!.numbered.size && !now!.numbered.has(numberOf(holder)) ? "gone" : "same";
     const after = now!.numbered.get(numberOf(holder))?.get(number);
-    if (after === undefined) return before.has(number) || isDrawing ? "gone" : "same";
+    if (after === undefined) return "gone";
     if (after === before.get(number)) return "same";
     return after ? "changed" : "gone";
   };
@@ -375,11 +375,11 @@ function pruneStructure(pdf: Pdf, tree: Obj, pages: Obj[], { live, isGone, gone,
     for (const kid of kids) {
       let one: State;
       if (kid.isNumber()) {
-        const how = page.isNull() ? "same" : live.has(numberOf(page)) ? stateOf(page, kid.asNumber(), false) : "gone";
+        const how = page.isNull() ? "same" : live.has(numberOf(page)) ? stateOf(page, kid.asNumber()) : "gone";
         one = { left: how !== "gone", lost: how !== "same" };
       } else if (isKind(kid, "Type", "MCR")) {
         const holder = kid.get("Stm").isNull() ? (kid.get("Pg").isNull() ? page : kid.get("Pg")) : kid.get("Stm");
-        const how = !onLivePage(kid.get("Pg")) ? "gone" : holder.isNull() ? "same" : stateOf(holder, kid.get("MCID").asNumber(), !kid.get("Stm").isNull());
+        const how = !onLivePage(kid.get("Pg")) ? "gone" : holder.isNull() ? "same" : stateOf(holder, kid.get("MCID").asNumber());
         one = { left: how !== "gone", lost: how !== "same" };
       } else if (isKind(kid, "Type", "OBJR")) {
         const left = onLivePage(kid.get("Pg")) && !kid.get("Obj").isNull() && !isGone(kid.get("Obj"));

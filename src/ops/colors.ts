@@ -1,8 +1,10 @@
 import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { prune } from "../engine/structure";
 import { pageContent, parseContent, wrapContent } from "./content";
-import { concat, eachPdf, formFields, invert, numbers, plural, sizeOf, transformPage, uprightMatrix, visibleBox, type Obj } from "./objects";
+import { concat, eachPdf, formFields, invert, items, megabytes, numbers, plural, sizeOf, transformPage, uprightMatrix, visibleBox, type Obj } from "./objects";
 import { forgetStructure, readPixels, replaceByPicture, type Pixels } from "./pictures";
 import type { Op } from "../types";
+import { carryOver, isTagged, shortenTitles, TAGS_LOST } from "./carry";
 import { ghostscript } from "./wasm";
 
 interface Layer { blend: string; color: [number, number, number]; opacity?: number }
@@ -57,13 +59,40 @@ export const flip = eachPdf("-flipped", (pdf, options) => {
   }
 });
 
+const [HIDDEN, NO_VIEW] = [2, 32]; // among the flags of an annotation
+
 export const flatten = eachPdf("-flat", (pdf, options) => {
-  const fields = formFields(pdf).length;
-  let comments = 0;
-  for (let index = 0; index < pdf.countPages(); index++) comments += pdf.loadPage(index).getAnnotations().length;
-  pdf.bake(options.what !== "fields", options.what !== "annotations");
-  const done = [options.what !== "annotations" && fields ? plural(fields, "field") : "", options.what !== "fields" && comments ? plural(comments, "annotation") : ""].filter(Boolean);
-  return done.length ? `${done.join(" and ")} became part of the page.` : "There was nothing to flatten.";
+  const withFields = options.what !== "annotations", withComments = options.what !== "fields";
+  const fields = { drawn: new Set<number>(), hidden: new Set<number>() };
+  let [drawn, hidden, silent] = [0, 0, 0];
+  for (let index = 0; index < pdf.countPages(); index++) {
+    const list = pdf.findPage(index).get("Annots");
+    for (let at = items(list).length - 1; at >= 0; at--) {
+      const annotation = list.get(at), kind = annotation.get("Subtype").toString(), isField = kind === "/Widget";
+      if (["/Link", "/Popup"].includes(kind) || !(isField ? withFields : withComments)) continue;
+      const isHidden = Boolean(annotation.get("F").asNumber() & (HIDDEN | NO_VIEW));
+      if (isField) (isHidden ? fields.hidden : fields.drawn).add((annotation.get("T").isNull() ? annotation.get("Parent") : annotation).asIndirect());
+      else if (isHidden) hidden++;
+      else {
+        drawn++;
+        if (!["/FreeText", "/Stamp"].includes(kind) && annotation.get("Contents").isString() && annotation.get("Contents").asString().trim()) silent++;
+      }
+      if (isHidden) list.delete(at);
+    }
+  }
+  // MuPDF would draw what is meant to stay out of sight.
+  for (const field of fields.drawn) fields.hidden.delete(field);
+  const unseen = withFields ? formFields(pdf).filter(({ field }) => !fields.drawn.has(field.asIndirect()) && !fields.hidden.has(field.asIndirect())).length : 0;
+  pdf.bake(withComments, withFields);
+  prune(pdf);
+  const list = (fieldCount: number, commentCount: number) => [fieldCount && plural(fieldCount, "field"), commentCount && plural(commentCount, "annotation")].filter(Boolean).join(" and ");
+  const became = list(fields.drawn.size, drawn), left = list(fields.hidden.size + unseen, hidden);
+  const notes = [
+    became && `${became} became part of the page.`,
+    silent && `${silent === 1 ? "The words of 1 comment only showed" : `The words of ${silent} comments only showed`} in a window of the reader, so they are not on the page and were removed.`,
+    left && `${left} did not show, and ${left.startsWith("1 ") && !left.includes(" and ") ? "was" : "were"} removed.`,
+  ].filter(Boolean);
+  return notes.join(" ") || "There was nothing to flatten.";
 });
 
 function render(page: mupdf.PDFPage, dpi: number, space: mupdf.ColorSpace, turn = 0): Pixels {
@@ -125,6 +154,9 @@ export const KEEP = [
   "-dDownsampleColorImages=false", "-dDownsampleGrayImages=false", "-dDownsampleMonoImages=false",
 ];
 
+/** From what size on it is worth saying that a file grew. */
+const GREW = 1_000_000;
+
 const LOST = "Form fields became part of the page.";
 
 /** Black text and lines written in red, green and blue would come out in four inks. This writes them in gray, which only takes black ink. */
@@ -167,9 +199,15 @@ const rewrite = (suffix: string, args: string[], { note, prepare }: { note?: str
   for (const [index, file] of files.entries()) {
     const pdf = openPdf(file.bytes);
     if (formFields(pdf).length) notes.add(LOST);
+    if (isTagged(pdf)) notes.add(TAGS_LOST);
     pdf.bake(false, true);
+    shortenTitles(pdf);
     prepare?.(pdf);
-    made.push(pdfFile(rename(file.name, suffix), await ghostscript(savePdf(pdf, "garbage=2,decrypt=yes"), [...KEEP, ...args, "/input"])));
+    const result = openPdf(await ghostscript(savePdf(pdf, "garbage=2,decrypt=yes"), [...KEEP, ...args, "/input"]));
+    const bytes = carryOver(pdf, result);
+    result.destroy();
+    if (bytes.length > GREW && bytes.length > 3 * file.bytes.length) notes.add(`${file.name} grew from ${megabytes(file.bytes.length)} to ${megabytes(bytes.length)}, since each letter is now a drawing. Convert only the pages that need it to keep the file small.`);
+    made.push(pdfFile(rename(file.name, suffix), bytes));
     pdf.destroy();
     progress((index + 1) / files.length);
   }

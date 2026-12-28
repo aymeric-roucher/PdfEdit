@@ -1,4 +1,5 @@
 import { mupdf, openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
+import { prune, remember } from "../engine/structure";
 import type { Box } from "../engine/views";
 import type { Op } from "../types";
 
@@ -6,6 +7,8 @@ import type { Op } from "../types";
 export const crop: Op = async ([file], options, { progress }) => {
   const document = openPdf(file!.bytes);
   const frames = JSON.parse(options.frames as string) as (Box | null)[];
+  const cropped = frames.flatMap((frame, index) => (frame ? [document.findPage(index)] : []));
+  const before = options.remove ? remember(cropped) : undefined;
   for (const [index, frame] of frames.entries()) {
     progress(index / frames.length);
     if (!frame) continue;
@@ -30,6 +33,10 @@ export const crop: Op = async ([file], options, { progress }) => {
     for (const key of ["TrimBox", "BleedBox", "ArtBox"]) object.delete(key);
     object.put("CropBox", box);
     if (options.remove) object.put("MediaBox", box);
+  }
+  if (before) {
+    for (const page of cropped) for (const key of ["Thumb", "PieceInfo"]) page.delete(key);
+    prune(document, undefined, before);
   }
   return { files: [pdfFile(rename(file!.name, "-cropped"), savePdf(document))] };
 };

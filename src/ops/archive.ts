@@ -1,7 +1,8 @@
 import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import type { Op, Result } from "../types";
+import { carryOver, isTagged, shortenTitles, TAGS_LOST } from "./carry";
 import { KEEP } from "./colors";
-import { entries, formFields, items, rootOf, type Obj } from "./objects";
+import { entries, everyDictionary, formFields, items, rootOf, type Obj } from "./objects";
 import { ghostscript } from "./wasm";
 
 const isName = (value: Obj, ...names: string[]): boolean => value.isName() && names.includes(value.asName());
@@ -22,36 +23,44 @@ export interface FontFact { name: string; kind: string; embedded: boolean }
 
 export function fontsOf(pdf: Pdf): FontFact[] {
   const found = new Map<string, FontFact>();
-  for (let number = 1; number < pdf.countObjects(); number++) {
-    const font = pdf.newIndirect(number);
-    if (!isName(font.get("Type"), "Font") || !font.get("Subtype").isName()) continue;
+  everyDictionary(pdf, (font) => {
+    if (!isName(font.get("Type"), "Font") || !font.get("Subtype").isName()) return;
     const kind = font.get("Subtype").asName();
-    if (kind.startsWith("CIDFont")) continue;
+    if (kind.startsWith("CIDFont")) return;
     const descriptor = (kind === "Type0" ? font.get("DescendantFonts", 0) : font).get("FontDescriptor");
     const embedded = kind === "Type3" || ["FontFile", "FontFile2", "FontFile3"].some((key) => !descriptor.get(key).isNull());
     const name = font.get("BaseFont").isName() ? font.get("BaseFont").asName().replace(/^[A-Z]{6}\+/, "") : "Unnamed";
     found.set(`${name} ${embedded}`, { name, embedded, kind: { Type0: "Unicode", Type1: "Type 1", MMType1: "Type 1", TrueType: "TrueType", Type3: "drawn in the PDF" }[kind] ?? kind });
-  }
+  });
   return [...found.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 const FORBIDDEN_ACTIONS = ["JavaScript", "Launch", "Sound", "Movie", "ResetForm", "ImportData", "Hide", "SetOCGState", "Rendition", "Trans", "GoTo3DView"];
 const FORBIDDEN_ANNOTATIONS = ["Movie", "Sound", "Screen", "3D", "RichMedia", "FileAttachment"];
 
+/** Whether a color profile really is one, from its first 128 bytes, which say what it is for. */
+function profileProblem(stream: Obj, part: number): string | undefined {
+  const bytes = stream.readStream().asUint8Array().slice();
+  const word = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
+  if (bytes.length < 132 || word(36) !== "acsp" || new DataView(bytes.buffer).getUint32(0) !== bytes.length) return "What is given as a color profile is not one";
+  const colors = { "GRAY": 1, "RGB ": 3, "CMYK": 4 }[word(16)];
+  if (!colors || colors !== stream.get("N").asNumber()) return "The color profile is for other colors than it says";
+  if (!["mntr", "prtr"].includes(word(12))) return "The color profile is not for a screen or a printer";
+  return bytes[8]! > (part === 1 ? 2 : 4) ? "The color profile is too recent for this version of PDF/A" : undefined;
+}
+
 /** What commonly keeps a PDF from being PDF/A, for one part of the standard. Each problem is said once. */
 export function archiveChecks(pdf: Pdf, part: number): [name: string, problem: string][] {
   const root = rootOf(pdf);
   const trailer = pdf.getTrailer();
   const problems = { transparency: new Set<string>(), actions: new Set<string>(), annotations: new Set<string>(), streams: new Set<string>() };
-  for (let number = 1; number < pdf.countObjects(); number++) {
-    const object = pdf.newIndirect(number);
-    if (!object.isDictionary()) continue;
+  everyDictionary(pdf, (object) => {
     if (part === 1) {
       if (object.get("SMask").isDictionary()) problems.transparency.add("soft masks");
       if (isName(object.get("Group", "S"), "Transparency")) problems.transparency.add("transparency groups");
       for (const key of ["ca", "CA"]) if (object.get(key).isNumber() && object.get(key).asNumber() < 1 && !object.get("Subtype").isName()) problems.transparency.add("see-through drawings");
     }
-    for (const action of [object, object.get("A"), object.get("OpenAction")]) if (action.isDictionary() && isName(action.get("S"), ...FORBIDDEN_ACTIONS)) problems.actions.add(action.get("S").asName());
+    for (const action of [object, object.get("A"), object.get("OpenAction")]) if (action.isDictionary() && action.get("P").isNull() && isName(action.get("S"), ...FORBIDDEN_ACTIONS)) problems.actions.add(action.get("S").asName());
     if (!object.get("AA").isNull()) problems.actions.add("automatic actions");
     if (object.get("Rect").isArray() && object.get("Subtype").isName()) {
       const kind = object.get("Subtype").asName();
@@ -68,15 +77,16 @@ export function archiveChecks(pdf: Pdf, part: number): [name: string, problem: s
       if (!object.get("F").isNull() && !object.get("Length").isNull() && object.get("F").isString()) problems.streams.add("content kept in other files");
       if (isName(object.get("Subtype"), "PS")) problems.streams.add("PostScript");
     }
-  }
+  });
   const loose = fontsOf(pdf).filter((font) => !font.embedded).map((font) => font.name);
   const intents = items(root.get("OutputIntents")).filter((intent) => isName(intent.get("S"), "GTS_PDFA1") && intent.get("DestOutputProfile").isStream());
+  const falseProfile = intents.map((intent) => profileProblem(intent.get("DestOutputProfile"), part)).find((problem) => problem);
   const attached = Object.keys(pdf.getEmbeddedFiles()).length;
   const list = (set: Set<string>) => [...set].join(", ");
   return [
     ["Says which version it follows", claimedLevel(pdf) ? "" : "The metadata does not say PDF/A"],
     ["Metadata", metadataOf(pdf) ? "" : "Missing"],
-    ["Color profile", intents.length ? "" : "No output intent, so colors may look different elsewhere"],
+    ["Color profile", intents.length ? falseProfile ?? "" : "No output intent, so colors may look different elsewhere"],
     ["Fonts inside the file", loose.length ? `Missing: ${loose.join(", ")}` : ""],
     ["No password", trailer.get("Encrypt").isNull() ? "" : "The PDF is encrypted"],
     ["File identifier", trailer.get("ID").isArray() ? "" : "Missing"],
@@ -121,14 +131,18 @@ export const toArchive: Op = async (files, options, { progress }) => {
     const pdf = openPdf(file.bytes);
     if (formFields(pdf).length) notes.add("Form fields became part of the page, so that they always look the same.");
     if (Object.keys(pdf.getEmbeddedFiles()).length || entries(rootOf(pdf).get("Names", "EmbeddedFiles")).length) notes.add("Attached files were left out.");
+    if (isTagged(pdf)) notes.add(TAGS_LOST);
+    shortenTitles(pdf);
     pdf.bake(true, true);
-    const bytes = await ghostscript(savePdf(pdf, "garbage=2,decrypt=yes"), [
+    const result = openPdf(await ghostscript(savePdf(pdf, "garbage=2,decrypt=yes"), [
       ...KEEP, `-dPDFA=${part}`, "-dPDFACompatibilityPolicy=1", "-sColorConversionStrategy=RGB", "-dProcessColorModel=/DeviceRGB", "/definition.ps", "/input",
-    ], { "/definition.ps": DEFINITION(part) });
+    ], { "/definition.ps": DEFINITION(part) }));
+    const bytes = carryOver(pdf, result);
     pdf.destroy();
-    const result = openPdf(bytes);
-    const problems = archiveChecks(result, Number(part)).filter(([, problem]) => problem);
     result.destroy();
+    const saved = openPdf(bytes);
+    const problems = archiveChecks(saved, Number(part)).filter(([, problem]) => problem);
+    saved.destroy();
     for (const [name, problem] of problems) notes.add(`${file.name} still has a problem. ${name}: ${problem}.`);
     made.push(pdfFile(rename(file.name, "-pdfa"), bytes));
     progress((index + 1) / files.length);

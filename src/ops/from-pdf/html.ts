@@ -1,3 +1,4 @@
+import { safeAddress } from "../../engine/address";
 import { paragraphsOf, width, type Block, type DocumentLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
 import { mupdf, openPdf, type Pdf } from "../../engine/pdf";
 import type { Op } from "../../types";
@@ -165,9 +166,10 @@ function exactPage(document: Pdf, index: number): string {
     },
     endLine() { close(); piece = undefined; },
   });
-  const links = loaded.getLinks().map((link) => {
+  const links = loaded.getLinks().flatMap((link) => {
     const [x0, y0, x1, y1] = link.getBounds() as [number, number, number, number];
-    const target = link.isExternal() ? link.getURI() : `#page${document.resolveLink(link) + 1}`;
+    const target = link.isExternal() ? safeAddress(link.getURI()) : `#page${document.resolveLink(link) + 1}`;
+    if (!target) return [];
     return `<a href="${escapeXml(target)}"><rect x="${round(x0)}" y="${round(y0)}" width="${round(x1 - x0)}" height="${round(y1 - y0)}"/></a>`;
   });
   loaded.destroy();

@@ -23,6 +23,7 @@ export interface ReadInvoice {
   adjustments: Adjustment[];
   taxes: Tax[];
   sums: { lines: number; discounts: number; charges: number; base: number; tax: number; total: number; paid: number; rounding: number; due: number };
+  hasTotal: boolean; // it says its total amount
   payment: string[];
   notes: string[];
 }
@@ -88,6 +89,7 @@ function readCii(source: Xml): ReadInvoice {
       tax: Number((total.find(({ attributes }) => attributes.currencyID === currency) ?? total[0])?.text ?? 0), total: amount(sums, "GrandTotalAmount"), paid: amount(sums, "TotalPrepaidAmount"), rounding: amount(sums, "RoundingAmount"),
       due: textOf(sums, "DuePayableAmount") ? amount(sums, "DuePayableAmount") : amount(sums, "GrandTotalAmount") - amount(sums, "TotalPrepaidAmount"),
     },
+    hasTotal: Boolean(textOf(sums, "GrandTotalAmount")),
     payment: filled([textOf(settlement, "SpecifiedTradePaymentTerms", "Description"), ...all(settlement, "SpecifiedTradeSettlementPaymentMeans", "PayeePartyCreditorFinancialAccount", "IBANID").map(({ text }) => `IBAN: ${text.trim()}`), textOf(settlement, "PaymentReference") && `Payment reference: ${textOf(settlement, "PaymentReference")}`]),
     notes: filled(all(document, "IncludedNote", "Content").map(({ text }) => text)),
   };
@@ -125,6 +127,7 @@ function readUbl(root: Xml): ReadInvoice {
       lines: amount(sums, "LineExtensionAmount"), discounts: amount(sums, "AllowanceTotalAmount"), charges: amount(sums, "ChargeTotalAmount"), base: amount(sums, "TaxExclusiveAmount"), tax: amount(total, "TaxAmount"),
       total: amount(sums, "TaxInclusiveAmount"), paid: amount(sums, "PrepaidAmount"), rounding: amount(sums, "PayableRoundingAmount"), due: amount(sums, "PayableAmount"),
     },
+    hasTotal: Boolean(textOf(sums, "TaxInclusiveAmount") || textOf(sums, "PayableAmount")),
     payment: filled([textOf(root, "PaymentTerms", "Note"), ...all(root, "PaymentMeans", "PayeeFinancialAccount", "ID").map(({ text }) => `Account: ${text.trim()}`), textOf(root, "PaymentMeans", "PaymentID") && `Payment reference: ${textOf(root, "PaymentMeans", "PaymentID")}`]),
     notes: filled(all(root, "Note").map(({ text }) => text)),
   };
@@ -201,9 +204,13 @@ export const readEinvoice: Op = async (files, _, { progress }) => {
       notes: [{ label: "Payment", text: invoice.payment.join("\n") }, { label: "Notes", text: [...invoice.taxes.map(({ reason }) => reason), ...invoice.notes].filter(Boolean).join("\n") }].filter(({ text }) => text),
       page: (page, count) => `Page ${page} / ${count}`,
     })));
-    report.push({ title: files.length > 1 ? file.name : title, rows: [["Format", invoice.format], ...facts, ["From", invoice.seller[0] ?? ""], ["To", invoice.buyer[0] ?? ""], ["Total", money(sums.total)], ["To pay", money(sums.due)]] });
-    report.push({ title: wrong.length ? "Sums: some do not match" : "Sums: all match", rows: checks.map(({ name, expected, written }) => [name, expected === written ? `${money(written / 100)}, right` : `${money(written / 100)} is written, but it should be ${money(expected / 100)}`]) });
-    if (wrong.length) notes.push(`${file.name}: ${wrong.length} amount${wrong.length > 1 ? "s do" : " does"} not match the sums.`);
+    report.push({ title: files.length > 1 ? file.name : title, rows: [["Format", invoice.format], ...facts, ["From", invoice.seller[0] ?? ""], ["To", invoice.buyer[0] ?? ""], ["Total", invoice.hasTotal ? money(sums.total) : "Not said"], ["To pay", invoice.hasTotal ? money(sums.due) : "Not said"]] });
+    if (!invoice.hasTotal) {
+      const missing = "The invoice does not say its total amount, so its sums could not be checked.";
+      report.push({ title: "Sums: not checked", rows: [["Total", missing]] });
+      notes.push(`${file.name}: ${missing}`);
+    } else report.push({ title: wrong.length ? "Sums: some do not match" : "Sums: all match", rows: checks.map(({ name, expected, written }) => [name, expected === written ? `${money(written / 100)}, right` : `${money(written / 100)} is written, but it should be ${money(expected / 100)}`]) });
+    if (invoice.hasTotal && wrong.length) notes.push(`${file.name}: ${wrong.length} amount${wrong.length > 1 ? "s do" : " does"} not match the sums.`);
     progress((index + 1) / files.length);
   }
   return { files: outputs, report, notes };
