@@ -21,7 +21,8 @@ const textOf = (document: mupdf.PDFDocument, page: number) => document.loadPage(
 
 function sheet(bookType: "xls" | "xlsx" | "xlsm" | "ods" | "fods" | "numbers"): Uint8Array {
   const book = utils.book_new();
-  const prices = utils.aoa_to_sheet([["Name", "Price"], ["Été", 1234.5]]);
+  const prices = utils.aoa_to_sheet([["Name", "Price"], ["Été", 1234.5], ["Debt", -5]]);
+  if (bookType === "xlsx") prices.B3.z = "0;[Red]-0";
   prices.B2.z = "#,##0.00 €";
   utils.book_append_sheet(book, prices, "Prices");
   utils.book_append_sheet(book, utils.aoa_to_sheet([["Second"]]), "Other");
@@ -57,7 +58,8 @@ function traps(): Uint8Array {
 /** An OpenDocument sheet with these rows. */
 const openSheet = (rows: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="A">${rows}</table:table></office:spreadsheet></office:body></office:document>`;
 /** A Word document with these paragraphs and tables. */
-const word = (body: string): Uint8Array => zipSync({
+const word = (body: string, more: Zippable = {}): Uint8Array => zipSync({
+  ...more,
   "_rels/.rels": strToU8('<Relationships><Relationship Id="a" Type="x/officeDocument" Target="word/document.xml"/></Relationships>'),
   "word/document.xml": strToU8(`<w:document xmlns:w="w"><w:body>${body}</w:body></w:document>`),
 });
@@ -86,7 +88,37 @@ async function spoken(): Promise<Uint8Array> {
   slide.addNotes("Said");
   return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
 }
-interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number] }
+/** Shapes behind the text in another order than in the file, a picture cut to an ellipse, and writing that is turned. */
+function shaped(): Uint8Array {
+  const anchor = (order: number, x: number, y: number, width: number, height: number, inside: string): string => `<w:r><w:drawing><anchor behindDoc="1" relativeHeight="${order}"><positionH relativeFrom="page"><posOffset>${x * 12700}</posOffset></positionH><positionV relativeFrom="page"><posOffset>${y * 12700}</posOffset></positionV><extent cx="${width * 12700}" cy="${height * 12700}"/><wrapNone/><graphic><graphicData>${inside}</graphicData></graphic></anchor></w:drawing></w:r>`;
+  const box = (color: string): string => `<wsp><spPr><prstGeom prst="rect"/><solidFill><srgbClr val="${color}"/></solidFill></spPr></wsp>`;
+  const turned = '<w:r><w:pict><shape style="position:absolute;margin-left:200pt;margin-top:200pt;width:200pt;height:20pt;rotation:90" fillcolor="#ff0000"><textpath string="████"/></shape></w:pict></w:r>';
+  return word(`<w:p>${anchor(3, 20, 20, 40, 40, box("00FF00"))}${anchor(1, 0, 0, 200, 400, box("0000FF"))}${anchor(2, 10, 10, 60, 60, box("FF0000"))}
+    ${anchor(4, 20, 200, 100, 100, '<pic><blipFill><blip embed="p"/></blipFill><spPr><prstGeom prst="ellipse"/></spPr></pic>')}${turned}<w:r><w:t>Text</w:t></w:r></w:p>`, {
+    "word/_rels/document.xml.rels": strToU8('<Relationships><Relationship Id="p" Type="x/image" Target="media/a.png"/></Relationships>'), "word/media/a.png": Buffer.from(PIXEL, "base64"),
+  });
+}
+/** A slide with a thick line, a picture cut to an ellipse, and a ring beside its legend. */
+async function ringed(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  slide.addShape("line", { x: 1, y: 4, w: 3, h: 0, line: { color: "FF0000", width: 8 } });
+  slide.addImage({ data: `image/png;base64,${PIXEL}`, x: 1, y: 1, w: 3, h: 2, rounding: true });
+  slide.addChart("doughnut", [{ name: "a", labels: ["North", "South"], values: [3, 1] }], { x: 5, y: 1, w: 4, h: 4, showLegend: true, legendPos: "r", chartColors: ["FF0000", "0000FF"], showPercent: false, showLabel: false });
+  return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+}
+/** The color of the page at a point, or the color of the letters of a word. */
+function colorOf(pdf: mupdf.PDFDocument, at: string | [x: number, y: number]): string {
+  const hex = (color: number[]): string => color.map((part) => Math.round(part / 17).toString(16)).join("");
+  if (typeof at !== "string") {
+    const picture = pdf.loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB);
+    return hex([...picture.getPixels().slice((at[1] * picture.getWidth() + at[0]) * 3, (at[1] * picture.getWidth() + at[0]) * 3 + 3)]);
+  }
+  let [text, colors]: [string, string[]] = ["", []];
+  pdf.loadPage(0).toStructuredText("").walk({ onChar: (letter, _origin, _font, _size, _quad, color) => { text += letter; colors.push(hex(color.map((part) => part * 255))); } });
+  return colors[text.indexOf(at)]!;
+}
+interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number]; colors?: [at: string | [x: number, y: number], color: string][] }
 
 const cases: Case[] = [
   {
@@ -154,21 +186,26 @@ const cases: Case[] = [
   { tool: "zip-to-pdf", name: "names.zip", content: zipSync({ "a.txt": strToU8("A"), "b\u202efdp.exe": strToU8("?"), [`${"n".repeat(400)}.bar`]: strToU8("?") }), pages: [/^A/], note: /here: bfdp\.exe, n{26}…n{10}\.bar\.$/ },
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown$/], note: /The speaker notes are left out/ },
+  { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },
+  { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[616, 223], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
+  { tool: "excel-to-pdf", name: "debt.xlsx", content: sheet("xlsx"), pages: [/-5/, /^Second/], colors: [["-5", "f00"], ["1,234", "000"]] },
+  { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
   { tool: "email-to-pdf", name: "remote.eml", content: 'From: a@b.c\nSubject: S\nContent-Type: text/html\n\nHello <img src="https://example.com/x.png">', pages: [/Hello/], note: /one picture is on the web and not in the file/ },
 ];
 
 test("every kind of file becomes a PDF with its text", async ({ page }) => {
   test.slow(); // one page for each format
-  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size } of cases) await test.step(`${tool} ${name}`, async () => {
+  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size, colors = [] } of cases) await test.step(`${tool} ${name}`, async () => {
     await page.goto(`/${tool}`);
     await page.getByTestId("file-input").setInputFiles(Object.entries({ [name]: content, ...others }).map(([name, bytes]) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(bytes) })));
     await page.getByRole("button", { name: "Convert to PDF" }).click();
     if (refused) return expect(page.getByText(refused)).toBeVisible();
-    if (note) await expect(page.getByText(note)).toBeVisible();
+    if (note) await expect(page.locator(".result").getByText(note)).toBeVisible();
     if (!pages.length) return;
     const pdf = await download(page);
     if (size) expect(pdf.loadPage(0).getBounds().slice(2).map(Math.round)).toEqual(size);
     expect(pdf.countPages()).toBe(pages.length);
+    expect(colors.map(([at]) => [at, colorOf(pdf, at)])).toEqual(colors);
     for (const [index, words] of pages.entries()) expect(textOf(pdf, index).trim()).toMatch(words);
     if (links) expect(pdf.loadPage(0).getLinks().map((link) => link.getURI())).toEqual(expect.arrayContaining(links.map((link) => expect.stringContaining(link))));
     if (outline) expect(pdf.loadOutline()!.map(({ title }) => title)).toEqual(outline);

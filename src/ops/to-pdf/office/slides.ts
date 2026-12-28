@@ -9,6 +9,19 @@ import { pageOf } from "./flow";
 
 const LARGEST = 300_000_000; // the side of a shape, about 8 meters in the units of PowerPoint: it makes none over 4 meters
 
+/** The part of a chart that its legend leaves free, from its own corner. */
+function besideLegend(chart: HTMLElement): { left: number; right: number; top: number; bottom: number } {
+  const all = chart.getBoundingClientRect();
+  const free = { left: 0, right: all.width, top: 0, bottom: all.height };
+  const legend = chart.parentElement!.querySelector<HTMLElement>(".pptx-chart-custom-legend");
+  if (!legend) return free;
+  const { left, right, top, bottom } = legend.getBoundingClientRect();
+  if (legend.style.flexDirection === "column") {
+    if (left + right > all.left + all.right) free.right = left - all.left; else free.left = right - all.left;
+  } else if (top + bottom > all.top + all.bottom) free.bottom = top - all.top; else free.top = bottom - all.top;
+  return free;
+}
+
 /** Lay out a PowerPoint presentation, a page for each slide. */
 export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
   const pack = new Package(file); // says when the file is protected or damaged
@@ -45,14 +58,26 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       // Drawn anew as lines and letters instead of dots.
       const holder = document.createElement("div");
       const drawing = echarts.init(holder, null, { renderer: "svg", width: chart.getWidth(), height: chart.getHeight() });
-      const option = chart.getOption() as { series?: { type?: string; center?: string[]; radius?: string | string[] }[]; title?: { text?: string }[] };
+      const option = chart.getOption() as { series?: { type?: string; center?: string[]; radius?: string | string[]; data?: { name?: string; itemStyle?: { color?: string } }[]; label?: { position?: string } }[]; title?: { text?: string }[] };
       // Pies stay inside their frame, and below their title.
       for (const pie of option.series?.filter(({ type }) => type === "pie") ?? []) {
         const [x, y] = (pie.center ?? ["50%", "50%"]).map(Number.parseFloat) as [number, number];
         const [wide, high] = [chart.getWidth(), chart.getHeight()];
-        const most = (200 * Math.min((x / 100) * wide - 4, (y / 100) * high - (option.title?.some(({ text }) => text) ? 26 : 4), (1 - y / 100) * high - 4)) / Math.min(wide, high);
+        const free = besideLegend(chart.getDom());
+        const [left, right, top, bottom] = [free.left + 4, free.right - 4, Math.max(free.top + 4, option.title?.some(({ text }) => text) ? 26 : 4), free.bottom - 4];
+        // The legend takes the usual colors, even when the parts have their own.
+        for (const entry of chart.getDom().parentElement!.querySelectorAll(".pptx-chart-custom-legend > div")) {
+          const own = pie.data?.find(({ name }) => name === entry.textContent)?.itemStyle?.color;
+          if (own) for (const mark of entry.querySelectorAll("svg [fill]")) mark.setAttribute("fill", own);
+        }
         const rings = [pie.radius ?? "75%"].flat().map((radius) => Number.parseFloat(radius));
-        const part = Math.min(1, most / Math.max(...rings));
+        if (rings.length > 1 && pie.label) pie.label.position = "inside"; // on the ring, where PowerPoint writes them
+        const unit = Math.min(wide, high) / 200; // the pixels of one percent
+        const most = Math.min(right - left, bottom - top) / 2;
+        const part = Math.min(1, most / (Math.max(...rings) * unit));
+        const round = Math.max(...rings) * unit * part;
+        const kept = (at: number, from: number, to: number): number => Math.max(from + round, Math.min(to - round, at));
+        pie.center = [`${(100 * kept((x / 100) * wide, left, right)) / wide}%`, `${(100 * kept((y / 100) * high, top, bottom)) / high}%`];
         pie.radius = [...(rings.length < 2 ? [0] : []), ...rings].map((ring) => `${ring * part}%`);
       }
       drawing.setOption({ ...option, animation: false });

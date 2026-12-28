@@ -1,6 +1,6 @@
 import * as harfbuzz from "harfbuzzjs";
 import { alsoFor, loadFont } from "../engine/fonts";
-import { faceFile, marginsOf, mirrored, type Color, type Item, type Scene, type TextStyle } from "../engine/html";
+import { faceFile, marginsOf, mirrored, type Color, type Item, type Round, type Scene, type TextStyle } from "../engine/html";
 import { locate } from "../engine/paginate";
 import { appendPages } from "../engine/append";
 import { subsetFonts } from "../engine/subset";
@@ -82,10 +82,13 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
   function shape(text: string, style: TextStyle): Glyph[] {
     const main = faces.get(faceFile(style.family, style.bold, style.italic))!;
     const runs: { face: Face; text: string }[] = [];
-    for (const letter of text.replace(/(?<=\p{Extended_Pictographic}\ufe0f?)\u200d(?=\p{Extended_Pictographic})/gu, "\0").replace(UNSEEN, "").replaceAll("\0", "\u200d")) {
+    for (const [part] of text.matchAll(/\p{Extended_Pictographic}(?:\p{Emoji_Modifier}|\ufe0f?\u200d\p{Extended_Pictographic}|\ufe0f)+|./gsu)) {
+      const letter = part.replace(/(?<=.)\u200d(?=.)/gu, "\0").replace(UNSEEN, "").replaceAll("\0", "\u200d");
+      if (!letter) continue;
       const last = runs.at(-1);
-      const joins = /\p{M}|\u200d/u.test(letter) && last;
-      const face = joins ? last.face : [main, ...others].find(({ drawn }) => drawn.encodeCharacter(letter.codePointAt(0)!) > 0);
+      const joins = /^\p{M}/u.test(letter) && last;
+      // The parts of a joined emoji come from one font, that knows them all.
+      const face = joins ? last.face : [main, ...others].find(({ drawn }) => [...letter].every((one) => one === "\u200d" || drawn.encodeCharacter(one.codePointAt(0)!) > 0));
       if (!face) continue; // no font has this letter
       if (last?.face === face) last.text += letter;
       else runs.push({ face, text: letter });
@@ -173,11 +176,13 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
         }
         flush();
         if (item.clip) {
-          const clip = new mupdf.Path();
-          clip.rect(item.clip.x, item.clip.y, item.clip.x + item.clip.width, item.clip.y + item.clip.height);
-          device.clipPath(clip, false, place);
+          device.clipPath(roundedBox(item.clip), false, place);
         }
-        if (item.kind === "box") device.fillPath(roundedBox(item, item.radius), false, place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
+        if (item.kind === "box" && item.border) {
+          const [thick, [across, down]] = [item.border, item.radius!];
+          const middle: Round = { x: item.x + thick / 2, y: item.y + thick / 2, width: item.width - thick, height: item.height - thick, radius: [Math.max(0, across - thick / 2), Math.max(0, down - thick / 2)] };
+          device.strokePath(roundedBox(middle), new mupdf.StrokeState({ lineWidth: thick, lineCap: "Butt", lineJoin: "Miter", miterLimit: 10 }), place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
+        } else if (item.kind === "box") device.fillPath(roundedBox(item), false, place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
         else device.fillImage((item.svg ? places : images).get(item)!, mupdf.Matrix.concat([item.width, 0, 0, item.height, item.x, item.y], place), 1);
         if (item.clip) device.popClip();
       }
@@ -202,24 +207,23 @@ function mark(device: mupdf.Device, number: number): void {
   device.fillPath(path, false, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, [0, 0, 0], 1);
 }
 
-function roundedBox({ x, y, width, height }: Item, radius: number): mupdf.Path {
+function roundedBox({ x, y, width, height, radius: [rx, ry] = [0, 0] }: Round): mupdf.Path {
   const path = new mupdf.Path();
-  const r = Math.min(radius, width / 2, height / 2);
-  if (r <= 0) {
+  if (rx <= 0 || ry <= 0) {
     path.rect(x, y, x + width, y + height);
     return path;
   }
-  const c = r * 0.448; // how far the handle of a curve that draws a quarter of a circle stays from the corner
+  const [cx, cy] = [rx * 0.448, ry * 0.448]; // how far the handle of a curve that draws a quarter of a circle stays from the corner
   const [right, bottom] = [x + width, y + height];
-  path.moveTo(x + r, y);
-  path.lineTo(right - r, y);
-  path.curveTo(right - c, y, right, y + c, right, y + r);
-  path.lineTo(right, bottom - r);
-  path.curveTo(right, bottom - c, right - c, bottom, right - r, bottom);
-  path.lineTo(x + r, bottom);
-  path.curveTo(x + c, bottom, x, bottom - c, x, bottom - r);
-  path.lineTo(x, y + r);
-  path.curveTo(x, y + c, x + c, y, x + r, y);
+  path.moveTo(x + rx, y);
+  path.lineTo(right - rx, y);
+  path.curveTo(right - cx, y, right, y + cy, right, y + ry);
+  path.lineTo(right, bottom - ry);
+  path.curveTo(right, bottom - cy, right - cx, bottom, right - rx, bottom);
+  path.lineTo(x + rx, bottom);
+  path.curveTo(x + cx, bottom, x, bottom - cy, x, bottom - ry);
+  path.lineTo(x, y + ry);
+  path.curveTo(x, y + cy, x + cx, y, x + rx, y);
   path.closePath();
   return path;
 }

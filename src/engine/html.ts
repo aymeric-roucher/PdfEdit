@@ -19,13 +19,15 @@ export interface Scene {
 }
 export type Color = [red: number, green: number, blue: number, opacity: number];
 export interface TextStyle { family: Family; bold: boolean; italic: boolean; size: number; color: Color }
-export type Item = { x: number; y: number; width: number; height: number; clip?: Box; turn?: Matrix } & (
-  | { kind: "box"; fill: Color; radius: number }
+export type Item = { x: number; y: number; width: number; height: number; clip?: Round; turn?: Matrix } & (
+  | { kind: "box"; fill: Color; radius?: Radius; border?: number } // with a border, only its line is drawn
   | { kind: "text"; text: string; baseline: number; style: TextStyle }
   | { kind: "image"; bytes: Uint8Array; svg: boolean }
 );
 type Matrix = [number, number, number, number, number, number];
 export interface Box { x: number; y: number; width: number; height: number }
+export type Radius = [across: number, down: number];
+export interface Round extends Box { radius?: Radius }
 /** `turn` lets a wide page lie on its side. An `exact` one keeps its size when something sticks out. `margins` are those of each side, when they differ: top, right, bottom, left. */
 export interface Paper { width: number; height: number; margin: number; margins?: [number, number, number, number]; turn?: boolean; exact?: boolean }
 export const marginsOf = ({ margin, margins }: Paper): [number, number, number, number] => margins ?? [margin, margin, margin, margin];
@@ -229,7 +231,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   const { whole, forced, heads, notes, columns } = layout;
   const marks: Scene["marks"] = {};
   const calls = new Map<string, number>(); // the footnotes, and where the text calls them
-  const loose: { items: Item[]; down: number; top: number; anchor: number; behind: boolean }[] = []; // placed from the top of a page
+  const loose: { items: Item[]; down: number; top: number; anchor: number; behind: boolean; order: number }[] = []; // placed from the top of a page
   let lines = layout.lines;
   const pictures: Promise<void>[] = [];
   const range = page.createRange();
@@ -258,7 +260,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     return { x, y, width: Math.max(0, Math.min(one.x + one.width, two.x + two.width) - x), height: Math.max(0, Math.min(one.y + one.height, two.y + two.height) - y) };
   };
 
-  interface State { clip?: Box; opacity: number; lines: { line: string; color: Color }[] }
+  interface State { clip?: Round; opacity: number; lines: { line: string; color: Color }[] }
 
 
   function readText(node: Text, state: State): void {
@@ -289,7 +291,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       for (const { line, color: ink } of state.lines) {
         const thick = Math.max(0.7, style.size / 16);
         const y = line === "underline" ? baseline + style.size * 0.1 : line === "overline" ? box.y : baseline - style.size * 0.28;
-        items.push({ kind: "box", x: box.x, y, width: box.width, height: thick, radius: 0, fill: ink });
+        items.push({ kind: "box", x: box.x, y, width: box.width, height: thick, fill: ink });
       }
     };
     for (const match of node.data.matchAll(/\s+|[^\s]+/g)) {
@@ -327,23 +329,44 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     }
   }
 
+  /** How round the corners of a box are, once its sides have room for them. */
+  function radiusOf(css: CSSStyleDeclaration, { width, height }: Box): Radius | undefined {
+    const [across, down = across] = css.borderTopLeftRadius.split(" ");
+    const [x, y] = [[across!, width], [down!, height]].map(([value, side]) => Number.parseFloat(value as string) * ((value as string).endsWith("%") ? (side as number) / 100 : 1)) as Radius;
+    if (!(x > 0 && y > 0)) return undefined;
+    const fit = Math.min(1, width / (2 * x), height / (2 * y));
+    return [x * fit, y * fit];
+  }
+  /** What of a box can be seen through another one, with the round corners of the one that is inside. */
+  function through(box: Round, clip: Round | undefined): Round {
+    if (!clip) return box;
+    const met = meet(box, clip);
+    const isAll = (one: Box): boolean => (["x", "y", "width", "height"] as const).every((side) => Math.abs(one[side] - met[side]) < 0.01);
+    const radius = isAll(box) ? box.radius : isAll(clip) ? clip.radius : undefined;
+    return { ...met, ...(radius && { radius }) };
+  }
+
   function readBox(element: Element, css: CSSStyleDeclaration, state: State): void {
     const rects = css.display === "inline" ? [...element.getClientRects()] : [element.getBoundingClientRect()];
     const gradient = /^(linear|radial)-gradient\(/.test(css.backgroundImage) ? css.backgroundImage : undefined;
     const fill = fade(color(css.backgroundColor), state.opacity);
-    const radius = Number.parseFloat(css.borderTopLeftRadius);
     for (const [index, rect] of rects.entries()) {
       const box = boxOf(rect);
       if (!box.width || !box.height) continue;
-      const add = (part: Box, ink: Color, round = 0) => ink[3] > 0 && part.width > 0 && part.height > 0 && items.push({ kind: "box", ...part, fill: ink, radius: round, ...(state.clip && { clip: state.clip }) });
+      const radius = radiusOf(css, box);
+      const add = (part: Box, ink: Color, look: { radius?: Radius; border?: number } = {}) => ink[3] > 0 && part.width > 0 && part.height > 0 && items.push({ kind: "box", ...part, fill: ink, ...look, ...(state.clip && { clip: state.clip }) });
       if (css.maskImage !== "none" || css.backgroundClip === "text") continue; // an icon or letters cut in a color, that would show as a full square
-      add(box, fill, radius);
+      add(box, fill, { radius });
       if (gradient) addPicture(gradientSvg(gradient, box, radius), box, state);
       const picture = /^url\("((?:data|blob):[^"]+)"\)/.exec(css.backgroundImage)?.[1];
       if (picture) addBackground(picture, box, css, state);
       const side = (name: "Top" | "Right" | "Bottom" | "Left"): number => (/none|hidden/.test(css[`border${name}Style`]) ? 0 : Number.parseFloat(css[`border${name}Width`]));
       const ink = (name: "Top" | "Right" | "Bottom" | "Left") => fade(color(css[`border${name}Color`]), state.opacity);
       const [top, right, bottom, left] = [side("Top"), side("Right"), side("Bottom"), side("Left")];
+      if (radius && top && top === right && top === bottom && top === left) {
+        add(box, ink("Top"), { radius, border: top });
+        continue;
+      }
       add({ ...box, height: top }, ink("Top"));
       add({ ...box, y: box.y + box.height - bottom, height: bottom }, ink("Bottom"));
       if (index === 0) add({ ...box, width: left }, ink("Left"));
@@ -352,7 +375,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   }
 
   /** A drawing of a gradient, with its colors in order. */
-  function gradientSvg(css: string, { width, height }: Box, radius: number): string {
+  function gradientSvg(css: string, { width, height }: Box, [rx, ry]: Radius = [0, 0]): string {
     const parts = css.slice(css.indexOf("(") + 1, css.lastIndexOf(")")).split(/,(?![^(]*\))/).map((part) => part.trim());
     const round = css.startsWith("radial");
     const told = !/^(rgba?|color|oklch|oklab|hsla?|lab|lch|#)/.test(parts[0]!);
@@ -369,7 +392,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     }).join("");
     const area = round ? `<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="${width / 2}" cy="${height / 2}" r="${Math.hypot(width, height) / 2}">${stops}</radialGradient>`
       : `<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${width / 2 - x}" y1="${height / 2 - y}" x2="${width / 2 + x}" y2="${height / 2 + y}">${stops}</linearGradient>`;
-    return `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs>${area}</defs><rect width="${width}" height="${height}" rx="${Math.min(radius, width / 2, height / 2) || 0}" fill="url(#g)"/></svg>`)}`;
+    return `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs>${area}</defs><rect width="${width}" height="${height}" rx="${rx}" ry="${ry}" fill="url(#g)"/></svg>`)}`;
   }
 
   /** The picture behind a box, at its size and place, repeated if asked. */
@@ -409,11 +432,24 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     })());
   }
 
-  function addPicture(address: string, box: Box, state: State, svg = false): void {
-    const item: Item = { kind: "image", ...box, bytes: new Uint8Array(), svg: svg || address.startsWith("data:image/svg"), ...(state.clip && { clip: state.clip }) };
+  /** An SVG that holds its pictures, since the program that draws it opens no address. */
+  async function withPictures(drawing: Element): Promise<Blob> {
+    await Promise.all([...drawing.querySelectorAll("image")].map(async (image) => {
+      const address = image.getAttribute("href") ?? image.getAttribute("xlink:href");
+      if (!address?.startsWith("blob:")) return;
+      const picture = await (await fetch(address)).blob();
+      const reader = new FileReader();
+      await new Promise((resolve, reject) => { reader.onload = resolve; reader.onerror = reject; reader.readAsDataURL(picture); });
+      image.setAttribute("href", reader.result as string);
+    }));
+    return new Blob([drawing.outerHTML], { type: "image/svg+xml" });
+  }
+
+  function addPicture(source: string | Promise<Blob>, box: Box, state: State): void {
+    const item: Item = { kind: "image", ...box, bytes: new Uint8Array(), svg: typeof source !== "string" || source.startsWith("data:image/svg"), ...(state.clip && { clip: state.clip }) };
     items.push(item);
-    pictures.push(fetch(address).then(async (response) => {
-      const blob = await response.blob();
+    pictures.push((async () => {
+      const blob = await (typeof source === "string" ? (await fetch(source)).blob() : source);
       item.bytes = new Uint8Array(await blob.arrayBuffer());
       if (item.svg) return;
       // A sound JPEG goes in the PDF as it is. The rest is drawn anew: browsers turn photos as the camera says and forgive damaged files, a PDF does not.
@@ -421,12 +457,12 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       const turned = new TextDecoder("latin1").decode(item.bytes.subarray(0, 40)).includes("Exif");
       if (photo && !turned && item.bytes.at(-2) === 0xff && item.bytes.at(-1) === 0xd9) return;
       const image = new Image();
-      await new Promise((resolve) => { image.onload = image.onerror = resolve; image.src = address; });
+      await new Promise((resolve) => { image.onload = image.onerror = resolve; image.src = source as string; });
       const canvas = new OffscreenCanvas(image.naturalWidth || 1, image.naturalHeight || 1);
       const context = canvas.getContext("2d")!;
       if (image.naturalWidth) context.drawImage(image, 0, 0);
       item.bytes = new Uint8Array(await (await canvas.convertToBlob(photo ? { type: "image/jpeg", quality: 0.94 } : {})).arrayBuffer());
-    }));
+    })());
   }
 
   const moved = (item: Item, down: number): Item => ({
@@ -435,7 +471,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   });
 
   /** What is turned or stretched is read straight, and turned when it is drawn. */
-  function visitTurned(element: HTMLElement, turn: DOMMatrix, origin: string, above: State): void {
+  function visitTurned(element: HTMLElement | SVGSVGElement, turn: DOMMatrix, origin: string, above: State): void {
     element.style.setProperty("transform", "none", "important");
     const { x, y } = boxOf(element.getBoundingClientRect());
     const [across, down] = origin.split(" ").map(Number.parseFloat) as [number, number];
@@ -452,11 +488,28 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     }
   }
 
+  /** How far the lines of a drawing go out of its frame. */
+  function sticksOut(drawing: SVGSVGElement, box: Box): number {
+    let most = 0;
+    for (const shape of drawing.querySelectorAll<SVGGeometryElement>("path, line, rect, ellipse, circle, polygon, polyline")) {
+      if (shape.closest("defs, clipPath, marker, pattern, mask, symbol")) continue;
+      const css = view.getComputedStyle(shape);
+      const matrix = shape.getScreenCTM();
+      if (css.stroke === "none" || !matrix) continue;
+      const thick = Number.parseFloat(css.strokeWidth) * (css.vectorEffect === "non-scaling-stroke" ? 1 : Math.hypot(matrix.a, matrix.b));
+      const { x, y, width, height } = shape.getBBox();
+      const corners = [[x, y], [x + width, y], [x, y + height], [x + width, y + height]].map(([left, top]) => new view.DOMPoint(left, top).matrixTransform(matrix));
+      const [left, top] = [box.x - view.scrollX, box.y - view.scrollY];
+      for (const corner of corners) most = Math.max(most, thick + Math.max(left - corner.x, corner.x - left - box.width, top - corner.y, corner.y - top - box.height));
+    }
+    return most;
+  }
+
   function visit(element: Element, above: State): void {
     const css = view.getComputedStyle(element);
     if (css.display === "none" || css.opacity === "0") return;
     const box = boxOf(element.getBoundingClientRect());
-    if (css.transform !== "none" && element instanceof view.HTMLElement) {
+    if (css.transform !== "none" && (element instanceof view.HTMLElement || element instanceof view.SVGSVGElement)) {
       const turn = new DOMMatrix(css.transform);
       if (turn.b || turn.c || turn.a !== 1 || turn.d !== 1) return visitTurned(element, turn, css.transformOrigin, above);
     }
@@ -466,7 +519,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       visit(element, above);
       lines = layout.lines;
       const top = (Number(element.dataset.pageTop) * 96) / 72;
-      loose.push({ items: items.splice(start), down: top - box.y, top, anchor: boxOf(element.parentElement!.getBoundingClientRect()).y, behind: element.dataset.behind === "true" });
+      loose.push({ items: items.splice(start), down: top - box.y, top, anchor: boxOf(element.parentElement!.getBoundingClientRect()).y, behind: element.dataset.behind === "true", order: Number(element.dataset.order) });
       return;
     }
     const state: State = { ...above, opacity: above.opacity * Number(css.opacity) };
@@ -506,22 +559,41 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
         Object.assign(frame, { x: frame.x + (frame.width - width) / 2, y: frame.y + (frame.height - height) / 2, width, height });
       }
       lines.push([top, bottom]);
-      addPicture(element.currentSrc, frame, state);
+      const radius = radiusOf(css, box);
+      addPicture(element.currentSrc, frame, radius ? { ...state, clip: through({ ...box, radius }, state.clip) } : state);
       return;
     }
     if (element instanceof view.SVGSVGElement) {
       if (!box.width || !box.height) return;
       const copy = element.cloneNode(true) as SVGSVGElement;
       copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      const wide = css.overflowX === "visible" ? sticksOut(element, box) : 0;
       copy.setAttribute("width", String(box.width));
       copy.setAttribute("height", String(box.height));
       copy.style.color = css.color;
       copy.style.fill = css.fill;
       lines.push([top, bottom]);
-      addPicture(URL.createObjectURL(new Blob([copy.outerHTML], { type: "image/svg+xml" })), box, state, true);
+      let drawing: Element = copy;
+      const place = { x: box.x - wide, y: box.y - wide, width: box.width + 2 * wide, height: box.height + 2 * wide };
+      if (wide) {
+        copy.setAttribute("x", String(wide));
+        copy.setAttribute("y", String(wide));
+        for (const name of ["width", "height", "position"]) copy.style.removeProperty(name);
+        copy.style.overflow = "visible";
+        drawing = page.createElementNS("http://www.w3.org/2000/svg", "svg");
+        drawing.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        drawing.setAttribute("width", String(place.width));
+        drawing.setAttribute("height", String(place.height));
+        drawing.append(copy);
+      }
+      addPicture(withPictures(drawing), place, state);
       return;
     }
-    if (css.overflowX !== "visible" && element !== page.body) state.clip = state.clip ? meet(state.clip, box) : box;
+    if (css.overflowX !== "visible" && element !== page.body) {
+      const [left, above, right, below] = [css.borderLeftWidth, css.borderTopWidth, css.borderRightWidth, css.borderBottomWidth].map(Number.parseFloat) as [number, number, number, number];
+      const radius = radiusOf(css, box);
+      state.clip = through({ x: box.x + left, y: box.y + above, width: box.width - left - right, height: box.height - above - below, ...(radius && { radius: [Math.max(0, radius[0] - left), Math.max(0, radius[1] - above)] }) }, state.clip);
+    }
     if (css.textDecorationLine !== "none") state.lines = [...state.lines, ...css.textDecorationLine.split(" ").map((line) => ({ line, color: fade(color(css.textDecorationColor), state.opacity) }))];
     for (const child of element.childNodes) {
       if (child instanceof view.Text) readText(child, state);
@@ -535,7 +607,9 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   layout.end = Math.max(1, ...items.filter((item) => item.y < start && (item.kind !== "text" || item.text.trim())).map(({ y, height }) => y + height), ...forced.filter((place) => place < start));
   if (notes.length) layout.end = Math.min(layout.end, start);
   const pages = paginate(layout, sheet);
-  for (const { items: own, down, top, anchor, behind } of loose) {
+  // The lowest is drawn first. Those behind the text are put before all the rest, so they come from the highest to the lowest.
+  loose.sort((one, other) => one.order - other.order);
+  for (const { items: own, down, top, anchor, behind } of [...loose.filter(({ behind }) => behind).reverse(), ...loose.filter(({ behind }) => !behind)]) {
     const page = pages.find((parts) => parts.some(({ from, to }) => from <= anchor + 1 && to > anchor + 1)) ?? pages.at(-1)!;
     const part: Part = { from: top, to: top, at: top, left: 0, items: own.map((item) => moved(item, down)) };
     if (behind) page.unshift(part); else page.push(part);

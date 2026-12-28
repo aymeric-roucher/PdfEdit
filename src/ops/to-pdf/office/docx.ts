@@ -389,7 +389,7 @@ export function docx(file: InputFile): Flow {
       const gap = 9;
       line.before += `<div style="float:${onRight ? "right" : "left"};position:relative;${box};margin:${Math.max(0, page ? 0 : y)}pt ${onRight ? line.width - x - width : gap}pt 4pt ${onRight ? gap : x - line.indent}pt">${html}</div>`;
     } else if (page) {
-      if (!header) line.before += `<div data-page-top="${y}" data-behind="${behind}" style="position:absolute;top:0;left:${x - line.indent}pt;${box}">${html}</div>`;
+      if (!header) line.before += `<div data-page-top="${y}" data-behind="${behind}" data-order="${number(attr(element, "relativeHeight"))}" style="position:absolute;top:0;left:${x - line.indent}pt;${box}">${html}</div>`;
       else story.loose.push(`<div style="position:absolute;top:${y + topMargin}pt;left:${x + leftMargin}pt;${box}">${html}</div>`);
     } else line.before += `<div style="position:absolute;top:${y}pt;left:${x - line.indent}pt;${box}">${html}</div>`;
     return "";
@@ -409,6 +409,15 @@ export function docx(file: InputFile): Flow {
     return turn || flipH || flipV ? `transform:rotate(${turn}deg) scale(${flipH ? -1 : 1},${flipV ? -1 : 1});` : "";
   };
 
+  /** The corners of a shape, or of a picture cut to a shape. */
+  function rounded(look: Element | undefined, width: number, height: number): string {
+    const kind = attr(kid(look, "prstGeom"), "prst") ?? "rect";
+    if (!/^(rect|roundRect|ellipse|line|.*connector.*|flowChartProcess|flowChartAlternateProcess|plaque|snip.*|round.*)$/i.test(kind)) notes.add("Some drawn shapes are shown as rectangles.");
+    if (kind === "ellipse") return "50%";
+    const asked = /val (\d+)/.exec(attr(kid(look, "prstGeom", "avLst", "gd"), "fmla") ?? "")?.[1];
+    return /^round/.test(kind) ? `${(Math.min(width, height) * number(asked ?? "16667")) / 100000}pt` : "0";
+  }
+
   function shape(element: Element, width: number, height: number): string {
     const full = `position:absolute;left:0;top:0;width:${width}pt;height:${height}pt;box-sizing:border-box;`;
     switch (element.localName) {
@@ -422,12 +431,11 @@ export function docx(file: InputFile): Flow {
         const [wide, high] = [width / (1 - left - right), height / (1 - top - bottom)];
         const border = kid(element, "spPr", "ln");
         const ink = drawnColor(kid(border, "solidFill"), theme);
-        return `<span style="${full}overflow:hidden;${turned(kid(element, "spPr", "xfrm"))}${ink ? `border:${emus(attr(border, "w") ?? "9525")}pt solid ${ink}` : ""}"><img src="${url}" style="position:absolute;left:${-left * wide}pt;top:${-top * high}pt;width:${wide}pt;height:${high}pt"></span>`;
+        return `<span style="${full}overflow:hidden;border-radius:${rounded(kid(element, "spPr"), width, height)};${turned(kid(element, "spPr", "xfrm"))}${ink ? `border:${emus(attr(border, "w") ?? "9525")}pt solid ${ink}` : ""}"><img src="${url}" style="position:absolute;left:${-left * wide}pt;top:${-top * high}pt;width:${wide}pt;height:${high}pt"></span>`;
       }
       case "wsp": {
         const look = kid(element, "spPr");
         const kind = attr(kid(look, "prstGeom"), "prst") ?? "rect";
-        if (!/^(rect|roundRect|ellipse|line|.*connector.*|flowChartProcess|flowChartAlternateProcess|plaque|snip.*|round.*)$/i.test(kind)) notes.add("Some drawn shapes are shown as rectangles.");
         const style = kid(element, "style");
         const fill = kid(look, "noFill") ? undefined : drawnColor(kid(look, "solidFill") ?? kid(look, "gradFill", "gsLst", "gs") ?? (number(attr(kid(style, "fillRef"), "idx")) ? kid(style, "fillRef") : undefined), theme);
         const border = kid(look, "ln");
@@ -439,10 +447,9 @@ export function docx(file: InputFile): Flow {
         const inset = ["tIns", "rIns", "bIns", "lIns"].map((side, index) => `${emus(attr(body, side) ?? (index % 2 ? "91440" : "45720"))}pt`).join(" ");
         const at = { ctr: "center", b: "flex-end" }[attr(body, "anchor") ?? ""] ?? "flex-start";
         const text = kid(element, "txbx", "txbxContent");
-        const radius = kind === "ellipse" ? `${width}pt` : /^round/.test(kind) ? `${Math.min(width, height) / 6}pt` : "0";
         const color = drawnColor(kid(style, "fontRef"), theme);
         const grows = kid(body, "spAutoFit") ? `height:auto;min-height:${height}pt;` : "";
-        return `<div style="${full}${grows}${turn}${fill ? `background:${fill};` : ""}${ink ? `border:${thick}pt solid ${ink};` : ""}border-radius:${radius};padding:${inset};display:flex;flex-direction:column;justify-content:${at};${color ? `color:${color}` : ""}">${text ? `<div>${blocks([...text.children], { table: [], width: width - 14.4 })}</div>` : ""}</div>`;
+        return `<div style="${full}${grows}${turn}${fill ? `background:${fill};` : ""}${ink ? `border:${thick}pt solid ${ink};` : ""}border-radius:${rounded(look, width, height)};padding:${inset};display:flex;flex-direction:column;justify-content:${at};${color ? `color:${color}` : ""}">${text ? `<div>${blocks([...text.children], { table: [], width: width - 14.4 })}</div>` : ""}</div>`;
       }
       case "wgp": case "grpSp": {
         const frame = kid(element, "grpSpPr", "xfrm");
