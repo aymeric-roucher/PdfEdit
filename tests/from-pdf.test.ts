@@ -480,3 +480,12 @@ test("cells with colors and numbers are a table, not a chart", () => {
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, cells.join(" ")));
   expect(grid(readDocument(pdf))).toContainEqual(["Nantes", "40", "30", "20"]);
 });
+
+test("titles with a color behind them are a row of their own, and show the columns", () => {
+  const pdf = new mupdf.PDFDocument();
+  const edges = [36, 66, 260, 340, 440], line = (y: number, texts: [number, string][]): string => texts.map(([x, text]) => write(x, y, text)).join(" ");
+  const titles = edges.slice(1).map((edge, index) => `0.8 g ${edges[index]} 700 ${edge - edges[index]!} 14 re f`).join(" ");
+  const rows = ["Oven service", "Thermostat", "Call-out"].map((name, row) => line(690 - 16 * row, [[57, String(row + 1)], [68, name], [325, "2"], [400, `${row + 1}40.00`]]));
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, [titles, line(703, [[40, "#"], [68, "Description"], [310, "Qty"], [390, "Amount"]]), ...rows].join(" ")));
+  expect(grid(readDocument(pdf)).slice(0, 2)).toEqual([["#", "Description", "Qty", "Amount"], ["1", "Oven service", "2", "140.00"]]);
+});

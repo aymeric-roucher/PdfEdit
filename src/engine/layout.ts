@@ -828,6 +828,10 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
 
   /** The columns, with those that stand too close to each other to be seen in one row: a price and its discount, a date and what was paid. */
   function divide(group: Item[][], gutters: [number, number][]): [number, number][] {
+    // The colors behind the titles, side by side, show where the columns are.
+    const titles = context.panels.filter((panel) => panel.fill && group[0]!.some((item) => holds(panel.box, middle(item.box)))).map((panel) => panel.box).toSorted((a, b) => a[0] - b[0]);
+    const shown = titles.slice(1).map((box) => box[0]);
+    if (shown.length >= gutters.length && titles.slice(1).every((box, index) => near(box[0], titles[index]![2], 1)) && !group.flatMap(boxes).some((box) => shown.some((edge) => box[0] < edge - 1 && box[2] > edge + 1))) return shown.map((edge) => [edge, edge]);
     const edges = [-Infinity, ...gutters.map(([from, to]) => (from + to) / 2), Infinity];
     const isAligned = (pieces: Piece[], side: 0 | 2): boolean => {
       const usual = median(pieces.map((piece) => piece.box[side]));
@@ -876,7 +880,10 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
   const flat = context.rules.filter((rule) => rule.at > box[1] - 8 && rule.at < box[3] + 8 && rule.from < box[2] && rule.to > box[0]);
   const pitch = (index: number): number => split[index]!.flat()[0]!.baseline - split[index - 1]!.flat()[0]!.baseline;
   const size = (index: number): number => Math.max(...split[index]!.flat().map((piece) => piece.size));
-  const ruled = (index: number): boolean => flat.some((rule) => rule.at > split[index - 1]!.flat()[0]!.baseline && rule.at < split[index]!.flat()[0]!.baseline);
+  const ruled = (index: number): boolean => colored(index - 1, 3) || colored(index, 1) || flat.some((rule) => rule.at > split[index - 1]!.flat()[0]!.baseline && rule.at < split[index]!.flat()[0]!.baseline);
+  // The titles may have a color of their own behind them, that ends above the next row.
+  const colored = (index: number, side: 1 | 3): boolean => split[index]!.flat().every((piece) => context.panels.some((panel) => panel.fill && holds(panel.box, middle(piece.box))
+    && split[side === 3 ? index + 1 : index - 1]!.flat().every((other) => (side === 3 ? middle(other.box)[1] > panel.box[3] : middle(other.box)[1] < panel.box[1]))));
   // Texts that are less than a line apart are on one row, in cells with another number of lines.
   const usual = median(split.slice(1).map((_, index) => pitch(index + 1)));
   const close = (index: number): boolean => !ruled(index) && (pitch(index) < 0.9 * size(index) || (!split[index - 1]![0]!.length && pitch(index) < 1.45 * size(index) && (index < 2 || pitch(index) < 0.9 * pitch(index - 1)))
