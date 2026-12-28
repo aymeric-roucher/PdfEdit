@@ -5,6 +5,7 @@ export interface Operation {
   operands: string[]; // as written, with arrays and dictionaries in one piece
   start: number;
   end: number;
+  data?: number; // where the bytes of an inline picture start
 }
 
 const SPACE = new Set([0, 9, 10, 12, 13, 32]);
@@ -12,14 +13,17 @@ const DELIMITERS = new Set([..."()<>[]{}/%"].map((char) => char.charCodeAt(0)));
 const latin = new TextDecoder("latin1");
 const encoder = new TextEncoder();
 
-/** Reads the drawing instructions of a page. */
-export function parseContent(bytes: Uint8Array): Operation[] {
+/** Reads the drawing instructions of a page. Comments are not instructions: `onComment` gets their places. */
+export function parseContent(bytes: Uint8Array, onComment?: (start: number, end: number) => void): Operation[] {
   const operations: Operation[] = [];
   let at = 0;
   const skipSpace = () => {
     for (; at < bytes.length; at++) {
-      if (bytes[at] === 0x25) while (at < bytes.length && bytes[at] !== 10 && bytes[at] !== 13) at++;
-      else if (!SPACE.has(bytes[at]!)) return;
+      if (bytes[at] === 0x25) {
+        const start = at;
+        while (at < bytes.length && bytes[at] !== 10 && bytes[at] !== 13) at++;
+        onComment?.(start, at);
+      } else if (!SPACE.has(bytes[at]!)) return;
     }
   };
   const skipWord = () => {
@@ -70,10 +74,10 @@ export function parseContent(bytes: Uint8Array): Operation[] {
     const name = latin.decode(bytes.subarray(start, at));
     if (name === "ID") {
       // An inline picture ends with EI between spaces.
-      at++;
+      const data = ++at;
       while (at < bytes.length && !(SPACE.has(bytes[at]!) && bytes[at + 1] === 0x45 && bytes[at + 2] === 0x49 && (at + 3 >= bytes.length || SPACE.has(bytes[at + 3]!)))) at++;
       at += 3;
-      operations.push({ name: "BI", operands, start: operations.pop()!.start, end: at });
+      operations.push({ name: "BI", operands, start: operations.pop()!.start, end: at, data });
     } else {
       operations.push({ name, operands, start: first, end: at });
     }

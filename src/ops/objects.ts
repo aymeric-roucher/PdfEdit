@@ -67,6 +67,8 @@ export function copier(target: Pdf): (value: Obj) => Obj {
   const waiting: [Obj, Obj][] = [];
   const copy = (value: Obj): Obj => {
     if (value.isIndirect()) {
+      // A PDF can speak of something that it no longer has, such as a page cut out of it. An object with nothing in it would be missing from the copy too.
+      if (value.resolve().isNull()) return target.newNull();
       const number = value.asIndirect();
       if (!copies.has(number)) {
         copies.set(number, target.createObject());

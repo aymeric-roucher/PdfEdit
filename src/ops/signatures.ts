@@ -101,7 +101,7 @@ export const certify: Op = async (files, options, { progress }) => {
   const room = 4096 + [identity.certificate, ...identity.chain].reduce((sum, one) => sum + asn1.toDer(pki.certificateToAsn1(one)).length(), 0);
   const made = files.map((input, index) => {
     // Written after the end of the file, so that the signatures it already has still count.
-    let pdf = openPdf(input.bytes);
+    let pdf = openPdf(input.bytes, true);
     if (!pdf.canBeSavedIncrementally() || !pdf.getTrailer().get("Encrypt").isNull()) pdf = openPdf(savePdf(pdf, "garbage=2,compress=yes,decrypt=yes"));
     addSignatureField(pdf, name, { reason: options.reason as string, place: options.place as string }, room);
     const bytes = seal(savePdf(pdf, "incremental=yes"), room, identity);

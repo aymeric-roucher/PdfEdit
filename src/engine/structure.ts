@@ -166,6 +166,7 @@ function writePairs(pdf: Pdf, tree: Obj, key: "Names" | "Nums", pairs: [Obj, Obj
 export function prune(pdf: Pdf, pages: Obj[] = Array.from({ length: pdf.countPages() }, (_, index) => pdf.findPage(index)), memory?: Memory): void {
   const root = rootOf(pdf);
   const live = new Set(pages.map(numberOf));
+  const isLess = live.size < pdf.countPages();
   const gone = new Set<number>();
   const shown = new Set<number>();
   for (const page of pages) for (const annotation of items(page.get("Annots"))) if (annotation.isIndirect()) shown.add(numberOf(annotation));
@@ -173,8 +174,9 @@ export function prune(pdf: Pdf, pages: Obj[] = Array.from({ length: pdf.countPag
   const isDeadPage = (value: Obj): boolean => value.isIndirect() && !live.has(numberOf(value)) && isKind(value, "Type", "Page");
   const isDeadAnnotation = (value: Obj): boolean => {
     if (!value.isIndirect() || shown.has(numberOf(value)) || !value.isDictionary() || !value.get("Rect").isArray() || !value.get("Subtype").isName()) return false;
-    // A signature that is not shown can be a field without being on a page.
-    return !isKind(value, "Subtype", "Widget") || isDeadPage(value.get("P"));
+    // A signature that is not shown can be a field without being on a page. Any other field that no page shows is only a hidden value.
+    const isUnseen = isKind(value, "Subtype", "Widget") && value.getInheritable("FT").toString() === "/Sig" && items(value.get("Rect")).every((side) => side.asNumber() === 0);
+    return !isUnseen || isDeadPage(value.get("P"));
   };
   const known = new Map<number, boolean>();
   const isGone = (value: Obj): boolean => {
@@ -218,10 +220,19 @@ export function prune(pdf: Pdf, pages: Obj[] = Array.from({ length: pdf.countPag
     }
   }
 
-  pruneOutline(pdf, root.get("Outlines"), leadsNowhere, gone);
+  if (isLess || memory) for (const holder of [root, ...pages]) forgetCustom(holder);
+  /** When pages went away, a bookmark that does not say where it leads could speak of them. */
+  const isUnsure = (item: Obj): boolean => {
+    if (!isLess || !item.get("Dest").isNull()) return false;
+    const action = item.get("A"), place = item.get("SE");
+    if (action.isDictionary()) return !/^\/(GoTo|GoToR|URI|Launch)$/.test(action.get("S").toString());
+    return !live.has(numberOf(place.get("Pg")));
+  };
+  pruneOutline(pdf, root.get("Outlines"), (item) => leadsNowhere(item) || isUnsure(item), gone);
   if (!root.get("Outlines").isNull() && root.get("Outlines", "First").isNull()) root.delete("Outlines");
   pruneThreads(root.get("Threads"), (bead) => isDeadPage(bead.get("P")), gone);
-  for (const field of [root.get("AcroForm", "Fields")]) pruneFields(field, isGone, gone);
+  // The second copy of a form, called XFA, has the values of all the fields.
+  if (pruneFields(root.get("AcroForm", "Fields"), isGone, gone)) root.get("AcroForm").delete("XFA");
   const tree = root.get("StructTreeRoot");
   if (tree.isDictionary()) {
     const left = pruneStructure(pdf, tree, pages, { live, isGone, gone, memory });
@@ -328,18 +339,42 @@ function pruneThreads(threads: Obj, isDead: (bead: Obj) => boolean, gone: Set<nu
   }
 }
 
-function pruneFields(list: Obj, isGone: (value: Obj) => boolean, gone: Set<number>, depth = 0): void {
-  if (depth > 50) return;
+/** Returns whether a field went away. */
+function pruneFields(list: Obj, isGone: (value: Obj) => boolean, gone: Set<number>, depth = 0): boolean {
+  if (depth > 50) return false;
+  let lost = false;
   for (let at = items(list).length - 1; at >= 0; at--) {
     const field = list.get(at);
     const kids = field.get("Kids");
     if (kids.isArray() && kids.length) {
-      pruneFields(kids, isGone, gone, depth + 1);
+      lost = pruneFields(kids, isGone, gone, depth + 1) || lost;
       if (kids.length) continue;
     } else if (!isGone(field)) continue;
     if (field.isIndirect()) gone.add(numberOf(field));
     list.delete(at);
+    lost = true;
   }
+  return lost;
+}
+
+/** What the PDF standard has for a document and for a page. Programs add entries of their own, which no reader shows. */
+const KNOWN = {
+  root: new Set("Type Version Extensions Pages PageLabels Names Dests ViewerPreferences PageLayout PageMode Outlines Threads OpenAction AA URI AcroForm Metadata StructTreeRoot MarkInfo Lang OutputIntents OCProperties Perms Legal Requirements Collection NeedsRendering DSS AF DPartRoot".split(" ")),
+  page: new Set("Type Parent LastModified Resources MediaBox CropBox BleedBox TrimBox ArtBox BoxColorInfo Contents Rotate Group Thumb B Dur Trans Annots AA Metadata PieceInfo StructParents Tabs TemplateInstantiated PresSteps UserUnit VP AF OutputIntents DPart".split(" ")),
+  list: new Set("Type Parent Kids Count Resources MediaBox CropBox Rotate".split(" ")),
+};
+
+/** Takes away the entries that programs added to the document or to a page, and the addresses of captured web pages. Returns how many there were. */
+export function forgetCustom(holder: Obj): number {
+  const known = isKind(holder, "Type", "Page") ? KNOWN.page : isKind(holder, "Type", "Pages") ? KNOWN.list : KNOWN.root;
+  const others = entries(holder).filter(([key]) => !known.has(key));
+  for (const [key] of others) holder.delete(key);
+  return others.length;
+}
+
+/** What the attributes of an element say in words: the summary of a table, the name of a field. */
+function forgetAttributes(element: Obj): void {
+  for (const attributes of [element.get("A"), ...items(element.get("A"))]) if (attributes.isDictionary()) for (const key of ["Summary", "Short", "Desc", "P", "Contents"]) attributes.delete(key);
 }
 
 interface Rest { live: Set<number>; isGone: (value: Obj) => boolean; gone: Set<number>; memory?: Memory | undefined }
@@ -401,9 +436,11 @@ function pruneStructure(pdf: Pdf, tree: Obj, pages: Obj[], { live, isGone, gone,
       else element.delete("K");
     }
     if (!page.isNull() && !live.has(numberOf(page))) element.delete("Pg");
-    if (state.lost) for (const key of [...HIDDEN, "T"]) element.delete(key);
+    if (state.lost) {
+      for (const key of [...HIDDEN, "T"]) element.delete(key);
+      forgetAttributes(element);
     // Nothing shows what an empty element says, so nobody would know that it is there.
-    else if (!kids.length && page.isNull()) state.lost = HIDDEN.some((key) => !element.get(key).isNull());
+    } else if (!kids.length && page.isNull()) state.lost = HIDDEN.some((key) => !element.get(key).isNull());
     return state;
   };
   const { left } = walk(tree);

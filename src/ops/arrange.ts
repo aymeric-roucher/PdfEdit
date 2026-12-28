@@ -1,8 +1,9 @@
-import { keepPages } from "../engine/append";
+import { keepPages, wholeNote } from "../engine/append";
+import { sharedStreams } from "../engine/leftovers";
 import { plainLabels, readLabels, writeLabels, type Label } from "../engine/labels";
 import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, unshared, type Pdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../types";
-import { pageContent, parseContent, wrapContent } from "./content";
+import { wrapContent } from "./content";
 import { COMPACT, concat, copier, destinations, eachPdf, entries, formFields, invert, items, nameDrawing, numbers, PAPERS, pageDrawing, plural, rootOf, sizeOf, transformAnnotation, transformPage, transformRect, uprightMatrix, visibleBox, type Matrix, type Obj, type Size } from "./objects";
 
 const withoutExtension = (name: string): string => name.replace(/\.[^.]+$/, "");
@@ -155,30 +156,9 @@ export const mix: Op = async (files, options, { progress }) => {
 
 // Split
 
-/** Pages often share one list of all the pictures and fonts of the document. This keeps what they really use. */
-function dropUnusedResources(pdf: Pdf): void {
-  const groups = new Map<number, { resources: Obj; used: Set<string> }>();
-  for (let index = 0; index < pdf.countPages(); index++) {
-    const page = pdf.findPage(index);
-    const resources = page.getInheritable("Resources");
-    if (!resources.isDictionary()) continue;
-    const key = resources.isIndirect() ? resources.asIndirect() : -1 - index;
-    if (!groups.has(key)) groups.set(key, { resources, used: new Set() });
-    for (const { name, operands } of parseContent(pageContent(page))) if (name === "Do" || name === "Tf") groups.get(key)!.used.add(operands[0]!.slice(1));
-  }
-  for (const { resources, used } of groups.values()) {
-    const drawings = entries(resources.get("XObject"));
-    // A drawing without a list of its own takes from the list of the page.
-    if (drawings.some(([, drawing]) => drawing.get("Subtype").toString() === "/Form" && drawing.get("Resources").isNull())) continue;
-    const written = (name: string) => used.has(name) || [...used].some((other) => other.includes("#"));
-    for (const kind of ["XObject", "Font"]) for (const [name] of entries(resources.get(kind))) if (!written(name)) resources.get(kind).delete(name);
-  }
-}
-
-function takePages(bytes: Uint8Array, pages: number[]): Uint8Array {
+function takePages(bytes: Uint8Array, pages: number[], shared: Set<number>): Uint8Array {
   const pdf = openPdf(bytes);
-  keepPages(pdf, pages);
-  dropUnusedResources(pdf);
+  keepPages(pdf, pages, undefined, shared);
   const saved = savePdf(pdf, "garbage=3,compress=yes,objstms=yes");
   pdf.destroy();
   return saved;
@@ -187,7 +167,7 @@ function takePages(bytes: Uint8Array, pages: number[]): Uint8Array {
 const range = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, index) => from + index);
 
 /** As many pages as fit in each file. */
-function splitBySize(bytes: Uint8Array, count: number, limit: number, progress: (fraction: number) => void): { parts: number[][]; tooLarge: number[] } {
+function splitBySize(bytes: Uint8Array, count: number, limit: number, shared: Set<number>, progress: (fraction: number) => void): { parts: number[][]; tooLarge: number[] } {
   const parts: number[][] = [];
   const tooLarge: number[] = [];
   for (let start = 0; start < count; ) {
@@ -195,7 +175,7 @@ function splitBySize(bytes: Uint8Array, count: number, limit: number, progress: 
     let step = parts.at(-1)?.length ?? Math.ceil((limit / bytes.length) * count);
     while (over - fits > 1) {
       const end = Math.max(fits + 1, Math.min(over - 1, start + step));
-      if (takePages(bytes, range(start, end)).length <= limit) fits = end;
+      if (takePages(bytes, range(start, end), shared).length <= limit) fits = end;
       else over = end;
       step = over <= count ? Math.floor((fits + over) / 2) - start : (fits - start) * 2;
     }
@@ -214,6 +194,8 @@ export const split: Op = async (files, options, { progress }) => {
     const step = (fraction: number) => progress((index + fraction) / files.length);
     const pdf = openPdf(file.bytes);
     const count = pdf.countPages();
+    const shared = sharedStreams(pdf);
+    const whole = wholeNote(pdf);
     let parts: { pages: number[]; name?: string }[] = [];
     const startingAt = (starts: { page: number; name?: string }[]) => {
       const known = [...new Map(starts.map((start) => [start.page, start])).values()].sort((a, b) => a.page - b.page);
@@ -230,7 +212,7 @@ export const split: Op = async (files, options, { progress }) => {
     } else if (options.by === "size") {
       const megabytes = options.megabytes as number;
       if (!(megabytes > 0)) throw new UserError("Write the largest size a file can have.");
-      const { parts: found, tooLarge } = splitBySize(file.bytes, count, megabytes * 1e6, (fraction) => step(fraction / 2));
+      const { parts: found, tooLarge } = splitBySize(file.bytes, count, megabytes * 1e6, shared, (fraction) => step(fraction / 2));
       parts = found.map((pages) => ({ pages }));
       if (tooLarge.length) notes.push(`${file.name}: page${tooLarge.length > 1 ? "s" : ""} ${tooLarge.join(", ")} alone ${tooLarge.length > 1 ? "are" : "is"} larger than ${megabytes} MB. Compress the PDF to make ${tooLarge.length > 1 ? "them" : "it"} smaller.`);
     } else if (options.by === "bookmarks") {
@@ -245,15 +227,16 @@ export const split: Op = async (files, options, { progress }) => {
       parts = startingAt(starts);
     }
     pdf.destroy();
+    if (whole) notes.push(whole);
     const digits = String(parts.length).length;
     for (const [place, { pages, name }] of parts.entries()) {
       const [first, last] = [pages[0]! + 1, pages.at(-1)! + 1];
       const suffix = name ? `-${String(place + 1).padStart(digits, "0")} ${name}` : first === last ? `-page-${first}` : `-pages-${first}-${last}`;
-      made.push(pdfFile(rename(file.name, suffix), takePages(file.bytes, pages)));
+      made.push(pdfFile(rename(file.name, suffix), takePages(file.bytes, pages, shared)));
       step(0.5 + (place + 1) / parts.length / 2);
     }
   }
-  return { files: made, notes };
+  return { files: made, notes: [...new Set(notes)] };
 };
 
 // Page layouts
@@ -304,7 +287,8 @@ function arrange(pdf: Pdf, sheets: { size: Size; places: Place[]; extra?: string
   }
   const root = rootOf(pdf);
   for (const key of ["AcroForm", "PageLabels", "StructTreeRoot"]) root.delete(key);
-  keepPages(pdf, range(count, count + sheets.length));
+  // A poster shows one page in several parts, whose edges cut letters in two.
+  keepPages(pdf, range(count, count + sheets.length), undefined, new Set());
 }
 
 const GRIDS: Record<string, Size> = { 2: [2, 1], 4: [2, 2], 6: [3, 2], 9: [3, 3], 16: [4, 4] };

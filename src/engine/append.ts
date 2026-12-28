@@ -1,7 +1,8 @@
 import { entries } from "../ops/objects";
 import { readLabels, writeLabels, type Label } from "./labels";
 import { unshared, type Pdf } from "./pdf";
-import { prune } from "./structure";
+import { cutShared, dropUnused, sharedStreams } from "./leftovers";
+import { prune, remember, type Memory } from "./structure";
 import type { Bookmark } from "./views";
 import type { PDFObject, OutlineIterator } from "mupdf";
 
@@ -15,6 +16,16 @@ export function insertBookmarks(iterator: OutlineIterator, bookmarks: Bookmark[]
     insertBookmarks(iterator, children);
     iterator.up();
     iterator.next();
+  }
+}
+
+const INHERITED = ["Resources", "MediaBox", "CropBox", "Rotate"];
+
+/** Gives a page what it takes from the lists above it. */
+function ownInherited(document: Pdf, page: PDFObject): void {
+  for (const key of INHERITED) {
+    const value = page.getInheritable(key);
+    if (page.get(key).isNull() && !value.isNull()) page.put(key, unshared(document, value));
   }
 }
 
@@ -42,12 +53,7 @@ export function appendPages(target: Pdf, source: Pdf): void {
   }
 
   const pages = Array.from({ length: count }, (_, index) => source.findPage(index));
-  for (const page of pages) {
-    for (const key of ["Resources", "MediaBox", "CropBox", "Rotate"]) {
-      const value = page.getInheritable(key);
-      if (!value.isNull()) page.put(key, value);
-    }
-  }
+  for (const page of pages) ownInherited(source, page);
   // Without the way up to its document, a page only brings what it uses.
   for (const page of pages) for (const key of ["Parent", "StructParents", "B"]) page.delete(key);
 
@@ -95,7 +101,7 @@ export function duplicatePage(document: Pdf, index: number): PDFObject {
   const original = document.findPage(index);
   const copy = document.addObject({});
   original.forEach((value, key) => { if (key !== "Parent" && key !== "StructParents") copy.put(key, unshared(document, value)); });
-  for (const key of ["Resources", "MediaBox", "CropBox", "Rotate"]) {
+  for (const key of INHERITED) {
     const value = original.getInheritable(key);
     if (!value.isNull()) copy.put(key, unshared(document, value));
   }
@@ -135,13 +141,33 @@ function splitField(document: Pdf, widget: PDFObject, twin: PDFObject): void {
   siblings.forEach((sibling, position) => { if (sibling.asIndirect() === widget.asIndirect()) siblings.put(position, field); });
 }
 
-/** Keep these pages, in this order, with the links, fields, bookmarks, tags and page numbers that still lead somewhere. The rest leaves the file. */
-export function keepPages(document: Pdf, order: number[], labels: (Label | undefined)[] | null = readLabels(document)): void {
+/**
+ * Keep these pages, in this order, with the links, fields, bookmarks, tags and page numbers that still lead somewhere. The rest leaves the file.
+ * `shared` are the streams that several pages draw, of which each keeps what it shows.
+ */
+export function keepPages(document: Pdf, order: number[], labels: (Label | undefined)[] | null = readLabels(document), shared?: Set<number>): void {
   const root = document.getTrailer().get("Root");
-  prune(document, order.map((index) => document.findPage(index)));
+  const pages = order.map((index) => document.findPage(index));
+  for (const page of pages) ownInherited(document, page);
+  let memory: Memory | undefined;
+  if (new Set(order).size < document.countPages()) {
+    const both = shared ?? sharedStreams(document);
+    for (const page of pages) dropUnused(document, page);
+    const cut = cutShared(document, order, both, (hiding) => { memory = remember(hiding.map((index) => document.findPage(index))); });
+    for (const index of cut) dropUnused(document, document.findPage(index));
+  }
+  prune(document, pages, memory);
   // MuPDF only leaves some of what the document says of itself.
   const kept = entries(root).filter(([key]) => key !== "Pages" && key !== "PageLabels");
   document.rearrangePages(order);
+  for (const key of INHERITED) document.getTrailer().get("Root", "Pages").delete(key);
   for (const [key, value] of kept) document.getTrailer().get("Root").put(key, value);
   if (labels) writeLabels(document, order.map((index) => labels[index] ?? { style: "", prefix: "", number: 1 }));
+}
+
+/** What belongs to the whole document, and so stays with the pages that are kept. */
+export function wholeNote(document: Pdf): string | undefined {
+  const names = document.getTrailer().get("Root", "Names");
+  const parts = [names.get("EmbeddedFiles").isNull() ? "" : "attached files", names.get("JavaScript").isNull() ? "" : "scripts"].filter(Boolean);
+  return parts.length ? `The ${parts.join(" and ")} of the document stay with the pages that are kept, since they belong to no page. Remove metadata takes them out.` : undefined;
 }

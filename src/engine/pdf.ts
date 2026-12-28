@@ -9,18 +9,45 @@ export type Pdf = mupdf.PDFDocument;
 const nothing = mupdf.PDFObject.Null;
 Object.assign(nothing, { get: () => nothing, getInheritable: () => nothing, resolve: () => nothing, forEach: () => {}, delete: () => {} });
 
-const DAMAGED = "This PDF is damaged, so it cannot be used as it is. Repair PDF may recover it.";
+/** What MuPDF and the browser say of files that they cannot read, and what it means. */
+const EXPLAINED: [RegExp, string][] = [
+  [/no objects found|cycle in|page tree|cannot find (page|object|startxref|version)|not in xref|object out of range|invalid (number of )?page|expected (object|'obj')|trailer|corrupt/i, "This PDF is damaged, so it cannot be used as it is. Repair PDF may recover it."],
+  [/maximum call stack|too much recursion|too many nested|nested too deep|stack overflow/i, "This PDF is made of too many parts inside one another, so it cannot be read. It is damaged, or it was made to block readers."],
+  [/overly (large|wide|tall)|(image|pixmap|bitmap|dimensions?) too large|too large (image|pixmap)/i, "A page or a picture of this PDF is too large to be drawn. Resize the pages first, or choose a lower quality."],
+  [/(malloc|calloc|realloc|allocation|memory).*(failed|out of|exceed|access)|out of memory/i, "This PDF needs more memory than the browser gives. Split it, or close other tabs and try again."],
+];
 
-/** An error of MuPDF that comes from a damaged file, in words that help. Any other error stays as it is. */
-export const explainDamage = (error: unknown): unknown =>
-  error instanceof Error && /no objects found|cycle in|page tree|cannot find (page|object|startxref|version)|not in xref|object out of range|invalid (number of )?page|expected (object|'obj')|trailer|corrupt/i.test(error.message) && error.name !== "UserError" ? new UserError(DAMAGED, { cause: error }) : error;
+/** An error that comes from the file, in words that help. Any other error stays as it is. */
+export function explainDamage(error: unknown): unknown {
+  if (!(error instanceof Error) || error.name === "UserError") return error;
+  const known = EXPLAINED.find(([says]) => says.test(error.message));
+  return known ? new UserError(known[1], { cause: error }) : error;
+}
 
-export function openPdf(bytes: Uint8Array): Pdf {
+/** What pages inherit gets a number of its own. MuPDF gives it to each page as it is, and a list held in several places loses its references when the file is saved. */
+function numberInherited(document: Pdf): void {
+  const seen = new Set<number>();
+  const waiting = [document.getTrailer().get("Root", "Pages")];
+  for (let node = waiting.pop(); node; node = waiting.pop()) {
+    if (!node.isDictionary() || !node.get("Kids").isArray() || (node.isIndirect() && seen.has(node.asIndirect()))) continue;
+    if (node.isIndirect()) seen.add(node.asIndirect());
+    for (const key of ["Resources", "MediaBox", "CropBox"]) {
+      const value = node.get(key);
+      if (!value.isIndirect() && (value.isDictionary() || value.isArray())) node.put(key, document.addObject(value));
+    }
+    node.get("Kids").forEach((kid) => { waiting.push(kid); });
+  }
+}
+
+/** With `asWritten`, nothing is prepared for changes: earlier signatures cover the file as it is. */
+export function openPdf(bytes: Uint8Array, asWritten = false): Pdf {
   if (!bytes.length) throw new UserError("This file is empty.");
   try {
     const document = mupdf.Document.openDocument(bytes, "application/pdf").asPDF();
     if (!document) throw new UserError("This file is not a PDF.");
-    if (!document.needsPassword()) document.countPages();
+    if (document.needsPassword()) return document;
+    document.countPages();
+    if (!asWritten) numberInherited(document);
     return document;
   } catch (error) {
     const isPdf = new TextDecoder("latin1").decode(bytes.subarray(0, 1024)).includes("%PDF");

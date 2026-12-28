@@ -84,6 +84,9 @@ export const extractImages: Op = async (files, options, { progress }) => {
   return { files: made, notes: small ? [`${plural(small, "picture")} smaller than ${smallest} pixels ${small > 1 ? "were" : "was"} left out.`] : [] };
 };
 
+/** Only the end of a name, since some files keep the folders they came from, without what a computer gives another meaning. */
+const safeName = (name: string): string => name.split(/[\\/]/).at(-1)!.replace(/[:*?"<>|\p{Cc}\p{Bidi_Control}]/gu, " ").trim().replace(/^\.+$/, "") || "attachment";
+
 export const extractAttachments: Op = async (files) => {
   const made: OutputFile[] = [];
   for (const file of files) {
@@ -93,8 +96,7 @@ export const extractAttachments: Op = async (files) => {
     for (const one of attached) {
       const { filename, mimetype } = pdf.getFilespecParams(one);
       const contents = pdf.getEmbeddedFileContents(one);
-      // Only the end of the name, since some files keep the folders they came from.
-      if (contents) made.push({ name: filename.split(/[\\/]/).at(-1)!, type: mimetype || "application/octet-stream", bytes: contents.asUint8Array().slice() });
+      if (contents) made.push({ name: safeName(filename), type: mimetype || "application/octet-stream", bytes: contents.asUint8Array().slice() });
     }
     pdf.destroy();
   }

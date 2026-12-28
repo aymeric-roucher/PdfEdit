@@ -3,11 +3,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import * as mupdf from "mupdf";
 import { beforeAll, describe, expect, test } from "vitest";
-import { explainDamage } from "../src/engine/pdf";
 import { OPS } from "../src/ops/index";
+import { copier, destinations } from "../src/ops/objects";
 import { toolById } from "../src/tools";
 import type { InputFile, Options, Result } from "../src/types";
-import { everythingIn, makePdf, makeTagged, TAGGED_WORDS, writePdf } from "./make-pdf";
+import { everythingIn, makeInherited, makePdf, makeTagged, TAGGED_WORDS, writePdf } from "./make-pdf";
 
 const FOLDER = "tmp/pdfops/tests";
 beforeAll(() => { mkdirSync(FOLDER, { recursive: true }); });
@@ -136,6 +136,71 @@ describe("organize", () => {
     expect(Array.from({ length: pdf.countObjects() - 1 }, (_, index) => pdf.newIndirect(index + 1)).filter((object) => object.isDictionary() && object.get("Type").toString() === "/Page")).toHaveLength(1);
     const paragraph = root.get("StructTreeRoot", "ParentTree", "Nums", 1, 0);
     expect([paragraph.get("ActualText").asString(), paragraph.get("Pg").asIndirect()]).toEqual(["Actual2", pdf.findPage(0).asIndirect()]);
+  });
+
+  test("a copy does not refer to what was already missing", async () => {
+    // Ten links of this page lead to pages that were cut out of it.
+    const source = open(fixture("latex").bytes), target = new mupdf.PDFDocument();
+    destinations(source);
+    const annotations = copier(target)(source.findPage(0).get("Annots"));
+    const places = Array.from({ length: annotations.length }, (_, index) => annotations.get(index).get("A", "D", 0)).filter((place) => place.isIndirect());
+    expect(places.filter((place) => place.resolve().isNull())).toEqual([]);
+    const merged = open(only(await run("merge-pdf", [fixture("chrome"), fixture("latex")])));
+    expect([0, 1].map((page) => merged.loadPage(page).getLinks().length)).toEqual([1, 12]);
+  });
+
+  const whole = (tool: string, options: Options = {}): [string, Options] => [tool, options];
+  test.each<[string, Options]>([
+    ...["split-pdf", "merge-pdf", "mix-pdf", "halve-pages", "pages-per-sheet", "booklet", "poster", "resize-pages", "compress-pdf", "remove-metadata", "remove-annotations", "flatten-pdf", "web-optimize", "unlock-pdf", "page-numbers", "watermark-pdf", "remove-blank-pages", "deskew-pdf"].map((tool) => whole(tool)),
+    whole("organize-pdf", plan(2, 0, 1)), whole("delete-pages", plan(1, 2)), whole("extract-pages", { ...plan(0, 1, 2), each: true }), whole("crop-pdf", { frames: JSON.stringify([[5, 5, 570, 370], null, null]), remove: true }),
+  ])("%s keeps what pages take from the list of pages", async (tool, options) => {
+    const { files } = await run(tool, tool === "mix-pdf" || tool === "merge-pdf" ? [file(makeInherited()), file(makeInherited(), "b.pdf")] : [file(makeInherited())], options);
+    const text = files.map(({ bytes }) => execFileSync("pdftotext", ["-", "-"], { input: checked(bytes), encoding: "utf8" })).join("\n");
+    for (const word of tool === "delete-pages" ? ["Two", "Three", "Shared"] : ["One", "Two", "Three", "Shared"]) expect(text).toContain(word);
+    if (["split-pdf", "extract-pages", "remove-metadata"].includes(tool)) expect(difference(makeInherited(), files[0]!.bytes)).toBe(0);
+  });
+
+  /** Page 1 says "Public", and page 2 is gone. What else can tell of page 2? */
+  const FONT = "/Resources<</Font<</F 5 0 R>>>>", line = (text: string, y = 500) => `BT /F 20 Tf 20 ${y} Td (${text}) Tj ET\n`;
+  type Objects = Parameters<typeof writePdf>[0];
+  const two = (objects: Objects, { root = "", first = "", second = "", all = "", own = FONT } = {}) => writePdf({
+    1: `<</Type/Catalog/Pages 2 0 R${root}>>`, 2: `<</Type/Pages/Kids[3 0 R 6 0 R]/Count 2${all}>>`, 3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]${own}/Contents 4 0 R${first}>>`, 4: ["", line("Public")],
+    5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>", 6: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]${own}/Contents 7 0 R${second}>>`, 7: ["", line("Secret")], ...objects,
+  });
+  const FIELD = "<</Type/Annot/Subtype/Widget/FT/Tx/T(b)/V(Secret)/Rect[0 0 100 20]>>", MARK = (more: string) => ({ 8: "<</First 9 0 R/Last 9 0 R/Count 1>>", 9: `<</Title(Secret)/Parent 8 0 R${more}>>` });
+  test.each<[string, Uint8Array]>([
+    ["a field that does not say its page", two({ 8: FIELD }, { second: "/Annots[8 0 R]", root: "/AcroForm<</Fields[8 0 R]>>" })],
+    ["a field in two parts", two({ 8: "<</FT/Tx/T(b)/V(Secret)/Kids[9 0 R]>>", 9: "<</Type/Annot/Subtype/Widget/Parent 8 0 R/Rect[0 0 100 20]>>" }, { second: "/Annots[9 0 R]", root: "/AcroForm<</Fields[8 0 R]>>" })],
+    ["the second copy of a form", two({ 8: FIELD, 9: ["", "<v>Secret</v>"] }, { second: "/Annots[8 0 R]", root: "/AcroForm<</Fields[8 0 R]/XFA 9 0 R>>" })],
+    ["an entry that a program added", two({ 9: "<</Holder 7 0 R>>" }, { first: "/Extra 9 0 R", root: "/Company(Secret)" })],
+    ["a bookmark that leads nowhere", two(MARK(""), { root: "/Outlines 8 0 R" })],
+    ["a bookmark that runs a script", two(MARK("/A<</S/JavaScript/JS(this.pageNum=1)>>"), { root: "/Outlines 8 0 R" })],
+    ["the summary of a table", two({ 11: "<</Type/StructTreeRoot/K 12 0 R>>", 12: "<</Type/StructElem/S/Table/P 11 0 R/K[13 0 R 14 0 R]/A[<</O/Table/Summary(Secret)>>0]>>", 13: "<</Type/StructElem/S/P/P 12 0 R/K<</Type/MCR/Pg 6 0 R/MCID 0>>>>", 14: "<</Type/StructElem/S/P/P 12 0 R/Pg 3 0 R/K 0>>" }, { root: "/StructTreeRoot 11 0 R" })],
+    ["one drawing of which each page shows a part", two({ 4: ["", "/X Do"], 7: ["", "1 0 0 1 0 600 cm /X Do"], 8: [`/Type/XObject/Subtype/Form/BBox[0 -600 400 600]${FONT}`, line("Public") + line("Secret", -100)] }, { own: "/Resources<</XObject<</X 8 0 R>>>>" })],
+    ["one content of which each page shows a part", writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R 6 0 R]/Count 2>>", 3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 600]${FONT}/Contents 4 0 R>>`, 6: `<</Type/Page/Parent 2 0 R/MediaBox[200 0 400 600]${FONT}/Contents 4 0 R>>`, 4: ["", `${line("Public")}1 0 0 1 200 0 cm ${line("Secret")}`], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>" })],
+    ["resources that all pages share", two({ 4: ["", "/X1 Do"], 7: ["", "/X2 Do"], 8: ["/Type/XObject/Subtype/Form/BBox[0 0 400 600]", line("Public")], 9: ["/Type/XObject/Subtype/Form/BBox[0 0 400 600]", line("Secret")], 10: [`/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 99 40]/XStep 99/YStep 40${FONT}`, line("Secret", 10)] }, { own: "", all: "/Resources<</Font<</F 5 0 R>>/XObject<</X1 8 0 R/X2 9 0 R>>/Properties<</P<</ActualText(Secret)>>>>/Pattern<</P 10 0 R>>>>" })],
+  ])("a page that goes leaves nothing in %s", async (_, bytes) => {
+    expect(everythingIn(bytes)).toContain("Secret");
+    for (const [tool, options] of [["split-pdf", {}], ["delete-pages", plan(0)]] as const) {
+      const made = checked((await run(tool, [file(bytes)], options)).files[0]!.bytes);
+      expect(everythingIn(made)).not.toContain("Secret");
+      expect(textOf(made, 0).trim()).toBe("Public");
+      expect(difference(bytes, made)).toBe(0);
+    }
+  });
+
+  const cropped = (objects: Objects, content = "", page = "", root = "", resources = "") => writePdf({ 1: `<</Type/Catalog/Pages 2 0 R${root}>>`, 2: "<</Type/Pages/Kids[3 0 R]/Count 1>>", 3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Resources<</Font<</F 5 0 R>>${resources}>>/Contents 4 0 R${page}>>`, 4: ["", line("Public", 300) + content], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>", ...objects });
+  const PATTERN: [string, string] = [`/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 99 40]/XStep 99/YStep 40${FONT}`, line("Secret", 10)];
+  test.each<[string, Uint8Array, RegExp | null]>([
+    ["a field", cropped({ 8: FIELD.replace("[0 0 100 20]", "[50 550 150 570]/P 3 0 R") }, "", "/Annots[8 0 R]", "/AcroForm<</Fields[8 0 R]>>"), null],
+    ["a repeated pattern", cropped({ 8: PATTERN }, "/Pattern cs /P scn 50 550 99 40 re f", "", "", "/Pattern<</P 8 0 R>>"), null],
+    ["a pattern across the edge", cropped({ 8: PATTERN }, "/Pattern cs /P scn 50 100 99 400 re f", "", "", "/Pattern<</P 8 0 R>>"), /1 repeated pattern/],
+    ["a drawing across the edge", cropped({}, "100 300 m 110 310 l 177 555 l 33 566 l h f"), /1 drawing/],
+  ])("cropping for good takes away %s, or says that it stays", async (_, bytes, stays) => {
+    const { files, notes } = await run("crop-pdf", [file(bytes)], { frames: JSON.stringify([[0, 250, 400, 350]]), remove: true });
+    if (stays) expect(notes!.join()).toMatch(stays);
+    else expect([everythingIn(checked(files[0]!.bytes)).includes("Secret"), notes]).toEqual([false, []]);
+    expect(textOf(files[0]!.bytes, 0)).toContain("Public");
   });
 
   test("merge keeps the page numbers and the language of each file", async () => {
@@ -496,10 +561,11 @@ describe("files", () => {
   test.each<[string, Uint8Array, RegExp]>([
     ["a list of pages that goes in circles", writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R 2 0 R]/Count 5>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]>>" }), /damaged.*Repair PDF/],
     ["nothing after the first line", new TextEncoder().encode("%PDF-1.4 nothing here"), /damaged.*Repair PDF/],
+    ["a drawing inside too many others", writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R]/Count 1>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Contents 4 0 R>>", 4: ["", "[".repeat(100000)] }), /too many parts/],
     ["another kind of file", new TextEncoder().encode("hello"), /not a PDF/],
     ["an empty file", new Uint8Array(), /empty/],
   ])("%s is refused in words that help", async (_, bytes, words) => {
-    const problem = await run("split-pdf", [file(bytes)]).catch(explainDamage);
+    const problem = await run("compress-pdf", [file(bytes)]).catch((error: unknown) => error);
     expect(problem).toMatchObject({ name: "UserError", message: expect.stringMatching(words) });
     if (/circles/.test(_)) expect(open(only(await run("repair-pdf", [file(bytes)]))).countPages()).toBe(1);
   });
@@ -569,8 +635,11 @@ describe("files", () => {
     const pdf = open(makePdf(1));
     const now = new Date();
     pdf.insertEmbeddedFile("données.csv", pdf.addEmbeddedFile("données.csv", "text/csv", "a,b", now, now));
-    const { files } = await run("extract-attachments", [file(pdf.saveToBuffer("").asUint8Array().slice())]);
-    expect(files.map(({ name, type, bytes }) => [name, type, new TextDecoder().decode(bytes)])).toEqual([["données.csv", "text/csv", "a,b"]]);
+    pdf.insertEmbeddedFile("up", pdf.addEmbeddedFile("..", "text/csv", "c", now, now));
+    const holder = file(pdf.saveToBuffer("").asUint8Array().slice());
+    const { files } = await run("extract-attachments", [holder]);
+    expect(files.map(({ name, type, bytes }) => [name, type, new TextDecoder().decode(bytes)])).toEqual([["données.csv", "text/csv", "a,b"], ["attachment", "text/csv", "c"]]);
+    expect((await run("split-pdf", [holder])).notes!.join()).toContain("attached files of the document stay");
     await expect(run("extract-attachments", [file(makePdf(1))])).rejects.toThrow(/No file/);
   });
 
@@ -723,10 +792,10 @@ describe("security", () => {
     const image = "/Type/XObject/Subtype/Image/Width 64/Height 64/BitsPerComponent 8/ColorSpace/DeviceRGB";
     const script = "<</S/JavaScript/JS(Secret)>>";
     const bytes = writePdf({
-      1: `<</Type/Catalog/Pages 2 0 R/Threads[<</I<</Author(Secret)>>/F 9 0 R>>]/OCProperties<</OCGs[8 0 R]/D<</Creator(Secret)/ON[8 0 R]>>>>/AcroForm<</SigFlags 3/Fields[10 0 R]>>>>`,
+      1: `<</Type/Catalog/Pages 2 0 R/Company(Secret)/SpiderInfo<</C[<</AU(Secret)>>]>>/OutputIntents[<</S/GTS_PDFX/OutputConditionIdentifier(x)/Info(Secret)>>]/Threads[<</I<</Author(Secret)>>/F 9 0 R>>]/OCProperties<</OCGs[8 0 R]/D<</Creator(Secret)/ON[8 0 R]>>>>/AcroForm<</SigFlags 3/Fields[10 0 R]>>>>`,
       2: "<</Type/Pages/Kids[3 0 R]/Count 1>>",
-      3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Contents 4 0 R/Resources<</XObject<</One 5 0 R/Two 6 0 R>>/Properties<</Layer 8 0 R/Words<</Metadata 7 0 R>>>>>>/Annots[10 0 R<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/A<</S/URI/URI(https://example.com/)/Next[${script}<</S/GoTo/D[3 0 R/Fit]/Next ${script}>>]>>>>]>>`,
-      4: ["", "/One Do /Two Do"],
+      3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Author(Secret)/Contents 4 0 R/Resources<</XObject<</One 5 0 R/Two 6 0 R>>/Properties<</Layer 8 0 R/Words<</Metadata 7 0 R>>>>>>/Annots[10 0 R<</Type/Annot/Subtype/Link/Rect[0 0 9 9]/A<</S/URI/URI(https://example.com/)/Next[${script}<</S/GoTo/D[3 0 R/Fit]/Next ${script}>>]>>>>]>>`,
+      4: ["", Buffer.concat([Buffer.from("/One Do % Secret\n/Two Do q 40 0 0 40 50 50 cm BI /W 64 /H 64 /BPC 8 /CS /RGB /F /DCT ID "), picture, Buffer.from("\nEI Q (100% kept) pop")])],
       5: [`${image}/Filter[/DCTDecode]`, picture],
       6: [`${image}/Filter[/FlateDecode/DCTDecode]`, deflateSync(picture)],
       7: ["/Type/Metadata/Subtype/XML", "<x>Secret</x>"],
@@ -736,9 +805,10 @@ describe("security", () => {
     });
     const { files, notes } = await run("remove-metadata", [file(bytes)]);
     expect(everythingIn(files[0]!.bytes).match(/.*Secret.*/g)).toBeNull();
-    for (const part of ["2 scripts and actions", "1 digital signature", "hidden data in 2 pictures"]) expect(notes![0]).toContain(part);
+    for (const part of ["2 scripts and actions", "1 digital signature", "hidden data in 3 pictures", "comments in the code", "What can still say something"]) expect(notes![0]).toContain(part);
     expect(difference(bytes, checked(files[0]!.bytes))).toBe(0);
     expect(open(files[0]!.bytes).loadPage(0).getLinks()).toHaveLength(1);
+    expect(everythingIn(files[0]!.bytes)).toContain("(100% kept)");
   });
 
   test.each<[string, Options, string]>([

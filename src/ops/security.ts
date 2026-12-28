@@ -1,7 +1,7 @@
 import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
-import { prune } from "../engine/structure";
+import { forgetCustom, prune } from "../engine/structure";
 import { UserError, type Op } from "../types";
-import { join } from "./content";
+import { join, pageContent, parseContent, type Operation } from "./content";
 import { COMPACT, eachPdf, entries, everyDictionary, formFields, items, plural, rootOf, type Obj } from "./objects";
 import { qpdf } from "./wasm";
 
@@ -94,6 +94,39 @@ function cleanJpeg2000(bytes: Uint8Array): Uint8Array | null {
   return dropped ? join(kept) : null;
 }
 
+const isEmbedded = (filter: string): boolean => /^\/(DCTDecode|DCT|JPXDecode)$/.test(filter);
+const LONG: Record<string, string> = { AHx: "ASCIIHexDecode", A85: "ASCII85Decode", LZW: "LZWDecode", Fl: "FlateDecode", RL: "RunLengthDecode" };
+
+/** Cleans what draws a page: comments between the instructions, and the files of pictures written among them. Gives null when there was nothing. */
+function cleanDrawing(pdf: Pdf, bytes: Uint8Array): { bytes: Uint8Array; comments: number; pictures: number } | null {
+  const changes: { start: number; end: number; put: Uint8Array }[] = [];
+  const nothing = new Uint8Array();
+  const pictures: Operation[] = parseContent(bytes, (start, end) => changes.push({ start, end, put: nothing })).filter(({ name }) => name === "BI");
+  const comments = changes.length;
+  for (const { operands, start, end, data } of pictures) {
+    const pairs = new Map(Array.from({ length: operands.length >> 1 }, (_, index) => [operands[index * 2]!, operands[index * 2 + 1]!]));
+    const filters = (pairs.get("/F") ?? pairs.get("/Filter") ?? "").match(/\/\w+/g) ?? [];
+    if (!isEmbedded(filters.at(-1) ?? "")) continue;
+    let raw = bytes.slice(data, end - 3);
+    if (filters.length > 1) raw = pdf.addRawStream(raw, { Filter: filters.slice(0, -1).map((filter) => pdf.newName(LONG[filter.slice(1)] ?? filter.slice(1))) }).readStream().asUint8Array().slice();
+    const cleaned = cleanJpeg(raw);
+    if (!cleaned) continue;
+    for (const key of ["/F", "/Filter", "/DP", "/DecodeParms", "/L", "/Length"]) pairs.delete(key);
+    const head = new TextEncoder().encode(`BI ${[...pairs].flat().join(" ")} /F /DCT ID `);
+    changes.push({ start, end, put: join([head, cleaned, new TextEncoder().encode("\nEI")]) });
+  }
+  if (!changes.length) return null;
+  const parts: Uint8Array[] = [];
+  let at = 0;
+  for (const { start, end, put } of changes.sort((a, b) => a.start - b.start)) {
+    if (start < at) continue; // a comment among the settings of a picture
+    parts.push(bytes.subarray(at, start), put);
+    at = end;
+  }
+  parts.push(bytes.subarray(at));
+  return { bytes: join(parts), comments, pictures: changes.length - comments };
+}
+
 /** Cleans the file of a picture, also when it was packed a second time. */
 function cleanPicture(pdf: Pdf, picture: Obj): boolean {
   const filters = picture.get("Filter").isArray() ? items(picture.get("Filter")) : [picture.get("Filter")];
@@ -127,7 +160,7 @@ const TRACES = ["Metadata", "PieceInfo", "LastModified", "Thumb"];
 export const removeMetadata = eachPdf("-clean", (pdf, options) => {
   const root = rootOf(pdf);
   const removed = new Set<string>();
-  const count = { pictures: 0, scripts: 0, signatures: 0, authors: 0, traces: 0 };
+  const count = { pictures: 0, scripts: 0, signatures: 0, authors: 0, traces: 0, comments: 0 };
   // Files ready for the web lead to it from two places, so it is emptied too.
   const info = pdf.getTrailer().get("Info");
   for (const [key, value] of entries(info)) {
@@ -167,6 +200,22 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
   }
   if (count.signatures) root.get("AcroForm").delete("SigFlags");
   for (const key of ["Perms", "DSS"]) root.delete(key);
+  // Web pages that were captured leave their addresses.
+  for (const key of ["IDS", "URLS"]) if (!root.get("Names", key).isNull()) {
+    root.get("Names").delete(key);
+    count.traces++;
+  }
+  count.traces += forgetCustom(root);
+  for (let index = 0; index < pdf.countPages(); index++) {
+    const page = pdf.findPage(index);
+    count.traces += forgetCustom(page);
+    // The streams of a page are read as one, since an instruction can go on from one to the next.
+    const clean = page.get("Contents").isNull() ? null : cleanDrawing(pdf, pageContent(page));
+    if (!clean) continue;
+    page.put("Contents", pdf.addStream(clean.bytes, {}));
+    count.comments += clean.comments;
+    count.pictures += clean.pictures;
+  }
   for (const thread of items(root.get("Threads"))) if (!thread.get("I").isNull()) {
     thread.delete("I");
     count.traces++;
@@ -182,6 +231,19 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
       for (const file of [object.get("AF"), ...items(object.get("AF"))]) addFile(file);
       object.delete("AF");
     }
+    if (object.get("Type").toString() === "/Pages") count.traces += forgetCustom(object);
+    if (!object.get("OutputConditionIdentifier").isNull() && !object.get("Info").isNull()) {
+      object.delete("Info");
+      count.traces++;
+    }
+    const drawings = object.isStream() && (object.get("Subtype").toString() === "/Form" || object.get("PatternType").isNumber()) ? [object] : object.get("Subtype").toString() === "/Type3" ? entries(object.get("CharProcs")).map(([, letter]) => letter) : [];
+    for (const drawing of drawings) {
+      const clean = drawing.isStream() ? cleanDrawing(pdf, drawing.readStream().asUint8Array().slice()) : null;
+      if (!clean) continue;
+      drawing.writeStream(clean.bytes);
+      count.comments += clean.comments;
+      count.pictures += clean.pictures;
+    }
     if (object.get("Type").toString() === "/OCG" || !object.get("OCGs").isNull()) {
       for (const [holder, key] of [[object.get("Usage"), "CreatorInfo"], [object.get("Usage"), "User"], [object.get("D"), "Creator"]] as const) if (!holder.get(key).isNull()) {
         holder.delete(key);
@@ -190,6 +252,11 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
     }
     if (object.get("Rect").isArray() && object.get("Subtype").isName()) {
       for (const key of ["M", "CreationDate"]) object.delete(key);
+      const rich = object.get("RC").isString() ? object.get("RC").asString() : "", plain = rich.replace(/\s+xfa:(APIVersion|spec)\s*=\s*("[^"]*"|'[^']*')/g, "");
+      if (plain !== rich) {
+        object.put("RC", pdf.newString(plain));
+        count.traces++;
+      }
       if (object.get("T").isString() && object.get("FT").isNull() && object.get("Subtype").toString() !== "/Widget") count.authors++;
     }
     if (options.scripts) {
@@ -215,6 +282,7 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
   const all = [
     ...removed,
     count.traces && "notes that programs left in the file",
+    count.comments && "comments in the code of the pages",
     count.scripts && plural(count.scripts, "script or action", "scripts and actions"),
     hasXfa && "the XFA copy of the form",
     files.size && plural(files.size, "attached file"),
@@ -222,7 +290,7 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
     count.pictures && `hidden data in ${plural(count.pictures, "picture")}`,
   ].filter(Boolean);
   const kept = count.authors ? ` ${plural(count.authors, "comment")} still ${count.authors > 1 ? "show" : "shows"} who wrote ${count.authors > 1 ? "them" : "it"}: use Remove annotations to delete comments.` : "";
-  return `${all.length ? `Removed: ${all.join(", ")}.` : "There was nothing to remove."}${kept}`;
+  return `${all.length ? `Removed: ${all.join(", ")}.` : "There was nothing to remove."}${kept} What can still say something: the text, links and bookmarks, what pictures show, the names of fields and layers, and the insides of fonts${options.attachments ? "" : " and attached files"}.`;
 });
 
 export const removeAnnotations = eachPdf("-clean", (pdf, options) => {

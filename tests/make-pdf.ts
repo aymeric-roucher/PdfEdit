@@ -43,6 +43,19 @@ export function writePdf(objects: Record<number, string | [dictionary: string, s
   return new Uint8Array(Buffer.concat(parts));
 }
 
+/** Three pages that take all they can from the lists of pages above them: fonts, a drawing, size, crop and turn. */
+export function makeInherited(): Uint8Array {
+  const given = "/Resources<</Font<</F1 5 0 R/F2 9 0 R/F3 10 0 R>>/XObject<</X 12 0 R>>/ExtGState<</G<</ca .5>>>>>>/MediaBox[0 0 400 600]/CropBox[10 10 390 590]/Rotate 90";
+  const font = (name: string) => `<</Type/Font/Subtype/Type1/BaseFont/${name}/Encoding/WinAnsiEncoding>>`;
+  const content = (word: string, name: string): [string, string] => ["", `BT /${name} 20 Tf 60 500 Td (${word}) Tj ET /X Do`];
+  return writePdf({
+    1: "<</Type/Catalog/Pages 2 0 R>>", 2: `<</Type/Pages/Kids[13 0 R 8 0 R]/Count 3${given}>>`, 13: `<</Type/Pages/Parent 2 0 R/Kids[3 0 R 6 0 R]/Count 2${given}>>`,
+    3: "<</Type/Page/Parent 13 0 R/Contents 4 0 R>>", 6: "<</Type/Page/Parent 13 0 R/Contents 7 0 R>>", 8: "<</Type/Page/Parent 2 0 R/Contents 11 0 R>>",
+    4: content("One", "F1"), 7: content("Two", "F2"), 11: content("Three", "F3"), 5: font("Helvetica"), 9: font("Courier"), 10: font("Times-Roman"),
+    12: ["/Type/XObject/Subtype/Form/BBox[0 0 400 600]/Resources<</Font<</F1 5 0 R>>>>", "BT /F1 9 Tf 60 400 Td (Shared) Tj ET"],
+  });
+}
+
 /** The words that `makeTagged` writes for each page, with the number of the page after them. */
 export const TAGGED_WORDS = ["Body", "Drawn", "Inline", "Actual", "Alternate", "Heading", "Comment", "Author", "Chapter", "Place", "Field", "Article", "Mark", "Thumbnail", "Piece"];
 

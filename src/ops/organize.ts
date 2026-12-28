@@ -1,7 +1,9 @@
-import { appendPages, duplicatePage, keepPages } from "../engine/append";
+import { appendPages, duplicatePage, keepPages, wholeNote } from "../engine/append";
+import { sharedStreams } from "../engine/leftovers";
 import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
 import { plainLabels, readLabels, type Label } from "../engine/labels";
 import { UserError, type Op, type OutputFile } from "../types";
+import { COMPACT } from "./objects";
 
 /** A page of the new PDF: one of the pages received, or a blank one. */
 export type PlannedPage = ({ file: number; page: number } | { width: number; height: number }) & { turn: number };
@@ -43,19 +45,22 @@ export const organize: Op = async (files, options, { progress }) => {
     if (turn) page.put("Rotate", ((page.getInheritable("Rotate").asNumber() || 0) + turn + 360) % 360);
   }
 
+  const shared = sharedStreams(document);
+  const whole = new Set(order).size < document.countPages() ? wholeNote(document) : undefined;
+  const notes = whole ? [whole] : [];
   if (!options.each) {
-    keepPages(document, order, labeled ? labels : null);
-    return { files: [pdfFile(rename(files[0]!.name, options.suffix as string), savePdf(document))] };
+    keepPages(document, order, labeled ? labels : null, shared);
+    return { files: [pdfFile(rename(files[0]!.name, options.suffix as string), savePdf(document, COMPACT))], notes };
   }
   const all = savePdf(document, "");
   const outputs: OutputFile[] = [];
   const digits = String(plan.length).length;
   for (const [position, index] of order.entries()) {
     const single = openPdf(all);
-    keepPages(single, [index], labeled ? labels : null);
-    outputs.push(pdfFile(rename(files[0]!.name, `-${String(position + 1).padStart(digits, "0")}`), savePdf(single)));
+    keepPages(single, [index], labeled ? labels : null, shared);
+    outputs.push(pdfFile(rename(files[0]!.name, `-${String(position + 1).padStart(digits, "0")}`), savePdf(single, COMPACT)));
     single.destroy();
     progress((position + 1) / plan.length);
   }
-  return { files: outputs };
+  return { files: outputs, notes };
 };
