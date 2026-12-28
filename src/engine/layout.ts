@@ -3,7 +3,7 @@ import { asDrawn, FORMS, inOrder, isRtl, RTL } from "./right-to-left";
 import { safeAddress } from "./address";
 import { findCharts } from "./charts";
 import { mupdf, type Pdf } from "./pdf";
-import { gridOf, readDrawings, type Art, type Grid, type Panel, type Rule } from "./drawings";
+import { gridOf, readDrawings, type Grid, type Panel, type Rule } from "./drawings";
 import { renderRegion } from "./region";
 
 export { RTL };
@@ -159,7 +159,7 @@ interface Piece {
 type Item = { box: Box; piece: Piece; block?: undefined } | { box: Box; block: Block; piece?: undefined };
 
 const BULLET = /^[•◦▪▫‣·○●■□➢➤✓✔–\-*]$/;
-const NUMBERED = /^(\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]|\d{1,2}(\.\d{1,2}){0,3}\.?)$/;
+const NUMBERED = /^(\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]|\d{1,2}°|\d{1,2}(\.\d{1,2}){0,3}\.?)$/;
 const SYMBOLS: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf06f": "○", "\uf0fc": "✓", "\uf0d8": "➢", "\uf0a8": "□", "\uf02d": "–", "\uf0e0": "→" };
 const CJK = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
 
@@ -1031,7 +1031,7 @@ function markerOf(piece: Piece): { text: string; length: number } | undefined {
   if (!match || match[2]!.length === 0) return undefined;
   const marker = match[1]!;
   if (BULLET.test(marker)) return { text: marker, length: [...match[0]].length - 1 };
-  return NUMBERED.test(marker) && /[.)]$/.test(marker) && !/^\d+\.\d/.test(marker) ? { text: marker, length: [...match[0]].length - 1 } : undefined;
+  return NUMBERED.test(marker) && /[.)°]$/.test(marker) && !/^\d+\.\d/.test(marker) ? { text: marker, length: [...match[0]].length - 1 } : undefined;
 }
 
 /** Where the text starts after a number that is not the one of a list, like "1.2", with a space as wide as a tab. */
@@ -1383,12 +1383,13 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const inChart = (box: Box): boolean => charts.some((chart) => holds(chart.box, middle(box)));
 
   // Bullets that are drawn.
-  const bullets = new Set<Art>();
-  for (const art of drawings.arts) {
+  const bullets = new Set<Box>();
+  const squares = panels.filter(({ box, fill }) => fill && width(box) < 6 && near(width(box), height(box), 0.5));
+  for (const art of [...drawings.arts, ...squares.map(({ box, fill }) => ({ box, filled: true, color: fill! }))]) {
     const [x, y] = middle(art.box);
     const piece = pieces.find((other) => x < other.box[0] && other.box[0] - x < 2.5 * other.size && y < other.baseline && y > other.baseline - 0.7 * other.size && height(art.box) < 0.75 * other.size && width(art.box) < 0.75 * other.size && height(art.box) > 0.15 * other.size);
-    if (!piece || !near(width(art.box), height(art.box), 1) || inChart(art.box)) continue;
-    bullets.add(art);
+    if (!piece || !near(width(art.box), height(art.box), 1) || inChart(art.box) || (squares.some((square) => square.box === art.box) && art.color !== piece.glyphs[0]!.style.color)) continue;
+    bullets.add(art.box);
     const style = { ...piece.glyphs[0]!.style, bold: false, italic: false, link: "", underline: false };
     piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style }, { text: "\t", left: art.box[2], right: piece.box[0], style });
     piece.tabs = [{ at: piece.box[0], align: "left" }];
@@ -1410,8 +1411,8 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
       || (texts.every((text) => VALUE.test(text)) && (between(0, columns) || between(1, rows)));
   });
   const inTable = (box: Box): boolean => grids.some((grid) => !drawnGrids.includes(grid) && !inChart(grid.box) && holds(grid.box, middle(box)) && hasText(grid.box));
-  const plainPanels = panels.filter((panel) => panel.fill && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
-  const seeds = [...drawings.arts.filter((art) => !bullets.has(art)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...charts.map((chart) => chart.box), ...plainPanels.map((panel) => panel.box)];
+  const plainPanels = panels.filter((panel) => panel.fill && !bullets.has(panel.box) && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
+  const seeds = [...drawings.arts.filter((art) => !bullets.has(art.box)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...charts.map((chart) => chart.box), ...plainPanels.map((panel) => panel.box)];
   const drawn = cluster(seeds.filter((box) => width(box) > 0.5 && height(box) > 0.5), 3).filter((box) => width(box) > 4 && height(box) > 4);
   // Dozens of drawings and no letters: the words are drawn as shapes.
   const outlined = raw.pieces.length === 0 && drawn.length > 40;

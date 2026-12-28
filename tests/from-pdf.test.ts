@@ -327,6 +327,7 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: 
   ["dates at little more than a space from descriptions", ["(751.37)", "(1,482.74)", "(45.48)", "(776.85)"].flatMap((amount, row): Placed[] => [[45, 100 + 15 * row, `11/0${row + 2}`], [73.7, 100 + 15 * row, `Debit card purchase - TRADER #1${row} SAN FRANCISCO CA`], [500, 100 + 15 * row, amount, "right"]]), "11/02\tDebit card purchase - TRADER #10 SAN FRANCISCO CA\t(751.37)\n11/03\t"],
   ["texts drawn twice at one place", [...PRICES(40, 100), ...PRICES(40.4, 100.4)], "Tea\t2.50\nCoffee\t3.50\nFresh juice\t4.50\nWater\t5.50\n"],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
+  ["a list with degree signs", ["1\\260", "2\\260", "3\\260"].flatMap((marker, row): Placed[] => [[60, 100 + 16 * row, marker], [84, 100 + 16 * row, "The rent is paid each month"]]), "1° The rent is paid each month\n2° The rent is paid each month\n3°"],
   ["clauses with a number and lists", CLAUSES, "1.1\tThe supplier carries out the services described in the first schedule with all the care of a professional.\n\n(a) one report for each month;\n(b) one final report, with:\n  (i) one summary of two pages;\n  (ii) the figures.\n"],
 ])("the columns of %s are kept apart", async (_, texts, expected, grid, next) => {
   expect(inside((await convert("pdf-to-text", "file", place(next ? [texts, next] : [texts], grid))).files[0]!)).toContain(expected);
@@ -488,4 +489,12 @@ test("titles with a color behind them are a row of their own, and show the colum
   const rows = ["Oven service", "Thermostat", "Call-out"].map((name, row) => line(690 - 16 * row, [[57, String(row + 1)], [68, name], [325, "2"], [400, `${row + 1}40.00`]]));
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, [titles, line(703, [[40, "#"], [68, "Description"], [310, "Qty"], [390, "Amount"]]), ...rows].join(" ")));
   expect(grid(readDocument(pdf)).slice(0, 2)).toEqual([["#", "Description", "Qty", "Amount"], ["1", "Oven service", "2", "140.00"]]);
+});
+
+test("a small square of the color of the text before it is the mark of a list", () => {
+  const pdf = new mupdf.PDFDocument();
+  const items = ["two trips in January", "one trip in March"].map((text, row) => `0 g 60 ${702 - 16 * row} 4 4 re f ${write(74, 700 - 16 * row, text)}`);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, items.join(" ")));
+  const [page] = readDocument(pdf).pages;
+  expect(page!.blocks.map((block) => (block.kind === "paragraph" ? [block.list?.marker, plain(block)] : block.kind))).toEqual([["•", "two trips in January"], ["•", "one trip in March"]]);
 });
