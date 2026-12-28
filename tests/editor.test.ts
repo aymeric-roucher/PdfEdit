@@ -528,6 +528,9 @@ test.each(["chrome", "columns", "latex", "libreoffice", "macos", "report", "scri
 
 const ACCOUNT = "FR76 3000 6000 0112 3456 7890 189", PHONE = "06 12 34 56 78", CARD = "4539 1488 0343 6467", MAIL = "anna.martin@northwind-studio.example";
 const lines = (all: string[], x = 50, y = 700): string => all.map((text, index) => line(text, y - 24 * index, x)).join("");
+/** The cells of a row, in columns, or with little more than a space between them. */
+const cells = (all: string[], y: number): string => all.map((text, index) => line(text, y, [30, 120, 370, 440, 530][index]!)).join("");
+const tight = (all: string[], y: number): string => { let x = 30; return all.map((text) => { const placed = line(text, y, x); x += 22 + [...text].reduce((sum, letter) => sum + 20 * (/[ ./]/.test(letter) ? 0.278 : /\d/.test(letter) ? 0.556 : 0.6), 0); return placed; }).join(""); };
 const spread = (text: string, by: number): string => `${by} Tc ${line(text)}0 Tc `;
 const boxes = (text: string, by = 20): string => [...text.replaceAll(" ", "")].map((letter, index) => line(letter, 700, 20 + by * index)).join("");
 /** A page with only a picture, with the words that text recognition finds in it. */
@@ -553,6 +556,9 @@ test.each<[string, string | string[], string[]]>([
   ["with an extension", lines(["020 7946 0958 ext. 204"]), ["020 7946 0958 ext. 204"]],
   ["other ways to write a phone", lines(["0475/12.34.56", "030/12345678", "1-800-555-0199", "612 345 678", "06/12/34/56/78", "write or call 07", "12 34 56 79 soon"]), ["0475/12.34.56", "030/12345678", "1-800-555-0199", "612 345 678", "06/12/34/56/78", "07 12 34 56 79"]],
   ["dates and amounts are not phones", lines(["01.02.2024 03.04.2024", "05/06/2024 1 250,00", "from 01-02-2024 to 07-08-2025", "0.20 1500.00 2400.00", "01.10.26 02.10", "01/12 02/12 03", "code 0001234 13"]), []],
+  ["the next cells of a table", cells(["Marc", PHONE, "38", "1250.00"], 700) + cells(["Louis", "07700 900123", "38", "1250.00"], 660) + cells(["Anna", "desk", "12", "85.00"], 640) + cells(["12", "612 345 678", "38", "1250.00"], 600) + cells(["7", "+49 171 234 567 89", "38", "2.00"], 560), [PHONE, "07700 900123", "612 345 678", "+49 171 234 567 89"]],
+  ["the next cells of a tight table", tight(["Marc", PHONE, "38", "1250.00"], 700) + tight(["Louis", "07700 900123", "38", "1250.00"], 660) + tight(["Anna", "desk", "12", "85.00"], 640) + tight(["12", "612 345 678", "38", "1250.00"], 600), [PHONE, "07700 900123", "612 345 678"]],
+  ["rows of dates, and the number of a company", line("SIRET 812 345 678 00012", 440) + lines(["01/12 02/12 03/12", "01.10.26 02.10.26 03.10.26 04.10.26"]) + cells(["01/12", "02/12", "03/12", "1250.00"], 560) + tight(["01/12", "02/12", "03/12", "04/12", "05/12"], 500), []],
   ["an address cut after a dot", lines(["Write to", "anna.", "martin@north.com"]), ["anna.martin@north.com"]],
   ["neighbours stay apart", lines([PHONE, "01 44 55 66 77"]) + lines(["07 98 76 54 32", "02 11 22 33 44"], 220) + lines(["thank you for the invoice.", "anna@north.com", "bob@south.org", "We remain"], 50, 600) + lines(["1 250,00", "2 400,00"], 400, 600), [PHONE, "01 44 55 66 77", "07 98 76 54 32", "02 11 22 33 44", "anna@north.com", "bob@south.org"]],
 ])("numbers and addresses to hide: %s", async (_, page, values) => {

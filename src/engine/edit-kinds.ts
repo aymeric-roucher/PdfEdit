@@ -22,10 +22,11 @@ interface Stream {
 const ends = ({ quad }: Letter) => ({ left: [(quad[0] + quad[4]) / 2, (quad[1] + quad[5]) / 2] as const, right: [(quad[2] + quad[6]) / 2, (quad[3] + quad[7]) / 2] as const });
 const towards = ({ quad }: Letter): readonly [number, number] => { const [x, y] = [quad[6] - quad[4], quad[7] - quad[5]], length = Math.hypot(x, y) || 1; return [x / length, y / length]; };
 
+const WIDE = "  "; // more than a space, as between two cells of a table
 /** What parts two letters that follow each other. */
 function between(before: Letter, after: Letter): string {
   const [ux, uy] = towards(before), [ax, ay] = ends(before).right, [bx, by] = ends(after).left, along = (bx - ax) * ux + (by - ay) * uy, down = (by - ay) * ux - (bx - ax) * uy;
-  if (Math.abs(down) <= 0.5 * before.size) return along < -before.size ? "\f" : along > 2 * before.size ? "\t" : " ";
+  if (Math.abs(down) <= 0.5 * before.size) return along < -before.size ? "\f" : along > 2 * before.size ? "\t" : along > 0.9 * before.size ? WIDE : " ";
   return down > 0 && down < 2.6 * before.size ? "\n" : "\f";
 }
 
@@ -93,9 +94,10 @@ function ibans(text: string): Range[] {
     written.lastIndex = start;
     const said = written.exec(text)?.[0];
     if (!said) continue;
-    const code = said.replace(/[^a-z\d]/gi, ""), end = start + said.length, isAlone = !/[\p{L}\p{N}]/u.test(text[start - 1] ?? "") && !/[\p{L}\p{N}]/u.test(text[end] ?? "");
-    const isWritten = /^[A-Z\d]+$/.test(code) && isAlone && code.replace(/\D/g, "").length > 0.6 * code.length && (said === code || /^\w{4}(?:[ \n\t]\w{4})+(?:[ \n\t]\w{1,3})?$/.test(said));
-    if (checksum(code.toUpperCase()) || isWritten) found.push([start, end]);
+    const code = said.replace(/[^a-z\d]/gi, ""), end = start + said.length, before = text.slice(Math.max(0, start - 4), start), isAlone = !/[\p{L}\p{N}]$/u.test(before) && !/[\p{L}\p{N}]/u.test(text[end] ?? "");
+    const isWritten = /^[A-Z\d]+$/.test(code) && isAlone && code.replace(/\D/g, "").length > 0.6 * code.length && (said === code || /^\w{4}(?:[ \n\t]{1,2}\w{4})+(?:[ \n\t]{1,2}\w{1,3})?$/.test(said));
+    const isInside = /\p{Ll}$/u.test(before) && !/iban$/i.test(before); // the end of a word, whose proof is right by chance
+    if ((checksum(code.toUpperCase()) && !isInside) || isWritten) found.push([start, end]);
   }
   return found;
 }
@@ -128,16 +130,17 @@ function cards(text: string): Range[] {
 // Phone numbers
 
 const FIXED: [string, number][] = [["1", 11], ["31", 11], ["33", 11], ["34", 11], ["351", 12], ["41", 11], ["45", 10], ["47", 10], ["48", 11]]; // the countries where all the numbers are as long, with their code
-const PHONE_GAP = /^[ .()\-/\t\n]{1,6}$/, DATE = /^\d{1,2}([./-])\d{1,2}\1(?:19|20)\d\d(?![./-]?\d)/, SHORT = /^(\d\d)([./-])(\d\d)(?:\2\d\d)?[ -]{1,3}(\d\d)[./-](\d\d)(?!\d)/;
+const PHONE_GAP = /^[ .()\-/\t\n]{1,6}$/, DATE = /^\d{1,2}([./-])\d{1,2}\1(?:19|20)\d\d(?![./-]?\d)/, SHORT = /^(\d\d)([./-])(\d\d)(?:\2\d\d)?[ \t\n-]{1,3}(\d\d)[./-](\d\d)(?!\d)/, AFTER_DATE = /(?<!\d)\d\d[./-]\d\d(?:[./-]\d\d)?[ \t\n-]{1,3}$/;
+const isDay = (one: string, other: string): boolean => Math.min(Number(one), Number(other)) <= 12 && Math.max(Number(one), Number(other)) <= 31;
 /** Whether some digits start with a date, or two when they are short, or are a code filled up with zeros: this is not a phone number. */
 export function isOther(text: string): boolean {
-  const short = SHORT.exec(text), isDay = (one: string, other: string) => Math.min(Number(one), Number(other)) <= 12 && Math.max(Number(one), Number(other)) <= 31;
+  const short = SHORT.exec(text);
   return DATE.test(text) || text.startsWith("000") || (short !== null && isDay(short[1]!, short[3]!) && isDay(short[4]!, short[5]!));
 }
 const EXTENSION = /^[ ,;]{0,3}(?:ext|extension|poste|x|dw|durchwahl)\.? ?\d{1,5}(?!\d)/i;
-const AMERICAN = /(?<![\p{L}\p{N}_.,-])(?<!\d[ \t\n])(?:1[ .\-\n])?\(?[2-9]\d{2}\)?[ .\-\n]{1,3}\d{3}[ .\-\n]{1,3}\d{4}(?![\p{L}\p{N}_-])/gu;
+const AMERICAN = /(?<![\p{L}\p{N}_.,-])(?<!\d[ ])(?:1[ .\-\n])?\(?[2-9]\d{2}\)?[ .\-\n]{1,3}\d{3}[ .\-\n]{1,3}\d{4}(?![\p{L}\p{N}_-])/gu;
 // As in Spain, Portugal or Poland, without a 0 at the start.
-const NINE = /(?<![\p{L}\p{N}_,-])(?<!\d[ \t\n.])[5-9]\d{2}(?:([ -])\d{3}\1\d{3}|([ -])\d{2}\2\d{2}\2\d{2})(?![ -]?\d)(?![.,]\d)(?! ?[€$£%])/gu;
+const NINE = /(?<![\p{L}\p{N}_,-])(?<!\d[ .])[5-9]\d{2}(?:([ -])\d{3}\1\d{3}|([ -])\d{2}\2\d{2}\2\d{2})(?: \d{1,2}(?![\d.,]))?(?![ -]\d{3,}(?!\d|[.,]\d))(?!\d)(?![.,]\d)(?! ?[€$£%])/gu;
 
 function phones(text: string): Range[] {
   const groups = groupsOf(text), found: Range[] = [];
@@ -145,8 +148,10 @@ function phones(text: string): Range[] {
     if (found.some(([, end]) => first.start < end)) return;
     const [sign] = /(?:\+ ?)?\(?$/.exec(text.slice(Math.max(0, first.start - 3), first.start))!, isAbroad = sign.startsWith("+"), start = first.start - sign.length;
     if (isOther(text.slice(first.start)) || (!isAbroad && (first.digits[0] !== "0" || /^0[.,]\d/.test(text.slice(first.start))))) return;
-    if (/[\p{L}\p{N}]-$|\d[.,]?$/u.test(text.slice(0, start)) || (!isAbroad && /^[ .()/-]+$/.test(first.gap) && !found.some(([, end]) => end === groups[from - 1]?.end))) return; // it goes on with a number
-    const taken = [first];
+    const [, day, month] = /^(\d\d)[./-](\d\d)(?!\d)/.exec(text.slice(first.start)) ?? [];
+    if (day && isDay(day, month!) && AFTER_DATE.test(text.slice(Math.max(0, start - 14), start))) return; // the next date of a row
+    if (/[\p{L}\p{N}]-$|\d[.,]?$/u.test(text.slice(0, start)) || (!isAbroad && /^(?! {2})[ .()/-]+$/.test(first.gap) && !found.some(([, end]) => end === groups[from - 1]?.end))) return; // it goes on with a number
+    const taken = [first], gaps: string[] = [];
     let digits = first.digits;
     /** Whether the number is whole before the next digits. A number never ends right before digits that may be its own. */
     const isOver = (next: Group) => {
@@ -159,13 +164,16 @@ function phones(text: string): Range[] {
     for (let to = from + 1; to < groups.length && !isOver(groups[to]!); to++) {
       const next = groups[to]!, isShort = [...taken, next].every((group) => group.digits.length < 3);
       if (!PHONE_GAP.test(next.gap) || digits.length + next.digits.length > 15) break;
-      if (next.gap.includes("\t") && !isAbroad && !(isShort && taken.every((group) => group.digits.length === next.digits.length))) break; // another cell, but for a box for each digit or each pair
+      if (digits.length > 9 && /\t| {2}/.test(next.gap) && !(isShort && next.digits.length === 1 && gaps.every((gap) => /\t| {2}/.test(gap)))) break; // another cell, when the number is whole
+      if (next.gap.includes("\t") && !isAbroad && !(isShort && gaps.every((gap) => gap.includes("\t")) && taken.every((group) => group.digits.length === next.digits.length))) break; // but for a box for each digit or each pair
       if (isOther(text.slice(next.start))) break;
+      if (/\t| {2}/.test(next.gap) && /^\d{3,}[.,]\d\d(?![ .,]?\d)/.test(text.slice(next.start))) break; // the cell of an amount
       let line = next.digits.length;
       for (let at = to + 1; at < groups.length && /^[ .()/-]+$/.test(groups[at]!.gap); at++) line += groups[at]!.digits.length;
       if (next.gap.includes("\n") && !isAbroad && taken.length < 2 && digits.length < 4 && line < 6) break; // a column of small numbers
       if (line >= 9 && (next.digits[0] === "0" ? digits.length >= 9 || (next.gap.includes("\n") && digits.length > 4) : next.gap.includes("\n") && digits.length >= 9)) break; // a number of its own
       taken.push(next);
+      gaps.push(next.gap);
       digits += next.digits;
     }
     const end = taken.at(-1)!.end;
