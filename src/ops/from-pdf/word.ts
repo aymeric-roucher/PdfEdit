@@ -1,0 +1,252 @@
+import {
+  AlignmentType, BorderStyle, Column, ColumnBreak, Document, ExternalHyperlink, Footer, Header, HeadingLevel, HeightRule, HorizontalPositionRelativeFrom, ImageRun, LevelFormat, LineRuleType, Packer, PageNumber,
+  Paragraph as Text, SectionType, ShadingType, Tab, Table as Grid, TableCell, TableLayoutType, TableRow, TabStopType, TextRun, UnderlineType, VerticalAlignTable, VerticalPositionRelativeFrom, WidthType,
+  type ILevelsOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
+} from "docx";
+import { height, plain, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { mupdf } from "../../engine/pdf";
+import { Lists, partsOf, settle, sidesOf, stylesOf, type Place } from "./document";
+import { documentOp, RTL, sizeOf, withPageNumber } from "./shared";
+
+const twips = (points: number): number => Math.round(points * 20);
+const hex = (color: string): string => color.slice(1);
+const ALIGN = { left: AlignmentType.LEFT, right: AlignmentType.RIGHT, center: AlignmentType.CENTER, justify: AlignmentType.JUSTIFIED };
+const HEADINGS = [HeadingLevel.HEADING_1, HeadingLevel.HEADING_2, HeadingLevel.HEADING_3, HeadingLevel.HEADING_4, HeadingLevel.HEADING_5, HeadingLevel.HEADING_6];
+const NONE = { style: BorderStyle.NONE, size: 0, color: "auto" };
+
+type Child = Text | Grid;
+
+class Writer {
+  private readonly lists = new Lists();
+  readonly body: Style;
+  readonly titles: Map<number, Style>;
+
+  constructor(readonly layout: DocumentLayout) {
+    ({ body: this.body, titles: this.titles } = stylesOf(layout));
+  }
+
+  /** A run says only what its paragraph style does not. */
+  private format(paragraph: Paragraph, run: Paragraph["runs"][number]): IRunOptions {
+    const base = this.titles.get(paragraph.level) ?? { ...this.body, bold: false, italic: false };
+    const { style } = run;
+    const size = sizeOf(paragraph, run);
+    return {
+      font: style.font === base.font ? undefined : style.font,
+      size: size === base.size ? undefined : Math.round(size * 2),
+      color: style.color === base.color ? undefined : hex(style.color),
+      bold: style.bold === base.bold ? undefined : style.bold,
+      italics: style.italic === base.italic ? undefined : style.italic,
+      underline: style.underline ? { type: UnderlineType.SINGLE } : undefined,
+      strike: style.strike || undefined,
+      superScript: style.rise > 0 || undefined,
+      subScript: style.rise < 0 || undefined,
+      rightToLeft: RTL.test(run.text) || undefined,
+    };
+  }
+
+  private children(paragraph: Paragraph, page?: PageLayout): ParagraphChild[] {
+    return paragraph.runs.flatMap((run): ParagraphChild[] => {
+      const format = this.format(paragraph, run);
+      const pieces = run.text.split(/([\n\t])/).filter(Boolean).flatMap((piece): TextRun[] => {
+        if (piece === "\n") return [new TextRun({ ...format, break: 1 })];
+        if (piece === "\t") return [new TextRun({ ...format, children: [new Tab()] })];
+        if (!page) return [new TextRun({ ...format, text: piece })];
+        return withPageNumber(piece, page.number, this.layout.pages.length).map((part) => new TextRun({ ...format, children: ["text" in part ? part.text : part.field === "page" ? PageNumber.CURRENT : PageNumber.TOTAL_PAGES] }));
+      });
+      return run.style.link ? [new ExternalHyperlink({ link: run.style.link, children: pieces })] : pieces;
+    });
+  }
+
+  /** The numbering as Word describes it. */
+  numbering(): { reference: string; levels: ILevelsOptions[] }[] {
+    const formats = { bullet: LevelFormat.BULLET, decimal: LevelFormat.DECIMAL, letter: LevelFormat.LOWER_LETTER, roman: LevelFormat.LOWER_ROMAN };
+    return this.lists.found.map((levels, index) => ({
+      reference: `list-${index}`,
+      levels: levels.map(({ level, start, format, before, after, marker, left, hanging }) => ({
+        level, start, alignment: AlignmentType.LEFT, format: formats[format], text: format === "bullet" ? marker : `${before}%${level + 1}${after}`,
+        style: { paragraph: { indent: { left: twips(left), hanging: twips(hanging) } } },
+      })),
+    }));
+  }
+
+  paragraph(paragraph: Paragraph, place: Place, more: { before?: ParagraphChild[]; pageBreakBefore?: boolean; page?: PageLayout } = {}): Text {
+    const { align, tabs, level } = paragraph;
+    const { before, left, right, first, line, exact } = settle(paragraph, place);
+    const item = paragraph.list && this.lists.use(paragraph, place.left);
+    return new Text({
+      heading: level ? HEADINGS[level - 1] : undefined,
+      alignment: ALIGN[align],
+      pageBreakBefore: more.pageBreakBefore,
+      bidirectional: RTL.test(plain(paragraph)) || undefined,
+      numbering: item && { reference: `list-${item.list}`, level: item.level },
+      spacing: { before: twips(before), after: 0, ...(line ? { line: twips(line), lineRule: exact ? LineRuleType.EXACT : LineRuleType.AT_LEAST } : {}) },
+      indent: { ...(left && !item ? { left: twips(left) } : {}), ...(right ? { right: twips(right) } : {}), ...(first ? { firstLine: twips(first) } : {}) },
+      tabStops: tabs.map((tab) => ({ type: tab.align === "right" ? TabStopType.RIGHT : TabStopType.LEFT, position: twips(tab.at - place.left) })),
+      children: [...(more.before ?? []), ...this.children(paragraph, more.page)],
+    });
+  }
+
+  image(picture: Picture, floating: boolean): ImageRun {
+    const [across, down] = [width(picture.box), height(picture.box)];
+    const emu = (points: number): number => Math.round(points * 12700);
+    return new ImageRun({
+      type: picture.type === "image/png" ? "png" : "jpg", data: picture.bytes,
+      transformation: { width: across * (4 / 3), height: down * (4 / 3) },
+      floating: floating ? {
+        behindDocument: true, allowOverlap: true,
+        horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: emu(picture.box[0]) },
+        verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: emu(picture.box[1]) },
+      } : undefined,
+    });
+  }
+
+  /** The blocks of a place, from top to bottom. */
+  blocks(blocks: Block[], place: Place, more: Parameters<Writer["paragraph"]>[2] = {}): Child[] {
+    return blocks.flatMap((block, index): Child[] => {
+      const first = index === 0 ? more : {};
+      if (block.kind === "paragraph") return [this.paragraph(block, place, { page: more.page, ...first })];
+      const before = Math.max(0, block.box[1] - place.y);
+      place.y = Math.max(place.y, block.box[1]) + height(block.box);
+      if (block.kind === "picture") {
+        const centered = Math.abs(block.box[0] + block.box[2] - place.left - place.right) < 4;
+        return [new Text({
+          spacing: { before: twips(before), after: 0 }, alignment: centered ? AlignmentType.CENTER : AlignmentType.LEFT, pageBreakBefore: first.pageBreakBefore,
+          indent: centered ? undefined : { left: twips(block.box[0] - place.left) }, children: [...(first.before ?? []), this.image(block, false)],
+        })];
+      }
+      if (block.kind === "separator") {
+        place.y = block.box[3] + 1;
+        return [new Text({
+          pageBreakBefore: first.pageBreakBefore, children: first.before ?? [], spacing: { before: twips(Math.max(0, before - 1)), after: 0, line: 20, lineRule: LineRuleType.EXACT },
+          indent: { left: twips(Math.max(0, block.box[0] - place.left)), right: twips(Math.max(0, place.right - block.box[2])) }, border: { bottom: borderOf(block.border) },
+        })];
+      }
+      // Tables cannot have a space above them: a small paragraph makes it, and keeps two tables apart.
+      const spacer = new Text({ pageBreakBefore: first.pageBreakBefore, children: first.before ?? [], spacing: { before: 0, after: 0, line: Math.max(20, twips(before)), lineRule: LineRuleType.EXACT } });
+      const needed = before > 1 || first.pageBreakBefore || first.before?.length || (index > 0 && blocks[index - 1]!.kind !== "paragraph");
+      const grid = block.kind === "table" ? this.table(block, place) : this.sideBySide(block, place);
+      return needed ? [spacer, grid] : [grid];
+    });
+  }
+
+  private cellChildren(blocks: Block[], box: Box, centered: boolean): Child[] {
+    const place: Place = { left: box[0], right: box[2], y: centered && blocks.length ? Math.min(...blocks.map((block) => block.box[1])) - 2 : box[1] };
+    const children = this.blocks(blocks, place);
+    // A cell has to end with a paragraph.
+    if (!children.length || children.at(-1) instanceof Grid) children.push(new Text({ spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT } }));
+    return children;
+  }
+
+  private table(table: Table, place: Place): Grid {
+    const offsets = table.cells.filter((cell) => cell.blocks.length).map((cell) => Math.min(...cell.blocks.map((block) => block.box[0])) - cell.box[0]);
+    const padding = Math.min(Math.max(0, Math.min(5.4, ...offsets)), 20);
+    const after = Math.max(0, Math.min(padding, ...table.cells.flatMap((cell) => cell.blocks.map((block) => cell.box[2] - block.box[2] - 0.5))));
+    const rows = table.rows.slice(1).map((edge, row) => new TableRow({
+      height: { value: twips(edge - table.rows[row]! - 0.5), rule: HeightRule.ATLEAST },
+      cantSplit: !table.frame || undefined,
+      tableHeader: (!table.frame && row === 0 && table.rows.length > 3) || undefined,
+      children: table.cells.filter((cell) => cell.row === row).map((cell) => {
+        const [top, bottom] = [Math.min(...cell.blocks.map((block) => block.box[1])) - cell.box[1], cell.box[3] - Math.max(...cell.blocks.map((block) => block.box[3]))];
+        const centered = Math.abs(top - bottom) < 4;
+        return new TableCell({
+          rowSpan: cell.rowSpan, columnSpan: cell.columnSpan,
+          width: { size: twips(width(cell.box)), type: WidthType.DXA },
+          shading: cell.fill ? { type: ShadingType.CLEAR, fill: hex(cell.fill), color: "auto" } : undefined,
+          verticalAlign: centered ? VerticalAlignTable.CENTER : VerticalAlignTable.TOP,
+          borders: { top: borderOf(cell.borders.top), bottom: borderOf(cell.borders.bottom), left: borderOf(cell.borders.left), right: borderOf(cell.borders.right) },
+          children: this.cellChildren(cell.blocks, [cell.box[0] + padding, cell.box[1], cell.box[2] - after, cell.box[3]], centered),
+        });
+      }),
+    }));
+    return new Grid({
+      layout: TableLayoutType.FIXED, rows, indent: { size: twips(table.box[0] - place.left), type: WidthType.DXA },
+      width: { size: twips(width(table.box)), type: WidthType.DXA },
+      columnWidths: table.columns.slice(1).map((edge, index) => twips(edge - table.columns[index]!)),
+      margins: { left: twips(padding), right: twips(after), top: 0, bottom: 0, marginUnitType: WidthType.DXA },
+    });
+  }
+
+  /** Short texts side by side are a table without lines. */
+  private sideBySide({ columns, box }: Columns, place: Place): Grid {
+    const edges = [Math.min(place.left, box[0]), ...columns.slice(1).map((column) => column.box[0]), Math.max(place.right, box[2])];
+    const widths = edges.slice(1).map((edge, index) => edge - edges[index]!);
+    const none = { top: NONE, bottom: NONE, left: NONE, right: NONE };
+    return new Grid({
+      layout: TableLayoutType.FIXED, columnWidths: widths.map(twips), width: { size: twips(edges.at(-1)! - edges[0]!), type: WidthType.DXA },
+      indent: { size: twips(edges[0]! - place.left), type: WidthType.DXA }, margins: { left: 0, right: 0, top: 0, bottom: 0, marginUnitType: WidthType.DXA },
+      rows: [new TableRow({
+        height: { value: twips(height(box)), rule: HeightRule.ATLEAST },
+        children: columns.map((column, index) => new TableCell({
+          borders: none, width: { size: twips(widths[index]!), type: WidthType.DXA },
+          children: this.cellChildren(column.blocks, [edges[index]!, box[1], index < columns.length - 1 ? column.box[2] : edges[index + 1]!, box[3]], false),
+        })),
+      })],
+    });
+  }
+}
+
+const borderOf = (border: Border | undefined) => (border ? { style: BorderStyle.SINGLE, size: Math.max(2, Math.round(border.width * 8)), color: hex(border.color) } : NONE);
+
+export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }, async (layout) => {
+  const writer = new Writer(layout);
+  const { pages } = layout;
+  const background = pages.every((page) => page.background === pages[0]!.background) ? pages[0]!.background : "";
+  const sections: { options: Omit<ISectionOptions, "children">; children: Child[]; key: string }[] = [];
+  for (const { page, frame, columns, key, first, groups } of partsOf(pages)) {
+    if (!first || sections.at(-1)?.key !== key) {
+      const sides = sidesOf(pages, page);
+      const edge = (blocks: Block[]): { children: Child[] } => ({ children: writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2 }, { page: sides }) });
+      const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];
+      sections.push({
+        key, children: [],
+        options: {
+          headers: sides.header.length ? { default: new Header(edge(sides.header)) } : undefined,
+          footers: sides.footer.length ? { default: new Footer(edge(sides.footer)) } : undefined,
+          properties: {
+            type: first ? SectionType.NEXT_PAGE : SectionType.CONTINUOUS,
+            page: {
+              size: { width: twips(page.width), height: twips(page.height) },
+              margin: {
+                left: twips(left), right: twips(page.width - right), top: twips(frame.top), bottom: twips(page.height - frame.bottom),
+                header: twips(sides.header.length ? sides.header[0]!.box[1] - 2 : frame.top / 2), footer: twips(page.height - (sides.footer.length ? Math.max(...sides.footer.map((block) => block.box[3])) + 2 : (page.height + frame.bottom) / 2)),
+              },
+            },
+            column: columns && {
+              count: columns.columns.length, equalWidth: false,
+              children: columns.columns.map(({ box }, at) => new Column({ width: twips(width(box)), space: at < columns.columns.length - 1 ? twips(columns.columns[at + 1]!.box[0] - box[2]) : 0 })),
+            },
+          },
+        },
+      });
+    }
+    const behind = first ? [...page.backdrop, ...page.turned.map(({ picture }) => picture)] : [];
+    if (first && page.background && !background) behind.unshift({ kind: "picture", box: [0, 0, page.width, page.height], bytes: colorPicture(page.background), type: "image/png" });
+    const anchors: ParagraphChild[] = behind.map((picture) => writer.image(picture, true));
+    if (anchors.length && !groups.some((group) => group.blocks.length)) sections.at(-1)!.children.push(new Text({ children: anchors }));
+    for (const { blocks, place, break: cut } of groups) {
+      if (!blocks.length) continue;
+      sections.at(-1)!.children.push(...writer.blocks(blocks, place, { before: [...(cut === "column" ? [new ColumnBreak()] : []), ...anchors.splice(0)], pageBreakBefore: cut === "page" }));
+    }
+  }
+  const titles = [...writer.titles].map(([level, { font, size, bold, italic, color }]) => {
+    return [`heading${level}`, { run: { font, size: Math.round(2 * size), bold, italics: italic, color: hex(color) }, paragraph: { keepNext: true } }];
+  });
+  const document = new Document({
+    title: layout.title || undefined, creator: layout.author || undefined,
+    background: background ? { color: hex(background) } : undefined,
+    hyphenation: { autoHyphenation: layout.hyphenated },
+    styles: { default: { document: { run: { language: layout.language ? { value: layout.language } : undefined, font: writer.body.font, size: Math.round(writer.body.size * 2), color: hex(writer.body.color) } }, ...Object.fromEntries(titles) } },
+    numbering: { config: writer.numbering() },
+    sections: sections.map(({ options, children }) => ({ ...options, children })),
+  });
+  return new Uint8Array(await Packer.toArrayBuffer(document));
+});
+
+/** One pixel of a color, to be stretched over a page. */
+function colorPicture(color: string): Uint8Array {
+  const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 1, 1], false);
+  pixmap.getPixels().set([1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
+  const bytes = pixmap.asPNG().slice();
+  pixmap.destroy();
+  return bytes;
+}

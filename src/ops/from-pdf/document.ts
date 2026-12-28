@@ -1,0 +1,177 @@
+/** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
+import { paragraphsOf, width, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Style, type Table } from "../../engine/layout";
+import { goesOn, joinParagraphs, joinTables, sameTable } from "./shared";
+
+const NATURAL = 1.17; // the usual height of a line, for a letter size of 1
+
+/** Where a part of the page is written, and how far down it is already. */
+export interface Place {
+  left: number;
+  right: number;
+  y: number;
+}
+
+/** The space around a paragraph, in points. The place moves below it. */
+export function settle(paragraph: Paragraph, place: Place): { before: number; left: number; right: number; first: number; line: number; exact: boolean } {
+  const { box, lines, align, wraps, indent } = paragraph;
+  const size = lines[0]!.size;
+  const single = lines.length === 1;
+  const leading = single ? NATURAL * size : paragraph.leading;
+  const top = box[1] + size - leading;
+  const before = Math.max(0, top - place.y);
+  place.y = Math.max(top, place.y) + leading * lines.length;
+  const notable = (length: number): number => (length > 1.5 ? length : 0);
+  return {
+    before,
+    left: align === "right" || (align === "center" && !wraps) ? 0 : notable(box[0] - Math.min(0, indent) - place.left),
+    right: align === "right" || wraps ? notable(place.right - paragraph.right) : 0,
+    first: paragraph.list ? 0 : notable(indent),
+    line: single ? 0 : leading,
+    exact: leading < 1.22 * size,
+  };
+}
+
+/** The style of the text, and the one of each level of titles. */
+export function stylesOf(layout: DocumentLayout): { body: Style; titles: Map<number, Style> } {
+  const titles = new Map<number, Style>();
+  const uses = new Map<string, { count: number; style: Style }>();
+  for (const { level, runs } of layout.pages.flatMap((page) => paragraphsOf(page.blocks))) {
+    if (level && !titles.has(level)) titles.set(level, runs[0]!.style);
+    if (!level) for (const { style, text } of runs) {
+      const key = `${style.font} ${style.size} ${style.color}`;
+      const entry = uses.get(key) ?? { count: 0, style };
+      entry.count += text.length;
+      uses.set(key, entry);
+    }
+  }
+  const none: Style = { font: layout.bodyFont, size: layout.bodySize, color: "#000000", bold: false, italic: false, mono: false, serif: false, underline: false, strike: false, rise: 0, link: "" };
+  const { style } = [...uses.values()].reduce((best, entry) => (entry.count > best.count ? entry : best), { count: 0, style: none });
+  return { body: { ...style, bold: false, italic: false, underline: false, strike: false, rise: 0, link: "" }, titles };
+}
+
+export interface ListLevel {
+  level: number;
+  format: "bullet" | "decimal" | "letter" | "roman";
+  marker: string; // of its first item
+  before: string; // what is around the number
+  after: string;
+  start: number;
+  left: number;
+  hanging: number;
+}
+
+/** The lists of a document. An item goes on with the list whose next number it has. */
+export class Lists {
+  readonly found: ListLevel[][] = [];
+  private readonly open = new Map<number, { list: number; level: ListLevel; next: number }>();
+
+  use(paragraph: Paragraph, edge: number): { list: number; level: number } {
+    const { marker, ordered, level } = paragraph.list!;
+    const number = ordered ? /\d+|[a-z]+/i.exec(marker)![0] : "";
+    const [before, after] = ordered ? [marker.slice(0, marker.indexOf(number)), marker.slice(marker.indexOf(number) + number.length)] : ["", ""];
+    const known = this.open.get(level);
+    const roman = /^[ivx]+$/.test(number) && (number === "i" || known?.level.format === "roman");
+    const format = !ordered ? "bullet" : /\d/.test(number) ? "decimal" : roman ? "roman" : "letter";
+    const value = format === "decimal" ? Number(number) : format === "roman" ? romanValue(number) : format === "letter" ? number.toLowerCase().charCodeAt(0) - 96 : 1;
+    if (known && known.level.format === format && known.level.before === before && known.level.after === after && (ordered ? known.next === value : known.level.marker === marker)) {
+      known.next++;
+    } else {
+      const parent = this.open.get(level - 1)?.list;
+      const joins = parent !== undefined && value === 1 && !this.found[parent]!.some((other) => other.level === level);
+      const list = joins ? parent : this.found.push([]) - 1;
+      const added: ListLevel = { level, format, marker, before, after, start: value, left: paragraph.box[0] - paragraph.indent - edge, hanging: Math.max(9, -paragraph.indent) };
+      this.found[list]!.push(added);
+      this.open.set(level, { list, level: added, next: value + 1 });
+    }
+    for (const deeper of this.open.keys()) if (deeper > level) this.open.delete(deeper);
+    return { list: this.open.get(level)!.list, level };
+  }
+}
+
+function romanValue(text: string): number {
+  const values = [...text].map((letter) => ({ i: 1, v: 5, x: 10 })[letter] ?? 0);
+  return values.reduce((sum, value, index) => sum + (value < (values[index + 1] ?? 0) ? -value : value), 0);
+}
+
+/** The page whose header and footer are used from a page on. */
+export const sidesOf = (pages: PageLayout[], page: PageLayout): PageLayout =>
+  pages.slice(pages.indexOf(page)).find((other) => other.width === page.width && (other.header.length || other.footer.length)) ?? page;
+
+/** Pages of the same size share their margins. */
+export interface Frame {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function frameOf(pages: PageLayout[]): Frame {
+  const boxes = pages.flatMap((page) => page.blocks.filter((block) => width(block.box) < page.width).map((block) => block.box));
+  const [{ width: wide, height: tall }] = pages as [PageLayout];
+  if (!boxes.length) return { left: 36, right: wide - 36, top: 36, bottom: tall - 36 };
+  const top = Math.max(0, Math.min(...boxes.map((box) => box[1])) - 4);
+  const bottom = Math.max(...boxes.map((box) => box[3]));
+  const footer = Math.min(tall, ...pages.flatMap((page) => page.footer.map((block) => block.box[1])));
+  const left = Math.max(0, Math.min(...boxes.map((box) => box[0])));
+  return {
+    left, right: Math.min(wide, Math.max(wide - Math.max(left, 18), ...boxes.map((box) => box[2]))), top,
+    // Room for letters that are a little larger on another computer.
+    bottom: Math.max(bottom, Math.min(footer - 6, bottom + 0.5 * (tall - bottom))),
+  };
+}
+
+/** Texts that share the number of columns, on one page. */
+export interface Part {
+  page: PageLayout;
+  frame: Frame;
+  columns?: Columns;
+  key: string; // the same for parts that can be in one section
+  first: boolean; // on its page
+  groups: { blocks: Block[]; place: Place; break?: "page" | "column" }[];
+}
+
+/** Cut the pages where the number of columns changes, and join what a page or a column has cut. */
+export function partsOf(pages: PageLayout[]): Part[] {
+  const sameSize = (a: PageLayout, b: PageLayout): boolean => Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2;
+  const parts: Part[] = [];
+  for (const page of pages) {
+    const shared = frameOf(pages.filter((other) => sameSize(other, page)));
+    // A page that starts much lower than the others gets a margin of its own.
+    const start = Math.min(page.height, ...page.blocks.map((block) => block.box[1])) - 4;
+    const frame = { ...shared, top: start < page.height / 2 && start > shared.top + 24 ? start : shared.top };
+    const own: { columns?: Columns; blocks: Block[] }[] = [];
+    for (const block of page.blocks) {
+      if (block.kind === "columns" && block.flowing) own.push({ columns: block, blocks: [] });
+      else if (own.length && !own.at(-1)!.columns) own.at(-1)!.blocks.push(block);
+      else own.push({ blocks: [block] });
+    }
+    if (!own.length) own.push({ blocks: [] });
+    let y = frame.top;
+    for (const [index, { columns, blocks }] of own.entries()) {
+      const edges = columns?.columns.flatMap(({ box }) => [Math.round(box[0] / 6), Math.round(box[2] / 6)]) ?? [];
+      const part: Part = {
+        page, frame, columns, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges].join(" "),
+        groups: columns ? columns.columns.map((column) => ({ blocks: [...column.blocks], place: { left: column.box[0], right: column.box[2], y } })) : [{ blocks, place: { left: frame.left, right: frame.right, y } }],
+      };
+      const previous = parts.at(-1);
+      const goes = part.first && previous?.key === part.key;
+      for (const [at, group] of part.groups.entries()) {
+        const above = at ? part.groups[at - 1] : goes ? previous!.groups.at(-1) : undefined;
+        if (!above) continue;
+        const [last, next] = [above.blocks.at(-1), group.blocks[0]];
+        const full = last !== undefined && last.box[3] > frame.bottom - 0.15 * page.height;
+        const table = full && sameTable(last, next), text = full && goesOn(last, next);
+        if (!table && !text) {
+          group.break = at ? "column" : "page";
+          continue;
+        }
+        above.blocks[above.blocks.length - 1] = table ? joinTables(last as Table, next as Table) : joinParagraphs(last as Paragraph, next as Paragraph);
+        group.blocks = group.blocks.slice(1);
+        group.place.y = next!.box[3];
+      }
+      parts.push(part);
+      y = (columns?.box ?? blocks.at(-1)?.box ?? [0, 0, 0, y])[3];
+    }
+  }
+  return parts;
+}

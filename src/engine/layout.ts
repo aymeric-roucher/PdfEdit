@@ -39,6 +39,7 @@ export interface Paragraph {
   runs: Run[]; // the whole text, where words cut at the end of a line are whole again. "\n" is a break that the author chose, "\t" a wide gap
   align: Align;
   wraps: boolean; // its lines break where they are full
+  right: number; // how far its lines may go, from the left of the page
   indent: number; // of the first line, negative when it sticks out
   leading: number; // from one line to the next
   angle: number; // of its writing direction, 0 for usual text
@@ -98,6 +99,12 @@ export interface Columns {
 
 export type Block = Paragraph | Table | Picture | Separator | Columns;
 
+/** A text that is not horizontal, and how it looks. */
+export interface Turned {
+  paragraph: Paragraph;
+  picture: Picture;
+}
+
 export interface PageLayout {
   number: number; // from 1
   width: number;
@@ -107,7 +114,7 @@ export interface PageLayout {
   blocks: Block[];
   header: Block[];
   footer: Block[];
-  turned: Paragraph[]; // texts that are not horizontal
+  turned: Turned[];
   scanned: boolean; // a picture without text
 }
 
@@ -115,6 +122,7 @@ export interface DocumentLayout {
   title: string;
   author: string;
   language: string; // like "fr", or ""
+  hyphenated: boolean; // whether it cuts words at the end of lines
   bodyFont: string;
   bodySize: number;
   pages: PageLayout[];
@@ -224,7 +232,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       const size = main.style.size;
       if (angle) {
         const runs = [{ text: glyphs.map((glyph) => glyph.text).join("").trim(), style: main.style }];
-        turned.push({ kind: "paragraph", box, lines: [{ box, baseline: box[3], size, runs }], runs, align: "left", wraps: false, indent: 0, leading: size * 1.2, angle, tabs: [], level: 0 });
+        turned.push({ kind: "paragraph", box, lines: [{ box, baseline: box[3], size, runs }], runs, align: "left", wraps: false, right: box[2], indent: 0, leading: size * 1.2, angle, tabs: [], level: 0 });
         return;
       }
       const baseline = heights[glyphs.indexOf(main)]!;
@@ -274,7 +282,8 @@ function runsOf(glyphs: Glyph[]): Run[] {
   const runs: Run[] = [];
   for (const { text, style } of glyphs) {
     const last = runs.at(-1);
-    if (last && (last.style === style || !text.trim() || sameStyle(last.style, style))) last.text += text;
+    const joins = text.trim() ? last && sameStyle(last.style, style) : last && last.style.link === style.link && last.style.underline === style.underline;
+    if (last && joins) last.text += text;
     else runs.push({ text, style });
   }
   return runs;
@@ -759,9 +768,12 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     } else if (!(CJK.test(line.glyphs.at(-1)!.text) && CJK.test(following.glyphs[0]!.text))) add(" ");
   }
   const box = union(group.map((line) => line.box));
+  if (first.tabs.length && group.length === 1 && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { at: box[2], align: "right" }];
   const left = marker ? first.glyphs[0]!.left : startOf(group);
+  // The lines end somewhere between the longest one and the place where one more word would have fitted.
+  const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + words(line)[0]!.box[2] - line.box[0])) : box[2];
   const paragraph: Paragraph = {
-    kind: "paragraph", align, wraps, box, angle: 0, level: 0,
+    kind: "paragraph", align, wraps, box, right: Math.max(box[2], (box[2] + needed) / 2), angle: 0, level: 0,
     runs: runsOf(glyphs),
     lines: group.map((line) => ({ box: line.box, baseline: line.baseline, size: line.size, runs: runsOf(line.glyphs) })),
     indent: (align === "left" || align === "justify") && !first.glyphs[0]!.style.mono ? group[0]!.box[0] - left : 0,
@@ -786,10 +798,24 @@ const COMPOUND = /^(based|level|oriented|driven|like|related|specific|free|aware
 /** Whether a word was cut by the end of the line, and is not written with a hyphen. */
 function isCut(line: string, following: string, known: Set<string>): boolean {
   const before = /([\p{L}]+)[-\u00ad\u2010]$/u.exec(line)?.[1], after = /^\p{L}+/u.exec(following)?.[0];
-  if (!before || !after || !/^\p{Ll}/u.test(after)) return false;
+  if (!before || !after) return false;
   if (line.endsWith("\u00ad") || known.has((before + after).toLowerCase())) return true;
+  if (!/^\p{Ll}/u.test(after)) return false;
   if (known.has(`${before}-${after}`.toLowerCase()) || COMPOUND.test(after) || (before.length > 2 && after.length > 2 && known.has(before.toLowerCase()) && known.has(after))) return false;
   return known.has("\u00ad");
+}
+
+const COMMON: [string, RegExp][] = [
+  ["en", /^(the|of|and|to|is|that|with|for|by|this|are|from)$/], ["fr", /^(le|les|des|et|une|du|est|dans|pour|qui|au|sur|vous)$/], ["es", /^(el|los|las|y|del|una|por|con|que|es|para|se)$/],
+  ["de", /^(der|die|das|und|ist|mit|von|den|zu|ein|eine|nicht|auf)$/], ["it", /^(il|di|che|della|e|per|una|sono|con|gli|nel|non)$/], ["pt", /^(o|os|as|e|da|do|uma|com|para|que|em|não)$/], ["nl", /^(het|een|van|de|en|dat|op|te|zijn|voor|met|niet)$/],
+];
+
+/** The language of a text by its most common words. What the file says about itself is often wrong. */
+function guessLanguage(sketches: Sketch[]): string | undefined {
+  const counts = new Map(COMMON.map(([code]) => [code, 0]));
+  for (const { lines } of sketches.slice(0, 20)) for (const line of lines) for (const word of line.text.toLowerCase().split(/[^\p{L}]+/u)) for (const [code, usual] of COMMON) if (usual.test(word)) counts.set(code, counts.get(code)! + 1);
+  const [first, second] = [...counts].toSorted((a, b) => b[1] - a[1]);
+  return first![1] > 3 && first![1] > second![1] ? first![0] : undefined;
 }
 
 const normal = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -958,8 +984,11 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (width(clipped) < 2 || height(clipped) < 2) continue;
     const panel = plainPanels.find((other) => other.box.every((edge, index) => near(edge, box[index]!, 0.5)));
     const shape = panel && { fill: panel.fill!, radius: panel.radius };
-    const picture: Picture = { kind: "picture", box: clipped, shape, ...(withPictures ? renderRegion(page, clipped, { text: drawn && labels.length > 0 }) : { bytes: new Uint8Array(), type: "image/png" as const }) };
+    const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape };
     (drawn ? pictures : backdrop).push(picture);
+  }
+  function pictureOf(box: Box, text: boolean): Picture {
+    return { kind: "picture", box, ...(withPictures ? renderRegion(page, box, { text }) : { bytes: new Uint8Array(), type: "image/png" }) };
   }
   const drawnOver = (rule: Rule): boolean => pictures.some((picture) => holds(grow(picture.box, 2), rule.flat ? [(rule.from + rule.to) / 2, rule.at] : [rule.at, (rule.from + rule.to) / 2]));
 
@@ -977,7 +1006,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   };
   calm(blocks);
   const ink = raw.pieces.reduce((sum, piece) => sum + inkOf(piece), 0);
-  return { number, width: x1 - x0, height: y1 - y0, background, backdrop, blocks, header: side(header), footer: side(footer), turned: raw.turned, scanned: ink < 10 && drawings.images.some((image) => width(image) * height(image) > 0.4 * width(area) * height(area)) };
+  return { number, width: x1 - x0, height: y1 - y0, background, backdrop, blocks, header: side(header), footer: side(footer), turned: raw.turned.map((paragraph) => ({ paragraph, picture: pictureOf(paragraph.box, true) })), scanned: ink < 10 && drawings.images.some((image) => width(image) * height(image) > 0.4 * width(area) * height(area)) };
 }
 
 /** Boxes that touch, together. */
@@ -1018,7 +1047,8 @@ export function readDocument(document: Pdf, { pages, pictures = true, progress }
   return {
     title: document.getMetaData("info:Title") ?? "",
     author: document.getMetaData("info:Author") ?? "",
-    language: document.getLanguage() ?? "",
+    language: guessLanguage(sketches) ?? document.getLanguage() ?? "",
+    hyphenated: context.words.has("\u00ad"),
     bodyFont: [...fonts].reduce((best, entry) => (entry[1] > best[1] ? entry : best), ["Arial", 0])[0],
     bodySize: context.bodySize,
     pages: read,
