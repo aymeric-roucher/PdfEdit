@@ -83,6 +83,17 @@ export function localized(text: string, format: string, value: number, date1904:
   return /[dmyhs]/i.test(format.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "")) && !/general/i.test(format) ? text : text.replace(/\d[\d,]*(\.\d+)?|\.\d+/g, (number) => number.replace(/[,.]/g, (sign) => (sign === "," ? group : decimal)));
 }
 
+const INKS: Record<string, string> = { black: "#000", blue: "#00f", cyan: "#0ff", green: "#0f0", magenta: "#f0f", red: "#f00", white: "#fff", yellow: "#ff0" };
+/** The color that a format gives to a number, as in "0;[Red]-0" for those below zero. */
+export function inkOf(format: string, value: number): string | undefined {
+  const parts = format.replace(/"[^"]*"|\\./g, "").split(";").slice(0, 3);
+  const tests = parts.map((part) => /\[(<=|>=|<>|<|>|=)(-?[\d.]+)\]/.exec(part));
+  const holds = ([, sign, than]: RegExpExecArray): boolean => ({ "<": value < Number(than), ">": value > Number(than), "<=": value <= Number(than), ">=": value >= Number(than), "=": value === Number(than), "<>": value !== Number(than) })[sign!]!;
+  const part = tests.some(Boolean) ? parts.find((_, at) => !tests[at] || holds(tests[at])) : parts[value < 0 ? 1 : value === 0 ? 2 : 0] ?? parts[0];
+  const [, name, number] = /\[(black|blue|cyan|green|magenta|red|white|yellow|color ?(\d+))\]/i.exec(part ?? "") ?? [];
+  return number ? `#${INDEXED[Number(number) + 7]}` : name && INKS[name.toLowerCase()];
+}
+
 /** The looks of an .xlsx or .xlsm file, read from its XML. */
 function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: Values): Map<string, Looks> {
   const main = [...pack.links("").values()].find(({ type }) => type === "officeDocument")?.target ?? "xl/workbook.xml";
@@ -161,7 +172,7 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
         if (look) cells.set(`${rowAt} ${columnAt}`, look);
       }
     }
-    if (kids(root, "conditionalFormatting").length) notes.add("Colors that depend on the value of cells are not shown.");
+    if (kids(root, "conditionalFormatting").length) notes.add("The colors of conditional formatting are not shown.");
     const [format, setup] = [kid(root, "sheetFormatPr"), kid(root, "pageSetup")];
     const view = kid(root, "sheetViews", "sheetView");
     const drawingLink = own.get(attr(kid(root, "drawing"), "id") ?? "")?.target;
@@ -374,6 +385,8 @@ export async function sheets(file: InputFile): Promise<Flow> {
           const css = [look.css.replace(/([\d.]+)pt/g, (_, points: string) => size(Number(points)))];
           const align = look.align ?? (cell?.t === "n" ? "right" : cell?.t === "b" || cell?.t === "e" ? "center" : "start");
           css.push(`text-align:${align}`, `font-family:'${look.font.replace(/['";<>]/g, "")}'`, `font-size:${size(look.size)}`);
+          const ink = cell?.t === "n" && inkOf(String(cell.z ?? "General"), cell.v as number);
+          if (ink) css.push(`color:${ink}`);
           if (own.gridlines && !/border/.test(look.css)) css.push("border:0.5pt solid #d4d4d4");
           let inner = escape(text).replace(/\r?\n/g, "<br>");
           const width = group.slice(at, at + across).reduce((sum, one) => sum + widthOf(one), 0);
