@@ -1,4 +1,5 @@
 import { mupdf, type Pdf } from "./pdf";
+import { bandsOf, boxOf, inkOn, wholeWords } from "./edit-ink";
 import { kindsIn, type Kind } from "./edit-kinds";
 import { parse, readContent, spokenIn, writeArg, type Arg, type Rect } from "./edit-content";
 import { asDrawn, FORMS, inOrder as readFromRight, isRtl, RTL } from "./right-to-left";
@@ -287,12 +288,19 @@ function spaced(drawn: Letter[]): Letter[] {
   return letters;
 }
 
-const boxOf = ({ quad }: Letter): Rect => { const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]]; return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
-
 /** The zone of a letter, slightly smaller than it is, so that the ones around stay. */
 const inside = (letter: Letter): Rect => { const [x0, y0, x1, y1] = boxOf(letter), w = 0.1 * (x1 - x0), h = 0.15 * (y1 - y0); return [x0 + w, y0 + h, x1 - w, y1 - h]; };
 
-/** Some words on a page, with their zones. */
+/** The zones of some letters: one for each letter of the text, or for each line where they are seen in a picture. */
+function zonesOn(page: mupdf.PDFPage, ordered: Letter[]): (letters: Letter[]) => Rect[] {
+  const ink = inkOn(page);
+  return (letters) => {
+    const seen = letters.filter(ink.has);
+    return [...(seen.length ? bandsOf(ordered, wholeWords(ordered, seen, ink), 0) : []), ...letters.filter((letter) => !ink.has(letter)).map(inside)];
+  };
+}
+
+/** Some words on a page, with their letters. */
 function onPage(letters: Letter[], ordered: Letter[], whole: RegExp | null, longer: RegExp | null): Hit[] {
   const hits = readIn(letters, whole, longer), known = new Set(hits.flatMap((hit) => hit.letters));
   return [...hits, ...readIn(ordered, whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
@@ -334,12 +342,12 @@ export function findOnPage(document: Pdf, index: number, words: string, kinds: K
     const isDoubtful = doubtsOn(page), doubts = letters.map((letter) => letter.text.trim() !== "" && isDoubtful(letter));
     isUnsure = doubts.some((doubt, at) => doubt && (!UNKNOWN.test(letters[at]!.text) || doubts[at + 1])); // one sign alone is a bullet or an icon
   }
-  const picture = pictured(page, letters);
+  const picture = pictured(page, letters), zones = zonesOn(page, ordered);
   page.destroy();
-  return { found: [...hits.map(({ word, text: around, areas }) => ({ word, text: around, areas, isKind: false })), ...values.map(({ word, around, letters }) => ({ word, text: around, areas: letters.map(inside), isKind: true }))], isUnsure, ...picture };
+  return { found: [...hits.map(({ word, text: around, signs }) => ({ word, text: around, areas: zones(signs), isKind: false })), ...values.map(({ word, around, letters }) => ({ word, text: around, areas: zones(letters), isKind: true }))], isUnsure, ...picture };
 }
 
-interface Hit { word: string; isLonger: boolean; text: string; areas: Rect[]; letters: string[] }
+interface Hit { word: string; isLonger: boolean; text: string; signs: Letter[]; letters: string[] }
 
 function readIn(letters: Letter[], whole: RegExp | null, longer: RegExp | null): Hit[] {
   const places: number[] = [];
@@ -351,7 +359,7 @@ function readIn(letters: Letter[], whole: RegExp | null, longer: RegExp | null):
     word: text.slice(start, end),
     letters: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => letters[index]!.quad.join()),
     text: text.slice(Math.max(0, start - 30), end + 30).replace(/\s+/g, " ").trim(),
-    areas: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => inside(letters[index]!)),
+    signs: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => letters[index]!),
   }));
 }
 
@@ -534,10 +542,10 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
     visit(document.getTrailer().resolve(), () => {}, document.newDictionary(), "", 0);
   }
   for (let index = 0; index < document.countPages(); index++) {
-    const page = document.loadPage(index), letters = lettersOf(page), ordered = inOrder(letters);
-    for (const { word, isLonger, text, areas } of onPage(letters, ordered, told, patternOf(sure.filter(inLonger), false))) {
+    const page = document.loadPage(index), letters = lettersOf(page), ordered = inOrder(letters), zones = zonesOn(page, ordered);
+    for (const { word, isLonger, text, signs } of onPage(letters, ordered, told, patternOf(sure.filter(inLonger), false))) {
       const where = `The text of page ${index + 1}`, start = Math.max(0, text.indexOf(word));
-      if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page: index, areas });
+      if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page: index, areas: zones(signs) });
     }
     if (deep && /\ufffd{2}/.test(letters.map(({ text }) => text).join(""))) blind.push(index + 1);
     for (const { word, isLonger } of deep ? onPage(letters, ordered, all, longer) : []) {

@@ -556,3 +556,61 @@ test.each<[string, string | string[], string[]]>([
   expect(found.every(({ areas, isKind }) => isKind && areas.length > 0)).toBe(true);
   expect(isRecognized).toBe(typeof page !== "string");
 });
+
+interface Scan { tilt?: number; slope?: number; off?: [number, number]; isVisible?: boolean; isMask?: boolean; isOutlined?: boolean }
+/** A noisy scan of some lines, with what text recognition writes over it: words that are a little off. */
+async function scanned(all: string[], { tilt = 0, slope = tilt, off = [0, 0], isVisible, isMask, isOutlined }: Scan): Promise<{ bytes: Uint8Array; letters: { letter: string; line: number; box: Rect }[] }> {
+  const source = openPdf(written(lines(all))).loadPage(0), turn = mupdf.Matrix.rotate(tilt), letters: { letter: string; line: number; box: Rect }[] = [], words: { text: string; x: number; y: number; angle: number; width: number; size: number }[] = [];
+  let word: { text: string; from: number; y: number; to: number } | null = null, line = -1;
+  const end = () => { if (word) { const [x, y] = mupdf.Matrix.concat([1, 0, 0, 1, word.from, word.y], turn).slice(4) as [number, number]; words.push({ text: word.text, x: x + off[0], y: y + off[1], angle: slope, width: word.to - word.from, size: 20 }); } word = null; };
+  source.toStructuredText("preserve-whitespace").walk({ beginLine() { line++; }, endLine: end, onChar(letter, [x, y], _font, _size, quad) {
+    if (!letter.trim()) return end();
+    word = { text: (word?.text ?? "") + letter, from: word?.from ?? x, y, to: quad[2] };
+    letters.push({ letter, line, box: mupdf.Rect.transform([x, y - 15, quad[2], y + 4], turn) as Rect });
+  } });
+  const pixmap = source.toPixmap(mupdf.Matrix.concat(turn, mupdf.Matrix.scale(2, 2)), mupdf.ColorSpace.DeviceGray, false), sheet = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, 1200, 1600], false), [px, py] = pixmap.getBounds() as Rect;
+  sheet.clear(255);
+  const from = pixmap.getPixels(), to = sheet.getPixels(), wide = pixmap.getWidth();
+  for (let y = 0; y < 1600; y++) for (let x = 0; x < 1200; x++) if (x >= px && x - px < wide && y >= py && y - py < pixmap.getHeight()) to[y * 1200 + x] = Math.max(0, from[(y - py) * wide + x - px]! - ((x * 7919 + y * 104729) % 40)); // the noise of the paper
+  const document = openPdf(written("q 600 0 0 800 0 0 cm /X1 Do Q "));
+  const page = document.findPage(0), bits = new Uint8Array(150 * 1600);
+  if (isMask) for (let at = 0; at < to.length; at++) if (to[at]! > 128) bits[at >> 3]! |= 128 >> (at & 7);
+  const picture = isMask ? document.addStream(bits, { Type: "XObject", Subtype: "Image", Width: 1200, Height: 1600, ImageMask: true, BitsPerComponent: 1 }) : document.addImage(new mupdf.Image(sheet));
+  page.get("Resources").put("XObject", { X1: picture });
+  const shapes = letters.map(({ box: [x0, y0, x1, y1] }) => `${x0 + 1} ${800 - y1 + 4} m ${x1 - 1} ${800 - y1 + 4} l ${x1 - 1} ${800 - y0} l ${(x0 + x1) / 2} ${800 - y0 - 3} l ${x0 + 1} ${800 - y0} l h f `).join("");
+  page.put("Contents", document.addStream(isOutlined ? shapes : `q 600 0 0 800 0 0 cm /X1 Do Q ${isVisible ? lines(all) : ""}`, {}));
+  if (isVisible) return { bytes: savePdf(document), letters };
+  const { files } = await ocrLayer([{ name: "scan.pdf", bytes: savePdf(document) }, { name: "found.json", bytes: new TextEncoder().encode(JSON.stringify({ 0: words })) }], {}, { progress: () => {} });
+  return { bytes: files[0]!.bytes, letters };
+}
+/** How many dark points the pictures and drawings of a page have in a zone, without the black of the boxes. */
+function inkIn(bytes: Uint8Array): (box: Rect) => number {
+  const page = openPdf(bytes).loadPage(0), sheet = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, 1200, 1600], false), draw = new mupdf.DrawDevice(mupdf.Matrix.scale(2, 2), sheet);
+  sheet.clear(255);
+  
+  page.run(new mupdf.Device({
+    fillImage: (image, matrix) => draw.fillImage(image, matrix, 1),
+    fillImageMask: (image, matrix) => draw.fillImageMask(image, matrix, mupdf.ColorSpace.DeviceGray, [0], 1),
+    fillPath: (path, isEvenOdd, matrix) => { let points = 0; path.walk({ lineTo: () => { points++; } }); if (points > 3) draw.fillPath(path, isEvenOdd, matrix, mupdf.ColorSpace.DeviceGray, [0], 1); },
+  }), mupdf.Matrix.identity);
+  draw.close();
+  const pixels = sheet.getPixels().slice();
+  return ([x0, y0, x1, y1]) => { let dark = 0; for (let y = Math.floor(2 * y0); y < 2 * y1; y++) for (let x = Math.floor(2 * x0); x < 2 * x1; x++) if (pixels[y * 1200 + x]! < 150) dark++; return dark; };
+}
+test.each<[string, Scan, "find" | "box"]>([
+  ["found, on a straight scan", {}, "find"], ["found, with words that are off", { off: [-3, 3] }, "find"], ["found, on a tilted scan", { tilt: 1.5, off: [2, -2] }, "find"], ["found, on a very tilted scan", { tilt: -4 }, "find"], ["found, with words that are not tilted", { tilt: 1, slope: 0 }, "find"],
+  ["found, in a mask", { isMask: true }, "find"], ["found, under words that are shown", { isVisible: true }, "find"], ["found, in drawn letters", { isOutlined: true }, "find"], ["a thin box", { off: [-3, 3] }, "box"], ["a thin box on a tilted scan", { tilt: 1.5 }, "box"], ["a thin box over drawn letters", { isOutlined: true }, "box"],
+])("nothing of the words is left in the picture: %s", async (_, scan, way) => {
+  const { bytes, letters } = await scanned(["Dear customer, thank you", `Pay to:${ACCOUNT} soon`, "We remain at your service"], scan), pdf = new EditDocument(bytes), before = inkIn(bytes);
+  const [first, last] = [letters.findIndex(({ letter, line }) => line === 1 && letter === ":") + 1, letters.findLastIndex(({ letter, line }) => line === 1 && letter === "9")], gone = letters.slice(first, last + 1), [a, b] = [gone[0]!.box, gone.at(-1)!.box];
+  expect(gone.map(({ letter }) => letter).join("")).toBe(plain(ACCOUNT));
+  const slope = Math.abs(b[1] - a[1]), middle = { x: a[0] - 2, y: Math.min(a[1], b[1]) + 6, w: b[2] - a[0] + 4, h: slope + 8 }; // a box through the middle of the letters
+  const areas = way === "box" ? [middle] : pdf.find(0, "", ["iban"]).found.flatMap((hit) => hit.areas);
+  const { bytes: saved } = await save(pdf, { zone: { kind: "redact", areas, term: "" } }), after = inkIn(saved);
+  for (const { letter, box } of gone) { expect(before(box), letter).toBeGreaterThan(20); expect(after(box), letter).toBe(0); }
+  const others = letters.filter(({ line }) => line !== 1), sum = (ink: (box: Rect) => number) => others.reduce((total, { box }) => total + ink(box), 0);
+  expect(sum(after)).toBeGreaterThan(0.75 * sum(before));
+  const text = plain(openPdf(saved).loadPage(0).toStructuredText("").asText());
+  expect(text).not.toMatch(/FR76|3000|189/);
+  expect(text).toContain("soon");
+});
