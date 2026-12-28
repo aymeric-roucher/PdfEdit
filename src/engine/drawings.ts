@@ -1,0 +1,266 @@
+import { mupdf } from "./pdf";
+import type { Border, Box } from "./layout";
+
+/** A straight line, horizontal (flat) or vertical. */
+export interface Rule {
+  flat: boolean;
+  at: number; // its height when flat, or its distance from the left
+  from: number;
+  to: number;
+  width: number;
+  color: string;
+}
+
+/** A filled or outlined rectangle, perhaps with round corners. */
+export interface Panel {
+  box: Box;
+  fill?: string;
+  border?: Border;
+  radius: number;
+}
+
+/** Any other drawing. */
+export interface Art {
+  box: Box;
+  filled: boolean;
+}
+
+export interface Drawings {
+  rules: Rule[];
+  panels: Panel[];
+  arts: Art[];
+  images: Box[];
+  hiddenText: boolean; // text under a scan
+  beyond: Map<string, string>; // the characters above U+FFFF, by their place
+}
+
+const THIN = 3;
+const wide = (box: Box): number => box[2] - box[0];
+const tall = (box: Box): number => box[3] - box[1];
+const overlap = (a: Box, b: Box): Box => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+
+const mixed = new Map<string, number[]>();
+/** Any color as red, green and blue, as MuPDF shows it. */
+function toRgb(space: mupdf.ColorSpace, color: number[]): number[] {
+  if (color.length === 1 && space.isGray()) return [color[0]!, color[0]!, color[0]!];
+  if (space.isRGB()) return color;
+  const key = `${space.getName()} ${color.join()}`;
+  let found = mixed.get(key);
+  if (!found) {
+    const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 1, 1], false);
+    const device = new mupdf.DrawDevice(mupdf.Matrix.identity, pixmap);
+    const path = new mupdf.Path();
+    path.rect(-1, -1, 2, 2);
+    device.fillPath(path, false, mupdf.Matrix.identity, space, color as mupdf.Color, 1);
+    device.close();
+    found = [...pixmap.getPixels().slice(0, 3)].map((value) => value / 255);
+    pixmap.destroy();
+    mixed.set(key, found);
+  }
+  return found;
+}
+
+const hex = (rgb: number[], alpha: number): string => `#${rgb.map((share) => Math.round(255 * (share * alpha + 1 - alpha)).toString(16).padStart(2, "0")).join("")}`;
+
+type Point = [number, number];
+interface Outline {
+  points: Point[];
+  lines: [Point, Point][];
+  curved: boolean;
+  closed: boolean;
+}
+
+function outlines(path: mupdf.Path, [a, b, c, d, e, f]: mupdf.Matrix): Outline[] {
+  const found: Outline[] = [];
+  let here: Point = [0, 0];
+  const at = (x: number, y: number): Point => [a * x + c * y + e, b * x + d * y + f];
+  const line = (to: Point) => {
+    const own = found.at(-1)!;
+    if (Math.hypot(to[0] - here[0], to[1] - here[1]) > 0.01) own.lines.push([here, to]);
+    own.points.push(to);
+    here = to;
+  };
+  path.walk({
+    moveTo(x, y) { here = at(x, y); found.push({ points: [here], lines: [], curved: false, closed: false }); },
+    lineTo(x, y) { line(at(x, y)); },
+    curveTo(x1, y1, x2, y2, x3, y3) { const own = found.at(-1)!; own.curved = true; here = at(x3, y3); own.points.push(at(x1, y1), at(x2, y2), here); },
+    closePath() { const own = found.at(-1)!; line(own.points[0]!); own.closed = true; },
+  });
+  return found;
+}
+
+const boundsOf = (points: Point[]): Box => [Math.min(...points.map(([x]) => x)), Math.min(...points.map(([, y]) => y)), Math.max(...points.map(([x]) => x)), Math.max(...points.map(([, y]) => y))];
+
+/** The corner radius of a rectangle, or undefined for any other shape. */
+function rectangle(outline: Outline, box: Box): number | undefined {
+  const edge = 0.3;
+  let straight = 0;
+  for (const [[x0, y0], [x1, y1]] of outline.lines) {
+    const flat = Math.abs(y0 - y1) < edge && (Math.abs(y0 - box[1]) < edge || Math.abs(y0 - box[3]) < edge);
+    const upright = Math.abs(x0 - x1) < edge && (Math.abs(x0 - box[0]) < edge || Math.abs(x0 - box[2]) < edge);
+    if (!flat && !upright) return undefined;
+    straight += Math.abs(x1 - x0) + Math.abs(y1 - y0);
+  }
+  const around = 2 * (wide(box) + tall(box));
+  if (!outline.curved) return straight > 0.7 * around ? 0 : undefined;
+  return straight > 0.4 * around ? (around - straight) / 8 : undefined;
+}
+
+/** The lines, boxes, drawings and pictures of a page. */
+export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
+  const drawings: Drawings = { rules: [], panels: [], arts: [], images: [], hiddenText: false, beyond: new Map() };
+  const clips: Box[] = [area];
+  let masks = 0, tiles = 0;
+  const seen = (box: Box): Box | undefined => {
+    const shown = overlap(box, clips.at(-1)!);
+    return masks || tiles || wide(shown) < -0.01 || tall(shown) < -0.01 ? undefined : shown;
+  };
+  const clip = (box: Box) => { clips.push(overlap(box, clips.at(-1)!)); };
+  const clipPath = (path: mupdf.Path, matrix: mupdf.Matrix) => clip(boundsOf(outlines(path, matrix).flatMap((outline) => outline.points)));
+  const unit = ([a, b, c, d, e, f]: mupdf.Matrix): Box => boundsOf([[e, f], [a + e, b + f], [c + e, d + f], [a + c + e, b + d + f]]);
+  const device = new mupdf.Device({
+    fillPath(path, _evenOdd, matrix, space, color, alpha) {
+      const paint = hex(toRgb(space, color as number[]), alpha);
+      const parts = outlines(path, matrix).filter((outline) => outline.points.length > 1);
+      const rectangles = parts.map((outline) => ({ whole: boundsOf(outline.points), radius: rectangle(outline, boundsOf(outline.points)) }));
+      if (rectangles.some(({ radius }) => radius === undefined)) {
+        const box = seen(boundsOf(parts.flatMap((outline) => outline.points)));
+        if (box && paint !== "#ffffff") drawings.arts.push({ box, filled: true });
+        return;
+      }
+      for (const { whole, radius } of rectangles) {
+        const box = seen(whole);
+        if (!box) continue;
+        if (tall(box) < THIN && wide(box) > 2 * tall(box)) drawings.rules.push({ flat: true, at: (box[1] + box[3]) / 2, from: box[0], to: box[2], width: tall(box), color: paint });
+        else if (wide(box) < THIN && tall(box) > 2 * wide(box)) drawings.rules.push({ flat: false, at: (box[0] + box[2]) / 2, from: box[1], to: box[3], width: wide(box), color: paint });
+        else if (paint !== "#ffffff") drawings.panels.push({ box, fill: paint, radius: radius! });
+      }
+    },
+    strokePath(path, stroke, matrix, space, color, alpha) {
+      const paint = hex(toRgb(space, color as number[]), alpha);
+      const width = Math.max(0.25, stroke.getLineWidth() * Math.sqrt(Math.abs(matrix[0] * matrix[3] - matrix[1] * matrix[2])));
+      if (paint === "#ffffff") return;
+      for (const outline of outlines(path, matrix)) {
+        const whole = boundsOf(outline.points);
+        const box = seen(whole);
+        if (!box || (!outline.lines.length && !outline.curved)) continue;
+        const radius = outline.closed ? rectangle(outline, whole) : undefined;
+        if (radius !== undefined && wide(box) > THIN && tall(box) > THIN) {
+          const same = drawings.panels.at(-1);
+          if (same && !same.border && same.box.every((edge, index) => Math.abs(edge - box[index]!) < 1)) same.border = { color: paint, width };
+          else drawings.panels.push({ box, border: { color: paint, width }, radius });
+          continue;
+        }
+        const straight = !outline.curved && outline.lines.every(([[x0, y0], [x1, y1]]) => Math.abs(x0 - x1) < 0.3 || Math.abs(y0 - y1) < 0.3);
+        if (!straight) {
+          drawings.arts.push({ box, filled: false });
+          continue;
+        }
+        for (const [start, end] of outline.lines) {
+          const line = seen(boundsOf([start, end]));
+          if (!line) continue;
+          const flat = wide(line) >= tall(line);
+          if (Math.max(wide(line), tall(line)) < width) continue;
+          drawings.rules.push(flat ? { flat, at: line[1], from: line[0], to: line[2], width, color: paint } : { flat, at: line[0], from: line[1], to: line[3], width, color: paint });
+        }
+      }
+    },
+    fillShade(shade, matrix) {
+      const [x0, y0, x1, y1] = shade.getBounds();
+      const box = seen(Number.isFinite(x0) && Math.abs(x0) < 1e6 ? boundsOf([[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]): Point => [matrix[0] * x! + matrix[2] * y! + matrix[4], matrix[1] * x! + matrix[3] * y! + matrix[5]])) : area);
+      if (box) drawings.panels.push({ box, fill: "shade", radius: 0 });
+    },
+    fillImage(_image, matrix) { const box = seen(unit(matrix)); if (box) drawings.images.push(box); },
+    fillImageMask(_image, matrix) { const box = seen(unit(matrix)); if (box) drawings.images.push(box); },
+    clipPath(path, _evenOdd, matrix) { clipPath(path, matrix); },
+    clipStrokePath(path, _stroke, matrix) { clipPath(path, matrix); },
+    clipText() { clip(clips.at(-1)!); },
+    clipStrokeText() { clip(clips.at(-1)!); },
+    clipImageMask(_image, matrix) { clip(unit(matrix)); },
+    popClip() { clips.pop(); },
+    beginMask() { masks++; },
+    endMask() { masks--; clip(clips.at(-1)!); },
+    beginTile(box) { const shown = seen(box as Box); if (shown) drawings.arts.push({ box: shown, filled: true }); tiles++; return 0; },
+    endTile() { tiles--; },
+    ignoreText() { drawings.hiddenText = true; },
+    fillText(text, matrix) {
+      text.walk({
+        showGlyph(_font, place, _glyph, code) {
+          if (code <= 0xffff) return;
+          const [x, y] = [place[4] * matrix[0] + place[5] * matrix[2] + matrix[4], place[4] * matrix[1] + place[5] * matrix[3] + matrix[5]];
+          drawings.beyond.set(`${Math.round(x)} ${Math.round(y)}`, String.fromCodePoint(code));
+        },
+      });
+    },
+  });
+  page.runPageContents(device, mupdf.Matrix.identity);
+  page.runPageWidgets(device, mupdf.Matrix.identity);
+  device.close();
+  const shades = drawings.panels.filter((panel) => panel.fill === "shade");
+  if (shades.length) {
+    // A gradient becomes its middle color.
+    const pixmap = page.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, false);
+    const [pixels, stride, left, top] = [pixmap.getPixels(), pixmap.getStride(), pixmap.getX(), pixmap.getY()];
+    for (const panel of shades) {
+      const at = (Math.round(panel.box[1] + 3) - top) * stride + (Math.round((panel.box[0] + panel.box[2]) / 2) - left) * 3;
+      panel.fill = hex([...pixels.slice(at, at + 3)].map((value) => value / 255), 1);
+    }
+    pixmap.destroy();
+  }
+  return drawings;
+}
+
+export interface Grid {
+  box: Box;
+  columns: number[];
+  rows: number[];
+  cells: { row: number; column: number; rowSpan: number; columnSpan: number; box: Box; borders: { top?: Border; right?: Border; bottom?: Border; left?: Border } }[];
+}
+
+/** Values close to each other become one. */
+function steps(values: number[]): number[] {
+  const groups: number[][] = [];
+  for (const value of values.toSorted((a, b) => a - b)) {
+    if (groups.length && value - groups.at(-1)!.at(-1)! < 4) groups.at(-1)!.push(value);
+    else groups.push([value]);
+  }
+  return groups.map((group) => (group[0]! + group.at(-1)!) / 2);
+}
+
+/** Tables drawn with lines that cross. */
+export function gridOf(rules: Rule[]): Grid[] {
+  const touch = (a: Rule, b: Rule): boolean => (a.flat === b.flat ? Math.abs(a.at - b.at) < 2 && a.from < b.to + 2 && b.from < a.to + 2 : a.from < b.at + 3 && a.to > b.at - 3 && b.from < a.at + 3 && b.to > a.at - 3);
+  const groups: Rule[][] = [];
+  for (const rule of rules) {
+    const joined = groups.filter((group) => group.some((other) => touch(rule, other)));
+    for (const group of joined) groups.splice(groups.indexOf(group), 1);
+    groups.push([rule, ...joined.flat()]);
+  }
+  return groups.flatMap((group) => {
+    const flat = group.filter((rule) => rule.flat), upright = group.filter((rule) => !rule.flat);
+    if (!flat.length || !upright.length) return [];
+    const columns = steps([...upright.map((rule) => rule.at), Math.min(...flat.map((rule) => rule.from)), Math.max(...flat.map((rule) => rule.to))]);
+    const rows = steps([...flat.map((rule) => rule.at), Math.min(...upright.map((rule) => rule.from)), Math.max(...upright.map((rule) => rule.to))]);
+    const wideCount = columns.length - 1, tallCount = rows.length - 1;
+    if (wideCount < 1 || tallCount < 1 || wideCount * tallCount < 2) return [];
+    // The line on an edge between two places, if it is drawn over most of it.
+    const drawn = (lines: Rule[], at: number, from: number, to: number): Border | undefined => {
+      const own = lines.filter((rule) => Math.abs(rule.at - at) < 3 && rule.from < to && rule.to > from);
+      const length = own.reduce((sum, rule) => sum + Math.min(rule.to, to) - Math.max(rule.from, from), 0);
+      return length > 0.6 * (to - from) ? { color: own[0]!.color, width: own[0]!.width } : undefined;
+    };
+    const place = Array.from({ length: tallCount }, () => new Array<number>(wideCount).fill(-1));
+    const cells: Grid["cells"] = [];
+    for (let row = 0; row < tallCount; row++) for (let column = 0; column < wideCount; column++) {
+      if (place[row]![column]! >= 0) continue;
+      let columnSpan = 1, rowSpan = 1;
+      while (column + columnSpan < wideCount && place[row]![column + columnSpan]! < 0 && !drawn(upright, columns[column + columnSpan]!, rows[row]!, rows[row + 1]!)) columnSpan++;
+      const open = (next: number): boolean => Array.from({ length: columnSpan }, (_, index) => column + index).every((each) => place[next]![each]! < 0 && !drawn(flat, rows[next]!, columns[each]!, columns[each + 1]!));
+      while (row + rowSpan < tallCount && open(row + rowSpan)) rowSpan++;
+      for (let y = row; y < row + rowSpan; y++) for (let x = column; x < column + columnSpan; x++) place[y]![x] = cells.length;
+      const box: Box = [columns[column]!, rows[row]!, columns[column + columnSpan]!, rows[row + rowSpan]!];
+      cells.push({ row, column, rowSpan, columnSpan, box, borders: { top: drawn(flat, box[1], box[0], box[2]), bottom: drawn(flat, box[3], box[0], box[2]), left: drawn(upright, box[0], box[1], box[3]), right: drawn(upright, box[2], box[1], box[3]) } });
+    }
+    return cells.length < 2 ? [] : [{ box: [columns[0]!, rows[0]!, columns.at(-1)!, rows.at(-1)!] as Box, columns, rows, cells }];
+  });
+}
