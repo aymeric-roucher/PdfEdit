@@ -5,7 +5,7 @@
 .crop-shade > div { position: absolute; box-shadow: 0 0 0 9999px #0008; }
 .crop-frame { position: absolute; outline: 2px solid var(--accent); cursor: move; touch-action: none; }
 .handle { position: absolute; width: 44px; height: 44px; margin: -22px; padding: 0; border: 0; background: none; touch-action: none; }
-.handle::after { content: ""; position: absolute; inset: 14px; border: 2px solid white; border-radius: 50%; background: #1f6f54; box-shadow: 0 0 3px #0006; }
+.handle::after { content: ""; position: absolute; inset: 14px; border: 2px solid white; border-radius: 50%; background: var(--accent); box-shadow: 0 0 3px #0006; }
 .handle.n, .handle.s { left: 50%; cursor: ns-resize; }
 .handle.e, .handle.w { top: 50%; cursor: ew-resize; }
 .handle.nw, .handle.se { cursor: nwse-resize; }

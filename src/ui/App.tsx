@@ -1,12 +1,15 @@
-import { FilePen, Search } from "lucide-react";
+import { Check, Search } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { SCREENS } from "../screens";
 import { SITE } from "../site";
 import { CATALOG, entryOf, SECTIONS, type Entry } from "../catalog";
 import { toolById } from "../tools";
-import type { Tool } from "../types";
+import type { InputFile, Tool } from "../types";
+import { DropZone } from "./DropZone";
+import { accepts } from "./files";
 import { GenericTool } from "./GenericTool";
 import { pageTitle } from "./head";
+import { HeroPicture } from "./HeroPicture";
 import { go, usePath } from "./router";
 
 const COMMON = ["Edit PDF", "Merge PDF", "Compress PDF", "Sign PDF", "Convert a PDF"];
@@ -23,27 +26,64 @@ function search(query: string): { entry: Entry; tool: Tool }[] {
   });
 }
 
-function Links({ items }: { items: { href: string; name: string; blurb: string; icon: Entry["icon"] }[] }) {
-  return <ul className="tools">{items.map(({ href, name, blurb, icon: Icon }) => <li key={href}><a href={href}><Icon aria-hidden className="tool-icon" /><span><b>{name}</b><small>{blurb}</small></span></a></li>)}</ul>;
+interface LinkItem { href: string; name: string; blurb: string; icon: Entry["icon"]; section: Entry["section"] }
+
+function Badge({ icon: Icon, section }: Pick<LinkItem, "icon" | "section">) {
+  return <span className={`badge ${section}`}><Icon aria-hidden /></span>;
 }
 
-const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon }));
+function Links({ items, files = [] }: { items: LinkItem[]; files?: InputFile[] }) {
+  return (
+    <ul className="tools">
+      {items.map(({ href, name, blurb, icon, section }) => (
+        <li key={href}><a href={href} onClick={(event) => { if (files.length) { event.preventDefault(); go(href, files); } }}><Badge icon={icon} section={section} /><span><b>{name}</b><small>{blurb}</small></span></a></li>
+      ))}
+    </ul>
+  );
+}
+
+const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon, section: entry.section }));
+
+/** The entries that can take these files. One that takes anything is only for files that are not PDFs. */
+function fitting(files: InputFile[]): Entry[] {
+  const pdfs = files.every((file) => accepts([".pdf"], file.name));
+  return CATALOG.filter(({ tools: [first] }) => first!.max !== 0 && (first!.accept.length ? files.every((file) => accepts(first!.accept, file.name)) : !pdfs) && files.length <= (first!.max ?? Infinity));
+}
 
 function Home() {
   const [query, setQuery] = useState("");
+  const [files, setFiles] = useState<InputFile[]>([]);
   const found = search(query);
+  if (files.length) {
+    return (
+      <main className="home">
+        <h1>What do you want to do?</h1>
+        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${files[0]!.name}`}. <button type="button" className="link" onClick={() => setFiles([])}>Choose another file</button></p>
+        <Links items={entryLinks(fitting(files))} files={files} />
+      </main>
+    );
+  }
   return (
     <main className="home">
-      <h1>Every PDF tool, free</h1>
-      <p className="lead">No account, no limits, no watermark. Your files stay on your device.</p>
-      <label className="search"><Search aria-hidden /><input type="search" placeholder="What do you want to do?" aria-label="Search the tools" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-      {query.trim() ? (
-        <section>
-          <h2>{found.length ? "Tools found" : "No tool found"}</h2>
-          <Links items={found.map(({ entry, tool }) => ({ href: `/${tool.id}`, name: tool === entry.tools[0] ? entry.name : tool.name, blurb: tool === entry.tools[0] ? entry.blurb : tool.blurb, icon: entry.icon }))} />
-          {!found.length && <p>Try a simpler word, like "sign" or "word".</p>}
-        </section>
-      ) : SECTIONS.map((section) => <section key={section}><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
+      <div className="hero">
+        <div>
+          <h1>Every PDF tool. Free.</h1>
+          <p className="lead">Edit, sign, convert and organize your PDFs, right in your browser.</p>
+          <DropZone accept={[]} multiple onFiles={setFiles} />
+          <ul className="promises">{["No account", "No limits", "No watermark", "Files stay on your device"].map((text) => <li key={text}><Check aria-hidden /> {text}</li>)}</ul>
+        </div>
+        <HeroPicture />
+      </div>
+      <section id="tools">
+        <div className="section-head">
+          <h2>{query.trim() ? (found.length ? "Tools found" : "No tool found") : "Everyday"}</h2>
+          <label className="search"><Search aria-hidden /><input type="search" placeholder="Search all the tools" aria-label="Search all the tools" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
+        </div>
+        {query.trim()
+          ? <><Links items={found.map(({ entry, tool }) => ({ href: `/${tool.id}`, name: tool === entry.tools[0] ? entry.name : tool.name, blurb: tool === entry.tools[0] ? entry.blurb : tool.blurb, icon: entry.icon, section: entry.section }))} />{!found.length && <p>Try a simpler word, like "sign" or "word".</p>}</>
+          : <Links items={entryLinks(CATALOG.filter((entry) => entry.section === "Everyday"))} />}
+      </section>
+      {!query.trim() && SECTIONS.slice(1).map((section) => <section key={section}><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
     </main>
   );
 }
@@ -63,7 +103,7 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   const main = tool === entry.tools[0];
   return (
     <main className={`tool ${tool.screen ?? ""}`}>
-      <header><h1>{main ? entry.name : tool.name}</h1><p className="lead">{main && !entry.choice ? entry.blurb : tool.blurb}</p></header>
+      <header><Badge icon={entry.icon} section={entry.section} /><h1>{main ? entry.name : tool.name}</h1><p className="lead">{main && !entry.choice ? entry.blurb : tool.blurb}</p></header>
       {entry.choice && <Variants entry={entry} tool={tool} />}
       {ready ? <Suspense fallback={<p role="status" className="muted">Loading</p>}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense> : <div className="drop" />}
       <aside className="related"><h2>More tools</h2><Links items={entryLinks(CATALOG.filter((other) => other.section === entry.section && other !== entry).slice(0, 6))} /></aside>
@@ -82,7 +122,7 @@ export function App({ initialPath }: { initialPath?: string }) {
   return (
     <>
       <header className="top">
-        <a href="/" className="brand"><FilePen aria-hidden /> {SITE.name}</a>
+        <a href="/" className="brand"><img src="/favicon.svg" alt="" /> {SITE.name}</a>
         <nav aria-label="Main tools">{CATALOG.filter(({ name }) => COMMON.includes(name)).map((entry) => <a key={entry.name} href={address(entry)} aria-current={tool && entryOf.get(tool.id) === entry ? "page" : undefined}>{entry.name}</a>)}</nav>
         <a href="/" className="all">All tools</a>
       </header>

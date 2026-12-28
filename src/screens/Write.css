@@ -3,7 +3,7 @@
 .write .tool-button { min-width: 54px; padding: 4px 5px; }
 .write .context { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 6px; border-top: 1px solid var(--line); }
 .write .context input { flex: 1; max-width: 420px; }
-.desk { background: light-dark(#ece8df, #131210); border-radius: 16px; padding: 24px 16px; }
+.desk { background: var(--wash); border-radius: 16px; padding: 24px 16px; }
 .write .settings { gap: 16px; margin-top: 16px; }
 .write .settings label { display: flex; align-items: center; gap: 8px; }
 .write .settings input { width: 220px; }
@@ -15,18 +15,18 @@
 .written[data-paper="Letter"], .written[data-paper="Legal"] { max-width: 816px; }
 .written[data-paper="A5"] { max-width: 559px; }
 .written[data-paper="A3"] { max-width: 1123px; }
-.written.empty > :first-child::before { content: "Write here"; color: #8d877c; position: absolute; pointer-events: none; }
+.written.empty > :first-child::before { content: "Write here"; color: #858b98; position: absolute; pointer-events: none; }
 .written h1 { font-size: 24pt; line-height: 1.2; margin: 0 0 12pt; letter-spacing: 0; font-weight: 700; }
 .written h2 { font-size: 16pt; line-height: 1.3; margin: 16pt 0 6pt; font-weight: 700; }
 .written h3 { font-size: 12.5pt; margin: 12pt 0 4pt; font-weight: 700; }
 .written p, .written > div { margin: 0 0 8pt; }
 .written ul, .written ol { margin: 0 0 8pt; padding-left: 22pt; list-style: revert; }
-.written blockquote { margin: 0 0 8pt; padding-left: 12pt; border-left: 2pt solid #b9b2a5; color: #55504a; }
-.written a { color: #1f6f54; }
+.written blockquote { margin: 0 0 8pt; padding-left: 12pt; border-left: 2pt solid #b6bcc8; color: #55504a; }
+.written a { color: var(--accent); }
 .written img { max-width: 100%; cursor: pointer; }
 .written table { border-collapse: collapse; width: 100%; margin: 0 0 10pt; }
-.written td, .written th { border: 0.75pt solid #b9b2a5; padding: 4pt 6pt; vertical-align: top; text-align: left; min-width: 24px; }
-.written hr.page-break { border: 0; border-top: 2px dashed #b9b2a5; margin: 24px -2cm; }
+.written td, .written th { border: 0.75pt solid #b6bcc8; padding: 4pt 6pt; vertical-align: top; text-align: left; min-width: 24px; }
+.written hr.page-break { border: 0; border-top: 2px dashed #b6bcc8; margin: 24px -2cm; }
 
 @media (max-width: 860px) {
   .write .tool-bar { margin-inline: -8px; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }

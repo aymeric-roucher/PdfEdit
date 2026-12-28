@@ -2,7 +2,7 @@ html.editing { overflow: hidden; }
 .center-text { text-align: center; }
 .keep-editing { margin-top: 16px; }
 
-.editor-shell { position: fixed; inset: 0 0 auto; z-index: 20; height: 100dvh; display: flex; flex-direction: column; background: var(--paper); --desk: light-dark(#e6e1d6, #100f0e); user-select: none; -webkit-user-select: none; }
+.editor-shell { position: fixed; inset: 0 0 auto; z-index: 20; height: 100dvh; display: flex; flex-direction: column; background: var(--paper); --desk: var(--wash); user-select: none; -webkit-user-select: none; }
 .editor-shell[hidden] { display: none; }
 .editor-shell .icon { flex: none; }
 .editor-shell .icon[aria-pressed="true"] { background: var(--soft); color: var(--accent); }
@@ -50,7 +50,7 @@ html.editing { overflow: hidden; }
 .as-link { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .colors { display: flex; align-items: center; gap: 2px; }
 .swatch { position: relative; display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
-.swatch::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: var(--swatch); border: 1px solid light-dark(#0003, #fff6); }
+.swatch::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: var(--swatch); border: 1px solid #0003; }
 .swatch[aria-pressed="true"]::before { outline: 2px solid var(--accent); outline-offset: 2px; }
 .swatch.other svg { position: absolute; width: 14px; height: 14px; color: #fff; mix-blend-mode: difference; }
 .swatch.other input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
@@ -69,9 +69,9 @@ html.editing { overflow: hidden; }
 .object path { pointer-events: visiblePainted; }
 .picture-zone { fill: transparent; stroke: transparent; vector-effect: non-scaling-stroke; }
 .picture-zone:hover { stroke: var(--accent); stroke-width: 1.5px; }
-.object.annotation:hover rect { stroke: #1f6f54; stroke-width: 1px; }
+.object.annotation:hover rect { stroke: var(--accent); stroke-width: 1px; }
 .zone { fill: #000000cc; stroke: #000; }
-.link-zone { fill: #1f6f5422; stroke: #1f6f54; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.link-zone { fill: var(--accent)22; stroke: var(--accent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .scan { position: absolute; top: 12px; left: 50%; translate: -50% 0; width: max-content; max-width: 90%; padding: 6px 14px; border-radius: 8px; background: #1f1d1acc; color: #fff; font-size: 0.9rem; pointer-events: none; }
 
 /* The sizes of the texts are in points, the unit of the PDF: --pt is a point on the screen. */
@@ -80,31 +80,31 @@ html.editing { overflow: hidden; }
 .text-box.wraps { width: 100%; }
 .text-box span { position: relative; line-height: 0; }
 .text-host.active .text-box { pointer-events: auto; cursor: text; }
-.text-host.active .text-box:hover { outline-color: #1f6f54; background: #1f6f541a; }
-.text-host.active .text-box:focus { outline: 1.5px solid #1f6f54; background: none; }
+.text-host.active .text-box:hover { outline-color: var(--accent); background: var(--accent)1a; }
+.text-host.active .text-box:focus { outline: 1.5px solid var(--accent); background: none; }
 .text-host.open .text-box, .text-host.open .text-box span { color: var(--color); }
 .text-bench { position: fixed; top: 0; left: 0; width: 100%; visibility: hidden; pointer-events: none; }
 
-.sheet .field-box { position: absolute; min-height: 0; margin: 0; padding: 0 calc(var(--pt) * 2); box-shadow: none; border: 1px solid #1f6f5466; border-radius: 1px; background: #1f6f5414; color: transparent; caret-color: #111; font: calc(var(--pt) * var(--size)) / 1.2 "Liberation Sans", Arial, sans-serif; }
-.sheet .field-box:not(:disabled):hover { border-color: #1f6f54; background: #1f6f5426; }
-.sheet .field-box:is(:focus, .changed) { color: #111; background: #f3f8f5; }
-.sheet .field-box:focus { outline: 2px solid #1f6f54; outline-offset: 0; }
-.sheet .field-box.required { border-color: #a8321f; }
+.sheet .field-box { position: absolute; min-height: 0; margin: 0; padding: 0 calc(var(--pt) * 2); box-shadow: none; border: 1px solid var(--accent)66; border-radius: 1px; background: var(--accent)14; color: transparent; caret-color: #111; font: calc(var(--pt) * var(--size)) / 1.2 "Liberation Sans", Arial, sans-serif; }
+.sheet .field-box:not(:disabled):hover { border-color: var(--accent); background: var(--accent)26; }
+.sheet .field-box:is(:focus, .changed) { color: #111; background: #f2f6ff; }
+.sheet .field-box:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+.sheet .field-box.required { border-color: var(--danger); }
 .sheet .field-box:disabled { pointer-events: none; opacity: 1; }
 .sheet .field-box:is(.check, .radio) { appearance: none; padding: 0; display: grid; place-items: center; cursor: pointer; }
 .sheet .field-box.radio { border-radius: 50%; }
 .sheet .field-box.changed.check:checked::after { content: ""; width: 38%; height: 68%; border: solid #111; border-width: 0 calc(var(--pt) * 1.6) calc(var(--pt) * 1.6) 0; rotate: 42deg; translate: 0 -8%; }
 .sheet .field-box.changed.radio:checked::after { content: ""; width: 50%; height: 50%; border-radius: 50%; background: #111; }
-.sheet .field-box.signature { color: #1f6f54; font-family: inherit; cursor: pointer; }
+.sheet .field-box.signature { color: var(--accent); font-family: inherit; cursor: pointer; }
 .sheet textarea.field-box { resize: none; }
 .sheet select.field-box { appearance: none; }
-.field-outline { position: absolute; display: grid; align-items: center; border: 1.5px solid #1f6f54; background: #1f6f541f; color: #124434; font-size: 12px; cursor: move; overflow: hidden; }
+.field-outline { position: absolute; display: grid; align-items: center; border: 1.5px solid var(--accent); background: var(--accent)1f; color: #0b3bc4; font-size: 12px; cursor: move; overflow: hidden; }
 .field-outline span { padding: 0 4px; white-space: nowrap; }
 
-.frame { position: absolute; cursor: move; touch-action: none; outline: 1.5px solid #1f6f54; outline-offset: 3px; }
+.frame { position: absolute; cursor: move; touch-action: none; outline: 1.5px solid var(--accent); outline-offset: 3px; }
 .frame.still { pointer-events: none; }
 .frame.around-text { pointer-events: none; outline: none; }
-.handle { position: absolute; width: 12px; height: 12px; margin: -6px; border: 1.5px solid #1f6f54; border-radius: 50%; background: #fff; touch-action: none; pointer-events: auto; }
+.handle { position: absolute; width: 12px; height: 12px; margin: -6px; border: 1.5px solid var(--accent); border-radius: 50%; background: #fff; touch-action: none; pointer-events: auto; }
 .handle::after { content: ""; position: absolute; inset: -8px; }
 .handle.nw, .handle.se { cursor: nwse-resize; }
 .handle.ne, .handle.sw { cursor: nesw-resize; }
@@ -112,7 +112,7 @@ html.editing { overflow: hidden; }
 .handle.side.w { left: -7px; }
 .handle.side.e { left: calc(100% + 7px); }
 .handle.corner { left: calc(100% + 7px); top: calc(100% + 7px); cursor: nwse-resize; }
-.grip { position: absolute; bottom: calc(100% + 7px); left: -4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; border: 0; border-radius: 8px; background: #1f6f54; color: #fff; cursor: move; touch-action: none; pointer-events: auto; }
+.grip { position: absolute; bottom: calc(100% + 7px); left: -4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; border: 0; border-radius: 8px; background: var(--accent); color: #fff; cursor: move; touch-action: none; pointer-events: auto; }
 .grip { opacity: 0.92; }
 .grip.beside { bottom: auto; top: -4px; left: -44px; }
 .grip svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
@@ -148,7 +148,7 @@ html.editing { overflow: hidden; }
 .tabs button { flex: 1; min-height: 44px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
 .tabs [aria-selected="true"] { background: var(--card); font-weight: 600; box-shadow: 0 1px 3px #0002; }
 .pad { width: 100%; aspect-ratio: 400 / 160; border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: none; cursor: crosshair; }
-.pad .rule { stroke: #cfc9bd; stroke-dasharray: 4 4; }
+.pad .rule { stroke: #d3d8e2; stroke-dasharray: 4 4; }
 .sign-dialog .row { justify-content: space-between; flex-wrap: nowrap; }
 .hands { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
 .hands button { min-height: 56px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fff; text-align: left; font-size: 28px; line-height: 1.3; white-space: nowrap; overflow: hidden; cursor: pointer; }

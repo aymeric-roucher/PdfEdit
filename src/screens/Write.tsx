@@ -13,7 +13,7 @@ const DOCUMENT_STYLE = `
   body { font: 11pt/1.5 Helvetica, Arial, sans-serif; color: #1f1d1a; margin: 0; overflow-wrap: anywhere; }
   h1 { font-size: 24pt; line-height: 1.2; margin: 0 0 12pt; } h2 { font-size: 16pt; line-height: 1.3; margin: 16pt 0 6pt; } h3 { font-size: 12.5pt; margin: 12pt 0 4pt; }
   p, div { margin: 0 0 8pt; } ul, ol { margin: 0 0 8pt; padding-left: 22pt; } blockquote { margin: 0 0 8pt; padding-left: 12pt; border-left: 2pt solid #b9b2a5; color: #55504a; }
-  a { color: #1f6f54; } img { max-width: 100%; }
+  a { color: #1a56ff; } img { max-width: 100%; }
   table { border-collapse: collapse; width: 100%; margin: 0 0 10pt; } td, th { border: 0.75pt solid #b9b2a5; padding: 4pt 6pt; vertical-align: top; text-align: left; }`;
 
 const KEPT = new Set(["P", "H1", "H2", "H3", "BLOCKQUOTE", "B", "STRONG", "I", "EM", "U", "S", "SUB", "SUP", "UL", "OL", "LI", "A", "IMG", "TABLE", "THEAD", "TBODY", "TR", "TD", "TH", "BR", "HR", "DIV", "SPAN"]);

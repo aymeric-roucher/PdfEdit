@@ -137,7 +137,7 @@ function CornerEditor({ shot, onDone, onCancel }: { shot: Shot; onDone: (corners
     context.fillStyle = "#000";
     context.fillRect(0, 0, 220, 220);
     context.drawImage(photo, x * photo.width - reach, y * photo.height - reach, reach * 2, reach * 2, 0, 0, 220, 220);
-    context.strokeStyle = "#1f6f54";
+    context.strokeStyle = "#1a56ff";
     context.lineWidth = 3;
     context.beginPath();
     context.moveTo(110, 70); context.lineTo(110, 150); context.moveTo(70, 110); context.lineTo(150, 110);

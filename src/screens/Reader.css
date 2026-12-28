@@ -1,4 +1,4 @@
-.reader { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: light-dark(#e4dfd4, #100f0e); }
+.reader { position: fixed; inset: 0; z-index: 30; display: flex; flex-direction: column; background: var(--wash); }
 .reader-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 4px 8px; background: var(--card); border-bottom: 1px solid var(--line); }
 .reader-bar .rare { display: flex; align-items: center; gap: 2px; flex-wrap: wrap; margin-left: auto; }
 .reader-body { flex: 1; min-height: 0; display: flex; position: relative; }
@@ -10,7 +10,7 @@
 .page-text > div { position: absolute; transform-origin: 0 0; white-space: pre; color: transparent; font-family: sans-serif; cursor: text; }
 .page-text ::selection { background: #2f7fd455; color: transparent; }
 .page-link { position: absolute; padding: 0; border: 0; background: none; cursor: pointer; }
-.page-link:hover { background: #1f6f5422; }
+.page-link:hover { background: var(--accent)22; }
 .hit { position: absolute; background: #ffd54a88; mix-blend-mode: multiply; }
 .hit.current { background: #ff8f1faa; }
 .dark-pages .live-page { background: #000; }
