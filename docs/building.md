@@ -17,3 +17,7 @@ Everything runs in the visitor's browser. There is no server, so there is nothin
 - Words are short and plain. No em dashes, no unexplained acronyms, no selling.
 - Tests: `tests/*.test.ts` for operations (Vitest, in Node) and `tests/*.spec.ts` for the page (Playwright). Few, parameterized, checking the content of the result.
 - Temporary files go in `tmp/`.
+
+## Sharing the computer
+
+People work on this computer. LibreOffice, Playwright, Chrome and full test runs go through `tmp/one.sh <command>`, which lets one run at a time for the whole project. Never start them directly, in the background, in a loop with `&`, or with automatic retries. Close every browser that a script opens.

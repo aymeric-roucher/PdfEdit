@@ -5,7 +5,7 @@ export default defineConfig({
   testMatch: "*.spec.ts",
   outputDir: "tmp/playwright",
   fullyParallel: true,
-  workers: 4,
+  workers: 2,
   use: { baseURL: "http://localhost:5199", channel: "chrome" },
   webServer: { command: "npm run dev", url: "http://localhost:5199", reuseExistingServer: true },
   projects: [
