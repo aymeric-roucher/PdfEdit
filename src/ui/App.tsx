@@ -5,6 +5,7 @@ import { SITE } from "../site";
 import { CATALOG, entryOf, SECTIONS, type Entry } from "../catalog";
 import { HEADINGS } from "../headings";
 import { GROUPS, maxFiles, toolById, TOOLS } from "../tools";
+import type { PdfSummary } from "../engine/api";
 import type { InputFile, Tool } from "../types";
 import { Boundary } from "./Boundary";
 import { DownloadNotice } from "./DownloadNotice";
@@ -15,7 +16,7 @@ import { GuideText } from "./GuideText";
 import { HOME_TITLE, pageTitle } from "./head";
 import { HeroPicture } from "./HeroPicture";
 import { Badge, Links, tint } from "./Links";
-import { focusOn, keepFocus } from "./live";
+import { focusOn, keepFocus, say } from "./live";
 import { go, PageContext, useHeld, usePages, useShown } from "./router";
 import { PdfImage } from "./Thumbnail";
 import { ToolSearch } from "./ToolSearch";
@@ -30,6 +31,10 @@ const QUESTIONS = [
   ["Does it work on a phone?", "Yes, in the browser, with nothing to install. The tools work with a finger. Only the answers written by the smart tools need a computer."],
 ] as const;
 
+const LARGE = 20e6;
+/** The tool that this very file asks for. */
+const askedBy = (file: InputFile, about: PdfSummary | null): string | undefined => (about?.locked ? "unlock-pdf" : about?.isForm ? "fill-pdf" : file.bytes.length > LARGE ? "compress-pdf" : undefined);
+
 const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon, color: entry.color }));
 
 /** Whether a tool can take these files. One that takes anything is only for files that are not PDFs. */
@@ -42,17 +47,20 @@ function Home() {
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<InputFile[]>([]);
   useHeld(files, files.length > 0);
+  const [about, setAbout] = useState<PdfSummary | null>(null);
   const searching = query.trim() !== "";
   useEffect(() => { if (searching) scrollTo(0, 0); }, [searching]); // the picture above goes away, which would push the search out of sight
   if (files.length) {
-    const fit = CATALOG.filter(({ tools: [first] }) => takes(first!, files));
+    const isPdf = files.length === 1 && accepts([".pdf"], files[0]!.name), asked = toolById.get((isPdf && askedBy(files[0]!, about)) || "");
+    const first = asked ? [{ href: `/${asked.id}`, name: asked.name, blurb: asked.blurb, icon: entryOf.get(asked.id)!.icon, color: entryOf.get(asked.id)!.color }] : [];
+    const fit = CATALOG.filter(({ tools }) => takes(tools[0]!, files) && tools[0] !== asked), left = 8 - first.length;
     return (
       <main className="home chosen" hidden={hidden}>
-        {!searching && files.length === 1 && accepts([".pdf"], files[0]!.name) && <PdfImage file={files[0]!} width={200} />}
+        {!searching && isPdf && <PdfImage file={files[0]!} width={200} onOpen={(summary) => { setAbout(summary); if (summary.locked) say("This file has a password"); }} />}
         <h1>What do you want to do?</h1>
-        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. <button type="button" className="link" onClick={() => { setFiles([]); setQuery(""); }}>Choose another file</button></p>
-        <ToolSearch title="Suggested" query={query} onQuery={setQuery} files={files} fits={(tool) => takes(tool, files)}><Links items={entryLinks(fit.slice(0, 8))} files={files} /></ToolSearch>
-        {fit.length > 8 && !searching && <section><h2>Other tools</h2><Links items={entryLinks(fit.slice(8))} files={files} /></section>}
+        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p>
+        <ToolSearch title="Suggested" query={query} onQuery={setQuery} files={files} fits={(tool) => takes(tool, files)}><Links items={[...first, ...entryLinks(fit.slice(0, left))]} files={files} /></ToolSearch>
+        {fit.length > left && !searching && <section><h2>Other tools</h2><Links items={entryLinks(fit.slice(left))} files={files} /></section>}
       </main>
     );
   }

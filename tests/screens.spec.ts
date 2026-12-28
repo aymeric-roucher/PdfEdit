@@ -399,3 +399,13 @@ test("a PDF is split by chapter when it has some, and says when it has none", as
   await expect(page.getByText("this file has none marked")).toBeVisible();
   await expect(page.getByRole("radio")).toHaveCount(4);
 });
+
+test("the home page says that a file is locked, and offers first what a file asks for", async ({ page }) => {
+  const locked = mupdf.Document.openDocument(makePdf(1), "application/pdf").asPDF()!.saveToBuffer("encrypt=aes-256,user-password=lilas,owner-password=lilas").asUint8Array().slice();
+  for (const [bytes, first, words] of [[locked, "Unlock PDF", "This file has a password."], [makePdf(1), "Fill", "With a.pdf."]] as const) {
+    await page.goto("/");
+    await give(page, pdf("a.pdf", bytes));
+    await expect(page.locator(".chosen .tools a").first()).toContainText(first);
+    await expect(page.locator(".chosen .lead")).toContainText(words);
+  }
+});

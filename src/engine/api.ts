@@ -13,6 +13,7 @@ export interface PdfSummary {
   pages: { width: number; height: number }[];
   locked: boolean; // it needs a password
   chapters: number; // its bookmarks of the first level
+  isForm: boolean;
 }
 
 const opened = new Map<string, mupdf.PDFDocument>();
@@ -32,13 +33,13 @@ const api = {
   open(key: string, bytes: Uint8Array): PdfSummary {
     const document = openPdf(bytes);
     opened.set(key, document);
-    if (document.needsPassword()) return { pages: [], locked: true, chapters: 0 };
+    if (document.needsPassword()) return { pages: [], locked: true, chapters: 0, isForm: false };
     try {
       const pages = Array.from({ length: document.countPages() }, (_, index) => {
         const [left, top, right, bottom] = document.loadPage(index).getBounds();
         return { width: right - left, height: bottom - top };
       });
-      return { pages, locked: false, chapters: (document.loadOutline() ?? []).filter(({ page }) => page !== undefined && page >= 0).length };
+      return { pages, locked: false, chapters: (document.loadOutline() ?? []).filter(({ page }) => page !== undefined && page >= 0).length, isForm: (document.getTrailer().get("Root", "AcroForm", "Fields").length ?? 0) > 0 };
     } catch (error) {
       throw explainDamage(error);
     }
