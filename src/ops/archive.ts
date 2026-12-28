@@ -151,6 +151,6 @@ export const toArchive: Op = async (files, options, { progress }) => {
     made.push(pdfFile(rename(file.name, "-pdfa"), bytes));
     progress((index + 1) / files.length);
   }
-  if (![...notes].some((note) => note.includes("still has a problem"))) notes.add("The result was checked for the common problems and has none. For a legal archive, confirm it with a certified validator such as veraPDF.");
+  if (![...notes].some((note) => note.includes("still has a problem"))) notes.add("The structure of the result was checked for the common problems of PDF/A, and has none. For a legal archive, confirm it with a certified validator such as veraPDF.");
   return { files: made, notes: [...notes] };
 };
