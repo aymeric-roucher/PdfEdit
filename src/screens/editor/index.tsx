@@ -10,7 +10,7 @@ import { save as download } from "../../ui/files";
 import { ResultView } from "../../ui/ResultView";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
-import { MoreMenu, OptionBar, ToolBar } from "./Bars";
+import { MoreMenu, OptionBar, StyleSheet, ToolBar } from "./Bars";
 import "./editor.css";
 import { FindPanel } from "./FindPanel";
 import { frameOf } from "./objects";
@@ -186,15 +186,17 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     const reveal = () => {
       const object = editor.object(place), sheet = view.querySelector<HTMLElement>(`[data-page="${place.page}"]`)!;
       if (!object || !sheet) return;
-      const caret = editor.typing && getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined, { top, bottom } = view.getBoundingClientRect(), frame = frameOf(object), sheetTop = sheet.getBoundingClientRect().top;
+      const over = shell.current!.querySelector(".style-sheet")?.getBoundingClientRect();
+      const caret = editor.typing && getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined, { top, bottom: end } = view.getBoundingClientRect(), frame = frameOf(object), sheetTop = sheet.getBoundingClientRect().top;
       const high = caret?.top ?? sheetTop + frame.y * editor.zoom, low = caret?.bottom ?? sheetTop + Math.min(frame.y + frame.h, frame.y + 60) * editor.zoom;
+      const bottom = over && over.bottom > end ? over.top : end; // on a phone the sheet covers the end of the page
       if (low > bottom - 16) view.scrollTop += low - bottom + 40;
       else if (high < top + 8) view.scrollTop -= top - high + 40;
     };
     const later = setTimeout(reveal, 60);
     visualViewport!.addEventListener("resize", reveal);
     return () => { clearTimeout(later); visualViewport!.removeEventListener("resize", reveal); };
-  }, [editor.typing?.id, editor.selected?.id]);
+  }, [editor.typing?.id, editor.selected?.id, editor.panel === "style"]);
 
   useEffect(() => {
     if (away) return;
@@ -271,6 +273,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       <ToolBar editor={editor} />
       {editor.panel === "more" && <MoreMenu editor={editor} />}
       <OptionBar editor={editor} />
+      {editor.panel === "style" && <StyleSheet editor={editor} />}
       <div className="editor-middle">
         {sizes.length > 1 && <nav className="thumbs" aria-label="Pages">{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label="" /></span>{page + 1}</button>)}</nav>}
         <div ref={scroller} className="sheets" tabIndex={-1}>

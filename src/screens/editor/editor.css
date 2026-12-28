@@ -54,6 +54,15 @@ html.editing { overflow: hidden; }
   .action[aria-pressed="true"] { color: var(--accent); font-weight: 600; }
   .as-link { border: 0; padding: 0; background: none; color: var(--accent); text-decoration: underline; cursor: pointer; }
   .colors { display: flex; align-items: center; gap: 2px; }
+  /* From which width an option of a text is in the bar. Under it, the option is in the Style sheet. */
+  .from-tablet, .from-laptop, .from-desktop, .until-tablet, .until-laptop { display: contents; }
+  .style-sheet { position: absolute; z-index: 5; top: 176px; right: max(12px, calc(50% - 470px)); display: grid; gap: 10px; width: 350px; padding: 14px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 8px 30px #0003; }
+  .style-sheet .toggles, .style-sheet .background { display: flex; align-items: center; gap: 2px; }
+  .style-sheet .background input { width: 44px; height: 44px; border-color: var(--field); border-radius: 12px; }
+  .style-sheet .background svg.lucide-droplet { display: none; }
+  .style-sheet .row > .action { margin-left: -10px; }
+  .style-sheet .colors { justify-content: space-between; }
+  .style-sheet select.font { width: 100%; min-height: 44px; }
   .swatch { position: relative; display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
   .swatch::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: var(--swatch); border: 1px solid #0003; }
   .swatch[aria-pressed="true"]::before { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -199,8 +208,13 @@ html.editing { overflow: hidden; }
   :is(.editor-shell, .side-page) .grip::after { content: ""; position: absolute; inset: -8px; }
 }
 
-/* The options of a text take two rows: a line between them would only float. */
-@media (max-width: 1249px) { .editor-shell .option-bar .end { padding-left: 0; border-left: 0; } }
+/* The options of a text stay on one row. */
+@media (min-width: 1440px) { .editor-shell :is(.action.style, .style-sheet, .backdrop.clear) { display: none; } }
+@media (max-width: 1439px) { .editor-shell .option-bar .from-desktop { display: none; } }
+@media (min-width: 1000px) { .editor-shell .until-laptop { display: none; } }
+@media (max-width: 999px) { .editor-shell .option-bar .from-laptop { display: none; } }
+@media (min-width: 761px) { .editor-shell .until-tablet { display: none; } }
+@media (min-width: 761px) and (max-width: 1099px) { .editor-shell .option-bar.for-text { flex-wrap: nowrap; gap: 6px 8px; .end { padding-left: 8px; } } }
 @media (max-width: 1099px) { .editor-shell .thumbs { display: none; } }
 
 @media (max-width: 760px) {
@@ -215,16 +229,22 @@ html.editing { overflow: hidden; }
     .option-bar { order: 2; flex-wrap: nowrap; justify-content: flex-start; gap: 4px 8px; overflow-x: auto; min-height: 54px; padding-right: 28px; border: 0; border-top: 1px solid var(--line); scrollbar-width: none; mask-image: var(--cut); }
     .option-bar > * { flex: none; }
     .option-bar > .hint { flex: 0 1 auto; min-width: min(100%, 300px); }
+    .option-bar > .style + .hint { min-width: 0; line-height: 1.25; }
     .option-bar .size input { width: 52px; }
-    .option-bar select.font { width: 116px; }
+    .option-bar .from-tablet { display: none; }
+    .option-bar.for-text { justify-content: space-between; gap: 0; padding: 4px 8px; mask-image: none; }
+    .option-bar .action.style, .option-bar.for-text .delete { display: grid; justify-items: center; align-content: center; gap: 0; min-width: 52px; padding: 2px 4px; font-size: 0.75rem; }
     .option-bar .end { display: contents; }
+    .option-bar .delete { order: -1; }
+    .option-bar .size { order: -2; }
     .option-bar .end > .action { flex: none; }
     &:has(.find-panel) .option-bar { display: none; }
     .editor-middle { order: 1; }
     .sheets { padding: 8px 0; }
     .sheet-place { margin-bottom: 10px; }
     .more-menu { inset: auto 8px max(8px, env(safe-area-inset-bottom)); width: auto; translate: none; }
-    .backdrop { background: #0005; }
+    .backdrop:not(.clear) { background: #0005; }
+    .style-sheet { inset: auto 8px max(8px, env(safe-area-inset-bottom)); width: auto; max-height: calc(100% - 16px); overflow-y: auto; }
     .page-number { display: none; }
     .editor-message { bottom: 130px; }
     .find-panel { position: absolute; z-index: 2; inset: auto 0 0; width: auto; max-height: 80%; overflow-y: auto; gap: 6px; padding-bottom: 0; border: 0; border-top: 1px solid var(--line); border-radius: 20px 20px 0 0; box-shadow: 0 -8px 30px #0003; }

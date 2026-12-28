@@ -1,5 +1,5 @@
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check, CheckSquare, Circle, CircleDot, Copy, CopyPlus, Droplet, Eraser, FormInput, Highlighter, Image as ImageIcon, Italic, Link2, List, ListChecks, Minus, MoreHorizontal, MousePointer2, MoveUpRight, PenLine, Plus, Search, Shapes, ShieldOff, Signature, Square, Stamp, StickyNote, Strikethrough, TextSelect, Trash2, Type, Underline, X, type LucideIcon } from "lucide-react";
-import { useEffect, useRef } from "react";
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check, CheckSquare, Circle, CircleDot, Copy, CopyPlus, Droplet, Eraser, FormInput, Highlighter, Image as ImageIcon, Italic, Link2, List, ListChecks, Minus, MoreHorizontal, MousePointer2, MoveUpRight, Palette, PenLine, Plus, Search, Shapes, ShieldOff, Signature, Square, Stamp, StickyNote, Strikethrough, TextSelect, Trash2, Type, Underline, X, type LucideIcon } from "lucide-react";
+import { useEffect, useRef, type ReactNode } from "react";
 import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
 import type { Editor, ToolName } from "./store";
 
@@ -101,7 +101,8 @@ function Size({ value, onChange }: { value: number; onChange: (size: number) => 
   );
 }
 
-function TextOptions({ editor, block }: { editor: Editor; block: TextBlock | null }) {
+/** The options of a text, for the bar and for the sheet that has those that do not fit in the bar. */
+function textParts(editor: Editor, block: TextBlock | null): Record<"size" | "weight" | "underlined" | "colors" | "font" | "alignment" | "background", ReactNode> {
   const style = (block && editor.currentStyle()) || editor.look.text, own = familyOf(style.font) ? null : style.name;
   const info = editor.fonts.ready.get(style.font), bold = info?.bold ?? style.font.includes("Bold"), italic = info?.italic ?? style.font.includes("Italic");
   const fonts = () => [...editor.fonts.ready].filter(([id]) => id.startsWith("doc:"));
@@ -123,25 +124,51 @@ function TextOptions({ editor, block }: { editor: Editor; block: TextBlock | nul
     const { fragments } = block!, left = Math.min(...fragments.map(({ xs }) => xs[0]!)), right = Math.max(...fragments.map((fragment) => fragment.right));
     void editor.relay(editor.selected ?? editor.typing!, { align: to, indent: 0, ...(block!.wraps ? {} : { left, right: right + 0.5 }) });
   };
-  return (
-    <>
-      <Size value={style.size} onChange={(size) => (block ? void editor.resize(size) : editor.setLook({ text: { ...style, size } }))} />
-      <span className="toggles">
-        <Toggle on={bold} label="Bold" icon={Bold} onClick={() => void variant(!bold, italic)} />
-        <Toggle on={italic} label="Italic" icon={Italic} onClick={() => void variant(bold, !italic)} />
-        {block && <Toggle on={Boolean(style.underline)} label="Underline" icon={Underline} onClick={underline} />}
-      </span>
-      <Colors value={style.color} onChange={setColor} />
+  return {
+    size: <Size value={style.size} onChange={(size) => (block ? void editor.resize(size) : editor.setLook({ text: { ...style, size } }))} />,
+    weight: <><Toggle on={bold} label="Bold" icon={Bold} onClick={() => void variant(!bold, italic)} /><Toggle on={italic} label="Italic" icon={Italic} onClick={() => void variant(bold, !italic)} /></>,
+    underlined: block && <Toggle on={Boolean(style.underline)} label="Underline" icon={Underline} onClick={underline} />,
+    colors: <Colors value={style.color} onChange={setColor} />,
+    font: (
       <select aria-label="Font" className="font" value={own ? style.font : familyOf(style.font)} onChange={(event) => void setFont(event.target.value.startsWith("doc:") ? event.target.value : `site:${event.target.value}-Regular`)}>
         {block && fonts().length > 0 && <optgroup label="In this PDF">{fonts().map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}</optgroup>}
         <optgroup label="Other fonts">{SITE_FONTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
       </select>
-      {block && (
-        <>
-          <span className="toggles">{([["left", "Align left", AlignLeft], ["center", "Center", AlignCenter], ["right", "Align right", AlignRight], ["justify", "Justify", AlignJustify]] as const).map(([to, label, icon]) => <Toggle key={to} on={block.align === to} label={label} icon={icon} onClick={() => align(to)} />)}</span>
-          <label className="background" title="Background"><Droplet aria-hidden /><input type="color" aria-label="Background color" value={block.background || "#ffffff"} onChange={(event) => editor.change(editor.selected ?? editor.typing!, { ...block, background: event.target.value }, "background")} />{block.background && <button type="button" className="icon" aria-label="No background" onMouseDown={keepFocus} onClick={() => editor.change(editor.selected ?? editor.typing!, { ...block, background: "" })}><X aria-hidden /></button>}</label>
-        </>
-      )}
+    ),
+    alignment: block && <span className="toggles">{([["left", "Align left", AlignLeft], ["center", "Center", AlignCenter], ["right", "Align right", AlignRight], ["justify", "Justify", AlignJustify]] as const).map(([to, label, icon]) => <Toggle key={to} on={block.align === to} label={label} icon={icon} onClick={() => align(to)} />)}</span>,
+    background: block && <label className="background" title="Background"><Droplet aria-hidden /><input type="color" aria-label="Background color" value={block.background || "#ffffff"} onChange={(event) => editor.change(editor.selected ?? editor.typing!, { ...block, background: event.target.value }, "background")} />{block.background && <button type="button" className="icon" aria-label="No background" onMouseDown={keepFocus} onClick={() => editor.change(editor.selected ?? editor.typing!, { ...block, background: "" })}><X aria-hidden /></button>}</label>,
+  };
+}
+
+function TextOptions({ editor, block }: { editor: Editor; block: TextBlock | null }) {
+  const { size, weight, underlined, colors, font, alignment, background } = textParts(editor, block), open = editor.panel === "style";
+  return (
+    <>
+      {size}
+      <span className={`toggles ${block ? "" : "from-tablet"}`}>{weight}<span className="from-tablet">{underlined}</span></span>
+      <span className="from-laptop">{colors}</span>
+      <span className="from-tablet">{font}</span>
+      <span className="from-desktop">{alignment}{background}</span>
+      <button type="button" className="action style" aria-expanded={open} aria-haspopup="dialog" onMouseDown={keepFocus} onClick={() => editor.set({ panel: open ? "" : "style" })}><Palette aria-hidden /> <span>Style</span></button>
+    </>
+  );
+}
+
+/** What does not fit in the bar. The page is not dimmed, to see what changes. */
+export function StyleSheet({ editor }: { editor: Editor }) {
+  const object = editor.object(editor.selected ?? editor.typing), block = object?.kind === "text" ? object : null;
+  if (!block && editor.tool !== "text") return null;
+  const { weight, underlined, colors, font, alignment, background } = textParts(editor, block);
+  return (
+    <>
+      <div className="backdrop clear" onMouseDown={keepFocus} onClick={() => editor.set({ panel: "" })} />
+      <div className="style-sheet" role="dialog" aria-label="Style">
+        <span className="until-laptop">{colors}</span>
+        <span className="until-tablet">{font}</span>
+        {block ? <div className="row"><span className="until-tablet">{underlined}</span>{alignment}</div> : <span className="until-tablet"><span className="toggles">{weight}</span></span>}
+        {block && <div className="row"><span className="muted">Background</span>{background}</div>}
+        {block && <div className="row"><Copies editor={editor} object={block} /></div>}
+      </div>
     </>
   );
 }
@@ -173,6 +200,13 @@ function PictureInput({ onFile, label, primary = false }: { onFile: (file: File)
 
 const canRepeat = ({ kind }: EditorObject): boolean => ["text", "picture", "ink", "stamp", "symbol", "shape", "cover"].includes(kind);
 
+const Copies = ({ editor, object }: { editor: Editor; object: EditorObject }) => (
+  <>
+    {canRepeat(object) && editor.sizes.length > 1 && <Action icon={CopyPlus} label="On every page" onClick={() => editor.toEveryPage()} />}
+    {(canRepeat(object) || object.kind === "field") && <Action icon={Copy} label="Duplicate" onClick={() => void editor.duplicate()} />}
+  </>
+);
+
 /** What can be changed in the selected object. */
 function ObjectOptions({ editor, object }: { editor: Editor; object: EditorObject }) {
   const place = editor.selected ?? editor.typing!, set = (next: Partial<EditorObject>, merge = "") => editor.change(place, { ...object, ...next } as EditorObject, merge && `${merge} ${place.id}`);
@@ -193,8 +227,7 @@ function ObjectOptions({ editor, object }: { editor: Editor; object: EditorObjec
       )}
       {object.kind === "field" && editor.tool.startsWith("form-") && <FieldOptions editor={editor} field={object} />}
       <span className="end">
-        {canRepeat(object) && editor.sizes.length > 1 && <Action icon={CopyPlus} label="On every page" onClick={() => editor.toEveryPage()} />}
-        {(canRepeat(object) || object.kind === "field") && <Action icon={Copy} label="Duplicate" onClick={() => void editor.duplicate()} />}
+        {object.kind === "text" ? <span className="from-desktop"><Copies editor={editor} object={object} /></span> : <Copies editor={editor} object={object} />}
         <Action icon={Trash2} label="Delete" className="delete" onClick={() => editor.remove()} />
       </span>
     </>
@@ -230,7 +263,7 @@ function ToolOptions({ editor }: { editor: Editor }) {
 export function OptionBar({ editor }: { editor: Editor }) {
   const object = editor.object(editor.selected ?? editor.typing);
   return (
-    <div className={`option-bar ${object ? "for-object" : ""}`} role="toolbar" aria-label={object ? "Selected object" : "Options"} onPointerDown={(event) => { if (!(event.target as Element).closest("input, select, textarea, label")) keepFocus(event); }}>
+    <div className={`option-bar ${object ? "for-object" : ""} ${object?.kind === "text" ? "for-text" : ""}`} role="toolbar" aria-label={object ? "Selected object" : "Options"} onPointerDown={(event) => { if (!(event.target as Element).closest("input, select, textarea, label")) keepFocus(event); }}>
       {object && !(object.kind === "field" && !editor.tool.startsWith("form-")) ? <ObjectOptions editor={editor} object={object} /> : <ToolOptions editor={editor} />}
     </div>
   );

@@ -83,7 +83,21 @@ for (const [name, start, keys, typed, expected, lines] of [
   expect(others(after)).toEqual(others(before));
 });
 
-test("typing in the middle, undo, styles, Tab, move and delete", async ({ page }) => {
+test("the options of a text stay on one row, with Delete in view", async ({ page, isMobile }) => {
+  for (const width of isMobile ? [360, 412] : [768, 1024, 1280, 1440]) {
+    await page.setViewportSize({ width, height: 740 });
+    const sheet = await open(page, "/edit-pdf", sample("chrome")), bar = page.getByRole("toolbar", { name: "Selected object" });
+    await sheet.locator(".text-box", { hasText: "Deuxième point" }).click();
+    await expect(bar.getByRole("button", { name: "Delete" })).toBeInViewport({ ratio: 1 });
+    expect((await bar.boundingBox())!.height, `${width}`).toBeLessThan(64);
+    expect(await bar.evaluate((element) => element.scrollWidth - element.clientWidth), `${width}`).toBe(0);
+    if (width < 1440) await bar.getByRole("button", { name: "Style" }).click();
+    await page.getByRole("button", { name: "Center" }).click();
+    await expect(page.getByRole("button", { name: "Center" })).toHaveAttribute("aria-pressed", "true");
+  }
+});
+
+test("typing in the middle, undo, styles, Tab, move and delete", async ({ page, isMobile }) => {
   const sheet = await open(page, "/edit-pdf", sample("chrome")), bold = page.getByRole("button", { name: "Bold" });
   await sheet.locator(".text-box", { hasText: "Deuxième point" }).click();
   await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
@@ -96,7 +110,9 @@ test("typing in the middle, undo, styles, Tab, move and delete", async ({ page }
   await bold.click();
   await expect(bold).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Larger" }).click();
+  if (isMobile) await page.getByRole("button", { name: "Style" }).click();
   await page.getByRole("button", { name: "Red", exact: true }).click();
+  if (isMobile) await page.locator(".backdrop").click({ position: { x: 20, y: 20 } });
   await page.keyboard.press("Tab");
   await expect(sheet.locator(".text-box", { hasText: "Code de suivi" })).toBeFocused();
   await page.keyboard.press("Escape");

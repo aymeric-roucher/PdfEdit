@@ -30,6 +30,11 @@
   .written td, .written th { border: 0.75pt solid #b6bcc8; padding: 4pt 6pt; vertical-align: top; text-align: left; min-width: 24px; }
   .written hr.page-break { border: 0; border-top: 2px dashed #b6bcc8; margin: 24px -2cm; }
 
+  /* One row on a small laptop. */
+  @media (min-width: 961px) and (max-width: 1160px) {
+    .write .tool-bar > select { width: 120px; }
+    .write .tool-button { min-width: 48px; padding-inline: 2px; }
+  }
   @media (max-width: 860px) {
     .write .tool-bar { margin-inline: -8px; }
     .desk { margin-inline: -8px; padding: 8px; }

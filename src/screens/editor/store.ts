@@ -21,7 +21,7 @@ export interface Picture {
   height: number;
 }
 
-export type Panel = "" | "sign" | "find" | "redact-find" | "more";
+export type Panel = "" | "sign" | "find" | "redact-find" | "more" | "style";
 
 const STANDARD: Style = { font: "site:LiberationSans-Regular", name: "Arial", size: 14, color: "#0f1420", opacity: 1, rise: 0, spacing: 0, stroke: 0, underline: null, link: "" };
 
@@ -74,7 +74,7 @@ export class Editor {
 
   choose(tool: ToolName): void {
     (document.activeElement as HTMLElement | null)?.blur();
-    this.set({ tool, pending: null, selected: null, message: "", panel: tool === "sign" ? "sign" : this.panel === "more" || this.panel === "sign" ? "" : this.panel });
+    this.set({ tool, pending: null, selected: null, message: "", panel: tool === "sign" ? "sign" : ["more", "sign", "style"].includes(this.panel) ? "" : this.panel });
   }
 
   // Pages
