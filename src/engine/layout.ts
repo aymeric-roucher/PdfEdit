@@ -396,7 +396,12 @@ function region(content: Content, area: Box, context: Context): Block[] {
 /** The part of a line that lies in a box, for lines that run over several cells. */
 function cutAt(piece: Piece, box: Box): Piece[] {
   if (piece.baseline - 0.3 * piece.size < box[1] || piece.baseline - 0.3 * piece.size > box[3] || piece.box[0] > box[2] || piece.box[2] < box[0]) return [];
-  const part = pieceOf(piece.glyphs.filter((glyph) => (glyph.left + glyph.right) / 2 >= box[0] && (glyph.left + glyph.right) / 2 < box[2]), piece.baseline, piece.size);
+  // A word that goes a little over the edge stays whole.
+  const places = words(piece).map((word) => word.box);
+  const part = pieceOf(piece.glyphs.filter((glyph) => {
+    const own = (glyph.left + glyph.right) / 2, [left, , right] = places.find((place) => own >= place[0] && own <= place[2]) ?? [own, 0, own];
+    return (left + right) / 2 >= box[0] && (left + right) / 2 < box[2];
+  }), piece.baseline, piece.size);
   return part ? [{ ...part, justified: piece.justified }] : [];
 }
 
@@ -529,8 +534,8 @@ function joinJustified(items: Item[]): Item[] {
     const wordsOf = (row: Text[]): Box[] => row.flatMap(({ piece }) => words(piece)).map((word) => word.box);
     const spaces = (row: Text[]): number[] => gaps(wordsOf(row), 0).map(([from, to]) => to - from);
     const even = rows.filter((row) => near(Math.min(...row.map(({ box }) => box[0])), start, 1) && spaces(row).length > 1 && spread(spaces(row)) < 0.12 * row[0]!.piece.size);
-    // The spaces of a text are never above each other, those of a table are.
-    if (even.length < 3 || gaps(even.flatMap(wordsOf), 2.2).length) continue;
+    // Few spaces of a text are above each other, all those of a table are.
+    if (even.length < 3 || 2 * gaps(even.flatMap(wordsOf), 2.2).length >= median(even.map((row) => spaces(row).length))) continue;
     for (const [item] of even) item!.piece.justified = true;
     for (const row of rows) {
       // The first line of a paragraph may start a little further.

@@ -176,19 +176,28 @@ test("drawings keep their old lines and turned texts, and say what is missing", 
   const { svg, notes } = await cadToSvg({ name: "plan.dxf", bytes: new TextEncoder().encode(`${pairs.join("\n")}\n`) });
   const drawn = strFromU8(svg);
   expect(drawn).toContain('<path d="M0,0L90,0L90,40L0,0Z"');
+  const [left, , width] = /viewBox="([^"]*)"/.exec(drawn)![1]!.split(" ").map(Number);
+  expect([left! < 0, left! + width! > 90]).toEqual([true, true]); // lines on the edge are not cut
   expect(drawn).toMatch(/rotate\(90 20 10\)[^]*>é 45°²<\/text>/);
   for (const line of ["First", "words here", "End"]) expect(drawn).toMatch(new RegExp(`>${line}<`));
   expect(notes).toEqual(["Some parts of plan.dxf are not drawn: shape."]);
 });
 
 type Placed = [x: number, y: number, text: string, align?: "right"];
+type Grid = [from: [x: number, y: number], widths: number[], heights: number[]]; // the lines of a table
 /** Pages of texts at given places, from the top left. */
-function place(pages: Placed[][]): Uint8Array {
+function place(pages: Placed[][], [from, widths, heights]: Grid = [[0, 0], [], []]): Uint8Array {
   const pdf = new mupdf.PDFDocument();
   const face = new mupdf.Font("Helvetica");
   const font = pdf.addSimpleFont(face, "Latin");
   const long = (text: string): number => [...text].reduce((sum, letter) => sum + 10 * face.advanceGlyph(face.encodeCharacter(letter.codePointAt(0)!)), 0);
-  for (const texts of pages) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, texts.map(([x, y, text, align]) => `BT /F 10 Tf ${align ? x - long(text) : x} ${842 - y} Td (${text.replace(/[()]/g, "\\$&")}) Tj ET`).join("\n")));
+  const sum = (sizes: number[], count: number): number => sizes.slice(0, count).reduce((total, size) => total + size, 0);
+  const [right, bottom] = [from[0] + sum(widths, widths.length), 842 - from[1] - sum(heights, heights.length)];
+  const edges = heights.length ? [
+    ...[0, ...heights].map((_, row) => 842 - from[1] - sum(heights, row)).map((y) => `${from[0]} ${y} m ${right} ${y} l S`),
+    ...[0, ...widths].map((_, column) => from[0] + sum(widths, column)).map((x) => `${x} ${842 - from[1]} m ${x} ${bottom} l S`),
+  ] : [];
+  for (const texts of pages) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, texts.map(([x, y, text, align]) => `BT /F 10 Tf ${align ? x - long(text) : x} ${842 - y} Td (${text.replace(/[()]/g, "\\$&")}) Tj ET`).concat(edges).join("\n")));
   return pdf.saveToBuffer("").asUint8Array().slice();
 }
 
@@ -270,7 +279,7 @@ function justified(x: number, y: number): Placed[] {
 }
 
 const PRICES = (x: number, y: number): Placed[] => ["Tea", "Coffee", "Fresh juice", "Water"].flatMap((name, row): Placed[] => [[x, y + 16 * row, name], [x + 200, y + 16 * row, `${row + 2}.50`, "right"]]);
-test.each<[text: string, texts: Placed[], expected: string]>([
+test.each<[text: string, texts: Placed[], expected: string, grid?: Grid]>([
   ["an address above a table", [
     [40, 50, "Mr John Example"], [390, 50, "Account 00012345"], [40, 62, "12 Lilac Street"], [390, 62, "March 2026"], [40, 95, "Date"], [90, 95, "Label"], [410, 95, "Debit"], [490, 95, "Credit"], [90, 111, "Opening balance"], [555, 111, "1204.55", "right"],
     ...[["12.30", 479], ["30.07", 555], ["47.84", 479], ["65.61", 479]].flatMap(([amount, x], row): Placed[] => [[40, 127 + 16 * row, "01/03"], [90, 127 + 16 * row, "Card payment at the bakery on the main street of town"], [Number(x), 127 + 16 * row, String(amount), "right"]]),
@@ -292,10 +301,11 @@ test.each<[text: string, texts: Placed[], expected: string]>([
     ...["Item", "Window", "Door"].flatMap((name, row): Placed[] => [[40, 100 + 18 * row, name], [420, 100 + 18 * row, row ? "120.50" : "Rate", "right"], [555, 100 + 18 * row, row ? `${row}20.50` : "Total", "right"]]),
     ...["Subtotal", "Tax", "Due"].flatMap((name, row): Placed[] => [[420, 149 + 13 * row, name, "right"], [555, 149 + 13 * row, `66${row}.50`, "right"]]),
   ], "Door\t120.50\t220.50\n\tSubtotal\t660.50\n\tTax\t661.50\n\tDue\t662.50\n"],
+  ["a word that goes over the edge of its cell", [[42, 110, "Name"], [122, 110, "Date"], [42, 130, "Long names, Leni"], [125, 130, "20/05/2026"]], "Long names, Leni\t20/05/2026\n", [[40, 98], [80, 80], [18, 20]]],
   ["two justified columns", [...justified(40, 100), ...justified(301, 106)], `${PROSE}\n\n${PROSE}\n`],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
-])("the columns of %s are kept apart", async (_, texts, expected) => {
-  expect(inside((await convert("pdf-to-text", "file", place([texts]))).files[0]!)).toContain(expected);
+])("the columns of %s are kept apart", async (_, texts, expected, grid) => {
+  expect(inside((await convert("pdf-to-text", "file", place([texts], grid))).files[0]!)).toContain(expected);
 });
 
 test("Arabic is read from right to left, with its numbers, its brackets and its direction in Word", async () => {
