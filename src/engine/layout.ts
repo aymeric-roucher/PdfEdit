@@ -691,9 +691,10 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       continue;
     }
     while (group.length && group.at(-1)!.length < 2 && !pitchIsTight(group)) group.pop();
-    const table = tableOf(group, divide(group, gutters), context);
+    const edges = divide(group, gutters), titles = titlesAbove(first, edges);
+    const table = tableOf([...titles, ...group], edges, context);
     if (!table) continue;
-    keep(group, table);
+    keep([...titles, ...group], table);
     index = first + group.length;
   }
   return { left: items.filter((item) => !taken.has(item)), tables };
@@ -773,14 +774,41 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
     });
   }
 
-  /** The columns, with those that no row has side by side: money that goes out on the left, money that comes in on the right. */
+  /** The rows just above a table that hold the titles of its columns, close to each other and on one or more lines. */
+  function titlesAbove(first: number, gutters: [number, number][]): Item[][] {
+    const middles = gutters.map(([from, to]) => (from + to) / 2);
+    const columnOf = (box: Box): number => middles.filter((edge) => edge < middle(box)[0]).length;
+    const found: Item[][] = [];
+    for (let index = first - 1; index >= 0 && found.length < 4; index--) {
+      const row = rows[index]!, below = rows[index + 1]!, size = Math.max(...row.map((item) => item.piece!.size));
+      const all = boxes(row).toSorted((a, b) => a[0] - b[0]);
+      const fits = all.every((box, at) => !middles.some((edge) => box[0] < edge && box[2] > edge) && (!at || columnOf(box) === columnOf(all[at - 1]!) || box[0] - all[at - 1]![2] > 0.4 * size));
+      if (taken.has(row[0]!) || !fits || isApart(below, row, [], boxes(below)) || (found.length && baseline(below) - baseline(row) > 1.45 * size)) break;
+      found.unshift(row);
+    }
+    return new Set(found.flatMap(boxes).map(columnOf)).size > 0.6 * (gutters.length + 1) ? found : [];
+  }
+
+  /** The columns, with those that stand too close to each other to be seen in one row: a price and its discount, a date and what was paid. */
   function divide(group: Item[][], gutters: [number, number][]): [number, number][] {
     const edges = [-Infinity, ...gutters.map(([from, to]) => (from + to) / 2), Infinity];
+    const isAligned = (pieces: Piece[], side: 0 | 2): boolean => {
+      const usual = median(pieces.map((piece) => piece.box[side]));
+      return pieces.filter((piece) => near(piece.box[side], usual, 1.5)).length >= 0.8 * pieces.length;
+    };
     const more = edges.slice(1).flatMap((edge, column) => {
-      const pieces = group.flatMap((row) => row.flatMap((item) => cutAt(item.piece!, [edges[column]!, -Infinity, edge, Infinity])));
-      return gaps(pieces.map((piece) => piece.box), 2.2).filter(([from]) => {
-        const sides = [pieces.filter((piece) => piece.box[2] <= from), pieces.filter((piece) => piece.box[2] > from)];
-        return sides.every((side) => side.length > 1 && side.every((piece) => VALUE.test(textOf(piece))) && spread(side.map((piece) => piece.box[2])) < 2);
+      let start = edges[column]!;
+      const parts = (from: number, to: number): Piece[][] => group.map((row) => row.flatMap((item) => cutAt(item.piece!, [from, -Infinity, to, Infinity])));
+      return gaps(parts(start, edge).flat().flatMap((piece) => words(piece).map((word) => word.box)), 2.2).filter(([from, to]) => {
+        const rows = [parts(start, (from + to) / 2), parts((from + to) / 2, edge)], [left, right] = rows.map((own) => own.flat()) as [Piece[], Piece[]];
+        if (left.length < 2 || right.length < 2) return false;
+        const beside = rows[0]!.some((row, index) => row.length && rows[1]![index]!.length);
+        const numbers = left.map(textOf).filter((text) => AMOUNT.test(text) || (VALUE.test(text) && !NUMBERED.test(text))).length;
+        const found = beside
+          ? to - from > 0.4 * left[0]!.size && numbers > 1 && numbers > 0.6 * left.length && (isAligned(left, 0) || isAligned(left, 2)) && (isAligned(right, 0) || isAligned(right, 2))
+          : [left, right].every((side) => side.every((piece) => VALUE.test(textOf(piece))) && spread(side.map((piece) => piece.box[2])) < 2);
+        if (found) start = (from + to) / 2;
+        return found;
       });
     });
     return [...gutters, ...more].toSorted((a, b) => a[0] - b[0]);
