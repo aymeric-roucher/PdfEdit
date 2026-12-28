@@ -77,6 +77,7 @@ export interface Table {
   cells: Cell[]; // row after row, without the places covered by a merged cell
   frame: boolean; // only a box around a text
   radius: number;
+  unsure?: true; // no lines show its columns, and some of its texts do not stand clearly in one
 }
 
 export interface Picture {
@@ -143,6 +144,7 @@ interface Glyph {
 
 /** Letters on one baseline, without a wide gap. */
 interface Piece {
+  justified?: true; // a line of a paragraph whose lines all end at the same place
   glyphs: Glyph[];
   baseline: number;
   size: number;
@@ -395,7 +397,7 @@ function region(content: Content, area: Box, context: Context): Block[] {
 function cutAt(piece: Piece, box: Box): Piece[] {
   if (piece.baseline - 0.3 * piece.size < box[1] || piece.baseline - 0.3 * piece.size > box[3] || piece.box[0] > box[2] || piece.box[2] < box[0]) return [];
   const part = pieceOf(piece.glyphs.filter((glyph) => (glyph.left + glyph.right) / 2 >= box[0] && (glyph.left + glyph.right) / 2 < box[2]), piece.baseline, piece.size);
-  return part ? [part] : [];
+  return part ? [{ ...part, justified: piece.justified }] : [];
 }
 
 /** Whether a colored or outlined box surrounds a text, and is not the color of a table row. */
@@ -418,7 +420,7 @@ const isPiece = (item: Item): item is Item & { piece: Piece } => item.piece !== 
 
 function flow(items: Item[], area: Box, context: FlowContext): Block[] {
   if (!items.length && !context.rules.length) return [];
-  const { left, tables } = openTables(items, context);
+  const { left, tables } = openTables(joinJustified(items), context);
   let rest: Item[] = joinMarkers(left).concat(tables.map((block) => ({ box: block.box, block })));
   const separators = context.rules.filter((rule) => rule.to - rule.from > 30 && holds(area, [(rule.from + rule.to) / 2, rule.at]) && !tables.some((table) => holds(grow(table.box, 5), [(rule.from + rule.to) / 2, rule.at])));
   rest = rest.concat(separators.map((rule) => {
@@ -509,6 +511,37 @@ function sections(items: Item[]): { bands: Item[][]; gutters: [number, number][]
   return found;
 }
 
+/** Lines with wide spaces between their words, to end where the lines around them do, are whole again. Two columns that are close to each other are cut apart. */
+function joinJustified(items: Item[]): Item[] {
+  type Text = Item & { piece: Piece };
+  const texts = items.filter(isPiece);
+  /** The places where three texts or more start, or end. */
+  const often = (places: number[]): number[] => places.filter((place, index) => places.findIndex((other) => near(other, place, 1)) === index && places.filter((other) => near(other, place, 1)).length > 2);
+  const [starts, ends] = [often(texts.map(({ box }) => box[0])), often(texts.map(({ box }) => box[2]))];
+  let pieces = texts.flatMap((item): Text[] => {
+    const parts = cut(item.piece.glyphs, item.piece.baseline, item.piece.size, (gap, left, right) => gap > 0.6 * item.piece.size && ends.some((end) => near(end, left, 1)) && starts.some((start) => near(start, right, 1)));
+    return parts.length > 1 ? parts.map((piece) => ({ box: piece.box, piece })) : [item];
+  });
+  const spans = starts.flatMap((start) => ends.map((end) => [start, end] as const)).filter(([start, end]) => end - start > 60).toSorted((a, b) => a[1] - a[0] - b[1] + b[0]);
+  for (const [start, end] of spans) {
+    const inside = pieces.filter(({ box, piece }) => box[0] > start - 1 && box[0] < end && box[2] < end + 1 && piece.size < 30);
+    const rows = [...Map.groupBy(inside, ({ piece }) => Math.round(piece.baseline)).values()].filter((row) => near(Math.max(...row.map(({ box }) => box[2])), end, 1));
+    const wordsOf = (row: Text[]): Box[] => row.flatMap(({ piece }) => words(piece)).map((word) => word.box);
+    const spaces = (row: Text[]): number[] => gaps(wordsOf(row), 0).map(([from, to]) => to - from);
+    const even = rows.filter((row) => near(Math.min(...row.map(({ box }) => box[0])), start, 1) && spaces(row).length > 1 && spread(spaces(row)) < 0.12 * row[0]!.piece.size);
+    // The spaces of a text are never above each other, those of a table are.
+    if (even.length < 3 || gaps(even.flatMap(wordsOf), 2.2).length) continue;
+    for (const [item] of even) item!.piece.justified = true;
+    for (const row of rows) {
+      // The first line of a paragraph may start a little further.
+      if (row.length < 2 || Math.min(...row.map(({ box }) => box[0])) > start + 3 * row[0]!.piece.size || spread(spaces(row)) > 0.12 * row[0]!.piece.size) continue;
+      const piece: Piece = { ...joinRow(row.map((item) => item.piece), " "), justified: true };
+      pieces = pieces.flatMap((item) => (item === row[0] ? [{ box: piece.box, piece }] : row.includes(item) ? [] : [item]));
+    }
+  }
+  return [...items.filter((item) => !isPiece(item)), ...pieces];
+}
+
 /** A bullet or a number goes with the text beside it. */
 function joinMarkers(items: Item[]): Item[] {
   const gone = new Set<Item>();
@@ -528,19 +561,21 @@ function joinMarkers(items: Item[]): Item[] {
   }).filter((item) => !gone.has(item));
 }
 
-/** Texts at the same height, with a tab between them. */
-function joinRow(row: Piece[]): Piece {
+/** Texts at the same height, with a tab or a space between them. */
+function joinRow(row: Piece[], sign: "\t" | " " = "\t"): Piece {
   const [first, ...others] = row.toSorted((a, b) => a.box[0] - b.box[0]);
   let joined = first!;
   for (const piece of others) {
     const { right, style } = joined.glyphs.at(-1)!;
-    const tab: Glyph = { text: "\t", left: right, right: piece.box[0], style };
-    joined = { glyphs: [...joined.glyphs, tab, ...piece.glyphs], baseline: joined.baseline, size: Math.max(joined.size, piece.size), box: union([joined.box, piece.box]), tabs: [...joined.tabs, { at: piece.box[0], align: "left" }] };
+    const tab: Glyph = { text: sign, left: right, right: piece.box[0], style };
+    joined = { glyphs: [...joined.glyphs, tab, ...piece.glyphs], baseline: joined.baseline, size: Math.max(joined.size, piece.size), box: union([joined.box, piece.box]), tabs: sign === " " ? joined.tabs : [...joined.tabs, { at: piece.box[0], align: "left" }] };
   }
   return joined;
 }
 
 const VALUE = /^[-+(]?\s*(?:[€$£¥]|EUR|USD|GBP|CHF)?\s*[-+]?\d[\d\s.,:/\u00a0\u202f'-]*\)?\s*(?:[€$£¥%]|EUR|USD|GBP|CHF|[a-zA-Z]{1,3})?$/;
+
+const AMOUNT = /(^|\s)[-(]?[€$£¥]?\d[\d.,\s'\u2019]*[.,]\d{2}\)?\s*[€$£¥]?$/;
 
 /** Tables without lines: rows whose texts are above each other. Columns of the page that each hold a table are kept as columns. */
 function openTables(items: Item[], context: FlowContext): { left: Item[]; tables: Block[] } {
@@ -645,18 +680,22 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       if (group.length > 2 && isTotal(row, gutters)) break;
       // A title may be on the left of its column and the numbers on the right. A row with as many texts tells which is which.
       const same = own.length === gutters.length;
+      const kept: ([number, number] | undefined)[] = [];
       const widest = ([from, to]: [number, number], [least, most] = [-Infinity, Infinity]): [number, number] | undefined => {
-        const found = all.filter(([a, b]) => a < Math.min(to, most) && b > Math.max(from, least)).toSorted((a, b) => b[1] - b[0] - a[1] + a[0]);
+        const every = all.filter(([a, b]) => a < Math.min(to, most) && b > Math.max(from, least)).toSorted((a, b) => b[1] - b[0] - a[1] + a[0]);
+        // The space between two words of a text counts only when there is nothing else.
+        const clear = every.filter(([a, b]) => ![...group, row].some((other) => other.some(({ box }) => box[0] < a && box[2] > b)));
+        const found = clear.length ? clear : every;
         if (found.length < 2) return found[0];
         // A number stands between two titles: it goes with the numbers that end at the same place.
         const place = gutters.findIndex((gutter) => gutter[0] === from);
-        const [left, right] = [gutters[place - 1]?.[1] ?? -Infinity, gutters[place + 1]?.[0] ?? Infinity];
+        const [left, right] = [kept[place - 1]?.[1] ?? gutters[place - 1]?.[1] ?? -Infinity, gutters[place + 1]?.[1] ?? Infinity];
         const values = rows.slice(start, start + 60).flat().filter(({ box, piece }) => box[0] > left - 1 && box[2] < right + 1 && VALUE.test(textOf(piece!)));
         const aligned = (own: Item[]): number => Math.max(0, ...own.map(({ box }) => own.filter((other) => near(other.box[2], box[2], 1)).length));
         const score = new Map(found.map((gap) => [gap, aligned(values.filter(({ box }) => box[2] <= gap[0] + 0.1)) + aligned(values.filter(({ box }) => box[0] >= gap[1] - 0.1))]));
         return found.toSorted((a, b) => score.get(b)! - score.get(a)!)[0];
       };
-      const kept = gutters.map((gutter, place) => (same && widest(gutter, own[place])) || widest(gutter));
+      for (const [place, gutter] of gutters.entries()) kept.push((same && widest(gutter, own[place])) || widest(gutter));
       const lost = kept.filter((gutter) => !gutter).length;
       // While the first rows show the columns, one that was only the space of a short text may go.
       if (lost && (group.length > 1 || lost === gutters.length || row.length < 2)) break;
@@ -722,10 +761,14 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
   const close = (index: number): boolean => !ruled(index) && (pitch(index) < 0.9 * size(index) || (!split[index - 1]![0]!.length && pitch(index) < 1.45 * size(index) && (index < 2 || pitch(index) < 0.9 * pitch(index - 1)))
     || (filled(split[index - 1]!) === 1 && pitch(index) < 1.45 * size(index) && pitch(index) < 0.9 * usual));
   const starts = split.map((row, index) => index === 0 || (!close(index) && (ruled(index) || (row[0]!.length > 0 && filled(row) === count) || pitch(index) > 1.45 * size(index))));
+  const pitchOf = (index: number): number => (index ? pitch(index) / size(index) : 0);
+  const textIn = (cell: Piece[]): string => cell.map(textOf).join(" ");
   const apart = starts.flatMap((begins, index) => (begins && index ? [pitch(index)] : []));
   const rows: Piece[][][] = [];
   for (const [index, row] of split.entries()) {
-    const goesOn = !starts[index] && (close(index) || !row[0]!.length || (filled(row) < count && apart.length > 0 && median(apart) > 1.25 * pitch(index)));
+    // Two amounts one above the other are on two rows, like a price and the total under it.
+    const counted = pitchOf(index) >= 0.9 && row.some((cell, column) => column && AMOUNT.test(textIn(cell)) && AMOUNT.test(textIn(rows.at(-1)![column]!)));
+    const goesOn = !starts[index] && !counted && (close(index) || !row[0]!.length || (filled(row) < count && apart.length > 0 && median(apart) > 1.25 * pitch(index)));
     if (goesOn) for (const [column, cell] of row.entries()) rows.at(-1)![column]!.push(...cell);
     else rows.push(row);
   }
@@ -739,11 +782,21 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
     values: texts.map((row) => row[column]!).filter(Boolean),
   }));
   if (!known && columns.filter((column) => column.prose).length > 1) return undefined;
+  const isJustified = (column: number): boolean => { const own = rows.flatMap((row) => row[column]!); return own.filter((piece) => piece.justified).length > 0.3 * own.length; };
+  if (columns.filter((_, column) => isJustified(column)).length > 1) return undefined;
   if (texts.filter((row) => BULLET.test(row[0]!) || NUMBERED.test(row[0]!)).length > 0.6 * columns[0]!.values.length && count === 2) return undefined;
   const values = columns.some(({ values: own }) => own.filter((value) => VALUE.test(value)).length > 0.7 * own.length);
   const airy = median(split.slice(1).map((_, index) => pitch(index + 1) / size(index + 1))) > 1.5;
   if (!known && count === 2 && !values && !airy && !between) return undefined;
   if (!known && count === 2 && columns.some((column) => column.prose) && !between) return undefined;
+
+  // A text cut between two of its words, two texts side by side in a cell, or two amounts in one, tell that the columns may be wrong.
+  const unsure = split.some((row, index) => row.some((cell, column) => {
+    const before = row[column - 1]?.at(-1), [first] = cell;
+    if (!before || !first || first.box[0] - before.box[2] > 0.45 * first.size) return false;
+    return !split.some((other, at) => at !== index && other[column]!.some(({ box }) => near(box[0], first.box[0], 1.5) || near(box[2], first.box[2], 1.5)));
+  }))
+    || rows.some((row) => row.some((cell) => cell.some((piece, at) => cell.slice(at + 1).some((other) => near(other.baseline, piece.baseline, 1) || (AMOUNT.test(textOf(piece)) && AMOUNT.test(textOf(other)))))));
 
   // The edges of the rows are the lines between them, or the middle of the space.
   const spans = rows.map((row) => union(row.flat().map((piece) => piece.box)));
@@ -770,7 +823,7 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
       blocks: stack(own.map((piece) => ({ box: piece.box, piece })), place, context),
     };
   }));
-  return { kind: "table", box: [edges[0]!, heights[0]!, edges.at(-1)!, heights.at(-1)!], columns: edges, rows: heights, cells: alignCells(cells), frame: false, radius: 0 };
+  return { kind: "table", box: [edges[0]!, heights[0]!, edges.at(-1)!, heights.at(-1)!], columns: edges, rows: heights, cells: alignCells(cells), frame: false, radius: 0, unsure: unsure || undefined };
 }
 
 /** The texts of a column of cells are above each other by their left, their right or their middle. */
@@ -804,7 +857,7 @@ function stack(items: Item[], area: Box, context: Context): Block[] {
     if (last && near(last.baseline, piece.baseline, 0.3 * piece.size)) rows.at(-1)!.push(piece);
     else rows.push([piece]);
   }
-  const lines = rows.map(joinRow);
+  const lines = rows.map((row) => joinRow(row));
   const blocks = items.flatMap((item) => (item.block ? [item.block] : []));
   const runs: { rtl: boolean; lines: Piece[] }[] = [];
   for (const line of lines) {

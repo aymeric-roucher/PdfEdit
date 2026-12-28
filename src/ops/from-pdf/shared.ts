@@ -1,4 +1,4 @@
-import { paragraphsOf, plain, readDocument, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
+import { paragraphsOf, plain, readDocument, tablesOf, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
 import { openPdf, rename } from "../../engine/pdf";
 import { UserError, type InputFile, type Op, type Options } from "../../types";
 
@@ -37,6 +37,8 @@ export function sayMissing({ pages }: DocumentLayout, { name }: InputFile, notes
   if (edges.size) notes.push(`${name}: the lines that come back at the top or at the bottom of the pages are left out: ${quoted([...edges.values()])}.`);
   const drawn = words ? pages.flatMap((page) => [...page.backdrop, ...picturesOf(page.blocks)]).flatMap((picture) => picture.words ?? []) : [];
   if (turned) drawn.push(...pages.flatMap((page) => page.turned.map(({ paragraph }) => plain(paragraph))));
+  const unsure = pages.filter((page) => tablesOf(page.blocks).some((table) => table.unsure)).map((page) => page.number);
+  if (unsure.length) notes.push(`${name}: ${unsure.length === 1 ? `a table on page ${unsure[0]} has` : `tables on pages ${unsure.join(", ")} have`} no lines to show the columns, and some texts could be in the wrong one. Compare with the PDF.`);
   if (drawn.length) notes.push(`${name}: some words are part of a drawing, so they are not in the text: ${quoted(drawn)}.`);
 }
 

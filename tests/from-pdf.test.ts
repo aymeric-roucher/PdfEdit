@@ -256,6 +256,19 @@ test("a table without lines keeps its rows and its columns from page to page", a
   expect([rows[0], rows[37], rows[39], rows[79]]).toEqual(["Date,Description,Paid out,Paid in,Balance", '09 Nov 2026,Card payment SHOP 0042,259.47,,"2,137.11"', '11 Nov 2026,Salary ACME LTD,,"2,450.00","4,139.11"', '23 Nov 2026,Salary ACME LTD,,"2,450.00","8,179.11"']);
 });
 
+const PROSE = "The committee recommended straightforward improvements to neighbourhood infrastructure, although representatives questioned the unprecedented administrative responsibilities of the council and asked for an independent examination of every contract signed since the beginning.";
+/** A paragraph 250 points wide whose lines end at the same place, each word placed on its own. */
+function justified(x: number, y: number): Placed[] {
+  const face = new mupdf.Font("Helvetica");
+  const long = (word: string): number => [...word].reduce((sum, letter) => sum + 10 * face.advanceGlyph(face.encodeCharacter(letter.codePointAt(0)!)), 0);
+  const lines: string[][] = [[]];
+  for (const word of PROSE.split(" ")) (long([...lines.at(-1)!, word].join(" ")) > 250 ? lines[lines.push([]) - 1]! : lines.at(-1)!).push(word);
+  return lines.flatMap((words, row) => {
+    const space = row === lines.length - 1 ? long(" ") : (250 - words.reduce((sum, word) => sum + long(word), 0)) / (words.length - 1);
+    return words.map((word, at): Placed => [x + words.slice(0, at).reduce((sum, other) => sum + long(other) + space, 0), y + 12 * row, word]);
+  });
+}
+
 const PRICES = (x: number, y: number): Placed[] => ["Tea", "Coffee", "Fresh juice", "Water"].flatMap((name, row): Placed[] => [[x, y + 16 * row, name], [x + 200, y + 16 * row, `${row + 2}.50`, "right"]]);
 test.each<[text: string, texts: Placed[], expected: string]>([
   ["an address above a table", [
@@ -267,6 +280,19 @@ test.each<[text: string, texts: Placed[], expected: string]>([
     ...["Item", "Window", "Door", "Lock"].flatMap((name, row): Placed[] => [[40, 100 + 16 * row, name], [420, 100 + 16 * row, row ? String(row) : "Qty", "right"], [429, 100 + 16 * row, row ? "120.50" : "Rate"], [555, 100 + 16 * row, row ? `${row}20.50` : "Total", "right"]]),
     [400, 172, "Total net"], [555, 172, "660.50", "right"], [400, 188, "Tax"], [555, 188, "132.10", "right"], [400, 204, "Total due"], [555, 204, "792.60", "right"],
   ], "Lock\t3\t120.50\t320.50\n\nTotal net\t660.50\nTax\t132.10\nTotal due\t792.60\n"],
+  ["amounts between the two lines of their row", [
+    [40, 100, "Date"], [120, 100, "Label"], [400, 100, "Debit", "right"], [500, 100, "Credit", "right"],
+    ...["2.00", "80.19", "59.38", "38.57"].flatMap((amount, row): Placed[] => [[120, 118 + 30 * row, "Transfer from Dupont 0"], [40, 124 + 30 * row, "01/12/2026"], [row ? 400 : 500, 124 + 30 * row, amount, "right"], [120, 130 + 30 * row, "Reference 1000"]]),
+  ], "Date\tLabel\tDebit\tCredit\n01/12/2026\tTransfer from Dupont 0 Reference 1000\t\t2.00\n01/12/2026\tTransfer from Dupont 0 Reference 1000\t80.19\t\n"],
+  ["titles on the left and numbers on the right", [
+    [40, 100, "Name"], [250, 100, "Base"], [330, 100, "Rate"], [410, 100, "Amount"], [490, 100, "Share"],
+    ...["Basic salary", "Health", "Pension", "Night"].flatMap((name, row): Placed[] => [[40, 116 + 16 * row, name], ...(row ? [] : [[320, 116, "160.00", "right"]] as Placed[]), [400, 116 + 16 * row, `${row + 7}.30`, "right"], [480, 116 + 16 * row, `12${row}.00`, "right"], ...(row === 1 ? [[550, 132, "89.00", "right"]] as Placed[] : [])]),
+  ], "Basic salary\t160.00\t7.30\t120.00\t\nHealth\t\t8.30\t121.00\t89.00\n"],
+  ["totals in the columns of the table", [
+    ...["Item", "Window", "Door"].flatMap((name, row): Placed[] => [[40, 100 + 18 * row, name], [420, 100 + 18 * row, row ? "120.50" : "Rate", "right"], [555, 100 + 18 * row, row ? `${row}20.50` : "Total", "right"]]),
+    ...["Subtotal", "Tax", "Due"].flatMap((name, row): Placed[] => [[420, 149 + 13 * row, name, "right"], [555, 149 + 13 * row, `66${row}.50`, "right"]]),
+  ], "Door\t120.50\t220.50\n\tSubtotal\t660.50\n\tTax\t661.50\n\tDue\t662.50\n"],
+  ["two justified columns", [...justified(40, 100), ...justified(301, 106)], `${PROSE}\n\n${PROSE}\n`],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
 ])("the columns of %s are kept apart", async (_, texts, expected) => {
   expect(inside((await convert("pdf-to-text", "file", place([texts]))).files[0]!)).toContain(expected);
@@ -326,4 +352,10 @@ test.each<[text: string, good: boolean]>([["the others", true], ["nothing", fals
   const { files: made, warnings } = await work;
   expect(made.map(({ name }) => name)).toEqual(["invoice.txt"]);
   expect(warnings).toEqual(["empty.pdf: This file is empty.", expect.stringMatching(/^damaged\.pdf: This PDF is damaged/)]);
+});
+
+test("a table whose columns are not clear is announced", async () => {
+  const row = (y: number, name: string, amount: string): Placed[] => [[40, y, name], [300, y, amount, "right"]];
+  const { notes } = await convert("pdf-to-csv", "table", place([[...row(100, "Name", "Total"), ...row(116, "Door", "1.50"), ...row(132, "Lock", "2.50"), [40, 148, "Window"], [240, 148, "12.00"], [300, 148, "13.00", "right"], ...row(164, "Key", "4.50")]]));
+  expect(notes!.some((note) => note.includes("a table on page 1 has no lines to show the columns"))).toBe(true);
 });
