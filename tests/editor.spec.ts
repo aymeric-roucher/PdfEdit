@@ -1,0 +1,230 @@
+import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { EditDocument } from "../src/engine/edit-document";
+import { countLines, lineRight, textOf, type EditorObject, type FieldObject, type TextBlock } from "../src/engine/edit-types";
+import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
+
+const sample = (name: string): Buffer => readFileSync(`tests/fixtures/${name}.pdf`);
+const pdfOf = (bytes: Uint8Array): EditDocument => new EditDocument(new Uint8Array(bytes));
+const objects = <K extends EditorObject["kind"]>(pdf: EditDocument, kind: K, page = 0) => Object.values(pdf.page(page).objects).filter((object): object is Extract<EditorObject, { kind: K }> => object.kind === kind);
+const words = (pdf: EditDocument, page = 0): string => objects(pdf, "text", page).map(textOf).join("\n");
+const starting = (pdf: EditDocument, start: string): TextBlock => {
+  const found = objects(pdf, "text").find((block) => textOf(block).startsWith(start));
+  if (!found) throw new Error(`No text starts with ${start} in: ${words(pdf)}`);
+  return found;
+};
+
+async function open(page: Page, address: string, file: Buffer, name = "sample.pdf"): Promise<Locator> {
+  await page.goto(address);
+  await page.getByTestId("file-input").setInputFiles({ name, mimeType: "application/pdf", buffer: file });
+  const sheet = page.locator(".sheet").first();
+  await expect(sheet.locator(".text-box, .field-box, .scan, .field-outline").first()).toBeAttached();
+  return sheet;
+}
+
+async function save(page: Page): Promise<EditDocument> {
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).click()]);
+  return pdfOf(readFileSync(await (download as Download).path()));
+}
+
+/** Choose a tool, which may be in the menu of the others. */
+async function choose(page: Page, name: string): Promise<void> {
+  const direct = page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name, exact: true });
+  if (await direct.count()) await direct.click();
+  else { await page.getByRole("button", { name: "More", exact: true }).click(); await page.getByRole("menuitem", { name, exact: true }).click(); }
+}
+
+/** Drag on a page, between two places in points. */
+async function drag(page: Page, sheet: Locator, from: [number, number], to: [number, number]): Promise<void> {
+  const box = (await sheet.boundingBox())!, scale = box.width / 595;
+  await page.mouse.move(box.x + from[0] * scale, box.y + from[1] * scale);
+  await page.mouse.down();
+  await page.mouse.move(box.x + ((from[0] + to[0]) / 2) * scale, box.y + ((from[1] + to[1]) / 2) * scale, { steps: 4 });
+  await page.mouse.move(box.x + to[0] * scale, box.y + to[1] * scale, { steps: 4 });
+  await page.mouse.up();
+}
+async function clickAt(sheet: Locator, x: number, y: number): Promise<void> {
+  const scale = (await sheet.boundingBox())!.width / 595;
+  await sheet.click({ position: { x: x * scale, y: y * scale } });
+}
+
+test.beforeEach(({ page }) => { page.on("pageerror", (error) => { throw error; }); });
+
+const ALL = "ControlOrMeta+a", END = process.platform === "darwin" ? "Meta+ArrowDown" : "Control+End";
+const CONTRACT = "Ce contrat remplace tous les accords signés auparavant par les deux parties, et il prend effet à sa signature.";
+
+for (const [name, start, keys, typed, expected, lines] of [
+  ["chrome", "Facture de prestation", ALL, "Devis", "Devis", 1],
+  ["chrome", "1 500,00 €", ALL, "12 750,00 €", "12 750,00 €", 1],
+  ["chrome", "Camille Durand", END, "\nFrance", "75011 Paris\nFrance", 4],
+  ["chrome", "Bonjour, voici", END, " Merci de votre confiance, et à très bientôt pour la suite de ce projet.", "la suite de ce projet.", 4],
+  ["chrome", "Le présent document", END, " Il est soumis au droit français et relève des tribunaux de Paris.", "tribunaux de Paris.", 4],
+  ["chrome", "Le présent document", ALL, CONTRACT, CONTRACT, 2],
+  ["libreoffice", "Premier point", ALL, "Zéro défaut", "Zéro défaut", 1],
+  ["macos", "Compte rendu", END, " Kévin Świątek", "Kévin Świątek", 4],
+  ["latex", "Large language models", END, " We also release every prompt.", "every prompt.", 26],
+  ["latex", "arXiv", ALL, "Draft", "Draft", 1],
+] as const) test(`a click in the text and typing: ${name}, ${start}, ${typed.slice(0, 12)}`, async ({ page }) => {
+  const before = pdfOf(sample(name)), old = starting(before, start);
+  const sheet = await open(page, "/edit-pdf", sample(name));
+  await sheet.locator(".text-box").filter({ hasText: start.slice(0, 5) }).first().click();
+  await page.keyboard.press(keys);
+  await page.keyboard.type(typed);
+  await expect(page.locator(".document-name")).toContainText("1 change");
+  const after = await save(page), edited = starting(after, keys === ALL ? expected.slice(0, 5) : start);
+  expect(textOf(edited).endsWith(expected), textOf(edited)).toBe(true);
+  expect(countLines(edited)).toBe(lines);
+  const edge = (block: TextBlock): number => { const left = block.fragments[0]!.xs[0]!, right = lineRight(block, 0); return { left, right, justify: right, center: (left + right) / 2 }[block.align]; };
+  if (countLines(edited) > 1 || old.align !== "justify") expect(Math.abs(edge({ ...edited, align: old.align }) - edge(old))).toBeLessThan(0.6);
+  for (let line = 0; line < lines && old.wraps; line++) expect(lineRight(edited, line)).toBeLessThan(old.right + 0.6);
+  // The other texts did not move.
+  const others = (pdf: EditDocument) => objects(pdf, "text").filter((block) => !textOf(block).startsWith(start) && !textOf(block).startsWith(expected.slice(0, 5))).map((block) => `${textOf(block)} ${block.baseline.toFixed(1)}`).sort();
+  expect(others(after)).toEqual(others(before));
+});
+
+test("typing in the middle, undo, styles, Tab, move and delete", async ({ page }) => {
+  const sheet = await open(page, "/edit-pdf", sample("chrome")), bold = page.getByRole("button", { name: "Bold" });
+  await sheet.locator(".text-box", { hasText: "Deuxième point" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowLeft" : "Home");
+  await page.keyboard.type("Le ");
+  await expect(sheet.locator(".text-box", { hasText: "point" }).last()).toHaveText("Le Deuxième point");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".document-name")).toContainText("No changes yet");
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await page.keyboard.press("ControlOrMeta+a");
+  await bold.click();
+  await expect(bold).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Larger" }).click();
+  await page.getByRole("button", { name: "Red", exact: true }).click();
+  await page.keyboard.press("Tab");
+  await expect(sheet.locator(".text-box", { hasText: "Code de suivi" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Shift+ArrowDown");
+  await sheet.locator(".text-box", { hasText: "Conseil" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Delete");
+  const before = pdfOf(sample("chrome")), after = await save(page), changed = starting(after, "Le Deuxième");
+  expect(changed.fragments[0]!.style).toMatchObject({ color: "#c0392b" });
+  expect(changed.fragments[0]!.style.size).toBeGreaterThan(starting(before, "Deuxième").fragments[0]!.style.size);
+  expect(changed.fragments[0]!.style.name).toMatch(/Bold/);
+  expect(starting(after, "Code de suivi").baseline).toBeCloseTo(starting(before, "Code de suivi").baseline + 10, 0);
+  expect(words(after)).not.toContain("Conseil");
+});
+
+test("new text, shapes, drawing, marks, notes and stamps", async ({ page }) => {
+  const sheet = await open(page, "/edit-pdf", sample("macos"));
+  await choose(page, "Text");
+  await clickAt(sheet, 100, 500);
+  await page.keyboard.type("Bonjour à tous");
+  await choose(page, "Shapes");
+  await drag(page, sheet, [100, 540], [200, 580]);
+  await choose(page, "Draw");
+  await drag(page, sheet, [250, 540], [350, 580]);
+  await choose(page, "Highlight");
+  const title = starting(pdfOf(sample("macos")), "Réunion"), y = title.baseline - 4;
+  await drag(page, sheet, [title.left + 2, y], [title.left + 60, y]);
+  await choose(page, "Note");
+  await clickAt(sheet, 400, 500);
+  await page.getByLabel("Note", { exact: true }).fill("À vérifier");
+  await choose(page, "Stamp");
+  await clickAt(sheet, 450, 560);
+  await choose(page, "Whiteout");
+  await drag(page, sheet, [50, 600], [90, 640]);
+  await choose(page, "Check marks and dates");
+  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await clickAt(sheet, 150, 620);
+  await expect(page.locator(".document-name")).toContainText("8 changes");
+  const after = await save(page);
+  expect(words(after)).toContain("Bonjour à tous");
+  expect(objects(after, "annotation").map(({ type }) => type).sort()).toEqual(["Highlight", "Ink", "Square", "Stamp", "Text"]);
+  expect(objects(after, "annotation").find(({ type }) => type === "Text")!.text).toBe("À vérifier");
+});
+
+for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`, async ({ page }) => {
+  const sheet = await open(page, "/sign-pdf", sample("macos")), dialog = page.getByRole("dialog");
+  await dialog.getByRole("tab", { name: way }).click();
+  if (way === "Draw") {
+    const pad = (await page.getByTestId("signature-pad").boundingBox())!;
+    await page.mouse.move(pad.x + 40, pad.y + 80);
+    await page.mouse.down();
+    for (let step = 1; step < 20; step++) await page.mouse.move(pad.x + 40 + step * 10, pad.y + 80 + 30 * Math.sin(step));
+    await page.mouse.up();
+  } else if (way === "Type") await dialog.getByLabel("Your name").fill("Camille Durand");
+  else {
+    const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 200, 100], false), data = pixmap.getPixels();
+    for (let at = 0; at < data.length; at++) data[at] = Math.floor(at / 600) > 40 && Math.floor(at / 600) < 60 ? 20 : 250;
+    await page.getByTestId("signature-input").setInputFiles({ name: "signature.png", mimeType: "image/png", buffer: Buffer.from(pixmap.asPNG()) });
+    await expect(dialog.getByAltText("Your signature")).toBeVisible();
+  }
+  await dialog.getByLabel("Keep it on this device").check();
+  await dialog.getByRole("button", { name: "Place it on the page" }).click();
+  await clickAt(sheet, 300, 600);
+  await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
+  const after = await save(page), content = after.render(0, 1, { objects: [], lines: {} }), row = (y: number) => Buffer.from(content.getPixels()).subarray(y * content.getStride(), (y + 1) * content.getStride());
+  if (way === "Type") expect(words(after)).toContain("Camille Durand");
+  if (way === "Picture") expect(objects(after, "picture")).toHaveLength(1);
+  expect(Array.from({ length: 40 }, (_, index) => row(580 + index)).some((line) => line.some((value) => value < 120))).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem("signatures")!).length)).toBe(1);
+});
+
+test("a form is made, then filled", async ({ page }) => {
+  const sheet = await open(page, "/create-form", sample("macos"));
+  await drag(page, sheet, [100, 500], [300, 524]);
+  await page.getByLabel("Name", { exact: true }).fill("City");
+  await page.getByLabel("Required").check();
+  await page.getByRole("toolbar").getByRole("button", { name: "Delete" }).waitFor();
+  await page.keyboard.press("Escape");
+  await clickAt(sheet, 500, 700); // leaves the field, and makes another one
+  await page.keyboard.press("ControlOrMeta+z");
+  await choose(page, "Form fields");
+  await page.getByRole("button", { name: "Check box" }).click();
+  await clickAt(sheet, 120, 560);
+  await choose(page, "Form fields");
+  await page.getByRole("button", { name: "Dropdown" }).click();
+  await clickAt(sheet, 120, 600);
+  await page.getByLabel("Choices, one per line").fill("Red\nGreen");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).click()]), made = readFileSync(await download.path());
+  expect(objects(pdfOf(made), "field").map(({ type, required }: FieldObject) => [type, required])).toEqual([["text", true], ["check", false], ["combo", false]]);
+  const form = await open(page, "/edit-pdf", made);
+  await form.getByLabel("City").click();
+  await page.keyboard.type("Zürich");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Space");
+  await form.getByLabel("List").selectOption("Green");
+  const filled = await save(page);
+  expect(Object.values(filled.page(0).values).sort()).toEqual(["Green", "Yes", "Zürich"].sort());
+});
+
+test("find and replace, then find and redact", async ({ page }) => {
+  await open(page, "/replace-text", sample("chrome"));
+  await page.getByLabel("Find", { exact: true }).fill("document");
+  await expect(page.getByText("2 found")).toBeVisible();
+  await page.getByLabel("Replace with").fill("contrat");
+  await page.getByRole("button", { name: "Replace 2" }).click();
+  const replaced = words(await save(page));
+  expect(replaced).not.toContain("document");
+  expect(replaced).toContain("Le présent contrat est établi");
+
+  await open(page, "/redact-pdf", sample("latex"));
+  await page.getByRole("button", { name: "Find words" }).click();
+  await page.getByLabel("Email addresses").check();
+  await expect(page.getByText(/[1-9]\d* found/)).toBeVisible();
+  await page.getByRole("button", { name: /^Redact \d/ }).click();
+  const after = await save(page);
+  expect(words(after)).not.toContain("abdullaeva@");
+  expect(words(after)).toContain("Correspondence");
+});
+
+for (const rotation of [90, 180]) test(`a page turned by ${rotation}, with a shifted crop box`, async ({ page }) => {
+  const document = openPdf(new Uint8Array(sample("chrome"))), leaf = document.findPage(0);
+  leaf.put("Rotate", rotation);
+  leaf.put("CropBox", [20, 30, 580, 800]);
+  const sheet = await open(page, "/edit-pdf", Buffer.from(savePdf(document))), text = sheet.locator(".text-box", { hasText: "Deuxième point" });
+  await text.click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Second point");
+  const after = await save(page);
+  expect(words(after)).toContain("Second point");
+  expect(words(after)).not.toContain("Deuxième");
+  expect(words(after)).toContain("Facture de prestation");
+});

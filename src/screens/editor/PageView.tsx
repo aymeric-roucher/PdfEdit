@@ -330,6 +330,8 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   const leaving = useRef(false); // this click only ends the text being typed
 
   const objects = ready ? Object.entries(editor.objects(page)) : [], original = editor.contents.get(page)?.objects ?? {};
+  // The texts and fields keep their order when they change: Tab follows it, and an element that moves loses the cursor.
+  const inputs = ready ? Object.keys({ ...original, ...editor.changes.pages[page] }).flatMap((id) => { const object = editor.object({ page, id }); return object ? [[id, object] as const] : []; }) : [];
   const selected = editor.selected?.page === page ? editor.selected : null, chosen = selected && editor.object(selected);
   const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link";
   return (
@@ -349,10 +351,10 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
             })}
             {draft && <Shown editor={editor} place={{ page, id: "draft" }} object={draft.object} />}
           </svg>
-          {objects.map(([id, object]) => object.kind === "text" && !object.locked && (
+          {inputs.map(([id, object]) => object.kind === "text" && !object.locked && (
             <TextBox key={id} editor={editor} place={{ page, id }} block={object} open={original[id] ? shown.objects.includes(id) : editor.typing?.id === id} active={texts || (tool === "fill" || tool === "text") && !original[id]} />
           ))}
-          {objects.map(([id, object]) => object.kind === "field" && (tool.startsWith("form-")
+          {inputs.map(([id, object]) => object.kind === "field" && (tool.startsWith("form-")
             ? <div key={id} data-id={id} className="field-outline" style={{ left: object.box.x * editor.zoom, top: object.box.y * editor.zoom, width: object.box.w * editor.zoom, height: object.box.h * editor.zoom }}><span>{object.type === "radio" ? object.choice : object.name}{object.required && " *"}</span></div>
             : <Field key={id} editor={editor} place={{ page, id }} field={object} active={fields} changed={shown.objects.includes(id) || !original[id]} />))}
           {selected && chosen && <Frame editor={editor} place={selected} object={chosen} point={point} />}

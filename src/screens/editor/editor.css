@@ -111,6 +111,7 @@ select.field-box { appearance: none; }
 .handle.side.w { left: -7px; }
 .handle.side.e { left: calc(100% + 7px); }
 .grip { position: absolute; bottom: calc(100% + 7px); left: -4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; border: 0; border-radius: 8px; background: #1f6f54; color: #fff; cursor: move; touch-action: none; pointer-events: auto; }
+.grip { opacity: 0.92; }
 .grip svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .found-box { position: absolute; margin-left: 8px; outline: 2.5px solid #d97a1d; outline-offset: 2px; border-radius: 2px; pointer-events: none; }
 
@@ -178,7 +179,7 @@ select.field-box { appearance: none; }
   .more-menu { inset: auto 8px max(8px, env(safe-area-inset-bottom)); width: auto; translate: none; }
   .backdrop { background: #0005; }
   .handle::after { inset: -16px; }
-  .grip { width: 44px; height: 44px; padding: 10px; border-radius: 12px; }
+  .grip::after { content: ""; position: absolute; inset: -8px; }
   .page-number { display: none; }
   .editor-message { bottom: 130px; }
   .find-panel { position: absolute; z-index: 2; inset: auto 0 0; width: auto; max-height: 62%; border: 0; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px #0003; }

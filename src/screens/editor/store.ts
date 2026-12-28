@@ -124,10 +124,17 @@ export class Editor {
   // Changes
 
   get count(): number {
-    return Object.values(this.changes.pages).reduce((sum, page) => sum + Object.keys(page).length, 0) + Object.keys(this.changes.values).length;
+    const pages = Object.entries(this.changes.pages).map(([page, objects]) => {
+      const before = this.contents.get(Number(page))?.objects ?? {}, texts = Object.keys(objects).some((id) => before[id]?.kind === "text");
+      return Object.entries(objects).filter(([id, after]) => { // a link that followed its text is not one more change
+        const link = before[id];
+        return link?.kind !== "link" || (after?.kind === "link" ? after.url !== link.url || after.page !== link.page : !texts);
+      }).length;
+    });
+    return pages.reduce((sum, count) => sum + count, 0) + Object.keys(this.changes.values).length;
   }
   get unsaved(): boolean {
-    return this.changes !== this.savedAs && this.count > 0;
+    return this.changes !== this.savedAs && (Object.values(this.changes.pages).some((page) => Object.keys(page).length > 0) || Object.keys(this.changes.values).length > 0);
   }
   get canUndo(): boolean { return this.past.length > 0; }
   get canRedo(): boolean { return this.future.length > 0; }
