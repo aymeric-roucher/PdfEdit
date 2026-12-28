@@ -12,12 +12,16 @@ Object.assign(nothing, { get: () => nothing, getInheritable: () => nothing, reso
 // MuPDF lends the gradients of a page to those who look at its drawings, but its JavaScript part frees them as if they were given. That spoils its memory, and any later work may fail.
 Object.assign(mupdf.Shade, { _drop: () => {} });
 
+const NO_MEMORY = "This PDF needs more memory than the browser gives. Split it, or close other tabs and try again.";
+/** Whether an explained error says that the memory was not enough. */
+export const lacksMemory = (error: unknown): boolean => error instanceof UserError && error.message === NO_MEMORY;
+
 /** What MuPDF and the browser say of files that they cannot read, and what it means. */
 const EXPLAINED: [RegExp, string][] = [
   [/no objects found|cycle in|page tree|cannot find (page|object|startxref|version)|not in xref|object out of range|invalid (number of )?page|expected (object|'obj')|trailer|corrupt/i, "This PDF is damaged, so it cannot be used as it is. Repair PDF may recover it."],
   [/maximum call stack|too much recursion|too many nested|nested too deep|stack overflow/i, "This PDF is made of too many parts inside one another, so it cannot be read. It is damaged, or it was made to block readers."],
   [/overly (large|wide|tall)|(image|pixmap|bitmap|dimensions?) too large|too large (image|pixmap)/i, "A page or a picture of this PDF is too large to be drawn. Resize the pages first, or choose a lower quality."],
-  [/(malloc|calloc|realloc|allocation|memory).*(failed|out of|exceed|access)|out of memory/i, "This PDF needs more memory than the browser gives. Split it, or close other tabs and try again."],
+  [/(malloc|calloc|realloc|allocation|memory).*(failed|out of|exceed|access)|out of memory/i, NO_MEMORY],
 ];
 
 /** An error that comes from the file, in words that help. Any other error stays as it is. */

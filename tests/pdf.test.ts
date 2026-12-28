@@ -797,6 +797,19 @@ describe("security", () => {
     }
   });
 
+  test.each<[string, number, RegExp]>([["merge-pdf", 1, /^This PDF needs more memory.*Split it/], ["merge-pdf", 2, /^Together these files are too large\. Merge fewer at a time\.$/], ["mix-pdf", 2, /^Together these files are too large\. Choose fewer at a time\.$/]])("%s of %i files says what to do when the memory is full", async (tool, count, said) => {
+    const full = async () => (await OPS[tool]!())(Array.from({ length: count }, () => file(makePdf(1))), {}, { progress: () => { throw new Error("malloc of 99 bytes failed"); } });
+    await expect(full()).rejects.toThrow(said);
+  });
+
+  test.each<[string, Options]>([["compress-pdf", {}], ["compress-pdf", { level: "target", megabytes: 0.05 }], ["split-pdf", { by: "size", megabytes: 0.06 }], ["merge-pdf", {}], ["pdf-to-word", {}], ["pdf-to-tiff", {}]])("the bar of %s never goes back: %o", async (tool, options) => {
+    const seen: number[] = [];
+    const defaults = Object.fromEntries((toolById.get(tool)!.fields ?? []).map((field) => [field.id, field.default]));
+    await (await OPS[tool]!())([fixture("report"), fixture("slides")], { ...defaults, ...options }, { progress: (fraction) => seen.push(fraction) });
+    expect(seen.length).toBeGreaterThan(1);
+    expect(seen).toEqual(seen.toSorted((a, b) => a - b));
+  });
+
   test("a password that readers would cut is refused", async () => {
     for (const [field, password] of [["password", "a".repeat(128)], ["owner", "é".repeat(64)]] as const) await expect(run("protect-pdf", [file(makePdf(1))], { [field]: password })).rejects.toThrow(/too long/);
     await run("protect-pdf", [file(makePdf(1))], { password: "a".repeat(127) });
