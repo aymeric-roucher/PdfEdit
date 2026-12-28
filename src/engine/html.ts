@@ -1,6 +1,7 @@
 import { fontsFor } from "./fonts";
 import { paginate, type Layout, type Part } from "./paginate";
 import { setTabs } from "./tabs";
+import { UserError } from "../types";
 
 /** What to draw for a web page, in its own pixels, from the top of its first page to the bottom of its last one. */
 export interface Scene {
@@ -65,8 +66,20 @@ export const mirrored = (text: string): string => [...text].reverse().map((sign)
 /** Nothing of the page runs, and nothing is asked from the network: only what the file holds, and the fonts of the site. */
 const policy = () => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline' data: blob:; font-src ${location.origin} data: blob:">`;
 
+const MOST_PAGES = 5000;
+const LETTERS = 1638; // points, as in Word
+/** Refuse the papers that a PDF cannot hold. They come from damaged files, and would keep the browser busy for ever. */
+export function checkPaper(paper: Paper): void {
+  const { width, height } = paper;
+  const [top, right, bottom, left] = marginsOf(paper);
+  const cm = (points: number): string => (points / 28.35).toLocaleString("en", { maximumFractionDigits: 1 });
+  if (!(Math.min(width, height) >= 10 && Math.max(width, height) <= 14400)) throw new UserError(`This file asks for pages of ${cm(width)} by ${cm(height)} cm, and the pages of a PDF measure from 0.4 to 508 cm. Change the size of its paper, then convert it again.`);
+  if (width - left - right < 10 || height - top - bottom < 10) throw new UserError("The margins of this file leave no room for its text. Make them smaller, then convert it again.");
+}
+
 /** Lay out a web page on sheets of paper. */
 export async function layOut(html: string, paper: Paper): Promise<Scene> {
+  checkPaper(paper);
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-same-origin");
   frame.setAttribute("aria-hidden", "true");
@@ -90,7 +103,13 @@ export async function layOut(html: string, paper: Paper): Promise<Scene> {
   frame.style.width = `${wide}px`;
   const [top, right, bottom, left] = marginsOf(paper);
   const scale = (paper.width - left - right) / wide;
-  const scene = await read(page, (paper.height - top - bottom) / scale);
+  const sheet = (paper.height - top - bottom) / scale;
+  const count = Math.round(page.documentElement.scrollHeight / sheet);
+  if (count > MOST_PAGES) {
+    frame.remove();
+    throw new UserError(`This file would make about ${count.toLocaleString("en")} pages, and ${MOST_PAGES.toLocaleString("en")} is the most that can be made at once. If it is that long, cut it in several files. If it is not, a size or a space inside it is far too large.`);
+  }
+  const scene = await read(page, sheet);
   frame.remove();
   return { ...scene, paper, scale, replaced };
 }
@@ -121,6 +140,7 @@ async function prepare(page: Document): Promise<string[]> {
     const asked = css.fontFamily.split(",")[0]!.replace(/["']/g, "").trim();
     if (!ALIKE.test(asked) && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim())) replaced.add(asked);
     changes.push(() => element.style.setProperty("font-family", `"pdf-${family}"${others}`, "important"));
+    if (Number.parseFloat(css.fontSize) * 0.75 > LETTERS) changes.push(() => element.style.setProperty("font-size", `${LETTERS}pt`, "important"));
     if (css.position === "fixed" || css.position === "sticky") changes.push(() => element.style.setProperty("position", css.position === "fixed" ? "absolute" : "static", "important"));
     for (const place of ["::before", "::after"] as const) {
       const pseudo = view.getComputedStyle(element, place);
@@ -159,8 +179,8 @@ function markerOf(item: HTMLElement, type: string): string {
     if (sibling === item) break;
     number++;
   }
-  if (/alpha|latin/.test(type)) return `${String.fromCharCode((type.startsWith("upper") ? 64 : 96) + ((number - 1) % 26) + 1)}.`;
-  if (type.endsWith("roman")) {
+  if (/alpha|latin/.test(type) && number > 0) return `${String.fromCharCode((type.startsWith("upper") ? 64 : 96) + ((number - 1) % 26) + 1)}.`;
+  if (type.endsWith("roman") && number > 0 && number < 4000) {
     let rest = number;
     const roman = ([["m", 1000], ["cm", 900], ["d", 500], ["cd", 400], ["c", 100], ["xc", 90], ["l", 50], ["xl", 40], ["x", 10], ["ix", 9], ["v", 5], ["iv", 4], ["i", 1]] as const)
       .map(([letters, value]) => { const times = Math.floor(rest / value); rest -= times * value; return letters.repeat(times); }).join("");

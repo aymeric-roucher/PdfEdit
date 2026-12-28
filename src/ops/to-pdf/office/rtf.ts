@@ -2,7 +2,7 @@ import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { contrast } from "./color";
 import { pictureUrl } from "./dom";
-import { escape, lineHeight, PAGE, PAGES, RULE, signs, type Flow, type Running, type Section } from "./flow";
+import { escape, inColumns, lineHeight, PAGE, PAGES, RULE, signs, type Flow, type Running, type Section } from "./flow";
 
 type Settings = Record<string, number>;
 /** What a group changes, and gives back when it ends. */
@@ -155,8 +155,7 @@ export function rtf(file: InputFile): Flow {
     const count = settings.cols ?? 1;
     const inner = paper.width - paper.margins![1] - paper.margins![3];
     const gap = twips(settings.colsx ?? 720);
-    const wide = (inner - gap * (count - 1)) / count;
-    const body = count > 1 ? `<div data-columns="${count}" data-step="${wide + gap}" style="width:${wide}pt">${target.html}</div>` : target.html;
+    const body = inColumns(target.html, count, gap, inner);
     const below = footnotes.splice(0).join("");
     const last = sections.at(-1);
     if (last && section.sbknone && last.paper.width === paper.width) last.body = last.body.replace("<!--notes-->", `${body}<!--notes-->`) + below;

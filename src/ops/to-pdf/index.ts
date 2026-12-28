@@ -4,7 +4,7 @@ import { inWorker, isUserError } from "../../engine/client";
 import { layOut, type Scene } from "../../engine/html";
 import { kindOf } from "../../engine/kind";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../../types";
-import { extension } from "../../ui/files";
+import { extension, shorten } from "../../ui/files";
 import type { Flow } from "./office/flow";
 import { unzip } from "./unzip";
 import type { Web } from "./web";
@@ -96,7 +96,7 @@ async function convert(file: InputFile, options: Options, api: Engine, notes: st
     throw new UserError(`${file.name}: ${kind} files cannot be read here. ${refused}`);
   }
   const read = WEB[kind];
-  if (!read) throw new UserError(`${file.name} cannot be turned into PDF: ${kind ? `${kind} files are` : "a file without an extension is"} not known here.`);
+  if (!read) throw new UserError(`${file.name} cannot be turned into PDF: ${kind ? `${shown(kind)} files are` : "a file without an extension is"} not known here.`);
   const made = await read(file, options, api);
   notes.push(...(made.notes ?? []));
   return drawWeb(made, api, notes);
@@ -104,7 +104,10 @@ async function convert(file: InputFile, options: Options, api: Engine, notes: st
 
 /** What was said while converting many files. */
 interface Said { notes: string[]; failed: string[] }
-const about = (file: InputFile, words: string): string => (words.includes(file.name) ? words : `${file.name}: ${words}`);
+/** Names as they are shown: not too long, and without the invisible marks that turn letters around. */
+const shown = (name: string): string => shorten(name.replace(/[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, ""));
+const tidy = (file: InputFile, words: string): string => words.replaceAll(file.name, () => shown(file.name));
+const about = (file: InputFile, words: string): string => (words.includes(file.name) ? tidy(file, words) : `${shown(file.name)}: ${words}`);
 
 /** Convert each file. One that is damaged or refused does not stop the others: it is named with its reason. */
 async function convertEach<T>(files: InputFile[], said: Said, work: (file: InputFile, notes: string[], index: number) => Promise<T>): Promise<T[]> {
@@ -114,10 +117,11 @@ async function convertEach<T>(files: InputFile[], said: Said, work: (file: Input
     try {
       made.push(await work(file, notes, index));
     } catch (error) {
-      if (files.length === 1 || !isUserError(error)) throw error;
+      if (!isUserError(error)) throw error;
+      if (files.length === 1) throw new UserError(tidy(file, (error as Error).message));
       said.failed.push(about(file, (error as Error).message));
     }
-    said.notes.push(...notes.map((note) => (files.length > 1 ? about(file, note) : note)));
+    said.notes.push(...notes.map((note) => (files.length > 1 ? about : tidy)(file, note)));
   }
   if (!made.length) throw new UserError(`None of these files could be converted. ${said.failed.join(" ")}`);
   return made;
@@ -138,7 +142,7 @@ async function archive(file: InputFile, options: Options, api: Engine, said: Sai
   const known = inside.filter((one) => [...DRAWN, ...Object.keys(WEB), ...Object.keys(OFFICE)].includes(kindOf(one)));
   const others = inside.filter((one) => !known.includes(one));
   if (!known.length) throw new UserError(`${file.name} has no file that can be turned into PDF.`);
-  if (others.length) said.failed.push(`Left out, since they cannot be turned into PDF here: ${others.map(({ name }) => name).join(", ")}.`);
+  if (others.length) said.failed.push(`Left out, since they cannot be turned into PDF here: ${others.map(({ name }) => shown(name)).join(", ")}.`);
   return join(await convertEach(known, said, async (one, notes) => pdfOf(nameOf(one), await convert(one, options, api, notes))), nameOf(file), api, true);
 }
 

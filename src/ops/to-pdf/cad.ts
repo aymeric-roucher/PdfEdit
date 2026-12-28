@@ -94,9 +94,10 @@ export async function cadToSvg(file: InputFile): Promise<{ svg: Uint8Array; note
   for (const block of model.tables.BLOCK_RECORD.entries) block.entities = block.entities.flatMap(drawable);
 
   const svg = library.dwg_to_svg(model);
-  const [width, height] = /viewBox="[-\d.e]+ [-\d.e]+ ([-\d.e]+) ([-\d.e]+)"/.exec(svg)!.slice(1).map(Number) as [number, number];
+  const [left, top, width, height] = /viewBox="([-\d.e]+) ([-\d.e]+) ([-\d.e]+) ([-\d.e]+)"/.exec(svg)!.slice(1).map(Number) as [number, number, number, number];
+  const around = Math.max(width, height) / 100; // lines on the edge of the drawing would be cut in half, or lost
   // Lines are drawn white for a black screen, with a width that may not be seen, and texts are written as they are.
-  const drawn = svg.replaceAll("rgb(255,255,255)", "rgb(0,0,0)").replace(/stroke-width="[^"]*"/, `stroke-width="${Math.max(width, height) / 2400}"`)
+  const drawn = svg.replace(/viewBox="[^"]*"/, `viewBox="${left - around} ${top - around} ${width + 2 * around} ${height + 2 * around}"`).replaceAll("rgb(255,255,255)", "rgb(0,0,0)").replace(/stroke-width="[^"]*"/, `stroke-width="${Math.max(width, height) / 2400}"`)
     .replace(/<g id="([^"]*)"( stroke="([^"]*)") fill="none">/g, (whole, handle: string, stroke: string, color: string) => (filled.has(handle) ? `<g id="${handle}"${stroke} fill="${color}">` : whole))
     .replace(/<g id="(text\d+)"([^>]*)>([^]*?)<\/g>/g, (whole, handle: string, look: string, inner: string) => {
       const [, x, y] = /translate\(([^,]*),([^)]*)\)/.exec(inner) ?? [];

@@ -1,5 +1,12 @@
-import type { ParsingOptions, WorkBook } from "xlsx";
+import type { CellObject, ParsingOptions, WorkBook } from "xlsx";
 import { UserError, type InputFile, type Op } from "../types";
+
+/** Whether a formula has no result in the file. */
+export const isWaiting = (cell: CellObject): boolean => Boolean(cell.f) && (cell.v === undefined || cell.t === "z");
+
+export const MOST_CELLS = 1_000_000;
+export const tooMany = (file: InputFile, name: string, rows: number, columns: number): UserError =>
+  new UserError(`The sheet "${name}" of ${file.name} has ${rows.toLocaleString("en")} rows and ${columns.toLocaleString("en")} columns, and the most that can be made at once is ${MOST_CELLS.toLocaleString("en")} cells. Set a smaller print area in it, or cut it in several files.`);
 
 /** Read a workbook of any format. */
 export async function readBook(file: InputFile, options: ParsingOptions): Promise<WorkBook> {

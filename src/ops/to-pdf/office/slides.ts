@@ -1,10 +1,13 @@
 import { buildPresentation, parseZip, RECOMMENDED_ZIP_LIMITS, renderSlide } from "@aiden0z/pptx-renderer";
 import * as echarts from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
+import { strFromU8 } from "fflate";
 import { layOut, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
-import { Package } from "./dom";
+import { inside, kids, Package, parse } from "./dom";
 import { pageOf } from "./flow";
+
+const LARGEST = 300_000_000; // the side of a shape, about 8 meters in the units of PowerPoint: it makes none over 4 meters
 
 /** Lay out a PowerPoint presentation, a page for each slide. */
 export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
@@ -12,9 +15,14 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   const presentation = buildPresentation(await parseZip(file.bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS));
   const shown = presentation.slides.filter(({ hidden }) => !hidden);
   if (!shown.length) throw new UserError(`${file.name} has no slide to show.`);
+  for (const name of pack.names(/^ppt\/slide(s|layouts|masters)\/[^/]+\.xml$/)) {
+    for (const [, wide, high] of strFromU8(pack.bytes(name)!).matchAll(/<a:ext cx="(\d+)" cy="(\d+)"/g)) if (Math.max(Number(wide), Number(high)) > LARGEST) throw new UserError(`${file.name} is damaged: a shape in it measures ${Math.round(Math.max(Number(wide), Number(high)) / 36e6).toLocaleString("en")} meters.`);
+  }
   const { width, height } = presentation;
   const notes = new Set<string>();
   if (shown.length < presentation.slides.length) notes.add("Hidden slides are left out.");
+  const hasNotes = (name: string): boolean => kids(inside(parse(pack.bytes(name)!), "spTree"), "sp").some((shape) => inside(shape, "ph")?.getAttribute("type") === "body" && Boolean(inside(shape, "txBody")?.textContent?.trim()));
+  if (pack.names(/^ppt\/notesslides\/[^/]+\.xml$/).some(hasNotes)) notes.add("The speaker notes are left out.");
   if (pack.has(/vbaproject\.bin$/)) notes.add("The macros are left out.");
   if (pack.has(/media\/[^/]+\.(mp4|m4v|mov|avi|wmv|mp3|wav|m4a|wma)$/)) notes.add("Films and sounds are shown as their picture.");
   if (pack.has(/media\/[^/]+\.(emf|wmf)$/)) notes.add("Some pictures in an old Windows format (WMF or EMF) may be missing.");

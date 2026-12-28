@@ -15,7 +15,8 @@ export class Package {
     const bytes = this.bytes(name);
     return bytes && parse(bytes);
   }
-  has(pattern: RegExp): boolean { return [...this.parts.keys()].some((name) => pattern.test(name)); }
+  names(pattern: RegExp): string[] { return [...this.parts.keys()].filter((name) => pattern.test(name)); }
+  has(pattern: RegExp): boolean { return this.names(pattern).length > 0; }
 
   /** What a part points to: pictures, links, headers... */
   links(name: string): Map<string, { target: string; type: string }> {

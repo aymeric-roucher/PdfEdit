@@ -1,7 +1,7 @@
 import { CellError, DetailedCellError, ErrorType, HyperFormula, SimpleRangeValue, type RawCellContent, type SimpleCellAddress, type SimpleCellRange } from "hyperformula";
 import { SSF, utils, type CellObject, type WorkBook } from "xlsx";
 import { AsExcel, clean, isOdd, numberOf, OTHER, type Formula } from "./as-excel";
-import { isWaiting } from "./sheets";
+import { isWaiting } from "../../xls-to-xlsx";
 
 HyperFormula.registerFunctionPlugin(AsExcel);
 
@@ -16,12 +16,27 @@ const WHOLE = /(?<![\w$:])\$?[A-Z]+:\$?[A-Z]+(?![\w:(])|(?<![\w$:.])\$?\d+:\$?\d
 
 const cellsOf = (book: WorkBook): [sheet: string, key: string, cell: CellObject][] => Object.entries(book.Sheets).flatMap(([name, sheet]) => Object.entries(sheet).filter(([key]) => !key.startsWith("!")).map(([key, cell]): [string, string, CellObject] => [name, key, cell as CellObject]));
 
+const MOST_LETTERS = 32767; // in a cell of Excel, where a longer text is an error
+const MOST_CELLS = 2_000_000; // in an area of a formula: the engine makes a list of them all
+/** The cells whose formula has a result now, and the places of those that could not be computed. */
+export interface Computed { found: [sheet: string, key: string, cell: CellObject][]; left: string[] }
+
 /** Make the engine count as Excel does, and tell the cells whose result may differ from the one of Excel. */
 function watch(engine: HyperFormula): Set<SimpleCellAddress> {
   const doubts = new Set<SimpleCellAddress>();
   const { interpreter } = engine.evaluator;
-  const evaluate = interpreter.evaluateAst.bind(interpreter);
-  type State = Parameters<typeof evaluate>[1];
+  const compute = interpreter.evaluateAst.bind(interpreter);
+  type State = Parameters<typeof compute>[1];
+  /** A text that is too long, or that the browser cannot even make, is an error of its own cell instead of the end of all the others. */
+  const evaluate: typeof compute = (...asked) => {
+    try {
+      const value = compute(...asked);
+      return typeof value === "string" && value.length > MOST_LETTERS ? new CellError(ErrorType.VALUE) : value;
+    } catch (error) {
+      if (error instanceof RangeError) return new CellError(ErrorType.VALUE);
+      throw error;
+    }
+  };
   const seen = new WeakSet<CellError>();
   const partsOf = (formula: Formula): Formula[] => ("args" in formula ? formula.args.flat() : "left" in formula ? [formula.left, formula.right] : "value" in formula && typeof formula.value === "object" ? [formula.value] : []);
   /** Whether Excel fails here too: a word that is not found or is no number, and a division by zero. */
@@ -54,12 +69,13 @@ function watch(engine: HyperFormula): Set<SimpleCellAddress> {
   return doubts;
 }
 
-/** Compute the formulas that wait for their result, and give the places of those that could not be. */
-export function compute(book: WorkBook): string[] {
+/** Compute the formulas that wait for their result. */
+export function compute(book: WorkBook): Computed {
   const known = new Set(HyperFormula.getRegisteredFunctionNames("enGB"));
   const sheets: Record<string, RawCellContent[][]> = Object.fromEntries(book.SheetNames.map((name) => [name, []]));
   const asked: [string, string, CellObject][] = [];
   const left: string[] = [];
+  const found: Computed["found"] = [];
   const unknown: [string, string][] = [];
   const subtotals = cellsOf(book).filter(([, , { f }]) => SUBTOTAL.test(f ?? ""));
   /** A subtotal does not count the ones inside its range, nor sometimes the hidden rows: the engine does not know it. */
@@ -67,6 +83,7 @@ export function compute(book: WorkBook): string[] {
     const { s, e } = utils.decode_range(area.replaceAll("$", ""));
     return !subtotals.some(([name, key]) => { const { r, c } = utils.decode_cell(key); return name === sheet && r >= s.r && r <= e.r && c >= s.c && c <= e.c; });
   }));
+  const isSmall = (formula: string): boolean => [...formula.matchAll(/\$?[A-Z]+\$?\d+:\$?[A-Z]+\$?\d+/g)].every(([area]) => { const { s, e } = utils.decode_range(area.replaceAll("$", "")); return (e.r - s.r + 1) * (e.c - s.c + 1) <= MOST_CELLS; });
   /** The engine takes été for ete when it looks for a word: it is not asked where both are in the workbook. */
   const words = new Set(cellsOf(book).flatMap(([, , { v, f }]) => [...(typeof v === "string" ? [v] : []), ...[...(f ?? "").matchAll(/"([^"]*)"/g)].map(([, word]) => word!)]).map((word) => word.toLowerCase()));
   const isClear = new Set([...words].map((word) => word.normalize("NFD").replace(/[\u0300-\u036f]/g, ""))).size === words.size;
@@ -89,7 +106,7 @@ export function compute(book: WorkBook): string[] {
     const byCell = BY_CELL.test(bare);
     // An array of results over several cells, and areas counted by cell with a list or to the end of the sheet, are not told well enough.
     const isPlace = !cell.F?.includes(":") && !(byCell && ((!cell.F && !/^[-+\s(]*SUMPRODUCT\(/i.test(bare)) || bare.includes("{") || WHOLE.test(bare))) && !(/\b(COUNTBLANK|ROWS|COLUMNS)\s*\(/i.test(bare) && WHOLE.test(bare));
-    const isKnown = isPlace && (isClear || !/\b([VHX]LOOKUP|MATCH)\s*\(/i.test(bare)) && [...formula.replace(/"[^"]*"|'[^']*'/g, "").matchAll(/([A-Z][\w.]*)\s*\(/gi)].every(([, called]) => known.has(called!.toUpperCase()) && !OTHER.test(called!.toUpperCase())) && isPlain(name, formula);
+    const isKnown = isPlace && (isClear || !/\b([VHX]LOOKUP|MATCH)\s*\(/i.test(bare)) && [...formula.replace(/"[^"]*"|'[^']*'/g, "").matchAll(/([A-Z][\w.]*)\s*\(/gi)].every(([, called]) => known.has(called!.toUpperCase()) && !OTHER.test(called!.toUpperCase())) && isSmall(formula) && isPlain(name, formula);
     if (!isKnown) { left.push(`${name}!${key}`); unknown.push([name, key]); } else asked.push([name, key, cell]);
     row[c] = !isKnown ? "=UNKNOWN()" : cell.F || bare.includes("{") ? `=ARRAYFORMULA(${formula})` : `=${formula}`;
   }
@@ -116,13 +133,14 @@ export function compute(book: WorkBook): string[] {
     const value = engine.getCellValue(placeOf([name, key]));
     if (uncertain.has(nameOf(placeOf([name, key])))) { left.push(`${name}!${key}`); continue; }
     if (value instanceof DetailedCellError) {
-      if (value.value === "#DIV/0!" || value.value === "#N/A") Object.assign(cell, { t: "e", v: value.value === "#N/A" ? 42 : 7, w: value.value }); else left.push(`${name}!${key}`);
+      if (value.value === "#DIV/0!" || value.value === "#N/A") found.push([name, key, Object.assign(cell, { t: "e" as const, v: value.value === "#N/A" ? 42 : 7, w: value.value })]); else left.push(`${name}!${key}`);
       continue;
     }
     if (isDate(cell.f!) && (!cell.z || cell.z === "General")) cell.z = "m/d/yy";
     Object.assign(cell, { t: typeof value === "string" ? "s" : typeof value === "boolean" ? "b" : "n", v: value ?? 0, w: undefined });
     cell.w = utils.format_cell(cell);
+    found.push([name, key, cell]);
   }
   engine.destroy();
-  return left;
+  return { found, left };
 }

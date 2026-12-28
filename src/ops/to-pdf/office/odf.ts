@@ -2,8 +2,9 @@ import { layOut, type Paper, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { contrast } from "./color";
 import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from "./dom";
+import { MOST_CELLS, tooMany } from "../../xls-to-xlsx";
 import type { Look as CellLook, Looks } from "./sheets";
-import { escape, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
+import { escape, inColumns, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
 
 type Look = Record<string, Record<string, string>>; // the settings of a style by kind: text, paragraph, graphic...
 
@@ -128,7 +129,7 @@ class Reader {
       switch (child.localName) {
         case "span": html += `<span style="${escape(this.textCss(this.look(attr(child, "style-name"), "text").text))}">${this.inline(child, page)}</span>`; break;
         case "a": html += `<a href="${escape(attr(child, "href") ?? "")}">${this.inline(child, page)}</a>`; break;
-        case "s": html += "\u00a0".repeat(number(attr(child, "c")) || 1); break;
+        case "s": html += "\u00a0".repeat(Math.min(1000, number(attr(child, "c")) || 1)); break;
         case "tab": html += `<span class="pdf-tab"></span>`; break;
         case "line-break": html += "<br>"; break;
         case "page-number": html += page ?? PAGE; break;
@@ -279,8 +280,7 @@ class Reader {
           const inner = this.blocks(kids(element), depth, options);
           if (count < 2) return inner;
           const gap = length(attr(columns, "column-gap")) || 14;
-          const wide = (this.inner - gap * (count - 1)) / count;
-          return `<div data-columns="${count}" data-step="${wide + gap}" style="width:${wide}pt">${inner}</div>`;
+          return inColumns(inner, count, gap, this.inner);
         }
         case "frame": case "custom-shape": case "rect": case "ellipse": case "g": return `<div style="position:relative">${this.anchored(element)}</div>`;
         case "sequence-decls": case "forms": case "tracked-changes": case "variable-decls": case "user-field-decls": case "soft-page-break": case "table-of-content-source": case "alphabetical-index-source": return "";
@@ -460,7 +460,7 @@ export function odt(file: InputFile): Flow {
     reader.ruled = before;
     let body = reader.blocks(elements, 0);
     const count = number(attr(kid(layout, "page-layout-properties", "columns"), "column-count"));
-    if (count > 1) { const gap = length(attr(kid(layout, "page-layout-properties", "columns"), "column-gap")) || 14; const wide = (inner - gap * (count - 1)) / count; body = `<div data-columns="${count}" data-step="${wide + gap}" style="width:${wide}pt">${body}</div>`; }
+    if (count > 1) { const gap = length(attr(kid(layout, "page-layout-properties", "columns"), "column-gap")) || 14; body = inColumns(body, count, gap, inner); }
     if (elements === groups.at(-1)!.elements && reader.endnotes.length) body += `<div style="width:30%;border-top:0.5pt solid #000;margin:12pt 0 4pt"></div>${reader.endnotes.join("")}`;
     return { body: body + reader.footnotes.slice(before).join(""), paper, header, footer, headerAt: paper.margins![0], footerAt: paper.margins![2], titlePage: Boolean(next || kid(master, "header-first") || kid(master, "footer-first")), ...(first && { firstPage: number(first) }) };
   });
@@ -499,6 +499,11 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
       if (/^(collapse|filter)$/.test(attr(column, "visibility") ?? "")) hiddenColumns.add(place);
     });
     let rowAt = 1;
+    // A small file can repeat a value over the whole sheet, and the values are read one by one.
+    const repeated = (element: Element, what: "columns" | "rows"): number => number(attr(element, `number-${what}-repeated`)) || 1;
+    const all = deep(table, "table-row").map((row) => { const own = kids(row); return { times: repeated(row, "rows"), wide: own.reduce((sum, cell) => sum + repeated(cell, "columns"), 0), filled: own.filter((cell) => cell.children.length).reduce((sum, cell) => sum + repeated(cell, "columns"), 0) }; });
+    const [deepest, widest] = [all.reduce((sum, { times }) => sum + times, 0), Math.max(0, ...all.map((row) => row.wide))];
+    if (all.reduce((sum, { times, filled }) => sum + times * filled, 0) > MOST_CELLS || deepest > 2 ** 21 || widest > 2 ** 15) throw tooMany(file, attr(table, "name")!, deepest, widest);
     for (const row of deep(table, "table-row")) {
       const own = reader.look(attr(row, "style-name"), "table-row")["table-row"] ?? {};
       const first = rowAt;
@@ -552,6 +557,7 @@ export async function odp(file: InputFile): Promise<{ scenes: Scene[]; notes: st
   const pages = kids(reader.body, "page").filter((page) => (reader.look(attr(page, "style-name"), "drawing-page")["drawing-page"]?.visibility ?? "visible") !== "hidden");
   if (!pages.length) throw new UserError(`${file.name} has no page to show.`);
   if (pages.length < kids(reader.body, "page").length) reader.notes.add("Hidden slides are left out.");
+  if (pages.some((page) => kids(kid(page, "notes"), "frame").some((frame) => attr(frame, "class") === "notes" && frame.textContent?.trim() && attr(frame, "placeholder") !== "true"))) reader.notes.add("The speaker notes are left out.");
   const headings: Scene["headings"] = [];
   const master = (page: Element): Element | undefined => reader.masters.get(attr(page, "master-page-name") ?? "");
   const size = attributes(kid(reader.layouts.get(attr(master(pages[0]!), "page-layout-name") ?? ""), "page-layout-properties"));

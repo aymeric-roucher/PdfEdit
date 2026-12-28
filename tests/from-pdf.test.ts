@@ -167,7 +167,7 @@ test("the formulas of a workbook without results are computed as Excel does, or 
   ];
   for (const [at, [formula]] of expected.entries()) sheet[`F${at + 1}`] = { t: "n", f: formula };
   sheet["!ref"] = `A1:F${expected.length}`;
-  const left = compute({ SheetNames: ["S"], Sheets: { S: sheet }, Workbook: { Names: [{ Name: "RATE", Ref: "0.1+0.1" }] } });
+  const { left } = compute({ SheetNames: ["S"], Sheets: { S: sheet }, Workbook: { Names: [{ Name: "RATE", Ref: "0.1+0.1" }] } });
   expect(expected.map(([formula], at) => [formula, left.includes(`S!F${at + 1}`) ? undefined : (sheet[`F${at + 1}`] as XLSX.CellObject).w])).toEqual(expected);
 });
 

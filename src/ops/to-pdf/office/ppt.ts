@@ -17,6 +17,7 @@ export async function ppt(file: InputFile): Promise<{ scenes: Scene[]; notes: st
   if (!shown.length) throw new UserError(`${file.name} has no slide to show.`);
   const notes = new Set<string>();
   if (shown.length < deck.slides.length) notes.add("Hidden slides are left out.");
+  if (shown.some((index) => deck.slides[index]!.notes?.some(({ paragraphs }) => paragraphs.some(({ runs }) => runs.some(({ text }) => text.trim()))))) notes.add("The speaker notes are left out.");
   if (deck.diagnostics.some(({ code }) => /METAFILE|OLE/.test(code))) notes.add("A chart, an embedded object or a picture in an old Windows format is shown in part only.");
 
   const stage = document.createElement("div");

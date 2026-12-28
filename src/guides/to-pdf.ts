@@ -51,12 +51,12 @@ export const TO_PDF: Record<string, Guide> = {
     description: "Convert Excel sheets to PDF with their print area, orientation, headers and charts. Best with .xlsx, and reads .xlsb and .xls too. Free, no upload.",
     steps: ["Choose your workbook.", "Press Convert to PDF.", "Check the pages and download."],
     facts: [
-      "The print settings of .xlsx files are followed: paper, orientation, scale and print area.",
+      "The print settings of .xlsx files are followed: paper, orientation, scale, fit to page and print area.",
       "Hidden sheets are left out, and a sheet wider than the paper goes on over several pages.",
       "Colors that depend on the value of cells are not shown.",
     ],
     questions: [
-      ["How do I fit my sheet on one page?", "A wide sheet is made smaller by itself, down to 55%. If it is still cut, set a lower scale in the page setup of Excel, save, and convert again."],
+      ["How do I fit my sheet on one page?", "A wide sheet is made smaller by itself, down to 55%. If it is still cut, choose Fit to 1 page wide in the page setup of Excel, save as .xlsx, and convert again."],
       ["Why do .xls and .xlsb files look plainer?", "Only their values, column widths and merged cells are read, and the background colors of .xls. Save the file as .xlsx to keep the fonts, borders and charts."],
       ["Are formulas computed?", "The result saved in the file is used. If there is none, it is computed here when that is possible, or left empty, and you are told which cells to check."],
     ],

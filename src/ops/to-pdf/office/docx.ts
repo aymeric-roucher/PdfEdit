@@ -3,7 +3,7 @@ import { UserError, type InputFile } from "../../../types";
 import { chart } from "./chart";
 import { contrast, drawnColor, themeOf } from "./color";
 import { attr, attributes, inside, kid, kids, number, Package, pictureUrl } from "./dom";
-import { RULE, escape, lineHeight, numbered, PAGE, PAGES, signs, type Flow, type Running, type Section } from "./flow";
+import { RULE, escape, inColumns, lineHeight, numbered, PAGE, PAGES, signs, type Flow, type Running, type Section } from "./flow";
 
 type Attributes = Record<string, string>;
 /** Paragraph or run settings, the last word on each. */
@@ -661,12 +661,12 @@ export function docx(file: InputFile): Flow {
     const columns = kid(own, "cols");
     const count = Math.max(1, number(attr(columns, "num")));
     const gap = twips(attr(columns, "space") ?? "720");
-    const wide = count > 1 ? (inner - gap * (count - 1)) / count : inner;
+    const wide = count > 1 ? Math.max(10, (inner - gap * (count - 1)) / count) : inner;
     const continues = before !== undefined && attr(kid(own, "type"), "val") === "continuous" && before.paper.width === paper.width && before.paper.height === paper.height;
     story = { links, paper, loose: [] };
     const firstCall = called.length;
     let body = blocks(elements, { table: [], width: wide });
-    if (count > 1) body = `<div data-columns="${count}" data-step="${wide + gap}" style="width:${wide}pt">${body}</div>`;
+    body = inColumns(body, count, gap, inner);
     if (index === groups.length - 1 && called.some(({ kind }) => kind === "endnote")) {
       body += `<div style="width:30%;border-top:0.5pt solid #000;margin:12pt 0 4pt"></div>${called.filter(({ kind }) => kind === "endnote").map((note) => noteText(note, inner)).join("")}`;
     }

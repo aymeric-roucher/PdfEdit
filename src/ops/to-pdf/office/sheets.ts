@@ -1,13 +1,15 @@
 import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { kindOf } from "../../../engine/kind";
-import type { CellObject } from "xlsx";
+import type { CellObject, WorkBook } from "xlsx";
 import { chart, type Values } from "./chart";
 import { contrast, drawnColor, themeOf, tinted, type Theme } from "./color";
 import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
 import { escape, PAGE, PAGES, runningOf, type Flow, type Running, type Section } from "./flow";
 import { readOds } from "./odf";
-import { readBook } from "../../xls-to-xlsx";
+import type { Computed } from "./formulas";
+import { isWaiting, MOST_CELLS, readBook, tooMany } from "../../xls-to-xlsx";
+import { inWorker } from "../../../engine/client";
 
 export interface Look { css: string; font: string; size: number; wrap: boolean; align?: string; turn: number }
 interface Drawn { html: string; row: number; column: number; x: number; y: number; width: number; height: number }
@@ -24,6 +26,7 @@ export interface Looks {
   landscape?: boolean;
   paper?: [number, number];
   scale?: number;
+  fit?: [across: number, down: number]; // how many pages the sheet asks to fill at most, 0 for any number
   gridlines: boolean;
   right: boolean;
   breaks: Set<number>; // a page starts at these rows
@@ -81,8 +84,7 @@ export function localized(text: string, format: string, value: number, date1904:
 }
 
 /** The looks of an .xlsx or .xlsm file, read from its XML. */
-function readLooks(file: InputFile, notes: Set<string>, values: Values): Map<string, Looks> {
-  const pack = new Package(file);
+function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: Values): Map<string, Looks> {
   const main = [...pack.links("").values()].find(({ type }) => type === "officeDocument")?.target ?? "xl/workbook.xml";
   const [book, links] = [pack.xml(main)!, pack.links(main)];
   const part = (type: string): Element | undefined => { const found = [...links.values()].find((link) => link.type === type); return found && pack.xml(found.target); };
@@ -179,6 +181,7 @@ function readLooks(file: InputFile, notes: Set<string>, values: Values): Map<str
       drawings: drawingLink ? readDrawings(pack, drawingLink, theme, notes, values) : [],
       ...(attr(setup, "orientation") && { landscape: attr(setup, "orientation") === "landscape" }), ...(SIZES[attr(setup, "paperSize") ?? ""] && { paper: SIZES[attr(setup, "paperSize")!]! }),
       ...(attr(setup, "scale") && !fits && { scale: number(attr(setup, "scale")) / 100 }),
+      ...(fits && { fit: [number(attr(setup, "fitToWidth") ?? "1"), number(attr(setup, "fitToHeight") ?? "1")] }),
       gridlines: /^(1|true)$/.test(attr(kid(root, "printOptions"), "gridLines") ?? ""), right: /^(1|true)$/.test(attr(view, "rightToLeft") ?? ""),
       breaks: new Set(kids(kid(root, "rowBreaks"), "brk").map((one) => number(attr(one, "id")) + 1)),
     });
@@ -222,19 +225,41 @@ function readDrawings(pack: Package, name: string, theme: Theme, notes: Set<stri
 
 const INDEXED = "000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333".split(" ");
 
-/** Whether a formula has no result in the file. */
-export const isWaiting = (cell: CellObject): boolean => Boolean(cell.f) && (cell.v === undefined || cell.t === "z");
+/** The places from the first to the last, without the empty stretches longer than `most`. `used` has the places that hold something. */
+function withoutGaps(first: number, last: number, used: Iterable<number>, most: number): number[] {
+  const kept: number[] = [];
+  let next = first;
+  const go = (to: number): void => { if (to - next <= most) for (; next < to; next++) kept.push(next); next = to; };
+  for (const place of [...new Set(used)].filter((one) => one >= first && one <= last).sort((one, other) => one - other)) { go(place); go(place + 1); }
+  go(last + 1);
+  return kept;
+}
+
+/** Compute the formulas apart from the page, that stays alive, and for ten seconds at most. */
+async function computed(book: WorkBook, waiting: string[]): Promise<Computed> {
+  const late = AbortSignal.timeout(10_000);
+  return inWorker((api) => api.compute(book), late).catch((error: unknown) => { if (!late.aborted) throw error; return { found: [], left: waiting }; });
+}
 
 /** Read a workbook as pages: a section for each sheet, with its values as the program shows them. */
 export async function sheets(file: InputFile): Promise<Flow> {
   const { utils } = await import("xlsx");
   const notes = new Set<string>();
+  const kind = kindOf(file);
+  const pack = /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? new Package(file) : undefined;
+  // The library goes through all the columns that a damaged file claims.
+  for (const part of pack?.names(/worksheets\/[^/]+\.xml$/) ?? []) for (const [, last] of new TextDecoder().decode(pack!.bytes(part)).split(/<(?:\w+:)?sheetData/)[0]!.matchAll(/<(?:\w+:)?col\s[^>]*max\s*=\s*["'](\d+)/g)) {
+    if (Number(last) > 16384) throw new UserError(`${file.name} is damaged: it tells the widths of ${Number(last).toLocaleString("en")} columns, and a sheet has 16,384 at most.`);
+  }
+  const open = /^\.(o[dt]s|fods)$/.test(kind) ? new Map(readOds(file, notes)) : undefined; // refuses the files that repeat too many cells
   const book = await readBook(file, { cellStyles: true, cellNF: true, cellDates: false });
   // Some programs write formulas without their result, and wait for Excel to compute it.
   const waiting = Object.entries(book.Sheets).flatMap(([name, sheet]) => Object.entries(sheet).filter(([key, cell]) => !key.startsWith("!") && isWaiting(cell as CellObject)).map(([key]) => `${name}!${key}`));
   if (waiting.length) {
-    const left = (await import("./formulas")).compute(book);
-    const found = waiting.filter((place) => !left.includes(place));
+    const { found: cells, left: refused } = await computed(book, waiting);
+    for (const [name, key, cell] of cells) book.Sheets[name]![key] = cell;
+    const empty = new Set(refused);
+    const [found, left] = [waiting.filter((place) => !empty.has(place)), waiting.filter((place) => empty.has(place))];
     const list = (places: string[]): string => `${places.slice(0, 8).join(", ")}${places.length > 8 ? ` and ${places.length - 8} more in ${[...new Set(places.slice(8).map((place) => `"${place.slice(0, place.lastIndexOf("!"))}"`))].join(", ")}` : ""}`;
     if (found.length) notes.add(`${found.length === 1 ? "One formula has" : `${found.length} formulas have`} no result in the file, and ${found.length === 1 ? "was" : "were"} computed here. Check ${found.length === 1 ? "this cell" : "these cells"}: ${list(found)}.`);
     if (left.length) notes.add(`${left.length === 1 ? "One formula" : `${left.length} formulas`} could not be computed here as Excel does, and ${left.length === 1 ? "is" : "are"} left empty: ${list(left)}. Open the file in your spreadsheet program and save it, then convert it again.`);
@@ -247,8 +272,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const { s, e } = utils.decode_range(area.replaceAll("$", ""));
     return Array.from({ length: Math.min(5000, (e.r - s.r + 1) * (e.c - s.c + 1)) }, (_, at) => { const wide = e.c - s.c + 1; const cell = sheet[utils.encode_cell({ r: s.r + Math.floor(at / wide), c: s.c + (at % wide) })]; return cell?.v === undefined ? undefined : String(cell.v); });
   };
-  const kind = kindOf(file);
-  const looks = /^\.(o[dt]s|fods)$/.test(kind) ? new Map(readOds(file, notes)) : /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? readLooks(file, notes, cells) : new Map<string, Looks>();
+  const looks = open ?? (pack ? readLooks(pack, file, notes, cells) : new Map<string, Looks>());
   if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts, borders, headers, footers, pictures and charts, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors, borders, headers, footers, pictures and charts, save the file as .xlsx first.`);
   const sections: Section[] = [];
   const context = document.createElement("canvas").getContext("2d")!;
@@ -266,9 +290,9 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const whole = utils.decode_range(sheet["!ref"] ?? "A1");
     const area = defined("Print_Area", index)?.split(",").map((one) => utils.decode_range(one.replace(/^.*!/, "").replace(/\$/g, "")))[0];
     const range = area ?? whole;
+    const used = Object.keys(sheet).filter((key) => key[0] !== "!" && (sheet[key].w ?? sheet[key].v) !== undefined && String(sheet[key].w ?? sheet[key].v) !== "").map((key) => utils.decode_cell(key));
     // Without a print area, the empty rows and columns around the values are left out.
     if (!area) {
-      const used = Object.keys(sheet).filter((key) => key[0] !== "!" && (sheet[key].w ?? sheet[key].v) !== undefined && String(sheet[key].w ?? sheet[key].v) !== "").map((key) => utils.decode_cell(key));
       const merges = sheet["!merges"] ?? [];
       const styled = (row: number, column: number): boolean => /background|border/.test(own.cell(row + 1, column + 1)?.css ?? "");
       let [lastRow, lastColumn] = [0, 0];
@@ -278,10 +302,18 @@ export async function sheets(file: InputFile): Promise<Flow> {
       range.s = { r: 0, c: 0 };
       range.e = { r: lastRow, c: lastColumn };
     }
-    const columns = Array.from({ length: range.e.c - range.s.c + 1 }, (_, at) => range.s.c + at).filter((column) => !own.hiddenColumns.has(column + 1));
-    const rows = Array.from({ length: range.e.r - range.s.r + 1 }, (_, at) => range.s.r + at).filter((row) => !own.hiddenRows.has(row + 1));
-    const widthOf = (column: number): number => own.widths.get(column + 1) ?? own.usualWidth;
-    const heightOf = (row: number): number => own.heights.get(row + 1) ?? own.usualHeight;
+    // A value far away does not bring all the empty rows and columns before it.
+    const drawn = own.drawings.map((one) => ({ row: one.row - 1, column: one.column - 1, right: (one.width < 0 ? -one.width : one.column + Math.ceil(one.width / own.usualWidth)) - 1, bottom: (one.height < 0 ? -one.height : one.row + Math.ceil(one.height / own.usualHeight)) - 1 }));
+    const columnsIn = (first: number, last: number): number[] => withoutGaps(first, last, [...used.map(({ c }) => c), ...drawn.flatMap(({ column, right }) => [column, right])], 100);
+    const rowsIn = (first: number, last: number): number[] => withoutGaps(first, last, [...used.map(({ r }) => r), ...drawn.flatMap(({ row, bottom }) => [row, bottom])], 1000);
+    const [allColumns, allRows] = [columnsIn(range.s.c, range.e.c), rowsIn(range.s.r, range.e.r)];
+    if (allColumns.length <= range.e.c - range.s.c || allRows.length <= range.e.r - range.s.r) notes.add(`The long stretches of empty rows or columns in the sheet "${name}" are left out.`);
+    const columns = allColumns.filter((column) => !own.hiddenColumns.has(column + 1));
+    const rows = allRows.filter((row) => !own.hiddenRows.has(row + 1));
+    if (rows.length * columns.length > MOST_CELLS) throw tooMany(file, name, rows.length, columns.length);
+    const MOST = 2835; // points: a meter
+    const widthOf = (column: number): number => Math.min(MOST, own.widths.get(column + 1) ?? own.usualWidth);
+    const heightOf = (row: number): number => Math.min(MOST, own.heights.get(row + 1) ?? own.usualHeight);
 
     // Formats without widths get columns as wide as what they hold.
     const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; const text = cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); return cell?.t === "n" ? localized(text, String(cell.z ?? "General"), cell.v as number, book.Workbook?.WBProps?.date1904 ?? false) : text; };
@@ -292,24 +324,28 @@ export async function sheets(file: InputFile): Promise<Flow> {
 
     const merged = new Map<string, { across: number; down: number } | undefined>();
     for (const { s, e } of sheet["!merges"] ?? []) {
-      for (let row = s.r; row <= e.r; row++) for (let column = s.c; column <= e.c; column++) merged.set(`${row} ${column}`, undefined);
-      const [first, head] = [columns.find((column) => column >= s.c && column <= e.c), rows.find((row) => row >= s.r && row <= e.r)];
-      if (first !== undefined && head !== undefined) merged.set(`${head} ${first}`, { across: columns.filter((column) => column >= s.c && column <= e.c).length, down: rows.filter((row) => row >= s.r && row <= e.r).length });
-      if (first !== undefined && head !== undefined && (first !== s.c || head !== s.r)) sheet[utils.encode_cell({ r: head, c: first })] = sheet[utils.encode_cell(s)];
+      const [across, down] = [columns.filter((column) => column >= s.c && column <= e.c), rows.filter((row) => row >= s.r && row <= e.r)];
+      const [first, head] = [across[0], down[0]];
+      if (first === undefined || head === undefined || merged.has(`${head} ${first}`)) continue;
+      for (const row of down) for (const column of across) merged.set(`${row} ${column}`, undefined);
+      merged.set(`${head} ${first}`, { across: across.length, down: down.length });
+      if (first !== s.c || head !== s.r) sheet[utils.encode_cell({ r: head, c: first })] = sheet[utils.encode_cell(s)];
     }
 
     // The sheet lies on its side when it is wide. When it is wider still, it is made smaller, then cut between two columns.
-    const drawnEnd = Math.max(0, ...own.drawings.map((one) => (one.width < 0 ? -one.width : one.column + Math.ceil(one.width / own.usualWidth))));
-    if (!area) while (columns.length && columns.at(-1)! + 1 < drawnEnd) columns.push(columns.at(-1)! + 1);
-    const lowest = Math.max(0, ...own.drawings.map((one) => (one.height < 0 ? -one.height : one.row + Math.ceil(one.height / own.usualHeight))));
-    if (!area) while (rows.at(-1)! + 1 < lowest) rows.push(rows.at(-1)! + 1);
+    if (!area && columns.length) columns.push(...columnsIn(columns.at(-1)! + 1, Math.max(0, ...drawn.map(({ right }) => right))));
+    if (!area && rows.length) rows.push(...rowsIn(rows.at(-1)! + 1, Math.max(0, ...drawn.map(({ bottom }) => bottom))));
     const total = columns.reduce((sum, column) => sum + widthOf(column), 0);
     const [short, long] = own.paper ?? usualPaper();
     const margin = 36;
     const landscape = own.landscape ?? total > (short - 2 * margin) / 0.8;
     const paper: Paper = { width: landscape ? long : short, height: landscape ? short : long, margin, exact: true };
     const room = paper.width - 2 * margin;
-    const scale = Math.min(own.scale ?? 1, Math.max(own.scale ?? 0.55, room / total));
+    const [across, down] = own.fit ?? [0, 0];
+    const high = rows.reduce((sum, row) => sum + heightOf(row), 0);
+    // Excel goes down to 10%. Rows may grow a little with their text, so some room is kept under them.
+    const fitted = Math.max(0.1, Math.min(1, across ? (room * across) / total : 1, down ? ((paper.height - 2 * margin) * down * 0.95) / high : 1));
+    const scale = own.fit ? fitted : Math.min(own.scale ?? 1, Math.max(own.scale ?? 0.55, room / total));
     const groups: number[][] = [[]];
     let filled = 0;
     for (const column of columns) {
@@ -323,7 +359,8 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const [titleFrom, titleTo] = titles ? [Number(titles[1]) - 1, Number(titles[2]) - 1] : [-1, -1];
     const size = (points: number): string => `${Number((points * scale).toFixed(2))}pt`;
     const tables = groups.map((group, groupAt) => {
-      const place = (row: number, column: number): { x: number; y: number } => ({ x: group.filter((one) => one < column).reduce((sum, one) => sum + widthOf(one), 0), y: rows.filter((one) => one < row).reduce((sum, one) => sum + heightOf(one), 0) });
+      const leftOf = (column: number): number => group.filter((one) => one < column).reduce((sum, one) => sum + widthOf(one), 0);
+      const place = (row: number, column: number): { x: number; y: number } => ({ x: leftOf(column), y: rows.filter((one) => one < row).reduce((sum, one) => sum + heightOf(one), 0) });
       const line = (row: number): string => {
         let html = "";
         for (const [at, column] of group.entries()) {
@@ -350,7 +387,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
               let free = width;
               for (let next = at + across; next < group.length && free < needed && !joined && textOf(row, group[next]!) === "" && !merged.has(`${row} ${group[next]!}`); next++) free += widthOf(group[next]!);
               // At the last column of the sheet, the text goes on to the edge of the page.
-              if (free < needed && !joined && group === groups.at(-1) && group.slice(at + across).every((one) => textOf(row, one) === "")) free = Math.min(needed, room / scale - place(row, column).x);
+              if (free < needed && !joined && group === groups.at(-1) && group.slice(at + across).every((one) => textOf(row, one) === "")) free = Math.min(needed, room / scale - leftOf(column));
               inner = `<div style="width:${size(width - 4)};overflow:visible;white-space:pre"><div style="overflow:hidden;width:${size(Math.min(needed, free) - 3)};${align === "right" ? `margin-left:${size(width - Math.min(needed, free))}` : ""}">${inner}</div></div>`;
             }
           }

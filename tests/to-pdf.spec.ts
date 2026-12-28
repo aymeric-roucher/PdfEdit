@@ -2,8 +2,9 @@ import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import ExcelJS from "exceljs";
-import { strToU8, zipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
 import * as mupdf from "mupdf";
+import PptxGenJS from "pptxgenjs";
 import { CFB, utils, write } from "xlsx";
 import ZAHL from "xlsx/dist/xlsx.zahl.mjs";
 import { convertOps } from "../src/ops/convert";
@@ -37,8 +38,24 @@ async function planned(): Promise<Uint8Array> {
   plan.getCell("B5").value = { formula: 'WEBSERVICE("x")' } as ExcelJS.CellFormulaValue;
   plan.headerFooter = { oddHeader: '&L&"Arial,Bold"Budget&R&A', oddFooter: "&CPage &P of &N" };
   book.addWorksheet("Rates").addRow([1000]);
+  const wide = book.addWorksheet("Wide", { pageSetup: { fitToPage: true, fitToWidth: 1, fitToHeight: 1 } });
+  for (let row = 0; row < 90; row++) wide.addRow(Array.from({ length: 30 }, (_, column) => `${row}-${column}`));
   return new Uint8Array(await book.xlsx.writeBuffer() as ArrayBuffer);
 }
+/** A small workbook with a value in its last cell, and a text that doubles in each row. */
+function traps(): Uint8Array {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, { A1: { t: "s", v: "first" }, B2: { t: "s", v: "last" }, "!ref": "A1:B2" }, "Far");
+  const cells = Object.fromEntries(Array.from({ length: 39 }, (_, at) => [`A${at + 2}`, { t: "n", f: `A${at + 1}&A${at + 1}` }]));
+  utils.book_append_sheet(book, { A1: { t: "s", v: "x".repeat(1000) }, ...cells, B1: { t: "n", f: "1+1" }, B2: { t: "n", f: 'REPT("ab",900000000)' }, "!ref": "A1:B40", "!rows": Array.from({ length: 40 }, (_, at) => ({ hidden: at > 0 })) }, "Formulas");
+  const parts = unzipSync(new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer));
+  parts["xl/worksheets/sheet1.xml"] = strToU8(strFromU8(parts["xl/worksheets/sheet1.xml"]!).replace('r="2"', 'r="1048576"').replaceAll("B2", "XFD1048576"));
+  const path = "xl/worksheets/sheet2.xml";
+  parts[path] = strToU8(strFromU8(parts[path]!).replace(/<\/f><v>[^<]*<\/v>/g, "</f>"));
+  return zipSync(parts);
+}
+/** An OpenDocument sheet with these rows. */
+const openSheet = (rows: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="A">${rows}</table:table></office:spreadsheet></office:body></office:document>`;
 /** A Word document with these paragraphs and tables. */
 const word = (body: string): Uint8Array => zipSync({
   "_rels/.rels": strToU8('<Relationships><Relationship Id="a" Type="x/officeDocument" Target="word/document.xml"/></Relationships>'),
@@ -56,6 +73,19 @@ function oldWord(version: number, flags: number): Uint8Array {
   return Uint8Array.from(CFB.write(box, { type: "array" }) as number[]);
 }
 
+/** A ZIP that does not say that its names are in UTF-8, as Macs make them. */
+function unmarked(files: Zippable): Uint8Array {
+  const zip = Buffer.from(zipSync(files));
+  for (const [sign, flag] of [["PK\x03\x04", 7], ["PK\x01\x02", 9]] as const) for (let at = zip.indexOf(sign, 0, "latin1"); at >= 0; at = zip.indexOf(sign, at + 1, "latin1")) zip[at + flag]! &= ~8;
+  return zip;
+}
+async function spoken(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  slide.addText("Shown", { x: 1, y: 1, w: 4, h: 1 });
+  slide.addNotes("Said");
+  return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+}
 interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number] }
 
 const cases: Case[] = [
@@ -97,7 +127,7 @@ const cases: Case[] = [
   { tool: "convert-to-pdf", name: "good.txt", content: "Good", pages: [], others: { "bad.docx": "PK\x03\x04 cut", "none.pdf": "" }, note: /bad\.docx is damaged/ },
   { tool: "convert-to-pdf", name: "none.pdf", content: "", others: { "bad.docx": "PK\x03\x04 cut" }, pages: [], refused: /None of these files.*none\.pdf: This file is empty.*bad\.docx is damaged/ },
   { tool: "convert-to-pdf", name: "cut.xlsx", content: sheet("xlsx").slice(0, 3000), pages: [], refused: /cut\.xlsx is damaged/ },
-  { tool: "excel-to-pdf", name: "plan.xlsx", content: await planned(), pages: [/^Budget Plan Page 1 of 2 Rent 1200 Food 300\.5 1500\.5 Too much$/, /^1000/], note: /formulas have no result in the file, and were computed here\. Check these cells: Plan!B3, Plan!B4\./ },
+  { tool: "excel-to-pdf", name: "plan.xlsx", content: await planned(), pages: [/^Budget Plan Page 1 of 3 Rent 1200 Food 300\.5 1500\.5 Too much$/, /^1000/, /^0-0 .*89-29$/], note: /formulas have no result in the file, and were computed here\. Check these cells: Plan!B3, Plan!B4\./ },
   {
     tool: "rtf-to-pdf", name: "world.rtf", pages: [/🌍 हिन्दी नमूना ไทย ตัวอย่าง End/],
     content: `{\\rtf1\\ansi ${[..."🌍 हिन्दी नमूना ไทย ตัวอย่าง"].map((letter) => (letter === " " ? "{ }" : Array.from({ length: letter.length }, (_, at) => `\\u${letter.charCodeAt(at)}?`).join(""))).join("")} {\\deleted gone}End\\par}`, note: /tracked changes are shown as accepted/,
@@ -113,6 +143,18 @@ const cases: Case[] = [
   { tool: "csv-to-pdf", name: "long.csv", content: `Name;Price\n${"Pen;1,50\n".repeat(60)}`, pages: [/^Name Price/, /^Name Price/] },
   { tool: "text-to-pdf", name: "a.json", content: '{"a": 1}', pages: [/\{"a": 1\}/] },
   { tool: "zip-to-pdf", name: "a.zip", content: zipSync({ "10.pdf": makePdf(1, "Last"), "2.txt": strToU8("First"), "x.odd": strToU8("?") }), pages: [/^First/, /Last/], outline: ["2", "10"], note: /x\.odd/ },
+  // Small files that would keep the page busy for ever.
+  { tool: "excel-to-pdf", name: "far.xlsx", content: traps(), pages: [/^first last/, /^x+ 2/], note: /empty rows or columns in the sheet "Far" are left out/ },
+  { tool: "excel-to-pdf", name: "double.xlsx", content: traps(), pages: [], note: /could not be computed here as Excel does, and are left empty: Formulas!B2, Formulas!A7, / },
+  { tool: "ods-to-pdf", name: "grid.fods", content: openSheet('<table:table-row table:number-rows-repeated="1048576"><table:table-cell table:number-columns-repeated="16384" office:value-type="float" office:value="1"><text:p>1</text:p></table:table-cell></table:table-row>'), pages: [], refused: /has 1,048,576 rows and 16,384 columns/ },
+  { tool: "csv-to-pdf", name: "wide.csv", content: `${",".repeat(20000)}a`, pages: [], refused: /has 20,001 columns/ },
+  { tool: "rtf-to-pdf", name: "size.rtf", content: "{\\rtf1\\paperw2000000000\\paperh1\\fs2000000 A\\par}", pages: [], refused: /pages of 3,527,336\.9 by 0 cm/ },
+  { tool: "word-to-pdf", name: "space.docx", content: word('<w:p><w:pPr><w:spacing w:before="2000000000"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>'), pages: [], refused: /would make about [\d,]+ pages/ },
+  { tool: "word-to-pdf", name: "columns.docx", content: word('<w:p><w:r><w:rPr><w:sz w:val="2000000000"/></w:rPr><w:t>A</w:t></w:r></w:p><w:sectPr><w:cols w:num="2000000000"/></w:sectPr>'), pages: [/^A$/] },
+  { tool: "zip-to-pdf", name: "names.zip", content: zipSync({ "a.txt": strToU8("A"), "b\u202efdp.exe": strToU8("?"), [`${"n".repeat(400)}.bar`]: strToU8("?") }), pages: [/^A/], note: /here: bfdp\.exe, n{26}…n{10}\.bar\.$/ },
+  { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
+  { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown$/], note: /The speaker notes are left out/ },
+  { tool: "email-to-pdf", name: "remote.eml", content: 'From: a@b.c\nSubject: S\nContent-Type: text/html\n\nHello <img src="https://example.com/x.png">', pages: [/Hello/], note: /one picture is on the web and not in the file/ },
 ];
 
 test("every kind of file becomes a PDF with its text", async ({ page }) => {

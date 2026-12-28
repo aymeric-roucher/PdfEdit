@@ -95,12 +95,16 @@ export async function embed(html: string, base: string, read: Read): Promise<Doc
 export const written = (document: Document): string => `<!doctype html>${document.documentElement.outerHTML}`;
 
 const LOCAL = "http://file.invalid/"; // the address given to the files that come together
-const pathOf = (address: string): string | undefined => (address.startsWith(LOCAL) ? decodeURIComponent(new URL(address).pathname.slice(1)) : undefined);
-/** Reads among files known by their path, whatever the case of its letters. */
+/** An address without its codes, such as %20 for a space. */
+const plain = (address: string): string => address.replace(/(?:%[\da-f]{2})+/gi, (codes) => new TextDecoder().decode(Uint8Array.from(codes.slice(1).split("%"), (code) => Number.parseInt(code, 16))));
+/** The same path, whatever the case of its letters and the way their accents are written. */
+const alike = (path: string): string => path.normalize("NFC").toLowerCase();
+const pathOf = (address: string): string | undefined => (address.startsWith(LOCAL) ? plain(new URL(address).pathname.slice(1)) : undefined);
+/** Reads among files known by their path. */
 export function reader(files: Map<string, Uint8Array>): Read {
-  const lower = new Map([...files].map(([path, bytes]) => [path.toLowerCase(), bytes]));
+  const lower = new Map([...files].map(([path, bytes]) => [alike(path), bytes]));
   return (address) => {
-    const bytes = lower.get(pathOf(address)?.toLowerCase() ?? "");
+    const bytes = lower.get(alike(pathOf(address) ?? ""));
     return bytes && { bytes };
   };
 }
@@ -133,15 +137,15 @@ function ownPaper(document: Document, { paper, orientation, margin }: Options): 
   return { ...sheet, margins: each as [number, number, number, number] };
 }
 
-/** What the page calls and does not carry. */
-function missingNotes(document: Document): string[] {
+/** What the page calls and does not carry, with what to do about it. */
+function missingNotes(document: Document, advice = " Put the page and its pictures in one ZIP, then convert it as HTML."): string[] {
   const calls = [...document.images].map((image) => image.getAttribute("src") ?? "").filter((address) => address && !/^(data|blob):/i.test(address));
   const web = calls.filter((address) => /^(https?:)?\/\//i.test(address)).length;
   const local = [...new Set(calls.filter((address) => !/^(https?:)?\/\//i.test(address)))];
   const styles = [...document.querySelectorAll("link[rel~=stylesheet][href]")].map((link) => link.getAttribute("href")!);
   return [
     ...(web ? [`${web === 1 ? "one picture is" : `${web} pictures are`} on the web and not in the file, so ${web === 1 ? "it is" : "they are"} left out.`] : []),
-    ...(local.length ? [`${local.length === 1 ? "A picture is" : `${local.length} pictures are`} not in the file, and left out: ${local.slice(0, 6).join(", ")}${local.length > 6 ? "..." : ""}. Put the page and its pictures in one ZIP, then convert it as HTML.`] : []),
+    ...(local.length ? [`${local.length === 1 ? "A picture is" : `${local.length} pictures are`} not in the file, and left out: ${local.slice(0, 6).map(plain).join(", ")}${local.length > 6 ? "..." : ""}.${advice}`] : []),
     ...(styles.length ? [`The styles of the page are not in the file, so it looks plainer: ${styles.slice(0, 4).join(", ")}${styles.length > 4 ? "..." : ""}.`] : []),
   ];
 }
@@ -159,7 +163,7 @@ export async function html(file: InputFile, options: Options): Promise<Web> {
   }
   const document = await embed(decodeHtml(source), localAddress(path), reader(files));
   asPrinted(document);
-  return { pages: [{ html: written(document) }], paper: ownPaper(document, options), notes: missingNotes(document) };
+  return { pages: [{ html: written(document) }], paper: ownPaper(document, options), notes: missingNotes(document, files.size ? "" : undefined) };
 }
 
 /** Footnotes, that Markdown writes as [^name] in the text and "[^name]: words" further down. */
@@ -195,7 +199,10 @@ export async function text(file: InputFile, options: Options): Promise<Web> {
 
 export async function csv(file: InputFile, options: Options): Promise<Web> {
   const { isNumber, readCsv } = await import("../csv");
-  const [head = [], ...rows] = readCsv(decodeText(file.bytes));
+  const all = readCsv(decodeText(file.bytes));
+  const wide = all.reduce((most, row) => Math.max(most, row.findLastIndex(Boolean) + 1), 0);
+  if (wide > 1000) throw new UserError(`${file.name} has ${wide.toLocaleString("en")} columns, and a page cannot show more than 1,000. Keep the columns that matter, then convert it again.`);
+  const [head = [], ...rows] = all.map((row) => row.slice(0, wide));
   const cells = (row: string[], tag: string) => `<tr>${row.map((cell) => `<${tag}${isNumber(cell) ? ' class="number"' : ""}>${escape(cell)}</${tag}>`).join("")}</tr>`;
   const style = `${STYLE} body { font-size: 9pt; line-height: 1.35; overflow-wrap: break-word; } table { min-width: 100%; } td, th { max-width: 260pt; } .number { text-align: right; white-space: nowrap; }`;
   return { pages: [{ html: page(`<table><thead>${cells(head, "th")}</thead><tbody>${rows.map((row) => cells(row, "td")).join("")}</tbody></table>`, style) }], paper: { ...paperOf(options, 36), turn: true } };
@@ -227,7 +234,7 @@ export async function mhtml(file: InputFile, options: Options): Promise<Web> {
   const found = new Map<string, Part>();
   for (const part of parts) for (const name of [part.location && URL.parse(part.location, main.location || LOCAL)?.href, part.id && `cid:${part.id}`]) if (name) found.set(name, part);
   const document = await embed(decodeText(main.bytes, main.charset), main.location || LOCAL, (address) => found.get(address));
-  return { pages: [{ html: written(document) }], paper: paperOf(options) };
+  return { pages: [{ html: written(document) }], paper: paperOf(options), notes: missingNotes(document, "") };
 }
 
 /** A page of the web. Browsers do not let a site read another one, so it comes through the site's own relay. */
@@ -263,7 +270,7 @@ export async function email(file: InputFile, options: Options): Promise<Web> {
   const top = document.createElement("div");
   top.innerHTML = `<table style="border-collapse:collapse;margin:0 0 16px;width:100%;border:0;border-bottom:1px solid #b6bcc8;font:10pt/1.4 Arial;color:#1f1d1a;background:none">${rows.map(([name, value]) => `<tr><td style="border:0;padding:0 14px 4px 0;color:#6b655d;white-space:nowrap;vertical-align:top;width:1%">${name}</td><td style="border:0;padding:0 0 4px;overflow-wrap:anywhere${name === "Subject" ? ";font-weight:bold" : ""}">${escape(value!)}</td></tr>`).join("")}</table>`;
   document.body.prepend(top);
-  return { pages: [{ html: written(document) }], paper: paperOf(options, 43) };
+  return { pages: [{ html: written(document) }], paper: paperOf(options, 43), notes: missingNotes(document, "") };
 }
 
 const bookStyle = (options: Options): string => `html { font-size: ${Number(options.size ?? 11)}pt; } body { font-family: serif; font-size: 1rem; line-height: 1.4; } p { text-align: justify; }`;

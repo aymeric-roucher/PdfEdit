@@ -3,6 +3,8 @@ import { OPS } from "../ops";
 import type { InputFile, Options, Result } from "../types";
 import { editApi } from "./edit-api";
 import type { Drawn } from "../ops/draw";
+import type { Computed } from "../ops/to-pdf/office/formulas";
+import type { WorkBook } from "xlsx";
 import type { Scene } from "./html";
 import { explainDamage, mupdf, openPdf, savePdf } from "./pdf";
 import { viewsApi } from "./views";
@@ -23,6 +25,8 @@ function get(key: string): mupdf.PDFDocument {
 const api = {
   ...viewsApi(get),
   ...editApi,
+  /** The results of the formulas that wait for one in a workbook. */
+  compute: async (book: WorkBook): Promise<Computed> => (await import("../ops/to-pdf/office/formulas")).compute(book),
   /** Open a PDF to show its pages. The key is chosen by the caller, who closes it. */
   open(key: string, bytes: Uint8Array): PdfSummary {
     const document = openPdf(bytes);
