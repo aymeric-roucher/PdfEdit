@@ -6,6 +6,7 @@ import { isForeign, languageName, languageOf, mainLanguage } from "../smart/lang
 import { READ } from "../smart/models";
 import { sentencesToSay, type Sentence } from "../smart/speech";
 import type { Tool } from "../types";
+import { useShown } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
 import { OnePdf } from "./shared";
@@ -40,7 +41,8 @@ function Player({ file, sentences }: { file: OpenFile; sentences: Sentence[] }) 
   const [chosen, setChosen] = useState("");
   const [speed, setSpeed] = useState(1);
   const [at, setAt] = useState(0);
-  const [playing, setPlaying] = useState(false);
+  const [playing, setPlaying] = useState(false), shown = useShown();
+  useEffect(() => { if (!shown) setPlaying(false); }, [shown]);
   const [page, setPage] = useState<number | null>(null);
   const [marks, setMarks] = useState<Box[]>([]);
   const [problem, setProblem] = useState("");

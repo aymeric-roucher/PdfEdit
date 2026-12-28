@@ -5,8 +5,9 @@ import { countLines, extentOf, textOf, type TextBlock } from "../engine/edit-typ
 import { isForeign, languageName, mainLanguage } from "../smart/language";
 import { READ, translatorsFor, WRITTEN } from "../smart/models";
 import { hasWords, keepCodes, piecesOf, spansFrom, uncut } from "../smart/translate";
-import type { Result, Tool } from "../types";
+import type { Tool } from "../types";
 import { ResultView } from "../ui/ResultView";
+import { startAgain, useResult } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
 import type { Editor } from "./editor/store";
@@ -87,7 +88,7 @@ function Work({ editor, loaded: { api }, from, stopped, onDone }: { editor: Edit
   );
 }
 
-function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor; onAgain: () => void }) {
+function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
   useVersion(editor);
   const guessed = useMemo(() => mainLanguage(allTexts(editor)), [editor]);
   const mine = navigator.language.slice(0, 2);
@@ -95,12 +96,20 @@ function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor
   const [to, setTo] = useState([mine, "en", "fr"].find((code) => WRITTEN.includes(code) && code !== guessed)!);
   const foreign = useMemo(() => allTexts(editor).filter((text) => isForeign(text, from)).length, [from]);
   const [step, setStep] = useState<"choose" | "work" | "saving" | "done">("choose");
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useResult();
   const [page, setPage] = useState<number | null>(null);
   const [original, setOriginal] = useState(false);
   const stopped = useRef(false);
   useEffect(() => { if (step === "work" && page !== null) setPage(editor.page); }, [editor.page]);
   const models = useMemo(() => { const all = from === to ? [] : translatorsFor(from, to); return { large: all, small: all }; }, [from, to]);
+
+  // Back from the result, the texts are as they were, for another language.
+  useEffect(() => {
+    if (result || step !== "done") return;
+    while (editor.canUndo) editor.undo();
+    stopped.current = false;
+    setStep("choose");
+  }, [result, step]);
 
   async function finish(): Promise<void> {
     setStep("saving");
@@ -113,7 +122,7 @@ function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor
   return (
     <div className="beside">
       <div className="ask">
-        {step === "choose" && (
+        {step === "choose" && !result && (
           <form className="panel" onSubmit={(event) => { event.preventDefault(); setStep("work"); }}>
             <label>From <select value={from} onChange={(event) => { const next = event.target.value; setFrom(next); if (next === to) setTo(WRITTEN.includes(from) ? from : WRITTEN.find((code) => code !== next)!); }}>{READ.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
             <label>To <select value={to} onChange={(event) => setTo(event.target.value)}>{WRITTEN.filter((code) => code !== from).map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
@@ -124,7 +133,7 @@ function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor
         )}
         {step === "work" && <WithModel models={models} load={(api, model, report) => api.loadTranslator(model, Comlink.proxy(report))}>{(loaded) => <Work editor={editor} loaded={loaded} from={from} stopped={stopped} onDone={() => void finish()} />}</WithModel>}
         {step === "saving" && <p role="status" className="muted">Saving the PDF</p>}
-        {result && <ResultView result={result} onBack={() => { while (editor.canUndo) editor.undo(); stopped.current = false; setResult(null); setStep("choose"); }} onAgain={onAgain} />}
+        {result && <ResultView result={result} onAgain={startAgain} />}
         {step !== "choose" && <div className="row center"><button type="button" className="button see-page" onClick={() => setPage(editor.page)}><Eye aria-hidden /> See the page</button><label className="ticked"><input type="checkbox" checked={original} onChange={(event) => setOriginal(event.target.checked)} /> Show the original</label></div>}
       </div>
       <SidePage file={file} page={page} onPage={setPage} onClose={() => setPage(null)} editor={original ? undefined : editor} />
@@ -132,12 +141,12 @@ function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor
   );
 }
 
-function Reading({ file, close }: { file: OpenFile; close: () => void }) {
+function Reading({ file }: { file: OpenFile }) {
   const editor = useTexts(file);
   if (!editor) return <p role="status" className="muted center-text">Reading {file.name}</p>;
-  return hasText(editor) ? <Translation file={file} editor={editor} onAgain={close} /> : <NoText file={file} />;
+  return hasText(editor) ? <Translation file={file} editor={editor} /> : <NoText file={file} />;
 }
 
 export default function Translate({ tool }: { tool: Tool }) {
-  return <OnePdf tool={tool}>{(file, close) => <Reading key={file.key} file={file} close={close} />}</OnePdf>;
+  return <OnePdf tool={tool}>{(file) => <Reading key={file.key} file={file} />}</OnePdf>;
 }

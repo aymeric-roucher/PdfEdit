@@ -6,7 +6,7 @@ import type { InputFile, Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
 import { readFiles } from "../ui/files";
 import { useSaid } from "../ui/live";
-import { takeCarried } from "../ui/router";
+import { useCarried } from "../ui/router";
 import { ActionBar, Done, ToolButton, useRun, useWidth } from "./shared";
 import "./Scan.css";
 
@@ -217,6 +217,7 @@ export default function Scan({ tool }: { tool: Tool }) {
     }
     return null;
   });
+  const takeCarried = useCarried();
   useEffect(() => { const carried = takeCarried(); if (carried.length) void addFiles(carried); }, []);
   const replace = (id: string, change: (shot: Shot) => Shot) => setShots(shots.map((shot) => (shot.id === id ? change(shot) : shot)));
   const move = (from: number, to: number) => setShots(shots.toSpliced(from, 1).toSpliced(to, 0, shots[from]!));

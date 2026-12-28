@@ -186,6 +186,7 @@ function Viewer({ file, close }: { file: OpenFile; close: () => void }) {
     // Not passive, so that the browser does not zoom the whole site.
     const wheel = (event: WheelEvent) => { if (event.ctrlKey || event.metaKey) { event.preventDefault(); zoomBy(Math.exp(-event.deltaY / 200)); } };
     const key = (event: globalThis.KeyboardEvent) => {
+      if (!element.checkVisibility()) return; // another page is shown
       const control = event.ctrlKey || event.metaKey;
       if (control && event.key.toLowerCase() === "f") { event.preventDefault(); setSearching(true); requestAnimationFrame(() => document.querySelector<HTMLInputElement>(".finder input")!.select()); }
       if (control && event.key.toLowerCase() === "p") { event.preventDefault(); setPrinting(true); }

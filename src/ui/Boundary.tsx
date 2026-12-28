@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { Component, type ReactNode } from "react";
 import { isUserError } from "../engine/client";
 import { say } from "./live";
-import { isCarrying } from "./router";
+import { hasOthers, isCarrying } from "./router";
 
 /** Whether a part of the site could not be downloaded. Each browser has its own words. */
 const isCut = (error: Error): boolean => /dynamically imported module|importing a module script|unable to preload/i.test(error.message);
@@ -13,7 +13,7 @@ export const known = (error: unknown): string | null =>
 
 /** Load a screen. When it fails and nothing would be lost, the page is loaded again, once a minute at most. */
 export const orReload = <T,>(load: () => Promise<T>) => (): Promise<T> => load().catch((error: Error) => {
-  if (isCarrying() || !navigator.onLine || Date.now() - Number(sessionStorage.getItem("reloaded")) < 60_000) throw error;
+  if (isCarrying() || hasOthers() || !navigator.onLine || Date.now() - Number(sessionStorage.getItem("reloaded")) < 60_000) throw error;
   sessionStorage.setItem("reloaded", String(Date.now()));
   location.reload();
   return new Promise<T>(() => {}); // the page is going away

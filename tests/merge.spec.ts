@@ -19,6 +19,30 @@ test("merges two PDFs from the page", async ({ page }) => {
   await expect(page.locator(".file-name")).toHaveText(["chrome.pdf", "latex.pdf"]);
 });
 
+test("back goes from the next tool to the result, then to the files, and forward the other way", async ({ page }) => {
+  let saved = 0;
+  page.on("download", () => saved++);
+  await page.goto("/merge-pdf");
+  await page.getByTestId("file-input").setInputFiles(["tests/fixtures/chrome.pdf", "tests/fixtures/latex.pdf"]);
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  const names = page.locator("main:not([hidden]) .file-name"), result = page.locator("main:not([hidden]) .result");
+  await expect(result).toContainText("merged.pdf");
+  await page.getByRole("button", { name: "Edit PDF" }).click();
+  await page.locator(".text-box").first().click();
+  await page.keyboard.type("Zut");
+  for (const [way, seen] of [["goBack", result], ["goBack", names.nth(1)], ["goForward", result], ["goForward", page.locator(".text-box", { hasText: "Zut" }).first()]] as const) {
+    await page[way]();
+    await expect(seen).toBeVisible();
+  }
+  await expect(page.locator(".editor-top")).toContainText("1 change");
+  await page.locator(".editor-top .primary").click();
+  await expect(result).toContainText("merged-edited.pdf");
+  await page.goBack();
+  await expect(page.locator(".text-box", { hasText: "Zut" }).first()).toBeVisible();
+  await expect.poll(() => saved).toBe(2); // each once
+  expect(await page.evaluate(() => history.state)).toEqual({ step: 2 }); // the files are nowhere but in memory
+});
+
 /** A PDF that takes minutes to open: its pages are listed 200,000 times. */
 function heavyPdf(): Buffer {
   const count = 200_000;

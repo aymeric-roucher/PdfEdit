@@ -28,7 +28,7 @@ function moved([x0, y0, x1, y1]: Box, handle: string, dx: number, dy: number, wi
   ];
 }
 
-function Cropper({ tool, file, close }: { tool: Tool; file: OpenFile; close: () => void }) {
+function Cropper({ tool, file }: { tool: Tool; file: OpenFile }) {
   const [page, setPage] = useState(0);
   const [together, setTogether] = useState(true); // one frame for all the pages
   const [shared, setShared] = useState<[left: number, top: number, right: number, bottom: number]>([0, 0, 0, 0]); // what to cut on each side
@@ -114,7 +114,7 @@ function Cropper({ tool, file, close }: { tool: Tool; file: OpenFile; close: () 
   const shown = (points: number) => Number((points / UNITS[unit]).toFixed(unit === "in" ? 2 : 1));
   const changed = together ? shared.some((side) => side > 0.01) : Object.keys(own).length > 0;
 
-  if (run.result) return <Done run={run} onAgain={close} />;
+  if (run.result) return <Done run={run} />;
   return (
       <div className="work">
         <div className="stage crop-stage">
@@ -159,5 +159,5 @@ function Cropper({ tool, file, close }: { tool: Tool; file: OpenFile; close: () 
 }
 
 export default function Crop({ tool }: { tool: Tool }) {
-  return <OnePdf tool={tool}>{(file, close) => <Cropper key={file.key} tool={tool} file={file} close={close} />}</OnePdf>;
+  return <OnePdf tool={tool}>{(file) => <Cropper key={file.key} tool={tool} file={file} />}</OnePdf>;
 }

@@ -1,43 +1,173 @@
-import { useSyncExternalStore } from "react";
-import type { InputFile } from "../types";
+import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
+import { entryOf } from "../catalog";
+import { toolById } from "../tools";
+import type { InputFile, Result } from "../types";
 
+/** A page that is open, or was, and waits behind until the person comes back to it. Its files are only in memory. */
+export interface Page {
+  id: number;
+  path: string;
+  shown: boolean;
+  result?: Result; // the one to show instead of the settings
+  carried: InputFile[]; // brought from the page before, and not taken yet
+  isKept: boolean; // it has something to come back to
+  files: { bytes: Uint8Array }[]; // what it holds
+}
+/** One entry of the history of the browser, known by its place there. The browser itself only holds this number. */
+interface Step { page: number; path: string; result?: Result }
+
+const FIRST = 1, KEPT = 4, HEAVY = 300e6;
 const listeners = new Set<() => void>();
-let carried: InputFile[] = [];
-let visits = 0;
+const steps = new Map<number, Step>();
+let at = 0, made = FIRST;
+let pages: Page[] = []; // the one that is shown comes first, then the last ones that were
+
+const pathNow = (): string => location.pathname.replace(/(.)\/$/, "$1");
+const newPage = (path: string, carried: InputFile[] = []): Page => ({ id: ++made, path, shown: false, carried, isKept: carried.length > 0, files: carried });
+
+/** Forget what is too old, or too heavy with the rest. The last page is always there to come back to. */
+function forget(): void {
+  const reached = new Set([...steps.values()].map(({ page }) => page));
+  const [, ...behind] = pages.filter(({ id, isKept }, index) => !index || (isKept && reached.has(id))), held = new Set<Uint8Array>();
+  const weight = (page: Page): number => {
+    const results = [...steps.values()].filter((step) => step.page === page.id).flatMap((step) => step.result?.files ?? []);
+    for (const { bytes } of [...page.files, ...results]) held.add(bytes);
+    return [...held].reduce((sum, bytes) => sum + bytes.length, 0);
+  };
+  weight(pages[0]!);
+  const kept = behind.filter((page, index) => weight(page) < HEAVY && index < KEPT || !index);
+  pages = [pages[0]!, ...kept];
+  const results = [...steps].filter(([, step]) => step.result).sort(([one], [other]) => Math.abs(one - at) - Math.abs(other - at));
+  for (const [index, [, step]] of results.entries()) if (index > KEPT || !pages.some(({ id }) => id === step.page)) delete step.result;
+}
+
+/** Show the step where the history of the browser is. */
+function arrive(): void {
+  at = (history.state as { step?: number } | null)?.step ?? 0;
+  let step = steps.get(at);
+  if (!step || step.path !== pathNow()) steps.set(at, step = { page: pages.length ? newPage("").id : FIRST, path: pathNow() }); // the site was loaded again since
+  const page = pages.find(({ id }) => id === step.page) ?? { ...newPage(step.path), id: step.page };
+  pages = [{ ...page, path: step.path, result: step.result, shown: true }, ...pages.filter((other) => other !== page).map((other) => ({ ...other, shown: false }))];
+  forget();
+  for (const listener of listeners) listener();
+}
+
+function push(step: Step, address = step.path): void {
+  for (const place of steps.keys()) if (place > at) steps.delete(place); // the browser forgets them too
+  steps.set(at + 1, step);
+  history.pushState({ step: at + 1 }, "", address);
+  arrive();
+}
+
+/** Whether a page goes on when its tool changes, with its files. */
+function isSamePage(from: string, to: string): boolean {
+  const [one, other] = [from, to].map((path) => toolById.get(path.slice(1)));
+  return one !== undefined && other !== undefined && (one === other || (!one.screen && !other.screen && entryOf.get(one.id) === entryOf.get(other.id)));
+}
 
 /** Go to a page without reloading, with files to open there. */
-export function go(path: string, files: InputFile[] = []): void {
-  carried = files;
-  visits++;
-  history.pushState(null, "", path);
+export function go(address: string, files: InputFile[] = []): void {
+  const { pathname, hash } = new URL(address, location.href), [now] = pages;
+  if (!files.length && isSamePage(now!.path, pathname)) push({ page: now!.id, path: pathname }, address);
+  else open(pathname, files, address);
   scrollTo(0, 0);
-  for (const listener of listeners) listener();
-  if (location.hash) requestAnimationFrame(() => document.querySelector(location.hash)?.scrollIntoView());
+  if (hash) requestAnimationFrame(() => document.querySelector(`main:not([hidden]) ${hash}`)?.scrollIntoView());
 }
+function open(path: string, files: InputFile[], address = path): void {
+  const page = newPage(path, files);
+  pages = [pages[0]!, page, ...pages.slice(1)];
+  push({ page: page.id, path }, address);
+}
+
+/** The same tool, empty. One can still come back to what was there. */
+export function startAgain(): void {
+  open(pathNow(), []);
+  scrollTo(0, 0);
+}
+
+/** The page that a component is in. */
+export const PageContext = createContext<Page>(newPage("/"));
+export const useShown = (): boolean => useContext(PageContext).shown;
+
+/** The result of a page, which is a step of its own: the back button goes from it to the settings, and forward again. */
+export function useResult(): [Result | undefined, (result: Result) => void] {
+  const { id, result } = useContext(PageContext);
+  return [result, (made) => {
+    const [now] = pages;
+    if (now!.id !== id) return; // the person went elsewhere meanwhile
+    now!.isKept = true;
+    push({ page: id, path: now!.path, result: made });
+    scrollTo(0, 0);
+  }];
+}
+/** From a result to the settings, changed for the next time. */
+export const goOn = (): void => push({ page: pages[0]!.id, path: pathNow() });
+
+/** Tell what a page holds. With something brought, it is worth coming back to. */
+export function useHeld(files: { bytes: Uint8Array }[], isKept = false): void {
+  const { id } = useContext(PageContext);
+  useEffect(() => {
+    const page = pages.find((one) => one.id === id)!;
+    page.files = files;
+    page.isKept ||= isKept;
+  }, [files, isKept]);
+}
+
+/** Whether loading the site again would lose what other pages hold. */
+export const hasOthers = (): boolean => pages.length > 1;
 
 /** Whether files wait for the page they were brought to. */
-export const isCarrying = (): boolean => carried.length > 0;
+export const isCarrying = (): boolean => pages[0]!.carried.length > 0;
 
-/** The files brought from the previous page. They are given once. */
-export function takeCarried(): InputFile[] {
-  const files = carried;
-  carried = [];
-  return files;
+/** Makes a step of what is open in a page, so that the back button first closes it. `close` says whether it did. What was brought from a page needs none: back goes there, and forward returns. */
+export function useBack(close: () => boolean): void {
+  const { id } = useContext(PageContext);
+  useEffect(() => {
+    const [now] = pages;
+    if (now!.id !== id || now!.isKept) return;
+    goOn();
+    const place = at;
+    const back = () => { if (at < place && pages[0]!.id === id && !close()) history.forward(); };
+    addEventListener("popstate", back);
+    return () => {
+      removeEventListener("popstate", back);
+      if (at === place) history.back();
+    };
+  }, []);
 }
 
-function subscribe(listener: () => void): () => void {
-  listeners.add(listener);
-  addEventListener("popstate", listener);
+/** The files brought from the previous page. They are given once. */
+export function useCarried(): () => InputFile[] {
+  const { id } = useContext(PageContext);
   return () => {
-    listeners.delete(listener);
-    removeEventListener("popstate", listener);
+    const page = pages.find((one) => one.id === id)!, files = page.carried;
+    page.carried = [];
+    return files;
   };
 }
 
-export const usePath = (initial = "/"): string => useSyncExternalStore(subscribe, () => location.pathname.replace(/(.)\/$/, "$1"), () => initial);
+function subscribe(listener: () => void): () => void {
+  if (!listeners.size) addEventListener("popstate", arrive);
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (!listeners.size) removeEventListener("popstate", arrive);
+  };
+}
 
-/** Changes each time the person goes somewhere, even to the page they are on. */
-export const useVisits = (): number => useSyncExternalStore(subscribe, () => visits, () => 0);
+function present(): Page[] {
+  if (!pages.length) arrive();
+  return pages;
+}
+/** The page as it is written in advance, before the browser has any history. */
+const written = new Map<string, Page[]>();
+function inAdvance(path: string): Page[] {
+  if (!written.has(path)) written.set(path, [{ ...newPage(path), id: FIRST, shown: true }]);
+  return written.get(path)!;
+}
+
+/** The pages to keep on the screen or behind it, the one that is shown first. */
+export const usePages = (initial = "/"): Page[] => useSyncExternalStore(subscribe, present, () => inAdvance(initial));
 
 /** Links inside the site keep the page alive, so that heavy engines are loaded once. */
 export function followLinks(event: MouseEvent): void {

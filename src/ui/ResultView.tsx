@@ -21,8 +21,11 @@ function Preview({ file }: { file: OutputFile }) {
   return url ? <img src={url} alt={file.name} /> : null;
 }
 
+/** The results that went to the downloads: coming back to one does not send it again. */
+const sent = new WeakSet<Result>();
+
 /** The end of every tool: the file goes to the downloads by itself, then one can share it, go on with it, or come back to change something. */
-export function ResultView({ result, before = 0, onAgain, onBack }: { result: Result; before?: number; onAgain: () => void; onBack: () => void }) {
+export function ResultView({ result, before = 0, onAgain }: { result: Result; before?: number; onAgain: () => void }) {
   const { files, notes, warnings, details, report } = result;
   const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
   const pdfs = files.filter((file) => extension(file.name) === ".pdf");
@@ -31,7 +34,7 @@ export function ResultView({ result, before = 0, onAgain, onBack }: { result: Re
   const size = `${formatSize(total)}${before > 0 && total < before ? `, ${Math.round(100 - (100 * total) / before)}% smaller` : ""}`;
   const [packing, setPacking] = useState(false), [failed, setFailed] = useState(false);
   const name = files.length > 1 ? `${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip` : files[0]?.name;
-  useEffect(() => say(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". ")), [result]);
+  useEffect(() => { if (!sent.has(result)) say(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". ")); }, [result]);
   async function download(): Promise<void> {
     if (files.length === 1) return save(files[0]!);
     if (packing) return;
@@ -40,7 +43,10 @@ export function ResultView({ result, before = 0, onAgain, onBack }: { result: Re
     save(await zip(name!, files).catch((error: Error) => { setFailed(true); throw error; }).finally(() => setPacking(false)));
   }
   // It follows a press on the main button. A browser can still refuse it or ask first, without telling the page.
-  useEffect(() => { if (files.length) void download(); }, [result]);
+  useEffect(() => {
+    if (files.length && !sent.has(result)) void download();
+    sent.add(result);
+  }, [result]);
   return (
     <section className="result">
       {files.length > 0 && (
@@ -74,7 +80,7 @@ export function ResultView({ result, before = 0, onAgain, onBack }: { result: Re
         </ul>
       )}
       <div className="row center">
-        <button type="button" className="button quiet" onClick={onBack}><Undo2 aria-hidden /> Change something</button>
+        <button type="button" className="button quiet" onClick={() => history.back()}><Undo2 aria-hidden /> Change something</button>
         <button type="button" className="button quiet" onClick={onAgain}><RotateCcw aria-hidden /> Start over</button>
       </div>
       {pdfs.length > 0 && (

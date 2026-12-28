@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { runTool } from "../engine/client";
 import { maxFiles } from "../tools";
-import type { Result, Tool } from "../types";
+import type { Tool } from "../types";
 import { known } from "./Boundary";
 import { DropZone, Refused, type LeftOut } from "./DropZone";
 import { defaults, Fields } from "./Fields";
@@ -11,6 +11,7 @@ import { canPreview, LivePreview } from "./LivePreview";
 import { accepts, arePictures, shorten } from "./files";
 import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
+import { startAgain, useResult, useShown } from "./router";
 import { useFiles } from "./useFiles";
 
 /** Files, options, a button, a result: what most tools are. When another variant is chosen, the files stay. */
@@ -18,7 +19,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const { files, setFiles, add, remove, unlock } = useFiles();
   const [options, setOptions] = useState(() => defaults(tool.fields));
   const [progress, setProgress] = useState<{ fraction: number; label?: string } | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useResult(), here = useShown();
   const [problem, setProblem] = useState("");
   useSaid(problem);
   const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
@@ -29,10 +30,9 @@ export function GenericTool({ tool }: { tool: Tool }) {
     setOptions(defaults(tool.fields));
     setProblem("");
     setLeftOut(null);
-    setResult(null);
     setFiles(files.filter((file) => accepts(tool.accept, file.name)).slice(0, maxFiles(tool)));
   }
-  useEffect(() => () => running.current?.abort(), [tool]);
+  useEffect(() => () => running.current?.abort(), [tool, here]);
 
   const max = maxFiles(tool);
   const isAboutFile = files.some(({ name }) => problem.includes(name)) || /^(This|These) (PDF|file)/.test(problem); // the others are about what was written or chosen
@@ -50,7 +50,6 @@ export function GenericTool({ tool }: { tool: Tool }) {
     const current = running.current = new AbortController();
     try {
       setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), given, (fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal));
-      scrollTo({ top: 0 });
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
       if ((error as Error).name === "AbortError") return say("Stopped");
@@ -65,7 +64,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
     }
   }
 
-  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onBack={() => setResult(null)} onAgain={() => { setResult(null); setLeftOut(null); setFiles([]); }} />;
+  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onAgain={startAgain} />;
 
   const said = leftOut && <Refused leftOut={leftOut} />;
   if (max > 0 && !files.length) return <><DropZone accept={tool.accept} multiple={max > 1} room={max} onFiles={add} onLeftOut={setLeftOut} />{said}</>;

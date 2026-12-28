@@ -7,6 +7,7 @@ import { DropZone } from "../ui/DropZone";
 import { Unlock } from "../ui/FileList";
 import { say, useSaid } from "../ui/live";
 import { ResultView } from "../ui/ResultView";
+import { goOn, startAgain, useResult, useShown } from "../ui/router";
 import { useFiles, type OpenFile } from "../ui/useFiles";
 import "./shared.css";
 
@@ -77,11 +78,11 @@ type Report = (fraction: number, label?: string) => void;
 /** Do the work of a screen, showing how far it is, what went wrong, or the result. */
 export function useRun() {
   const [progress, setProgress] = useState<{ fraction: number; label?: string } | null>(null);
-  const [result, setResult] = useState<Result | null>(null);
+  const [result, setResult] = useResult(), shown = useShown();
   const [problem, setProblem] = useState("");
   const running = useRef<AbortController | null>(null);
   useSaid(problem);
-  useEffect(() => () => running.current?.abort(), []);
+  useEffect(() => () => running.current?.abort(), [shown]);
 
   async function run(work: (report: Report, signal: AbortSignal) => Promise<Result | null>): Promise<void> {
     setProblem("");
@@ -90,8 +91,7 @@ export function useRun() {
     const current = running.current = new AbortController();
     try {
       const done = await work((fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal);
-      setResult(done);
-      if (done) scrollTo({ top: 0 });
+      if (done) setResult(done);
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
       if ((error as Error).name === "AbortError") return say("Stopped");
@@ -105,7 +105,7 @@ export function useRun() {
       }
     }
   }
-  return { run, progress, problem, result, setResult, stop: () => running.current?.abort() };
+  return { run, progress, problem, result, stop: () => running.current?.abort() };
 }
 export type Run = ReturnType<typeof useRun>;
 
@@ -127,8 +127,8 @@ export function ActionBar({ run, label, disabled = false, onAction, children }: 
   );
 }
 
-/** The result of a screen, with a way back to what was being done. */
-export const Done = ({ run, onAgain }: { run: Run; onAgain: () => void }) => <ResultView result={run.result!} onBack={() => run.setResult(null)} onAgain={() => { run.setResult(null); onAgain(); }} />;
+/** The result of a screen, with a way back to what was being done. Starting over empties the tool, or does `onAgain`. */
+export const Done = ({ run, onAgain }: { run: Run; onAgain?: () => void }) => <ResultView result={run.result!} onAgain={onAgain ? () => { onAgain(); goOn(); } : startAgain} />;
 
 /** An icon with its word below. */
 export function ToolButton({ icon: Icon, label, title, onClick, disabled, pressed }: { icon: LucideIcon; label: string; title?: string; onClick: () => void; disabled?: boolean; pressed?: boolean }) {

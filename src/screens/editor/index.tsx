@@ -8,6 +8,7 @@ import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
 import { say } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
+import { startAgain, useBack, useResult, useShown } from "../../ui/router";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
 import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar, useTold } from "./Bars";
@@ -26,7 +27,7 @@ const FIRST: Record<string, Partial<Editor>> = {
 
 export default function EditorScreen({ tool }: { tool: Tool }) {
   const { files, setFiles, add, remove, unlock } = useFiles(), [file] = files;
-  const [editor, setEditor] = useState<Editor | null>(null), [result, setResult] = useState<Result | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(null), [result, setResult] = useResult(), shown = useShown();
   const ready = file?.state === "ready" ? file.key : "";
   useEffect(() => {
     if (!ready) return;
@@ -60,14 +61,14 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
     title.focus();
   }, [result]);
 
-  const startOver = () => { setResult(null); for (const { key } of files) remove(key); setFiles([]); };
+  const startOver = () => { for (const { key } of files) remove(key); setFiles([]); };
   if (!file) return <DropZone accept={tool.accept} multiple={false} onFiles={add} />;
   if (file.state === "broken") return <div className="panel narrow"><p className="error">This PDF is damaged and cannot be opened here. The tool <a href="/repair-pdf">Repair PDF</a> may save it.</p><button type="button" className="button" onClick={startOver}>Choose another file</button></div>;
   if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p className="muted opening">Opening {file.name}</p>;
   return (
     <>
-      {result && <ResultView result={result} onBack={() => setResult(null)} onAgain={startOver} />}
-      <Workspace editor={editor} file={file} away={result !== null} onClose={startOver} onSaved={setResult} />
+      {result && <ResultView result={result} onAgain={startAgain} />}
+      <Workspace editor={editor} file={file} away={!shown || result !== undefined} onClose={startOver} onSaved={setResult} />
     </>
   );
 }
@@ -163,24 +164,17 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (editor.unsaved) event.preventDefault(); };
     const follow = (event: MouseEvent) => {
+      if (away) return;
       const link = (event.target as Element).closest("a");
       if (link?.origin === location.origin && !link.target && !link.download && !leave()) event.preventDefault();
     };
     addEventListener("beforeunload", warn);
     document.addEventListener("click", follow, true);
     return () => { removeEventListener("beforeunload", warn); document.removeEventListener("click", follow, true); };
-  }, [editor]);
+  }, [editor, away]);
 
   // The back button first comes here, where unsaved changes can be kept.
-  useEffect(() => {
-    history.pushState({ editing: true }, "");
-    const back = () => { if (leave()) onClose(); else history.pushState({ editing: true }, ""); };
-    addEventListener("popstate", back);
-    return () => {
-      removeEventListener("popstate", back);
-      if ((history.state as { editing?: boolean } | null)?.editing) history.back();
-    };
-  }, [editor]);
+  useBack(() => { if (!leave()) return false; onClose(); return true; });
 
   useLayoutEffect(() => {
     const { clientWidth } = scroller.current!, widest = Math.max(...sizes.map(({ width }) => width)), room = clientWidth - (clientWidth < 700 ? 16 : 64);

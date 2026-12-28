@@ -3,7 +3,7 @@ import { engine, isBusy, openFile, restartEngine } from "../engine/client";
 import type { InputFile } from "../types";
 import { extension } from "./files";
 import { say } from "./live";
-import { takeCarried } from "./router";
+import { hasOthers, useCarried, useHeld } from "./router";
 
 export interface OpenFile extends InputFile {
   key: string;
@@ -14,7 +14,8 @@ export interface OpenFile extends InputFile {
 /** The files of a tool. PDFs are opened to show their pages, and wait for their password if they have one. */
 export function useFiles() {
   const [files, setFiles] = useState<OpenFile[]>([]);
-  const keys = useRef(new Set<string>());
+  const keys = useRef(new Set<string>()), takeCarried = useCarried();
+  useHeld(files);
 
   const update = (key: string, change: Partial<OpenFile>) => setFiles((all) => all.map((file) => (file.key === key ? { ...file, ...change } : file)));
 
@@ -38,7 +39,7 @@ export function useFiles() {
     const others = files.filter((file) => file.key !== key);
     setFiles(others);
     if (!keys.current.delete(key)) return;
-    if (!isBusy(key)) return void engine().close(key);
+    if (!isBusy(key) || hasOthers()) return void engine().close(key);
     // The viewer does one thing at a time: the others would wait for this one.
     restartEngine();
     for (const file of others) if (keys.current.has(file.key)) {
@@ -61,7 +62,7 @@ export function useFiles() {
     const mine = keys.current, soon = setTimeout(engine, 300); // the engine is long to download: it starts before a file is chosen
     return () => {
       clearTimeout(soon);
-      if ([...mine].some(isBusy)) restartEngine();
+      if ([...mine].some(isBusy) && !hasOthers()) restartEngine(); // the pages behind have files open there too
       else for (const key of mine) void engine().close(key);
       mine.clear();
     };

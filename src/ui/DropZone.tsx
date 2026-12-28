@@ -4,7 +4,7 @@ import type { InputFile } from "../types";
 import { maxFiles, toolById, TOOLS } from "../tools";
 import { accepts, kinds, readFiles } from "./files";
 import { useSaid } from "./live";
-import { go } from "./router";
+import { go, useShown } from "./router";
 
 /** Files that a tool cannot take. */
 export interface LeftOut {
@@ -56,6 +56,7 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
   const [refused, setRefused] = useState<LeftOut | null>(null);
+  const shown = useShown();
   const latest = useRef<(files: Iterable<File>) => void>(() => {});
 
   latest.current = async (files) => {
@@ -72,6 +73,7 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
   };
 
   useEffect(() => {
+    if (!shown) return;
     let depth = 0;
     const isFiles = (event: DragEvent) => event.dataTransfer?.types.includes("Files");
     const enter = (event: DragEvent) => { if (isFiles(event)) { depth++; setOver(true); } };
@@ -97,7 +99,7 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
       removeEventListener("drop", drop);
       removeEventListener("paste", paste);
     };
-  }, []);
+  }, [shown]);
 
   return (
     <div className={`drop ${compact ? "compact" : ""} ${over ? "over" : ""}`}>

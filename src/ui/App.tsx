@@ -16,7 +16,7 @@ import { HOME_TITLE, pageTitle } from "./head";
 import { HeroPicture } from "./HeroPicture";
 import { Badge, Links, tint } from "./Links";
 import { focusOn, keepFocus } from "./live";
-import { go, usePath, useVisits } from "./router";
+import { go, PageContext, useHeld, usePages, useShown } from "./router";
 import { PdfImage } from "./Thumbnail";
 import { ToolSearch } from "./ToolSearch";
 
@@ -38,14 +38,16 @@ function takes({ accept, max = Infinity }: Tool, files: InputFile[]): boolean {
 }
 
 function Home() {
+  const hidden = !useShown();
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<InputFile[]>([]);
+  useHeld(files, files.length > 0);
   const searching = query.trim() !== "";
   useEffect(() => { if (searching) scrollTo(0, 0); }, [searching]); // the picture above goes away, which would push the search out of sight
   if (files.length) {
     const fit = CATALOG.filter(({ tools: [first] }) => takes(first!, files));
     return (
-      <main className="home chosen">
+      <main className="home chosen" hidden={hidden}>
         {!searching && files.length === 1 && accepts([".pdf"], files[0]!.name) && <PdfImage file={files[0]!} width={200} />}
         <h1>What do you want to do?</h1>
         <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. <button type="button" className="link" onClick={() => { setFiles([]); setQuery(""); }}>Choose another file</button></p>
@@ -55,7 +57,7 @@ function Home() {
     );
   }
   return (
-    <main className="home">
+    <main className="home" hidden={hidden}>
       {!searching && <div className="hero">
         <div>
           <h1>Every PDF tool. Free.</h1>
@@ -100,7 +102,7 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   const waiting = <div className={maxFiles(tool) && tool.screen !== "workflow" ? "drop" : "space"} />; // a workflow asks for its steps before its files
   const guide = useMemo(() => <Boundary quiet at={tool.id}><Suspense><GuideText tool={tool} /></Suspense></Boundary>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
   return (
-    <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)}>
+    <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)} hidden={!useShown()}>
       <header><Badge icon={entry.icon} /><h1>{HEADINGS[tool.id] ?? tool.name}</h1><p className="lead">{tool.blurb}</p></header>
       {entry.choice && <Variants entry={entry} tool={tool} />}
       {ready ? <Boundary at={tool.id} onRetry={tool.screen ? () => { renew(tool.screen!); setTries(tries + 1); } : undefined}><Suspense fallback={waiting}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense></Boundary> : waiting}
@@ -114,17 +116,16 @@ function NotFound() {
 }
 
 export function App({ initialPath }: { initialPath?: string }) {
-  const path = usePath(initialPath);
-  const visits = useVisits();
+  const pages = usePages(initialPath), { id, path, result } = pages[0]!;
   const tool = toolById.get(path.slice(1));
   useEffect(() => { if (!tool) document.title = pageTitle(path === "/" ? HOME_TITLE : "This page does not exist"); }, [path, tool]); // a tool has its title in its guide
   useEffect(keepFocus, []);
-  const arrived = useRef(`${path} ${visits}`);
+  const arrived = useRef(`${id} ${path}`);
   useEffect(() => {
-    if (arrived.current === `${path} ${visits}`) return;
-    arrived.current = `${path} ${visits}`;
-    if (!document.activeElement!.matches("select")) focusOn(document.querySelector<HTMLElement>(location.hash === "#tools" ? "#tools h2" : "main h1")!); // the arrows of the keyboard go on in a list of tools
-  }, [path, visits]);
+    if (arrived.current === `${id} ${path}`) return;
+    arrived.current = `${id} ${path}`;
+    if (!document.activeElement!.matches("select")) focusOn((result && document.querySelector<HTMLElement>("main:not([hidden]) .result h2")) ?? document.querySelector<HTMLElement>(`main:not([hidden]) ${location.hash === "#tools" ? "#tools h2" : "h1"}`)!); // the arrows of the keyboard go on in a list of tools
+  }, [id, path]);
   return (
     <>
       <p id="said" className="said" role="status" />
@@ -133,7 +134,10 @@ export function App({ initialPath }: { initialPath?: string }) {
         <nav aria-label="Main tools">{CATALOG.filter(({ name }) => COMMON.includes(name)).map((entry) => <a key={entry.name} href={address(entry)} style={tint(entry.color)} aria-current={tool && entryOf.get(tool.id) === entry ? "page" : undefined}>{entry.name}</a>)}</nav>
         <a href="/#tools" className="all">All tools</a>
       </header>
-      <Boundary at={`${path} ${visits}`}>{path === "/" ? <Home key={visits} /> : tool ? <ToolPage key={entryOf.get(tool.id)!.name} tool={tool} entry={entryOf.get(tool.id)!} /> : <NotFound />}</Boundary>
+      {pages.map((page) => {
+        const own = toolById.get(page.path.slice(1));
+        return <PageContext key={page.id} value={page}><Boundary at={page.path}>{page.path === "/" ? <Home /> : own ? <ToolPage key={entryOf.get(own.id)!.name} tool={own} entry={entryOf.get(own.id)!} /> : <NotFound />}</Boundary></PageContext>;
+      })}
       <DownloadNotice />
       <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p><p><a href={SITE.source}>Source code</a>, under the AGPL license</p></footer>
     </>

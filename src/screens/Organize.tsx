@@ -304,7 +304,7 @@ export default function Organize({ tool }: { tool: Tool }) {
   const width = Math.max(0, Math.floor((gridWidth - (columns - 1) * 12) / columns) - 18);
   const waiting = files.filter((file) => file.state !== "ready");
 
-  if (run.result) return <Done run={run} onAgain={again} />;
+  if (run.result) return <Done run={run} />;
   return (
     <div className="organize-screen" onKeyDown={key}>
       {!files.length && <DropZone accept={tool.accept} multiple onFiles={addFiles} />}

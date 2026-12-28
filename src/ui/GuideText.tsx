@@ -5,11 +5,13 @@ import { toolById } from "../tools";
 import type { Tool } from "../types";
 import { pageTitle } from "./head";
 import { Links } from "./Links";
+import { useShown } from "./router";
 
 /** What is under a tool: how to use it, what it does and does not do, questions, and the tools that go with it. */
 export function GuideText({ tool }: { tool: Tool }) {
   const { title, steps, facts, questions, related } = use(guidesOf(tool.group))[tool.id]!;
-  useEffect(() => { document.title = pageTitle(title); }, [title]);
+  const shown = useShown();
+  useEffect(() => { if (shown) document.title = pageTitle(title); }, [title, shown]);
   return (
     <div className="guide">
       <section><h2>In three steps</h2><ol>{steps.map((step) => <li key={step}>{step}</li>)}</ol></section>

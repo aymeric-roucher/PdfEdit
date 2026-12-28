@@ -31,7 +31,7 @@ function settle(rows: Row[]): Row[] {
   return rows.map((row) => { before = Math.min(row.depth, before + 1); return before === row.depth ? row : { ...row, depth: before }; });
 }
 
-function Editor({ tool, file, close }: { tool: Tool; file: OpenFile; close: () => void }) {
+function Editor({ tool, file }: { tool: Tool; file: OpenFile }) {
   const [rows, setRows] = useState<Row[] | null>(null);
   const [past, setPast] = useState<Row[][]>([]);
   const [at, setAt] = useState<string | null>(null);
@@ -44,7 +44,7 @@ function Editor({ tool, file, close }: { tool: Tool; file: OpenFile; close: () =
   useEffect(() => { void engine().bookmarks(file.key).then((items) => setRows(flatten(items))); }, [file.key]);
 
   if (!rows) return <p className="muted center-text">Reading the bookmarks</p>;
-  if (run.result) return <Done run={run} onAgain={close} />;
+  if (run.result) return <Done run={run} />;
 
   const change = (next: Row[]) => { setPast([...past, rows]); setRows(settle(next)); setNote(""); };
   const index = rows.findIndex(({ id }) => id === at);
@@ -122,5 +122,5 @@ function Editor({ tool, file, close }: { tool: Tool; file: OpenFile; close: () =
 }
 
 export default function Bookmarks({ tool }: { tool: Tool }) {
-  return <OnePdf tool={tool}>{(file, close) => <Editor key={file.key} tool={tool} file={file} close={close} />}</OnePdf>;
+  return <OnePdf tool={tool}>{(file) => <Editor key={file.key} tool={tool} file={file} />}</OnePdf>;
 }

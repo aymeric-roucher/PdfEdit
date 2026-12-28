@@ -29,7 +29,7 @@ function Form({ tool, file, close }: { tool: Tool; file: OpenFile; close: () => 
   const run = useRun();
   useEffect(() => { void engine().properties(file.key).then(setProperties); }, [file.key]);
   if (!properties) return <p className="muted center-text">Reading the details</p>;
-  if (run.result) return <Done run={run} onAgain={close} />;
+  if (run.result) return <Done run={run} />;
 
   const set = (key: Key, value: string) => setProperties({ ...properties, [key]: value });
   const text = ([key, label, help]: [Key, string, string?]) => (

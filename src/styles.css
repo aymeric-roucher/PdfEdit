@@ -50,6 +50,7 @@ svg.lucide { width: 1.2em; height: 1.2em; flex: none; }
 .top .all:hover { background: var(--accent); }
 .bottom { margin-top: auto; padding: 28px max(20px, calc((100vw - 1200px) / 2)); background: var(--wash); color: var(--muted); font-size: 0.95rem; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 24px; }
 
+main[hidden] { display: none; }
 main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; }
 .lead { color: var(--muted); margin-top: 14px; font-size: 1.2rem; text-wrap: balance; }
 
@@ -236,8 +237,8 @@ main.tool:has(.result) :is(.variants, .guide), main.takes-files:not(.screen-scan
 main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--muted); letter-spacing: -0.01em; }
 
 @media (max-width: 860px) {
-  :root:has(main.tool) { --header: 0px; }
-  :root:has(main.tool) .top { position: static; }
+  :root:has(main.tool:not([hidden])) { --header: 0px; }
+  :root:has(main.tool:not([hidden])) .top { position: static; }
   .picture-hero { height: 280px; }
   .result h2 { flex-direction: column; font-size: 1.5rem; }
   .action-bar .button.large:disabled { opacity: 1; border-color: transparent; background: color-mix(in srgb, var(--accent) 45%, white); }
@@ -274,7 +275,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 .action-bar .progress { width: 420px; max-width: 100%; margin: 0 auto; }
 @media (max-width: 860px) {
   .panel .action-bar { position: fixed; inset: auto 0 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); border-radius: 0; }
-  #root:has(.panel .action-bar) { padding-bottom: 84px; }
+  #root:has(main:not([hidden]) .panel .action-bar) { padding-bottom: 84px; }
   .fields { scroll-margin-bottom: 220px; } /* the main button and a problem are over the bottom */
   .files.single .picture :is(img, canvas) { max-height: 220px; } /* so that the options show */
   .plain .panel { padding: 0; border: 0; box-shadow: none; }
@@ -288,7 +289,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 @media (max-height: 560px) {
   .action-bar, .panel .action-bar { position: static; }
   .panel .action-bar { padding: 0; border: 0; }
-  #root:has(.panel .action-bar) { padding-bottom: 0; }
+  #root:has(main:not([hidden]) .panel .action-bar) { padding-bottom: 0; }
 }
 .searched { text-align: left; }
 .searched summary { min-height: 44px; align-content: center; text-align: center; cursor: pointer; }
