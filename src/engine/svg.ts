@@ -28,7 +28,7 @@ export async function svgToPdf(bytes: Uint8Array): Promise<Uint8Array> {
     return pointer;
   };
   const text = new TextDecoder().decode(bytes);
-  if (/<text/.test(text)) {
+  if (/<text|data:image\/svg/.test(text)) {
     const files = [...FAMILIES.filter(([name]) => name.test(text)).flatMap(([, files]) => files), ...fontsFor(text).map(({ file }) => file)];
     for (const font of await Promise.all(files.map(loadFont))) svg.add_font(give(font), font.length);
   }
