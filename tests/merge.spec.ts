@@ -1,4 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
+import * as mupdf from "mupdf";
 
 test("merges two PDFs from the page", async ({ page }) => {
   await page.goto("/merge-pdf");
@@ -123,4 +125,30 @@ test("protect asks for one password, and an empty one says what to do", async ({
   await page.getByRole("switch", { name: "Readers may print" }).click();
   await page.getByRole("button", { name: "Protect", exact: true }).click();
   await expect(page.locator(".note")).toContainText("Your own password was made for you");
+});
+
+for (const [button, path, name] of [["Turn it into a PDF", "convert-to-pdf", "photo.png"], ["Make it lighter", "compress-images", "photo.png"]] as const) test(`a wrong file goes on with a tool that takes it: ${button}`, async ({ page }) => {
+  await page.goto("/compress-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
+  await expect(page.locator(".problem")).toContainText("photo.png cannot be used here");
+  await page.getByRole("button", { name: button }).click();
+  await expect(page).toHaveURL(new RegExp(path));
+  await expect(page.locator(".file-name")).toHaveText(name);
+});
+
+test("a file with a password opens where it is chosen, among the options too", async ({ page }) => {
+  const locked = { name: "locked.pdf", mimeType: "application/pdf", buffer: Buffer.from(mupdf.Document.openDocument(readFileSync("tests/fixtures/chrome.pdf"), "application/pdf").asPDF()!.saveToBuffer("encrypt=aes-256,user-password=secret,owner-password=secret").asUint8Array()) };
+  await page.goto("/overlay-pdf");
+  await page.getByTestId("file-input").setInputFiles(locked);
+  await expect(page.locator(".action-bar")).toHaveText("Write the password of locked.pdf to go on");
+  await page.getByLabel("Password of locked.pdf").fill("secret");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".action-bar")).toHaveText("Overlay");
+  await page.locator(".file-field input[type=file]").setInputFiles(locked);
+  await page.getByLabel("Password of locked.pdf").fill("secret");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".file-field")).toContainText("locked.pdf");
+  await expect(page.getByLabel("Password of locked.pdf")).toHaveCount(0);
+  await page.getByRole("button", { name: "Overlay", exact: true }).click();
+  await expect(page.locator(".result h2")).toBeVisible();
 });

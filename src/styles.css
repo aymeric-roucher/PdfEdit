@@ -219,6 +219,8 @@ section[id] { scroll-margin-top: calc(var(--header) + 20px); }
 .more .fields { padding-top: 8px; }
 input[role="switch"]::before { content: ""; position: absolute; inset: -9px 0; }
 .problem { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 14px 16px; border-radius: var(--radius); background: #fff1ef; color: var(--danger); overflow-wrap: anywhere; }
+.problem .ways { grid-column: 1 / -1; margin-top: 8px; }
+.problem .ways .button { color: var(--ink); }
 .problem .link { grid-column: 2; justify-self: start; color: inherit; }
 .files li.broken { outline: 2px solid var(--danger); }
 .files li.broken small { color: var(--danger); font-weight: 600; }

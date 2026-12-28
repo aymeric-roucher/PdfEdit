@@ -1,7 +1,9 @@
 import { Eye, EyeOff } from "lucide-react";
 import { useId, useState } from "react";
 import type { Field, InputFile, Options, Value } from "../types";
-import { readFiles } from "./files";
+import { engine, openFile } from "../engine/client";
+import { extension, readFiles } from "./files";
+import { Unlock } from "./FileList";
 
 export const defaults = (fields: Field[] = []): Options => Object.fromEntries(fields.map((field) => [field.id, field.default]));
 
@@ -13,6 +15,32 @@ function Password({ id, value, onChange }: { id: string; value: string; onChange
     <span className="with-button">
       <input id={id} type={shown ? "text" : "password"} autoComplete="new-password" value={value} onChange={(event) => onChange(event.target.value)} />
       <button type="button" className="icon" aria-label={shown ? "Hide the password" : "Show the password"} onClick={() => setShown(!shown)}>{shown ? <EyeOff /> : <Eye />}</button>
+    </span>
+  );
+}
+
+/** A file among the options. A PDF with a password asks for it here. */
+function FileField({ id, accept, value, onChange }: { id: string; accept: string[]; value: InputFile | null; onChange: (value: InputFile | null) => void }) {
+  const [locked, setLocked] = useState<InputFile | null>(null);
+  async function choose(chosen: FileList): Promise<void> {
+    const file = (await readFiles(chosen))[0] ?? null, key = crypto.randomUUID();
+    const isLocked = file !== null && extension(file.name) === ".pdf" && await openFile(key, file.bytes).then(({ locked }) => locked, () => false); // the tool will say that it is damaged
+    void engine().close(key);
+    setLocked(isLocked ? file : null);
+    onChange(isLocked ? null : file);
+  }
+  async function unlock(password: string): Promise<boolean> {
+    const bytes = await engine().unlock(locked!.bytes, password);
+    if (!bytes) return false;
+    onChange({ name: locked!.name, bytes });
+    setLocked(null);
+    return true;
+  }
+  return (
+    <span className="file-field">
+      <input id={id} type="file" accept={accept.join(",")} onChange={(event) => void choose(event.target.files!)} />
+      {locked && <><small>{locked.name} needs its password.</small><Unlock name={locked.name} onUnlock={unlock} /></>}
+      {value && <small>{value.name}</small>}
     </span>
   );
 }
@@ -51,12 +79,7 @@ function Control({ field, id, value, onChange }: { field: Field; id: string; val
         </span>
       );
     case "file":
-      return (
-        <span className="file-field">
-          <input id={id} type="file" accept={field.accept.join(",")} onChange={async (event) => onChange((await readFiles(event.target.files!))[0] ?? null)} />
-          {value && <small>{(value as InputFile).name}</small>}
-        </span>
-      );
+      return <FileField id={id} accept={field.accept} value={value as InputFile | null} onChange={onChange} />;
     case "toggle":
       return <input id={id} type="checkbox" role="switch" checked={Boolean(value)} onChange={(event) => onChange(event.target.checked)} />;
   }

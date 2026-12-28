@@ -8,13 +8,14 @@ import type { OpenFile } from "./useFiles";
 export function Unlock({ name, onUnlock }: { name: string; onUnlock: (password: string) => Promise<boolean> }) {
   const [password, setPassword] = useState("");
   const [wrong, setWrong] = useState(false);
-  return (
-    <form className="unlock" onSubmit={async (event) => { event.preventDefault(); const right = await onUnlock(password); setWrong(!right); if (!right) say("Wrong password"); }}>
+  const open = async () => { const right = await onUnlock(password); setWrong(!right); if (!right) say("Wrong password"); };
+  return ( // not a form, since it can be inside the one of a tool
+    <div className="unlock">
       <Lock aria-hidden />
-      <input type="password" autoFocus autoComplete="off" aria-label={`Password of ${name}`} placeholder="Password" value={password} onChange={(event) => setPassword(event.target.value)} />
-      <button className="button">Open</button>
+      <input type="password" autoFocus autoComplete="off" aria-label={`Password of ${name}`} placeholder="Password" value={password} onChange={(event) => setPassword(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); void open(); } }} />
+      <button type="button" className="button" onClick={() => void open()}>Open</button>
       {wrong && <small className="error">Wrong password</small>}
-    </form>
+    </div>
   );
 }
 

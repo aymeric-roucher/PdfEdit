@@ -1,8 +1,16 @@
 import { FileUp, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { InputFile } from "../types";
+import { maxFiles, toolById, TOOLS } from "../tools";
 import { accepts, kinds, readFiles } from "./files";
 import { useSaid } from "./live";
+import { go } from "./router";
+
+/** Files that a tool cannot take. */
+export interface LeftOut {
+  message: string;
+  files: File[]; // those of the wrong kind
+}
 
 interface Props {
   accept: string[];
@@ -11,21 +19,43 @@ interface Props {
   label?: string; // of the button, instead of "Add files"
   room?: number; // how many more files fit
   onFiles: (files: InputFile[]) => void;
-  onLeftOut?: (message: string) => void; // for a page that removes this area once it has files
+  onLeftOut?: (leftOut: LeftOut | null) => void; // for a page that removes this area once it has files
 }
 
 const named = (files: File[]): string => files.map((file) => file.name).join(", ");
 
-export function Refused({ message }: { message: string }) {
+const TO_PDF = TOOLS.filter(({ group }) => group === "Convert to PDF").flatMap(({ accept }) => accept);
+/** What else to do with a file, in words, the most usual first. */
+const WAYS: [tool: string, words: (it: string) => string][] = [
+  ["convert-to-pdf", (it) => `Turn ${it} into a PDF`],
+  ["compress-images", (it) => `Make ${it} lighter`],
+  ["pdf-to-word", (it) => `Turn ${it} into Word`],
+  ["pdf-to-jpg", (it) => `Turn ${it} into pictures`],
+  ["edit-pdf", (it) => `Edit ${it}`],
+  ["csv-to-excel", (it) => `Turn ${it} into Excel`],
+  ["speech-to-text", (it) => `Write down what ${it} says`],
+];
+const waysFor = (files: File[]) => WAYS.filter(([id]) => {
+  const tool = toolById.get(id)!, kinds = tool.accept.length ? tool.accept : TO_PDF;
+  return files.length > 0 && files.length <= maxFiles(tool) && files.every(({ name }) => accepts(kinds, name));
+});
+
+/** Why files were left out, and the tools that take them, which open with them. */
+export function Refused({ leftOut: { message, files } }: { leftOut: LeftOut }) {
   useSaid(message);
-  return <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{message}</p></div>;
+  const ways = waysFor(files);
+  return (
+    <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{message}</p>
+      {ways.length > 0 && <div className="row ways">{ways.map(([id, words]) => <button key={id} type="button" className="button" onClick={async () => go(`/${id}`, await readFiles(files))}>{words(files.length > 1 ? "them" : "it")}</button>)}</div>}
+    </div>
+  );
 }
 
 /** Takes files from the picker, from a drop anywhere on the page, or pasted. */
 export function DropZone({ accept, multiple, compact = false, label = "Add files", room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
   const input = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const [refused, setRefused] = useState("");
+  const [refused, setRefused] = useState<LeftOut | null>(null);
   const latest = useRef<(files: Iterable<File>) => void>(() => {});
 
   latest.current = async (files) => {
@@ -33,10 +63,11 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
     const good = all.filter((file) => accepts(accept, file.name));
     const bad = all.filter((file) => !good.includes(file));
     const extra = good.slice(room);
-    (onLeftOut ?? setRefused)([
+    const message = [
       bad.length ? `${named(bad)} cannot be used here. This tool takes ${kinds(accept)}.` : "",
       extra.length ? `${named(extra)} left out: there is room for ${room === 1 ? "one file" : `${room} files`}.` : "",
-    ].filter(Boolean).join(" "));
+    ].filter(Boolean).join(" ");
+    (onLeftOut ?? setRefused)(message ? { message, files: bad } : null);
     if (good.length) onFiles(await readFiles(good.slice(0, room)));
   };
 
@@ -76,7 +107,7 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
       {!compact && <p>or drop {multiple ? "them" : "it"} anywhere on this page</p>}
       <input ref={input} type="file" hidden multiple={multiple} accept={accept.join(",")} data-testid="file-input"
         onChange={(event) => { latest.current(Array.from(event.target.files!)); event.target.value = ""; }} />
-      {refused && <Refused message={refused} />}
+      {refused && <Refused leftOut={refused} />}
     </div>
   );
 }

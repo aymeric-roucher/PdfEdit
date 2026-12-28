@@ -3,11 +3,11 @@ import { useEffect, useRef, useState } from "react";
 import { isUserError, runTool } from "../engine/client";
 import { maxFiles } from "../tools";
 import type { Result, Tool } from "../types";
-import { DropZone, Refused } from "./DropZone";
+import { DropZone, Refused, type LeftOut } from "./DropZone";
 import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
 import { canPreview, LivePreview } from "./LivePreview";
-import { accepts, arePictures } from "./files";
+import { accepts, arePictures, shorten } from "./files";
 import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
 import { useFiles } from "./useFiles";
@@ -20,14 +20,14 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const [result, setResult] = useState<Result | null>(null);
   const [problem, setProblem] = useState("");
   useSaid(problem);
-  const [leftOut, setLeftOut] = useState("");
+  const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
   const running = useRef<AbortController | null>(null);
   const [shown, setShown] = useState(tool);
   if (shown !== tool) {
     setShown(tool);
     setOptions(defaults(tool.fields));
     setProblem("");
-    setLeftOut("");
+    setLeftOut(null);
     setResult(null);
     setFiles(files.filter((file) => accepts(tool.accept, file.name)).slice(0, maxFiles(tool)));
   }
@@ -40,7 +40,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   // Pictures go together into one PDF, unless one says otherwise. Documents stay apart.
   const pictures = arePictures(files), given = options.together === null ? { ...options, together: pictures && files.length > 1 } : options;
   const fields = tool.fields?.filter((field) => !field.many || files.length > 1).map((field) => (field.id === "together" ? { ...field, label: `One PDF with your ${files.length} ${pictures ? "pictures" : "files"}` } : field));
-  const waiting = files.some((file) => file.state === "locked" || file.state === "opening");
+  const waiting = files.some((file) => file.state === "opening"), locked = files.find((file) => file.state === "locked");
 
   async function run(): Promise<void> {
     setProblem("");
@@ -63,9 +63,9 @@ export function GenericTool({ tool }: { tool: Tool }) {
     }
   }
 
-  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onBack={() => setResult(null)} onAgain={() => { setResult(null); setLeftOut(""); setFiles([]); }} />;
+  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onBack={() => setResult(null)} onAgain={() => { setResult(null); setLeftOut(null); setFiles([]); }} />;
 
-  const said = leftOut && <Refused message={leftOut} />;
+  const said = leftOut && <Refused leftOut={leftOut} />;
   if (max > 0 && !files.length) return <><DropZone accept={tool.accept} multiple={max > 1} room={max} onFiles={add} onLeftOut={setLeftOut} />{said}</>;
 
   return (
@@ -93,6 +93,8 @@ export function GenericTool({ tool }: { tool: Tool }) {
             </div>
           ) : missing ? (
             <p className="row center muted">Add {missing} more file{missing > 1 ? "s" : ""}</p>
+          ) : locked ? (
+            <p className="row center muted">Write the password of {shorten(locked.name)} to go on</p>
           ) : (
             <div className="row"><button className="button primary large" disabled={waiting}>{tool.action}</button></div>
           )}
