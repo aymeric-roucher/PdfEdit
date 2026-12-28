@@ -594,6 +594,8 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
   }
 }
 
+const SILENT = new Set(["MCID", "Type", "Subtype", "BBox", "Attached", "Lang"]); // of a mark: they say nothing of the text
+
 /** The marked groups that hold any of these operators: their number in the structure of the document, and whether they say something in words. */
 export function groupsAround(stream: Stream, wanted: Set<number>): { op: number; number: number | null; says: boolean }[] {
   const open: { op: number; wanted: boolean }[] = [], closed: typeof open = [];
@@ -604,8 +606,10 @@ export function groupsAround(stream: Stream, wanted: Set<number>): { op: number;
   }
   return [...closed, ...open].filter((group) => group.wanted && stream.ops[group.op]!.name === "BDC").map(({ op }) => {
     const given = stream.ops[op]!.args[1], listed = given instanceof Name ? stream.resources.get("Properties", given.value) : null;
+    const first = stream.ops[op]!.args[0], tag = first instanceof Name ? first.value : "", keys: string[] = given instanceof Map ? [...given.keys()] : [];
+    if (listed?.isDictionary()) listed.forEach((_, key) => { keys.push(String(key)); });
     const number = given instanceof Map ? given.get("MCID") : listed?.isDictionary() && listed.get("MCID").isNumber() ? listed.get("MCID").asNumber() : undefined;
-    return { op, number: typeof number === "number" ? number : null, says: ["ActualText", "Alt", "E"].some((key) => (given instanceof Map ? given.has(key) : listed?.isDictionary() && !listed.get(key).isNull())) };
+    return { op, number: typeof number === "number" ? number : null, says: tag !== "OC" && keys.some((key) => !SILENT.has(key)) };
   });
 }
 

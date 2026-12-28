@@ -15,7 +15,8 @@ export interface Trace {
 
 export interface Words {
   sure: string[]; // the lines that were removed, the words chosen by the person, and their names and numbers
-  maybe: string[]; // words that say little, or that may only have a capital because they start a line
+  maybe: string[]; // words that say little, that may only have a capital because they start a line, or in small letters
+  hasOrdinary: boolean; // whether words in small letters were left out, since they are everywhere
 }
 
 // Words
@@ -24,48 +25,75 @@ const EDGES = /^[\s.,;:!?()[\]{}"'«»“”‘’<>*•-]+|[\s.,;:!?()[\]{}"'«
 const clean = (text: string): string => text.normalize("NFKC").replace(/\s+/g, " ").replace(EDGES, "");
 
 const NUMBER = /(?<![\p{L}\p{N}])(?:\p{Lu}{2}\d{2}(?:\s?[\p{Lu}\d]{4}){2,}(?:\s?(?:\d[\p{Lu}\d]{0,2}|[\p{Lu}\d]{1,2}\d))?|\+?\(?\d(?:[\s.\-/()]{0,2}\d){5,})(?![\p{L}\p{N}])/gu; // of a bank account, a card, a phone or a day
+const AMOUNT = /(?<![\d.,])(?:\d{1,3}(?:[\s.,'’]\d{3})+|\d{5,})(?:[.,]\d{2})?(?!\d)|(?<![\d.,])\d+[.,]\d{2}(?!\d)/g;
+const MONEY = /^(?:EUR|USD|GBP|CHF|CAD|AUD|JPY|CNY|SEK|NOK|DKK|PLN)$/, SMALL = 40; // words in small letters: more than that is a text, not a secret
 
-/** What to look for elsewhere, from the lines that were removed. */
-export function wordsOf(lines: string[], chosen: string[]): Words {
-  const sure = new Set<string>(), maybe = new Set<string>(), all = [...chosen, ...lines].map((line) => line.normalize("NFKC"));
+/** What to look for elsewhere, from the lines that were removed. `isOrdinary` tells the words that the file uses everywhere. */
+export function wordsOf(lines: string[], chosen: string[], isOrdinary: (word: string) => boolean): Words {
+  const sure = new Set<string>(), maybe = new Set<string>(), small = new Set<string>(), all = [...chosen, ...lines].map((line) => line.normalize("NFKC"));
   const telling = (word: string) => /^\p{Lu}|\d/u.test(word) ? sure : maybe;
   all.forEach((line, index) => { // a word cut by a hyphen at the end of a line
     const start = /[\p{L}\p{N}]+(?=[-‐\u00ad]\s*$)/u.exec(line)?.[0], end = /^\s*([\p{L}\p{N}]+)/u.exec(all[index + 1] ?? "")?.[1];
     if (start && end) telling(start).add(start + end).add(`${start}-${end}`);
   });
   for (const line of all.map(clean)) {
-    const numbers = [...line.matchAll(NUMBER)].map(([number]) => clean(number)), pieces = new Set(numbers.flatMap((number) => number.split(" ")));
+    const numbers = [NUMBER, AMOUNT].flatMap((pattern) => [...line.matchAll(pattern)].map(([number]) => clean(number))), pieces = new Set(numbers.flatMap((number) => number.split(" ")));
     for (const number of numbers) sure.add(number);
     if (line.length > 1) (/^\p{Ll}{1,3}$/u.test(line) && !chosen.some((word) => clean(word) === line) ? maybe : sure).add(line); // “of” alone says nothing
     const parts = line.split(" ").map((part) => clean(part));
     if (parts.length > 1) parts.forEach((part, index) => {
       if (/\d/.test(part)) { if (part.length > 3) (pieces.has(part) && !numbers.includes(part) || /^\d{4}$/.test(part) ? maybe : sure).add(part); }
       else if (part.includes("@")) sure.add(part);
+      else if (MONEY.test(part)) return;
       else if (part.length > 1 && /^\p{Lu}/u.test(part)) (index && !/[.!?:]$/.test(line.split(" ")[index - 1]!) ? sure : maybe).add(part);
+      else if (part.length >= LONG && /^\p{L}/u.test(part)) small.add(part);
     });
   }
+  const rare = small.size > SMALL ? [] : [...small].filter((word) => !isOrdinary(word));
+  for (const word of rare) maybe.add(word);
   for (const word of sure) maybe.delete(word);
-  return { sure: [...sure], maybe: [...maybe] };
+  return { sure: [...sure], maybe: [...maybe], hasOrdinary: rare.length < small.size };
 }
 
-/** The letters of a word, to compare it whatever its separators are. */
-const same = (word: string): string => word.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+/** The words that a file has on its pages more than a few times. */
+export function ordinaryIn(document: Pdf): (word: string) => boolean {
+  const counts = new Map<string, number>();
+  for (let index = 0; index < document.countPages(); index++) {
+    const page = document.loadPage(index);
+    for (const word of page.toStructuredText("").asText().match(/[\p{L}\p{M}\p{N}'’-]+/gu) ?? []) counts.set(same(word), (counts.get(same(word)) ?? 0) + 1);
+    page.destroy();
+  }
+  return (word) => (counts.get(same(word)) ?? 0) > 3;
+}
+
+/** The letters of a word, to compare it whatever its accents and separators are. */
+const same = (word: string): string => word.normalize("NFKD").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
 
 /** The words worth looking for inside longer ones. */
 const LONG = 5, MOST = 12; // letters, and places before they are only counted
-const inLonger = (word: string): boolean => !/\s/.test(word) && same(word).length >= LONG || isNumber(word);
-const isNumber = (word: string): boolean => (word.match(/\d/g)?.length ?? 0) >= 6 && /^[\p{L}\p{N}\s.\-/()+]+$/u.test(word);
+const digitsIn = (word: string): number => word.match(/\d/g)?.length ?? 0;
+const isAmount = (word: string): boolean => /^\d+$/.test(word) ? word.length >= 4 : [...word.matchAll(AMOUNT)].some(([amount]) => amount === word);
+const isNumber = (word: string): boolean => isAmount(word) || digitsIn(word) >= 6 && /^[\p{L}\p{N}\s.\-/()+]+$/u.test(word);
+const inLonger = (word: string): boolean => isNumber(word) ? digitsIn(word) >= 6 : !/\s/.test(word) && same(word).length >= LONG;
 
-/** `whole` words, or the ones that are also inside longer words. A number has any separators, and a word can be cut at the end of a line. */
-function patternOf(words: string[], whole = true): RegExp | null {
+const APART = "[\\s.,'’\\-‐‑‒–/()]{0,3}", OTHERS: Record<string, string> = { ł: "l", ø: "o", đ: "d", ı: "i", ß: "ss", æ: "ae", œ: "oe" }; // letters that are not a letter and an accent
+
+/** `whole` words, or the ones that are also inside longer words. A number has any separators, a word can be cut at the end of a line, and `loose` ones can have other accents. */
+function patternOf(words: string[], whole = true, loose = true): RegExp | null {
   if (!words.length) return null;
-  const letter = "[\\p{L}\\p{N}]", isLetter = (text = "") => /^[\p{L}\p{N}]$/u.test(text);
+  const letter = "[\\p{L}\\p{N}\\p{M}]", isLetter = (text = "") => /^[\p{L}\p{N}]/u.test(text), escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/, "\\$&");
   const one = (word: string) => {
-    const letters = [...(isNumber(word) ? same(word) : word)];
+    if (isAmount(word)) {
+      const [, main, cents = ""] = /^(.*?)([.,]\d{2})?$/.exec(word)!, digits = [...main!].filter((text) => /\d/.test(text)).join("[\\s.,'’]?");
+      return `(?<!\\d|\\d[.,'’])${digits}${/[1-9]/.test(cents) ? `[.,]${cents.slice(1)}` : "(?:[.,]\\d{2})?"}(?!\\d|[.,'’]\\d{3})`;
+    }
+    const number = isNumber(word), isLoose = loose && same(word).length >= 4, letters = number ? [...same(word)] : word.normalize("NFKD").match(/\P{M}\p{M}*/gu) ?? [];
     const body = letters.map((text, index) => {
-      if (/\s/.test(text)) return "\\s*";
-      if (text === "-") return "[-‐‑‒–]\\n?";
-      return text.replace(/[.*+?^${}()|[\]\\/]/, "\\$&") + (isNumber(word) && index < letters.length - 1 ? "[\\s.\\-‐‑‒–/()]{0,3}" : isLetter(text) && isLetter(letters[index + 1]) ? "(?:[-‐]\\n)?" : "");
+      if (/\s/.test(text)) return isLoose ? "[\\s+_.\\-]{0,3}" : "\\s*";
+      if (text === "-") return isLoose ? "[-‐‑‒–_+\\s]\\n?" : "[-‐‑‒–]\\n?";
+      const base = [...text][0]!, other = OTHERS[base.toLowerCase()], plain = isLoose && other ? `(?:${base}|${other})` : escape(base);
+      const accents = !isLetter(base) ? "" : isLoose ? (text.includes("\u0308") ? "(?:e|\\p{M}*)" : "\\p{M}*") : `${text.slice(base.length)}(?!\\p{M})`;
+      return plain + accents + (index === letters.length - 1 ? "" : number ? APART : isLetter(text) && isLetter(letters[index + 1]) ? "(?:[-‐]\\n)?" : "");
     }).join("");
     return `${whole && isLetter(letters[0]) ? `(?<!${letter})` : ""}${body}${whole && isLetter(letters.at(-1)) ? `(?!${letter})` : ""}`;
   };
@@ -74,18 +102,24 @@ function patternOf(words: string[], whole = true): RegExp | null {
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 
-/** Where words are in a text, whatever the way its letters are written: ligatures, separate accents, hidden hyphens, and the codes of XML. */
+/** The letters behind the codes of an address, like %C3%A9. */
+function decoded(codes: string): string {
+  const bytes = Uint8Array.from(codes.match(/[0-9a-f]{2}/gi)!, (code) => parseInt(code, 16)), text = utf8.decode(bytes);
+  return text.includes("\ufffd") ? latin.decode(bytes) : text;
+}
+
+/** Where words are in a text, whatever the way its letters are written: ligatures, separate accents, hidden hyphens, the codes of addresses, and the ones of XML. */
 function find(raw: string, pattern: RegExp | null, xml = false): [start: number, end: number][] {
   if (!pattern) return [];
   let text = "";
-  const starts: number[] = [];
-  for (const { 0: unit, 1: number, 2: name, index } of raw.matchAll(xml ? /&(?:#(x?[0-9a-f]+)|(\w+));|\P{M}\p{M}*|\p{M}/giu : /\P{M}\p{M}*|\p{M}()()/gu)) {
+  const starts: number[] = [], ends: number[] = [];
+  for (const { 0: unit, 1: codes, 2: number, 3: name, index } of raw.matchAll(xml ? /((?:%[0-9a-f]{2})+)|&(?:#(x?[0-9a-f]+)|(\w+));|\P{M}\p{M}*|\p{M}/giu : /((?:%[0-9a-f]{2})+)|\P{M}\p{M}*|\p{M}/giu)) {
     const code = number ? Number(/^x/i.test(number) ? `0${number}` : number) : 0;
-    const letters = number ? (code <= 0x10ffff ? String.fromCodePoint(code) : "") : name ? (ENTITIES[name] ?? unit) : unit;
-    for (const letter of letters.normalize("NFKC").replace(/\u00ad/g, raw[index + 1] === "\n" ? "-" : "").replace(/[\u200b-\u200d\ufeff]/g, "")) for (let part = 0; part < letter.length; part++) { text += letter[part]; starts.push(index); }
+    const letters = codes ? decoded(codes) : number ? (code <= 0x10ffff ? String.fromCodePoint(code) : "") : name ? (ENTITIES[name] ?? unit) : unit;
+    const plain = letters.normalize("NFKD").replace(/\u00ad/g, raw[index + 1] === "\n" ? "-" : "").replace(/[\u200b-\u200d\ufeff]/g, "");
+    for (let part = 0; part < plain.length; part++) { text += plain[part]; starts.push(index); ends.push(index + unit.length); }
   }
-  starts.push(raw.length);
-  return [...text.matchAll(pattern)].filter(({ 0: hit }) => hit).map(({ 0: hit, index }) => [starts[index]!, starts[index + hit.length]!]);
+  return [...text.matchAll(pattern)].filter(({ 0: hit }) => hit).map(({ 0: hit, index }) => [starts[index]!, ends[index + hit.length - 1]!]);
 }
 
 /** The words that contain one that is searched, without the ones that are in `taken`. */
@@ -104,12 +138,12 @@ const without = (raw: string, ranges: [number, number][], instead: string): stri
 
 // Text of the pages
 
-interface Letter { text: string; quad: mupdf.Quad; size: number }
+interface Letter { text: string; quad: mupdf.Quad; size: number; origin: mupdf.Point }
 
 /** The letters of a page, in the order they are drawn, with a space or a new line where there is a gap, even when each one was placed alone. */
 export function lettersOf(page: Pick<mupdf.PDFPage, "toStructuredText">): Letter[] {
   const drawn: Letter[] = [];
-  page.toStructuredText("preserve-whitespace,ignore-actualtext").walk({ onChar(text, _origin, _font, size, quad) { drawn.push({ text, quad, size }); } });
+  page.toStructuredText("preserve-whitespace,ignore-actualtext").walk({ onChar(text, origin, _font, size, quad) { drawn.push({ text, quad, size, origin }); } });
   return spaced(drawn);
 }
 
@@ -121,20 +155,22 @@ export function inOrder(letters: Letter[]): Letter[] {
   }).sort((a, b) => a.angle - b.angle || a.down - b.down);
   const lines: (typeof placed)[] = [];
   for (const one of placed) { const last = lines.at(-1), first = last?.[0]; if (first && first.angle === one.angle && one.down - first.down < 0.3 * first.size) last!.push(one); else lines.push([one]); }
-  return spaced(lines.flatMap((line) => line.sort((a, b) => a.along - b.along)).map(({ letter }) => letter));
+  // A letter drawn twice at the same place, to look bold or to have a shadow, is read once.
+  return spaced(lines.flatMap((line) => line.sort((a, b) => a.along - b.along).filter((one, index) => !line.slice(Math.max(0, index - 3), index).some((other) => other.letter.text === one.letter.text && one.along - other.along < 0.15 * one.size))).map(({ letter }) => letter));
 }
 
 function spaced(drawn: Letter[]): Letter[] {
   const letters: Letter[] = [];
   let last: Letter | null = null;
-  const gap = (text: string, { quad, size }: Letter) => letters.push({ text, quad, size });
-  for (const { text, quad, size } of drawn) {
+  const gap = (text: string, letter: Letter) => letters.push({ ...letter, text });
+  for (const letter of drawn) {
+    const { quad, size } = letter;
     if (last) {
       const [ax, ay] = [(last.quad[2] + last.quad[6]) / 2, (last.quad[3] + last.quad[7]) / 2], [bx, by] = [(quad[0] + quad[4]) / 2, (quad[1] + quad[5]) / 2];
       const [ux, uy] = [last.quad[6] - last.quad[4], last.quad[7] - last.quad[5]], length = Math.hypot(ux, uy) || 1, along = ((bx - ax) * ux + (by - ay) * uy) / length, aside = Math.abs((bx - ax) * uy - (by - ay) * ux) / length;
       if (aside > 0.5 * size || along > 2 * size || along < -size) gap("\n", last); else if (along > 0.25 * size) gap(" ", last);
     }
-    letters.push((last = { text, quad, size }));
+    letters.push((last = letter));
   }
   return letters;
 }
@@ -223,7 +259,7 @@ export interface Search {
 
 /** Find words everywhere in a PDF, and take out the ones that are chosen. `deep` also looks in parts that nothing can be taken out of. */
 export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Trace) => boolean, deep = false): Search {
-  const all = patternOf([...sure, ...maybe]), certain = patternOf(sure), inner = [...sure, ...maybe].filter(inLonger), longer = patternOf(inner, false), traces = new Map<string, Trace>(), answers = new Map<string, boolean>();
+  const all = patternOf([...sure, ...maybe]), certain = patternOf(sure, true, false), told = patternOf(sure), inner = [...sure, ...maybe].filter(inLonger), longer = patternOf(inner, false), traces = new Map<string, Trace>(), answers = new Map<string, boolean>();
   const { information, scripts, forms, files, drawn } = roles(document), changedFields = new Set<number>(), gone: Obj[] = [], unread = new Set<string>(), more: Search["more"] = [], drawnWords: [string, [number, number][]][] = [], common: Search["common"] = new Map(), read = new Map<string, number>();
   const counted = new Map<string, Set<string>>();
 
@@ -339,13 +375,13 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
   }
   for (let index = 0; index < document.countPages(); index++) {
     const page = document.loadPage(index);
-    for (const { word, isLonger, text, areas } of onPage(page, certain, patternOf(sure.filter(inLonger), false))) {
+    for (const { word, isLonger, text, areas } of onPage(page, told, patternOf(sure.filter(inLonger), false))) {
       const where = `The text of page ${index + 1}`, start = Math.max(0, text.indexOf(word));
       if (isLonger ? wantsLonger(where, text, [[start, start + word.length]]) : wants(where, text, [[0, text.length]], false)) more.push({ page: index, areas });
     }
     for (const { word, isLonger } of deep ? onPage(page, all, longer) : []) {
       if (!isLonger) read.set(same(word), (read.get(same(word)) ?? 0) + 1);
-      const name = isLonger ? (sure.some((other) => inLonger(other) && same(word).includes(same(other))) ? null : word) : maybe.find((other) => same(other) === same(word));
+      const name = isLonger ? (sure.some((other) => inLonger(other) && same(word).includes(same(other))) ? null : word) : find(word, told).length ? null : (maybe.find((other) => same(other) === same(word)) ?? word);
       if (name && common.get(name)?.at(-1) !== index + 1) common.set(name, [...(common.get(name) ?? []), index + 1]);
     }
     page.destroy();

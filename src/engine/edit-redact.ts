@@ -3,7 +3,7 @@ import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { named, removeField } from "./edit-fields";
-import { gut, inOrder, lettersOf, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
+import { gut, inOrder, lettersOf, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
 import { prune, remember } from "./structure";
 
 /** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
@@ -30,12 +30,17 @@ function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
   return [...read.filter((line) => !/[\u0590-\u08ff]/.test(line)), ...linesIn(letters, areas).filter((line) => /[\u0590-\u08ff]/.test(line) || !isKnown(line))];
 }
 
-function linesIn(letters: ReturnType<typeof lettersOf>, areas: Rect[]): string[] {
+type Letter = ReturnType<typeof lettersOf>[number];
+
+function isIn({ quad }: Letter, [x0, y0, x1, y1]: Rect): boolean {
+  const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+  return x > x0 && x < x1 && y > y0 && y < y1;
+}
+
+function linesIn(letters: Letter[], areas: Rect[]): string[] {
   const found = areas.map(() => "");
-  for (const { text, quad } of letters) {
-    const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
-    areas.forEach(([x0, y0, x1, y1], index) => { if (x > x0 && x < x1 && y > y0 && y < y1) found[index] += text; });
-  }
+  // Where a zone cuts a line, what follows is another line.
+  for (const letter of letters) areas.forEach((area, index) => { if (isIn(letter, area)) found[index] += letter.text; else if (letter.text.trim() && !found[index]!.endsWith("\n")) found[index] += "\n"; });
   return found.flatMap((text) => text.split("\n")).filter((line) => line.trim());
 }
 
@@ -61,8 +66,9 @@ function hasContent(pattern: mupdf.PDFObject): boolean {
 /** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */
 function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): { lines: string[]; notes: string[] } {
   const dead = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>();
-  const pages = zones.map(({ page: number, areas }) => {
-    const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform();
+  const pages = zones.map(({ page }) => document.findPage(page)), memory = remember(pages);
+  for (const { page: number, areas } of zones) {
+    const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform(), under = lettersOf(page).filter((letter) => areas.some((area) => isIn(letter, area)));
     lines.push(...linesUnder(page, areas));
     const shown = [...page.getAnnotations(), ...page.getWidgets()], taken = takeCovered(document, object, areas, transform);
     covered.push(...taken);
@@ -72,18 +78,18 @@ function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): {
     const paints = content.paints.filter(isUnder), patterns = paints.filter(({ pattern }) => pattern && hasContent(pattern));
     if (patterns.length) notes.add("A repeated pattern with words or pictures went under a zone: it was removed as a whole.");
     for (const { pattern } of patterns) dead.add(numberOf(pattern!));
-    const changed = [...paints, ...content.pictures.filter(isUnder)];
-    // MuPDF removes the letters. What only changes a little is not seen as different later, so its marks are noted now.
+    // MuPDF would move the end of some lines. Here the letters leave a gap of their width, and MuPDF only has to remove the rest.
+    const glyphs = content.glyphs.filter(({ x, y, size }) => under.some(({ origin }) => Math.abs(origin[0] - x) < 0.02 * size + 0.02 && Math.abs(origin[1] - y) < 0.02 * size + 0.02));
+    const changed = [...paints, ...glyphs, ...content.pictures.filter(isUnder)];
+    // What only changes a little is not seen as different later, so its marks are noted now.
     for (const [stream, ops] of Map.groupBy(changed, ({ stream }) => stream)) if (!stream.form) touched.set(numberOf(object), new Set(groupsAround(stream, new Set(ops.map(({ op }) => op))).flatMap(({ number: mark }) => (mark === null ? [] : [mark]))));
-    erase(document, object, content, { glyphs: new Set(), pictures: new Set(), strokes: new Set(), paints: patterns, touched: changed });
-    return object;
-  });
+    erase(document, object, content, { glyphs: new Set(glyphs), pictures: new Set(), strokes: new Set(), paints: patterns, touched: changed });
+  }
   for (const annotation of covered) for (let holder = annotation; holder.isDictionary(); holder = holder.get("Parent")) for (const key of ["V", "Contents"]) for (const text of textsOf(holder.get(key))) {
     lines.push(...[text, ...shownFor(annotation.getInheritable("Opt"), text)].flatMap((all) => all.split(/[\r\n]+/)).filter((line) => line.trim()));
   }
   for (const annotation of covered) if (annotation.get("A", "URI").isString()) lines.push(annotation.get("A", "URI").asString().replace(/^(mailto|tel|https?):(\/\/)?/i, ""));
 
-  const memory = remember(pages);
   for (const [page, marks] of touched) for (const mark of marks) memory.numbered.get(page)!.set(mark, "\u0001changed");
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number);
@@ -179,7 +185,7 @@ function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
 export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redaction | null {
   if (!zones.length) return null;
   const first = [...Map.groupBy(zones, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ object }) => object.areas.map(toRect)) }));
-  const { lines, notes } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])));
+  const { lines, notes } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) notes.push(...removeZones(document, second).notes);
@@ -223,10 +229,10 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText }: Redac
       `Removed for good: the text, the parts of pictures and the drawings inside the ${count === 1 ? "zone" : `${count} zones`}, with the comments, links, fields and descriptions attached to them.`,
       ...notes,
       ...(shapes.size ? [`${shapes.size} simple shape${shapes.size === 1 ? "" : "s"} (a line, a frame or a background) that go${shapes.size === 1 ? "es" : ""} past the edge of a zone stay${shapes.size === 1 ? "s" : ""} whole under the black.`] : []),
-      looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy there."}`
+      looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy written this way."}`
         : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
         : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
-      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, single letters, other spellings, initials and translations, longer words around one of less than 5 letters, hidden text whose font uses its own codes, and what is packed inside attached files.`] : []),
+      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, single letters, other spellings, initials and translations, days and amounts written in another form (like 90k), words with spaces between their letters or parted between zones, longer words around one of less than 5 letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one, " : ""}coded text, hidden text whose font uses its own codes, and what is packed inside attached files.`] : []),
     ],
   };
 }

@@ -232,7 +232,7 @@ test.each([["a word", "Durand"], ["a turned page", "Durand"]])("removes %s from 
   const start = block.fragments[0]!.xs["Camille ".length]!, corners = [rotate(start - 0.5, y + 2, block.angle), rotate(x + w, y + block.leading - 3, block.angle)];
   const area = { x: Math.min(corners[0]![0], corners[1]![0]), y: Math.min(corners[0]![1], corners[1]![1]), w: Math.abs(corners[1]![0] - corners[0]![0]), h: Math.abs(corners[1]![1] - corners[0]![1]) };
   const { bytes, notes, after } = await save(pdf, { zone: { kind: "redact", areas: [area], term: word } });
-  expect(notes.join(" ")).toContain("found no other copy there");
+  expect(notes.join(" ")).toContain("found no other copy");
   expect(textOf(find(after, "Camille")[1])).toContain("12 rue de la République");
   const open = openPdf(bytes);
   for (let number = 1; number < open.countObjects(); number++) {
@@ -298,6 +298,10 @@ const REDACTED: [string, Uint8Array, string?, Box[]?][] = [
   ["a bank number written in one piece", written(line("FR76 3000 6000 01"), {}, { info: "/Title(IBAN FR7630006000 01)" }), "FR76 ?3000"],
   ["the choices of a list and the tooltip of its group", written("", { 8: `<</Type/Annot/Subtype/Widget/FT/Ch/Ff 2097152/T(f)/V[(k1)(b)]/Opt[[(k1)(${SECRET})](b)]${covered}/Parent 9 0 R>>`, 9: `<</Kids[8 0 R 10 0 R]/T(g)/TU(${SECRET} tip)>>`, 10: "<</Type/Annot/Subtype/Widget/FT/Tx/T(h)/V(ok)/DA(/F1 12 Tf 0 g)/Parent 9 0 R/Rect[50 500 250 520]>>" }, { page: "/Annots[8 0 R 10 0 R]", root: "/AcroForm<</Fields[9 0 R]/DR<</Font<</F1 5 0 R>>>>>>", info: `/Title(${SECRET})` })],
   ["the words of a stamp under the zone", written("", { 8: `<</Type/Annot/Subtype/Stamp${covered}/AP<</N 9 0 R>>>>`, 9: look }, { page: "/Annots[8 0 R]", info: `/Title(${SECRET})` })],
+  ["the properties of a marked text", written(`/Rec /P1 BDC ${line("Mr X")}EMC /Artifact <</Contents(${SECRET})/Title(${SECRET})>> BDC ${line("and Y", 700, 120)}EMC `, { 6: `<</Patient(${SECRET})>>` }, { resources: "/Properties<</P1 6 0 R>>" })],
+  ["the title of a text written twice, to make it bold", written(line("Kowalczyk") + line("Kowalczyk", 700, 50.4), {}, { info: "/Title(About Kowalczyk)" }), "Kowalczyk"],
+  ["an amount written with other separators", written(line("Salary 90 000 EUR"), {}, { info: "/Title(Offer 90000)/Subject(90,000)/Keywords(EUR90.000,00)" }), "90[ ,.]?000"],
+  ["an amount with its sign", written(line("\xa390,000"), {}, { info: "/Title(Offer 90 000)" }), "90 ?,?000"],
   ["the limits of a list of places", written(line(SECRET), { 6: `<</Kids[7 0 R]>>`, 7: `<</Limits[(${SECRET})(${SECRET})]/Names[(other)[3 0 R/Fit]]>>` }, { root: "/Names<</Dests 6 0 R>>" })],
   ["the second copy of a form", written(line(SECRET), { 6: ["", `<v>${SECRET}</v>`] }, { root: "/AcroForm<</Fields[]/XFA 6 0 R>>" })],
 ];
@@ -329,7 +333,7 @@ test("the same words elsewhere are only taken out where the person agrees", asyn
 
   const all = await pdf.save(changes, {}, traces.map(({ id }) => id)), clean = everything(all.bytes);
   expect(clean).not.toContain("invoice");
-  expect(all.notes.join(" ")).toContain("found no other copy there");
+  expect(all.notes.join(" ")).toContain("found no other copy");
 });
 
 const second = (content: string): Record<number, Part> => ({ 2: "<</Type/Pages/Kids[3 0 R 11 0 R]/Count 2>>", 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>>>/Contents 12 0 R>>", 12: ["", content] });
@@ -341,12 +345,28 @@ test.each<[string, Uint8Array, RegExp]>([
   ["a longer word on another page", written(line("Zorgblatt"), second(line("Two Zorgblatts"))), /Still there: the text of page 2 \(Two Zorgblatts\)/],
   ["a longer word made from a name that starts the zone", written(line("DUPONT Marie"), {}, { info: "/Keywords(dupont-marie, mdupont)" }), /Still there: the keywords of the document \(.*mdupont\)/],
   ["a word that is in many longer ones", written(line("Total"), second(Array.from({ length: 30 }, (_, index) => line(`Totals${index}x`, 780 - 20 * index)).join(""))), /“Total” is also inside longer words in 30 places/],
+  ["the address of a link with coded letters", written(line("Zo\xe9 Dupr\xe9"), { 8: "<</Type/Annot/Subtype/Link/Rect[50 290 200 330]/A<</S/URI/URI(https://x.org/people/Dupr%C3%A9)>>>>" }, { page: "/Annots[8 0 R]" }), /Still there: the address of a link/],
+  ["the address of a link with spaces and no accents", written(line("Zo\xe9 Dupr\xe9"), { 8: "<</Type/Annot/Subtype/Link/Rect[50 290 200 330]/A<</S/URI/URI(https://x.org/?n=zoe+dupre)>>>>" }, { page: "/Annots[8 0 R]" }), /Still there: the address of a link/],
+  ["an amount on another page", written(line("90 000 \x80"), second(line("was 90,000 last year"))), /Still there: the text of page 2 \(was 90,000 last year\)/],
+  ["a name in small letters", written(line("sent to kowalczyk"), second(line("kowalczyk agrees")), { info: "/Title(kowalczyk file)" }), /Still there: the title of the document \(kowalczyk file\)[^]*“kowalczyk” \(page 2\)/],
+  ["a name without its accents", written(line("Zo\xe9 Dupr\xe9"), {}, { info: "/Title(CV zoe-dupre)" }), /Still there: the title of the document \(CV zoe-dupre\)/],
+  ["the first word of the second line, when the zone cuts both", written(line("Notes and many more words here", 712) + line("Duval and many more words here", 694), {}, { info: "/Title(About Duval)" }), /Still there: the title of the document \(About Duval\)/],
+  ["an ordinary word in small letters", written(line("a report on sales"), second(["one report", "two report", "the report", "sales report"].map((text, index) => line(text, 700 - 30 * index)).join(""))), /“sales” \(page 2\)[^]*Not searched[^]*ordinary words/],
   ["single letters", written(line("A")), /only single letters/i],
   ["a simple shape across the zone", written("50 700 400 15 re f "), /1 simple shape .* stays whole/],
 ])("never says that nothing is left with %s", async (_, bytes, told) => {
   const { notes, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
   expect([...warnings, ...notes].join("\n")).toMatch(told);
-  expect(notes.join("\n")).not.toContain("found no other copy there");
+  expect(notes.join("\n")).not.toContain("found no other copy");
+});
+
+test.each(["chrome", "latex", "libreoffice"])("%s: what is left of a line does not move", async (name) => {
+  const pdf = new EditDocument(sample(name)), { width, height } = pdf.sizes[0]!, zone = { x: Math.round(0.3 * width), y: Math.round(0.2 * height), w: 150, h: 60 };
+  const { bytes } = await save(pdf, { zone: { kind: "redact", areas: [zone], term: "" } });
+  const places = (file: Uint8Array): Set<string> => { const found = new Set<string>(); openPdf(file).loadPage(0).toStructuredText("").walk({ onChar: (letter, [x, y]) => { if (letter.trim()) found.add(`${letter} ${x.toFixed(0)} ${y.toFixed(0)}`); } }); return found; };
+  const before = places(sample(name)), after = places(bytes);
+  expect(before.size - after.size).toBeGreaterThan(10);
+  expect([...after].filter((place) => !before.has(place))).toEqual([]);
 });
 
 test("a page that shares its fonts and drawings with another one leaves it whole", async () => {
