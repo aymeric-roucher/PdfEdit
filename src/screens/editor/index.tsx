@@ -331,8 +331,12 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       if (!onPage()) return;
       if (!editor.selected) { if (event.key === "Enter" && editor.keys) { event.preventDefault(); put(); } return; }
       if (command && letter === "d") { event.preventDefault(); void editor.duplicate(); }
-      else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); editor.remove(); }
-      else if (event.key === "Enter" && editor.object(editor.selected)?.kind === "text") { event.preventDefault(); editor.set({ typing: editor.selected }); }
+      else if (event.key === "Delete" || event.key === "Backspace") {
+        event.preventDefault();
+        const isText = editor.object(editor.selected)?.kind === "text";
+        editor.remove();
+        if (isText) editor.set({ message: "The whole text was removed. Undo brings it back." });
+      } else if (event.key === "Enter" && editor.object(editor.selected)?.kind === "text") { event.preventDefault(); editor.set({ typing: editor.selected }); }
       else if (event.key.startsWith("Arrow")) {
         event.preventDefault();
         const isSize = event.shiftKey && editor.keys, step = isSize ? 5 : event.shiftKey ? 10 : event.repeat && editor.keys ? 4 : 1, [dx, dy] = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key] as [number, number];

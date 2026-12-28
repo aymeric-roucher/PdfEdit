@@ -194,6 +194,7 @@ export class Editor {
     to.push(this.changes);
     this.changes = changes;
     this.merging.key = "";
+    this.message = "";
     if (this.selected && !this.object(this.selected)) this.selected = null;
     if (this.typing && !this.object(this.typing)) this.typing = null;
     this.notify();

@@ -120,6 +120,13 @@ test("typing in the middle, undo, styles, Tab, move and delete", async ({ page, 
   await sheet.locator(".text-box", { hasText: "Conseil" }).click();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Delete");
+  const removed = sheet.locator(".text-box", { hasText: "Conseil" }), message = page.locator(".editor-message");
+  await expect(message).toContainText("Undo brings it back");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(removed).toHaveCount(1);
+  await expect(message).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Shift+z");
+  await expect(removed).toHaveCount(0);
   const before = pdfOf(sample("chrome")), after = await save(page), changed = starting(after, "Le Deuxième");
   expect(changed.fragments[0]!.style).toMatchObject({ color: "#c0392b" });
   expect(changed.fragments[0]!.style.size).toBeGreaterThan(starting(before, "Deuxième").fragments[0]!.style.size);
