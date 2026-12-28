@@ -1386,9 +1386,17 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   // Drawings and pictures that touch each other are one picture, with the short texts on it.
   const hasText = (box: Box): boolean => pieces.some((piece) => holds(box, middle(piece.box)));
   const grids = gridOf(rules).filter((grid) => grid.cells.length > 1);
-  // Lines that start from one side only, with short texts, are those of a chart.
-  const charts = grids.filter(({ box, columns, rows, cells }) => columns.length === 2 && rows.length > 3 && cells.some(({ borders }) => !borders.left !== !borders.right)
-    && pieces.every((piece) => !holds(box, middle(piece.box)) || textOf(piece).split(" ").length < 5));
+  // Lines that start from one side only, with short texts, are those of a chart. So are lines with only numbers and bars that end between them.
+  const charts = grids.filter(({ box, columns, rows, cells }) => {
+    const texts = pieces.filter((piece) => holds(box, middle(piece.box))).map(textOf);
+    const bars = panels.filter((panel) => panel.fill && holds(box, middle(panel.box)));
+    const between = (side: 0 | 1, lines: number[]): boolean => lines.some((line) => {
+      const ends = bars.flatMap((bar) => (near(bar.box[side], line, 2) ? [bar.box[side + 2]!] : near(bar.box[side + 2]!, line, 2) ? [bar.box[side]] : [])).filter((end) => !lines.some((other) => near(end, other, 2)));
+      return ends.length > 1 && spread(ends) > 2;
+    });
+    return (columns.length === 2 && rows.length > 3 && cells.some(({ borders }) => !borders.left !== !borders.right) && texts.every((text) => text.split(" ").length < 5))
+      || (texts.every((text) => VALUE.test(text)) && (between(0, columns) || between(1, rows)));
+  });
   const inTable = (box: Box): boolean => grids.some((grid) => !charts.includes(grid) && holds(grid.box, middle(box)) && hasText(grid.box));
   const plainPanels = panels.filter((panel) => panel.fill && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
   const seeds = [...drawings.arts.filter((art) => !bullets.has(art)).map((art) => art.box), ...drawings.images, ...charts.map((chart) => chart.box), ...plainPanels.map((panel) => panel.box)];

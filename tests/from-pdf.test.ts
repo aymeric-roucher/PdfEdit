@@ -433,15 +433,25 @@ test("an unexpected failure names its page and keeps its cause", () => {
   expect(() => readDocument(pdf)).toThrow(expect.objectContaining({ message: "Page 2 could not be read: odd", cause }));
 });
 
-test("a chart with lines behind its bars is a drawing, not a table", async () => {
+const LEVELS = [0, 100, 200, 300], VISITS = [120, 250, 180];
+const write = (x: number, y: number, text: number): string => `0 g BT /F 10 Tf ${x} ${y} Td (${text}) Tj ET`;
+const COLUMNS = [
+  "100 400 m 100 700 l S", ...LEVELS.map((value) => `100 ${400 + value} m 500 ${400 + value} l S ${write(80, 397 + value, value)}`),
+  ...VISITS.map((value, index) => `0 0 1 rg ${130 + 120 * index} 400 60 ${value} re f ${write(150 + 120 * index, 404 + value, value)}`),
+];
+test.each<[kind: string, drawn: string[], words: string]>([
+  ["lines behind its bars", COLUMNS, "0 100 200 300 120 250 180"],
+  ["marks under its axis", [...COLUMNS, ...[100, 220, 340, 460].map((x) => `${x} 400 m ${x} 394 l S`)], "0 100 200 300 120 250 180"],
+  ["bars from left to right", [
+    "100 400 m 400 400 l S", ...LEVELS.map((value) => `${100 + value} 400 m ${100 + value} 700 l S ${write(95 + value, 385, value)}`),
+    ...VISITS.map((value, index) => `0 0 1 rg 100 ${430 + 90 * index} ${value} 50 re f ${write(105 + value, 450 + 90 * index, value)}`),
+  ], "0 100 200 300 120 250 180"],
+])("a chart with %s is a drawing, not a table", (_, drawn, words) => {
   const pdf = new mupdf.PDFDocument();
-  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
-  const lines = [0, 100, 200, 300].map((value) => `100 ${400 + value} m 500 ${400 + value} l S BT /F 10 Tf 80 ${397 + value} Td (${value}) Tj ET`);
-  const bars = [120, 250, 180].map((value, index) => `${130 + 120 * index} 400 60 ${value} re f BT /F 10 Tf ${150 + 120 * index} ${404 + value} Td (${value}) Tj ET`);
-  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, `100 400 m 100 700 l S ${lines.join(" ")} 0 0 1 rg ${bars.join(" ")} BT /F 10 Tf 80 300 Td (The visits of each month of the last quarter of the year.) Tj ET`));
-  const layout = readDocument(pdf);
-  expect(tablesOf(layout.pages[0]!.blocks)).toEqual([]);
-  expect(layout.pages[0]!.blocks.flatMap((block) => (block.kind === "picture" ? [block.words] : []))).toEqual(["0 100 200 300 120 250 180"]);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, `${drawn.join(" ")} BT /F 10 Tf 80 300 Td (The visits of each month of the last quarter of the year.) Tj ET`));
+  const [page] = readDocument(pdf).pages;
+  expect(tablesOf(page!.blocks)).toEqual([]);
+  expect(page!.blocks.flatMap((block) => (block.kind === "picture" ? [block.words] : []))).toEqual([words]);
 });
 
 test("a large word across a page is apart from the texts over it, and alone in its picture", () => {
