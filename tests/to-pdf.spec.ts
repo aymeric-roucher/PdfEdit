@@ -159,6 +159,8 @@ test("a written document becomes a PDF, with its pages where they were cut", asy
   await page.keyboard.type("Plan");
   await page.keyboard.press("Enter");
   await page.keyboard.type("Before");
+  const more = page.getByRole("button", { name: "More" });
+  if (await more.isVisible()) await more.click(); // on a phone
   await page.getByRole("button", { name: "New page" }).click();
   await page.keyboard.type("After");
   await page.getByLabel("Paper").selectOption("Letter");
