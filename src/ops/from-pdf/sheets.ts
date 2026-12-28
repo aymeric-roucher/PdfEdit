@@ -27,7 +27,8 @@ export interface Sheet {
 }
 
 /** What a spreadsheet shows of a PDF: its tables, and each other text on a row of its own. */
-export function sheetsOf(layout: DocumentLayout, options: Options): Sheet[] {
+export function sheetsOf(layout: DocumentLayout, options: Options, notes: string[]): Sheet[] {
+  if (!layout.pages.some((page) => tablesOf(page.blocks).length)) notes.push("No table was found, so each text is on a row of its own.");
   const every = layout.pages.flatMap((page) => tablesOf(page.blocks).flatMap((table) => table.cells.map(cellText)));
   const conventions = conventionsOf(every, layout.language);
 
@@ -82,6 +83,3 @@ export function sheetsOf(layout: DocumentLayout, options: Options): Sheet[] {
 
   return options.sheets === "one" ? [sheet("PDF", flowOf(layout.pages))] : layout.pages.map((page) => sheet(`Page ${page.number}`, flowOf([page])));
 }
-
-export const NO_TABLE = "No table was found, so each line of text is on a row of its own.";
-export const hasTables = (layout: DocumentLayout): boolean => layout.pages.some((page) => tablesOf(page.blocks).length > 0);

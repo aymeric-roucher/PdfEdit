@@ -188,7 +188,8 @@ interface RawPage {
 
 /** The letters of a page, line by line. `beyond` gives the characters that MuPDF cuts in half, like emoji, by their place. */
 function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, string>): RawPage & { used: Set<Rule> } {
-  const links = page.getLinks().filter((link) => link.isExternal()).map((link) => ({ box: link.getBounds() as Box, uri: link.getURI() }));
+  const links = page.getLinks().filter((link) => link.isExternal()).map((link) => ({ box: link.getBounds() as Box, // An address without "mailto:" is taken for a file.
+    uri: link.getURI().replace(/^file:\/*(?=[^/\s]+@[^/\s]+$)/, "mailto:") }));
   const styles = new Map<string, Style>();
   const pieces: Piece[] = [];
   const turned: Paragraph[] = [];

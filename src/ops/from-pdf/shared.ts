@@ -1,4 +1,4 @@
-import { paragraphsOf, plain, readDocument, type Block, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
+import { paragraphsOf, plain, readDocument, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
 import { openPdf, rename } from "../../engine/pdf";
 import { UserError, type InputFile, type Op, type Options } from "../../types";
 
@@ -9,13 +9,13 @@ interface Target {
 }
 
 /** One document for each PDF, made from the text of its pages. */
-export const documentOp = ({ extension, type, pictures = true }: Target, make: (layout: DocumentLayout, options: Options, file: InputFile) => Uint8Array | Promise<Uint8Array>): Op =>
+export const documentOp = ({ extension, type, pictures = true }: Target, make: (layout: DocumentLayout, options: Options, file: InputFile, notes: string[]) => Uint8Array | Promise<Uint8Array>): Op =>
   async (files, options, { progress }) => {
     const notes: string[] = [];
     const made = [];
     for (const [index, file] of files.entries()) {
       const layout = readText(file, pictures, (fraction) => progress((index + 0.9 * fraction) / files.length), notes);
-      made.push({ name: rename(file.name, "", extension), bytes: await make(layout, options, file), type });
+      made.push({ name: rename(file.name, "", extension), bytes: await make(layout, options, file, notes), type });
       progress((index + 1) / files.length);
     }
     return { files: made, notes };
@@ -121,6 +121,14 @@ export function flowOf(pages: PageLayout[]): Block[] {
 
 const isWide = (picture: Picture, page: PageLayout): boolean => (picture.box[2] - picture.box[0]) * (picture.box[3] - picture.box[1]) > 0.5 * page.width * page.height;
 const isFirst = (page: PageLayout, block: Block): boolean => page.blocks[0] === block;
+
+/** The blocks without the boxes and the columns around them, for formats that cannot show those. */
+export const unboxed = (blocks: Block[]): Exclude<Block, Columns>[] => blocks.flatMap((block): Exclude<Block, Columns>[] => {
+  if (block.kind === "columns") return block.columns.flatMap((column) => unboxed(column.blocks));
+  return block.kind === "table" && block.frame ? block.cells.flatMap((cell) => unboxed(cell.blocks)) : [block];
+});
+
+export const isCode = (paragraph: Paragraph): boolean => paragraph.runs.every((run) => run.style.mono || !run.text.trim());
 
 /** The width and height of a PNG or JPEG in pixels. */
 export function pixels({ bytes, type }: Pick<Picture, "bytes" | "type">): [number, number] {

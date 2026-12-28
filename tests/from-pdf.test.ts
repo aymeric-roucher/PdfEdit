@@ -1,7 +1,11 @@
+import { strFromU8, unzipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout } from "../src/engine/layout";
-import { openPdf } from "../src/engine/pdf";
+import { mupdf, openPdf } from "../src/engine/pdf";
+import { convertOps } from "../src/ops/convert";
+import { conventionsOf, readNumber } from "../src/ops/from-pdf/values";
+import type { Options, Result } from "../src/types";
 
 const read = (name: string): DocumentLayout => readDocument(openPdf(readFileSync(`tests/fixtures/${name}.pdf`)));
 const texts = (layout: DocumentLayout): string[] => layout.pages.flatMap((page) => paragraphsOf(page.blocks).map(plain));
@@ -32,4 +36,76 @@ test("finds headings, lists, headers and page numbers", () => {
   expect(blocks.filter((block) => block.level).map((block) => [block.level, plain(block)])).toEqual([[1, "Rapport annuel 2026"], [2, "1. Résultats"], [3, "1.1 Faits marquants"], [2, "2. Méthode"]]);
   expect(blocks.flatMap((block) => (block.list ? [`${block.list.level} ${block.list.marker}`] : []))).toEqual(["0 1.", "0 2.", "1 ◦", "1 ◦", "0 3."]);
   expect(pages.map((page) => paragraphsOf([...page.header, ...page.footer]).map(plain))).toEqual([1, 2, 3].map((number) => ["Rapport annuel 2026", String(number)]));
+});
+
+const convert = async (tool: string, name: string, bytes: Uint8Array, options: Options = {}): Promise<Result> => (await convertOps[tool]!())([{ name: `${name}.pdf`, bytes }], options, { progress: () => {} });
+const fixture = (name: string): Uint8Array => new Uint8Array(readFileSync(`tests/fixtures/${name}.pdf`));
+/** The parts of a zip file, or the file itself, as text. */
+const inside = ({ bytes }: { bytes: Uint8Array }): string => (bytes[0] === 0x50 && bytes[1] === 0x4b ? Object.entries(unzipSync(bytes)).filter(([name]) => /\.(xml|rels|xhtml|opf|ncx)$/.test(name)).map(([, part]) => strFromU8(part)) : [strFromU8(bytes)]).join("\n").replace(/[\u00a0\u202f]/g, " ");
+
+test.each<[tool: string, options: Options, extension: string, content: (string | RegExp)[]]>([
+  ["pdf-to-word", {}, "docx", [/<w:pStyle w:val="Heading2"\/>.*?Résultats/s, /<w:gridSpan w:val="2"\/>.*?Ventes/s, "13 750,50 €", "<w:numPr>", "https://example.org/objectifs", /<w:instrText[^>]*>PAGE/]],
+  ["pdf-to-rtf", {}, "rtf", [/\\s2\\outlinelevel1.*?R\\'e9sultats/, "\\clvmgf", "HYPERLINK \"https://example.org/objectifs\"", "\\listtext", "{\\*\\fldinst PAGE}", /}$/]],
+  ["pdf-to-odt", {}, "odt", [/<text:h [^>]*outline-level="2">.*?Résultats/, 'number-columns-spanned="2"', "13 750,50 €", /<text:list-item>.*?<text:list>.*?nouvelle recherche/, "<text:page-number/>", 'xlink:href="https://example.org/objectifs"']],
+  ["pdf-to-excel", { sheets: "one" }, "xlsx", ["<v>13750.5</v>", "<mergeCell ", "Prestation numéro 34", "<v>0.4</v>"]],
+  ["pdf-to-ods", { sheets: "one" }, "ods", ['office:value="13750.5"', 'number-columns-spanned="2"', "Prestation numéro 34", 'office:date-value="2026-09-01"']],
+  ["pdf-to-powerpoint", {}, "pptx", ["Rapport annuel 2026", 'gridSpan="2"', "13 750,50 €", "https://example.org/objectifs"]],
+  ["pdf-to-odp", {}, "odp", ["Rapport annuel 2026", 'number-columns-spanned="2"', "13 750,50 €", /(<draw:page .*){3}/s]],
+  ["pdf-to-text", {}, "txt", ["\n\n1. Résultats\n\n", "Nord\t12 500,00 €\t13 750,50 €\t10 %", "  ◦ nouvelle recherche"]],
+  ["pdf-to-markdown", {}, "md", [/^# Rapport annuel 2026\n/, "## 1. Résultats", "| Nord | 12 500,00 € | 13 750,50 € | 10 % |", "**hausse marquée**", "[objectifs de la suivante](https://example.org/objectifs)", "   - nouvelle recherche"]],
+  ["pdf-to-html", { style: "flow" }, "html", ["<h2>1. Résultats</h2>", '<th colspan="2"', /<ol><li>Ouverture.*<ul><li>nouvelle recherche/, 'href="https://example.org/objectifs"', 'lang="en"']],
+  ["pdf-to-html", { style: "exact" }, "html", ['id="page3"', "data:image/svg+xml;base64,", /<text [^>]*textLength="[^>]*>Rapport annuel 2026</, 'href="https://example.org/objectifs"']],
+  ["pdf-to-epub", {}, "epub", ["<h2>1. Résultats</h2>", '<a href="chapter-3.xhtml">2. Méthode</a>', "<dc:language>en</dc:language>", 'properties="cover-image"']],
+  ["pdf-to-mobi", {}, "mobi", [/^Report|^report/, "BOOKMOBI", "EXTH", "R&#233;sultats</h2>", /<a filepos=0{4}\d+>/]],
+  ["pdf-to-xml", {}, "xml", [/<heading level="1"[^>]*>.*?Rapport annuel 2026/, /<cell row="1" column="2" columns="2"[^>]*>.*?Ventes/, 'bold="true">hausse marquée', "<header>"]],
+])("%s keeps the titles, tables, lists and links %o", async (tool, options, extension, content) => {
+  const { files } = await convert(tool, "report", fixture("report"), options);
+  expect(files.map((file) => file.name)).toEqual([`report.${extension}`]);
+  const text = inside(files[0]!);
+  for (const part of content) typeof part === "string" ? expect(text).toContain(part) : expect(text).toMatch(part);
+});
+
+test("writes a table cut by a page as one CSV file", async () => {
+  const { files } = await convert("pdf-to-csv", "report", fixture("report"));
+  expect(files.map((file) => file.name)).toEqual(["report-table-1.csv", "report-table-2.csv"]);
+  const rows = inside(files[1]!).trim().split("\r\n");
+  expect(rows).toHaveLength(35);
+  expect(rows[34]).toBe('06/09/2026,FA-1033,Prestation numéro 34,"4 245,75 €"');
+});
+
+test("books start their chapters at the bookmarks", async () => {
+  const document = openPdf(fixture("report"));
+  const outline = document.outlineIterator();
+  for (const [title, page] of [["Méthode", 0], ["Annexes", 1]] as const) outline.insert({ title, uri: document.formatLinkURI({ type: "Fit", page } as never), open: true });
+  const { files } = await convert("pdf-to-epub", "report", document.saveToBuffer("").asUint8Array().slice());
+  const parts = unzipSync(files[0]!.bytes);
+  expect(Object.keys(parts).filter((name) => name.includes("chapter"))).toHaveLength(3);
+  expect(strFromU8(parts["book/chapter-2.xhtml"]!)).toContain("<body><h2>2. Méthode</h2>");
+  expect(strFromU8(parts["book/chapter-3.xhtml"]!)).toContain("<body><h2>3. Annexes</h2>");
+});
+
+test.each<[text: string, language: string, number: number | undefined]>([
+  ["1 234,50 €", "fr", 1234.5], ["$1,234.50", "en", 1234.5], ["1.234,50", "de", 1234.5], ["-8 %", "fr", -0.08], ["(120.00)", "en", -120], ["1,234", "en", 1234], ["FA-1033", "fr", undefined], ["01 42 68 53 00", "fr", undefined],
+])("reads the number %s in %s", (text, language, number) => {
+  const value = readNumber(text, conventionsOf([text], language));
+  number === undefined ? expect(value).toBeUndefined() : expect(value!.number).toBeCloseTo(number);
+});
+
+test("pictures: every format, and a tall one in several parts", async () => {
+  const start = async (tool: string): Promise<string> => Buffer.from((await convert(tool, "slides", fixture("slides"), { dpi: "72", quality: 80, pages: "2" })).files[0]!.bytes.slice(0, 4)).toString("latin1");
+  expect(await Promise.all(["jpg", "png", "tiff", "bmp", "gif", "long-image"].map((format) => start(`pdf-to-${format}`)))).toEqual([expect.stringMatching(/^\u00ff\u00d8\u00ff/), "\u0089PNG", "II*\0", expect.stringMatching(/^BM/), "GIF8", "\u0089PNG"]);
+  const long = new mupdf.PDFDocument();
+  for (let page = 0; page < 40; page++) long.insertPage(-1, long.addPage([0, 0, 200, 1000], 0, {}, ""));
+  const { files, notes } = await convert("pdf-to-long-image", "long", long.saveToBuffer("").asUint8Array().slice(), { dpi: "72" });
+  const heights = files.map(({ bytes }) => new DataView(bytes.buffer, bytes.byteOffset).getUint32(20));
+  expect([heights.length, heights.reduce((sum, height) => sum + height, 0), notes!.length]).toEqual([2, 40000, 1]);
+});
+
+test("says that a scan needs OCR first", async () => {
+  const [image] = (await convert("pdf-to-png", "chrome", fixture("chrome"), { dpi: "72" })).files;
+  const document = new mupdf.PDFDocument();
+  const picture = document.addImage(new mupdf.Image(image!.bytes));
+  document.insertPage(-1, document.addPage([0, 0, 595, 842], 0, { XObject: { I: picture } }, "q 595 0 0 842 0 0 cm /I Do Q"));
+  const bytes = document.saveToBuffer("").asUint8Array().slice();
+  for (const tool of ["pdf-to-word", "pdf-to-text", "pdf-to-csv", "pdf-to-epub"]) await expect(convert(tool, "scan", bytes)).rejects.toThrow('scan.pdf is a scan');
 });
