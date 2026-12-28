@@ -1,7 +1,8 @@
 import { ArrowLeft, ArrowRight, type LucideIcon } from "lucide-react";
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { engine, isUserError } from "../engine/client";
+import { engine } from "../engine/client";
 import type { Result, Tool } from "../types";
+import { known } from "../ui/Boundary";
 import { DropZone } from "../ui/DropZone";
 import { Unlock } from "../ui/FileList";
 import { say, useSaid } from "../ui/live";
@@ -94,8 +95,9 @@ export function useRun() {
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
       if ((error as Error).name === "AbortError") return say("Stopped");
-      setProblem(isUserError(error) ? (error as Error).message : `Something went wrong: ${(error as Error).message}`);
-      if (!isUserError(error)) throw error;
+      const words = known(error);
+      setProblem(words ?? `Something went wrong: ${(error as Error).message}`);
+      if (words === null) throw error;
     } finally {
       if (running.current === current) {
         running.current = null; // what the worker still had to say comes too late

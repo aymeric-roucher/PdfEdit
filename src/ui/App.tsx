@@ -1,11 +1,12 @@
 import { Check } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { SCREENS } from "../screens";
+import { renew, SCREENS } from "../screens";
 import { SITE } from "../site";
 import { CATALOG, entryOf, SECTIONS, type Entry } from "../catalog";
 import { HEADINGS } from "../headings";
 import { GROUPS, maxFiles, toolById, TOOLS } from "../tools";
 import type { InputFile, Tool } from "../types";
+import { Boundary } from "./Boundary";
 import { DownloadNotice } from "./DownloadNotice";
 import { DropZone } from "./DropZone";
 import { accepts, shorten } from "./files";
@@ -95,13 +96,14 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   if (tool.screen && !Screen) throw new Error(`The screen ${tool.screen} does not exist`);
   const [ready, setReady] = useState(false); // tools need a browser, so the page prepared in advance only has their text
   useEffect(() => setReady(true), []);
+  const [tries, setTries] = useState(0); // a screen loaded again is a new one
   const waiting = <div className={maxFiles(tool) && tool.screen !== "workflow" ? "drop" : "space"} />; // a workflow asks for its steps before its files
-  const guide = useMemo(() => <Suspense><GuideText tool={tool} /></Suspense>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
+  const guide = useMemo(() => <Boundary quiet at={tool.id}><Suspense><GuideText tool={tool} /></Suspense></Boundary>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
   return (
     <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)}>
       <header><Badge icon={entry.icon} /><h1>{HEADINGS[tool.id] ?? tool.name}</h1><p className="lead">{tool.blurb}</p></header>
       {entry.choice && <Variants entry={entry} tool={tool} />}
-      {ready ? <Suspense fallback={waiting}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense> : waiting}
+      {ready ? <Boundary at={tool.id} onRetry={tool.screen ? () => { renew(tool.screen!); setTries(tries + 1); } : undefined}><Suspense fallback={waiting}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense></Boundary> : waiting}
       {guide}
     </main>
   );
@@ -131,7 +133,7 @@ export function App({ initialPath }: { initialPath?: string }) {
         <nav aria-label="Main tools">{CATALOG.filter(({ name }) => COMMON.includes(name)).map((entry) => <a key={entry.name} href={address(entry)} style={tint(entry.color)} aria-current={tool && entryOf.get(tool.id) === entry ? "page" : undefined}>{entry.name}</a>)}</nav>
         <a href="/#tools" className="all">All tools</a>
       </header>
-      {path === "/" ? <Home key={visits} /> : tool ? <ToolPage key={entryOf.get(tool.id)!.name} tool={tool} entry={entryOf.get(tool.id)!} /> : <NotFound />}
+      <Boundary at={`${path} ${visits}`}>{path === "/" ? <Home key={visits} /> : tool ? <ToolPage key={entryOf.get(tool.id)!.name} tool={tool} entry={entryOf.get(tool.id)!} /> : <NotFound />}</Boundary>
       <DownloadNotice />
       <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p><p><a href={SITE.source}>Source code</a>, under the AGPL license</p></footer>
     </>

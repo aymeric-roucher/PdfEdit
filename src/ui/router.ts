@@ -15,6 +15,9 @@ export function go(path: string, files: InputFile[] = []): void {
   if (location.hash) requestAnimationFrame(() => document.querySelector(location.hash)?.scrollIntoView());
 }
 
+/** Whether files wait for the page they were brought to. */
+export const isCarrying = (): boolean => carried.length > 0;
+
 /** The files brought from the previous page. They are given once. */
 export function takeCarried(): InputFile[] {
   const files = carried;

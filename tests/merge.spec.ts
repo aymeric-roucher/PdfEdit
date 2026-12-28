@@ -152,3 +152,20 @@ test("a file with a password opens where it is chosen, among the options too", a
   await page.getByRole("button", { name: "Overlay", exact: true }).click();
   await expect(page.locator(".result h2")).toBeVisible();
 });
+
+test("a screen that could not be loaded is loaded again by itself, and keeps the files that were brought", async ({ page }) => {
+  const screen = "**/src/screens/Organize.tsx*";
+  await page.route(screen, (route) => route.abort(), { times: 1 });
+  await page.goto("/organize-pdf");
+  await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
+  // The page was loaded again a moment ago, or files would be lost: it says so instead.
+  await page.goto("/");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await page.route(screen, (route) => route.abort());
+  await page.getByRole("link", { name: /^Organize pages/ }).click();
+  await expect(page.locator(".problem")).toContainText("could not be downloaded");
+  await expect(page.locator("#said")).toContainText("could not be downloaded");
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".tile")).toHaveCount(1);
+});

@@ -1,8 +1,9 @@
 import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { isUserError, runTool } from "../engine/client";
+import { runTool } from "../engine/client";
 import { maxFiles } from "../tools";
 import type { Result, Tool } from "../types";
+import { known } from "./Boundary";
 import { DropZone, Refused, type LeftOut } from "./DropZone";
 import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
@@ -53,8 +54,9 @@ export function GenericTool({ tool }: { tool: Tool }) {
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
       if ((error as Error).name === "AbortError") return say("Stopped");
-      setProblem(isUserError(error) ? (error as Error).message : `Something went wrong with this file: ${(error as Error).message}`);
-      if (!isUserError(error)) throw error;
+      const words = known(error);
+      setProblem(words ?? `Something went wrong with this file: ${(error as Error).message}`);
+      if (words === null) throw error;
     } finally {
       if (running.current === current) {
         running.current = null; // what the worker still had to say comes too late

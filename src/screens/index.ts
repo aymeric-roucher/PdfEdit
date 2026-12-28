@@ -1,25 +1,31 @@
 import { lazy, type ComponentType, type LazyExoticComponent } from "react";
 import type { Tool } from "../types";
+import { orReload } from "../ui/Boundary";
 
 export type Screen = ComponentType<{ tool: Tool }>;
 
-/** The tools that need more than files and options. */
-export const SCREENS: Record<string, LazyExoticComponent<Screen>> = {
-  editor: lazy(() => import("./editor")),
-  password: lazy(() => import("./Password")),
-  bookmarks: lazy(() => import("./Bookmarks")),
-  metadata: lazy(() => import("./Metadata")),
-  reader: lazy(() => import("./Reader")),
-  compare: lazy(() => import("./Compare")),
-  write: lazy(() => import("./Write")),
-  scan: lazy(() => import("./Scan")),
-  invoice: lazy(() => import("./Invoice")),
-  workflow: lazy(() => import("./Workflow")),
-  crop: lazy(() => import("./Crop")),
-  organize: lazy(() => import("./Organize")),
-  chat: lazy(() => import("./Ask")),
-  translate: lazy(() => import("./Translate")),
-  spellcheck: lazy(() => import("./Spellcheck")),
-  speech: lazy(() => import("./Speech")),
-  transcribe: lazy(() => import("./Transcribe")),
+const LOAD: Record<string, () => Promise<{ default: Screen }>> = {
+  editor: () => import("./editor"),
+  password: () => import("./Password"),
+  bookmarks: () => import("./Bookmarks"),
+  metadata: () => import("./Metadata"),
+  reader: () => import("./Reader"),
+  compare: () => import("./Compare"),
+  write: () => import("./Write"),
+  scan: () => import("./Scan"),
+  invoice: () => import("./Invoice"),
+  workflow: () => import("./Workflow"),
+  crop: () => import("./Crop"),
+  organize: () => import("./Organize"),
+  chat: () => import("./Ask"),
+  translate: () => import("./Translate"),
+  spellcheck: () => import("./Spellcheck"),
+  speech: () => import("./Speech"),
+  transcribe: () => import("./Transcribe"),
 };
+
+/** The tools that need more than files and options. */
+export const SCREENS: Record<string, LazyExoticComponent<Screen>> = {};
+/** React remembers that a screen could not be loaded: it needs a new one. */
+export const renew = (name: string): void => { SCREENS[name] = lazy(orReload(LOAD[name]!)); };
+for (const name of Object.keys(LOAD)) renew(name);
