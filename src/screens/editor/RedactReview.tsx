@@ -18,7 +18,7 @@ export function RedactReview({ traces, onClose, onSave }: { traces: Trace[]; onC
     <dialog ref={dialog} className="sign-dialog redact-review" aria-label="The same words elsewhere" onClose={onClose}>
       <header><h2>The same words are elsewhere in this file</h2><button type="button" className="icon" aria-label="Close" onClick={() => dialog.current!.close()}><X aria-hidden /></button></header>
       <p>Your zones will be removed. Check the other places to clean too.</p>
-      <label className="ticked"><input type="checkbox" checked={chosen.size === traces.length} onChange={() => setChosen(new Set(chosen.size === traces.length ? [] : traces.map(({ id }) => id)))} /> <b>All {traces.length} places</b></label>
+      {traces.length > 1 && <label className="ticked"><input type="checkbox" checked={chosen.size === traces.length} onChange={() => setChosen(new Set(chosen.size === traces.length ? [] : traces.map(({ id }) => id)))} /> <b>All {traces.length} places</b></label>}
       <div className="places">
         <ul ref={places} onScroll={measure}>
           {traces.map(({ id, where, text, effect }) => (

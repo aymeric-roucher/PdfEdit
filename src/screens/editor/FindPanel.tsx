@@ -125,7 +125,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
       <form onSubmit={(event) => { event.preventDefault(); show(current + 1); }}>
         <input ref={input} type="text" aria-label="Find" placeholder="Find" value={query} onChange={(event) => { setQuery(event.target.value); setDone(""); setCurrent(0); }} />
         {!redacting && <input type="text" aria-label="Replace with" placeholder="Replace with" value={words} onChange={(event) => { setWords(event.target.value); setDone(""); }} />}
-        {redacting && <div className="kinds">{KINDS.map(([id, name]) => <label key={id} className="ticked"><input type="checkbox" checked={kinds.includes(id)} onChange={(event) => { setKinds(event.target.checked ? [...kinds, id] : kinds.filter((other) => other !== id)); setDone(""); }} /> {name}</label>)}</div>}
+        {redacting && <details className="kinds"><summary><ChevronDown aria-hidden /> Other things to find{kinds.length > 0 && ` (${kinds.length} chosen)`}</summary>{KINDS.map(([id, name]) => <label key={id} className="ticked"><input type="checkbox" checked={kinds.includes(id)} onChange={(event) => { setKinds(event.target.checked ? [...kinds, id] : kinds.filter((other) => other !== id)); setDone(""); }} /> {name}</label>)}</details>}
         <label className="ticked"><input type="checkbox" checked={matchCase} onChange={(event) => setMatchCase(event.target.checked)} /> Same capital letters</label>
         <div className="row found">
           <span role="status">{read < count ? `Reading page ${read + 1} of ${count}` : query.trim() || kinds.length ? `${matches.length} found` : ""}</span>
@@ -136,13 +136,15 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
       <ul>
         {matches.slice(0, 500).map((match, index) => (
           <li key={keyOf(match)} className={index === current ? "current" : ""}>
-            <input type="checkbox" aria-label={`Include ${match.text}, page ${match.page + 1}`} checked={!out.has(keyOf(match))} onChange={() => { const next = new Set(out); if (!next.delete(keyOf(match))) next.add(keyOf(match)); setOut(next); }} />
+            <label><input type="checkbox" aria-label={`Include ${match.text}, page ${match.page + 1}`} checked={!out.has(keyOf(match))} onChange={() => { const next = new Set(out); if (!next.delete(keyOf(match))) next.add(keyOf(match)); setOut(next); }} /></label>
             <button type="button" onClick={() => show(index)}><span>{match.before}<mark>{match.text}</mark>{match.after}</span><small>Page {match.page + 1}</small></button>
           </li>
         ))}
       </ul>
-      {done && <p role="status" className="note">{done}</p>}
-      <button type="button" className="button primary" disabled={!chosen.length || busy || read < count} onClick={() => (redacting ? redact(chosen) : void replace(chosen))}>{redacting ? "Redact" : "Replace"} {chosen.length || ""}</button>
+      <div className="panel-end">
+        {done && <p role="status" className="note">{done}</p>}
+        <button type="button" className="button primary" disabled={!chosen.length || busy || read < count} onClick={() => (redacting ? redact(chosen) : void replace(chosen))}>{redacting ? "Redact" : "Replace"} {chosen.length || ""}</button>
+      </div>
     </aside>
   );
 }

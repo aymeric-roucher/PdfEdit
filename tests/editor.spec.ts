@@ -218,6 +218,7 @@ test("find and replace, then find and redact", async ({ page }) => {
 
   await open(page, "/redact-pdf", sample("latex"));
   await page.getByRole("button", { name: "Find words" }).click();
+  await page.getByText("Other things to find").click();
   await page.getByLabel("Email addresses").check();
   await expect(page.getByText(/[1-9]\d* found/)).toBeVisible();
   await page.getByRole("button", { name: /^Redact \d/ }).click();

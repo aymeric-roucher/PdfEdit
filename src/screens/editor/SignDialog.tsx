@@ -7,7 +7,7 @@ import { layOut } from "./text";
 
 type Saved = { kind: "drawn"; strokes: [number, number][][]; color: string } | { kind: "typed"; text: string; font: string; color: string } | { kind: "picture"; data: string };
 
-const KEY = "signatures", INKS = [["#1f1d1a", "Black"], ["#1f3f8c", "Blue"]] as const, WIDTH = 150; // of a signature on the page, in points
+const KEY = "signatures", INKS = [["#0f1420", "Black"], ["#1f3f8c", "Blue"]] as const, WIDTH = 150; // of a signature on the page, in points
 const HANDS = [["Caveat", "Handwriting"], ["DancingScript", "Brush"], ["GreatVibes", "Calligraphy"], ["Sacramento", "Thin pen"], ["HomemadeApple", "Notebook"]] as const;
 
 const kept = (): Saved[] => JSON.parse(localStorage.getItem(KEY) ?? "[]") as Saved[];
@@ -87,41 +87,43 @@ export function SignDialog({ editor }: { editor: Editor }) {
   return (
     <dialog ref={dialog} className="sign-dialog" aria-label="Your signature" onClose={() => { editor.signing = null; editor.set({ panel: "", ...(editor.tool === "sign" ? { tool: "edit" } : {}) }); }}>
       <header><h2>Your signature or initials</h2><button type="button" className="icon" aria-label="Close" onClick={() => dialog.current!.close()}><X aria-hidden /></button></header>
-      {saved.length > 0 && (
-        <ul className="signatures" aria-label="Kept on this device">
-          {saved.map((signature, index) => (
-            <li key={index}>
-              <button type="button" className="signature" aria-label={`Use signature ${index + 1}`} onClick={() => void use(signature)}>
-                {signature.kind === "drawn" ? <Drawn strokes={signature.strokes} color={signature.color} /> : signature.kind === "picture" ? <img src={signature.data} alt="" /> : <Typed editor={editor} {...signature} />}
-              </button>
-              <button type="button" className="icon" aria-label={`Forget signature ${index + 1}`} onClick={() => store(saved.filter((_, other) => other !== index))}><Trash2 aria-hidden /></button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="tabs" role="tablist">{([["draw", "Draw"], ["type", "Type"], ["picture", "Picture"]] as const).map(([name, label]) => <button key={name} type="button" role="tab" aria-selected={way === name} onClick={() => setWay(name)}>{label}</button>)}</div>
-      {way === "draw" && (
-        <>
-          <svg ref={pad} className="pad" viewBox="0 0 400 160" onPointerDown={start} data-testid="signature-pad"><path d="M30 125H370" className="rule" /><path d={pathOf(strokes)} fill="none" stroke={color} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" /></svg>
-          <div className="row">{inks}<button type="button" className="button quiet" disabled={!strokes.length} onClick={() => setStrokes([])}>Clear</button></div>
-        </>
-      )}
-      {way === "type" && (
-        <>
-          <div className="row"><input type="text" autoFocus aria-label="Your name" placeholder="Your name" value={text} onChange={(event) => setText(event.target.value)} />{inks}</div>
-          <div className="hands">{HANDS.map(([hand, name]) => <button key={hand} type="button" aria-label={name} aria-pressed={font === hand} onClick={() => setFont(hand)} style={{ fontFamily: `"${editor.fonts.css(`site:${hand}-Regular`)}"`, color }}>{text || "Your name"}</button>)}</div>
-        </>
-      )}
-      {way === "picture" && (
-        <div className="from-picture">
-          {picture && <img src={picture} alt="Your signature" />}
-          <button type="button" className="button" onClick={() => file.current!.click()}><Upload aria-hidden /> {picture ? "Another picture" : "Choose a photo of your signature"}</button>
-          <small>The white paper becomes transparent.</small>
-          {problem && <p role="alert" className="error">{problem}</p>}
-          <input ref={file} type="file" hidden accept="image/*" data-testid="signature-input" onChange={async (event) => { const [chosen] = event.target.files!; event.target.value = ""; if (!chosen) return; const cut = await withoutPaper(chosen); setPicture(cut); setProblem(cut ? "" : "This picture is all white: no signature was found in it."); }} />
-        </div>
-      )}
-      <label className="ticked"><input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} /> Keep it on this device for next time</label>
+      <div className="dialog-body">
+        {saved.length > 0 && (
+          <ul className="signatures" aria-label="Kept on this device">
+            {saved.map((signature, index) => (
+              <li key={index}>
+                <button type="button" className="signature" aria-label={`Use signature ${index + 1}`} onClick={() => void use(signature)}>
+                  {signature.kind === "drawn" ? <Drawn strokes={signature.strokes} color={signature.color} /> : signature.kind === "picture" ? <img src={signature.data} alt="" /> : <Typed editor={editor} {...signature} />}
+                </button>
+                <button type="button" className="icon" aria-label={`Forget signature ${index + 1}`} onClick={() => store(saved.filter((_, other) => other !== index))}><Trash2 aria-hidden /></button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="tabs" role="tablist">{([["draw", "Draw"], ["type", "Type"], ["picture", "Picture"]] as const).map(([name, label]) => <button key={name} type="button" role="tab" aria-selected={way === name} onClick={() => setWay(name)}>{label}</button>)}</div>
+        {way === "draw" && (
+          <>
+            <svg ref={pad} className="pad" viewBox="0 0 400 160" onPointerDown={start} data-testid="signature-pad"><path d="M30 125H370" className="rule" /><path d={pathOf(strokes)} fill="none" stroke={color} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" /></svg>
+            <div className="row">{inks}<button type="button" className="button quiet" disabled={!strokes.length} onClick={() => setStrokes([])}>Clear</button></div>
+          </>
+        )}
+        {way === "type" && (
+          <>
+            <div className="row"><input type="text" autoFocus aria-label="Your name" placeholder="Your name" value={text} onChange={(event) => setText(event.target.value)} />{inks}</div>
+            <div className="hands">{HANDS.map(([hand, name]) => <button key={hand} type="button" aria-label={name} aria-pressed={font === hand} onClick={() => setFont(hand)} style={{ fontFamily: `"${editor.fonts.css(`site:${hand}-Regular`)}"`, color }}>{text || "Your name"}</button>)}</div>
+          </>
+        )}
+        {way === "picture" && (
+          <div className="from-picture">
+            {picture && <img src={picture} alt="Your signature" />}
+            <button type="button" className="button" onClick={() => file.current!.click()}><Upload aria-hidden /> {picture ? "Another picture" : "Choose a photo of your signature"}</button>
+            <small>The white paper becomes transparent.</small>
+            {problem && <p role="alert" className="error">{problem}</p>}
+            <input ref={file} type="file" hidden accept="image/*" data-testid="signature-input" onChange={async (event) => { const [chosen] = event.target.files!; event.target.value = ""; if (!chosen) return; const cut = await withoutPaper(chosen); setPicture(cut); setProblem(cut ? "" : "This picture is all white: no signature was found in it."); }} />
+          </div>
+        )}
+        <label className="ticked"><input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} /> Keep it on this device for next time</label>
+      </div>
       <button type="button" className="button primary large" disabled={!made} onClick={() => { if (keep) store([...saved, made!]); void use(made!); }}>Place it on the page</button>
     </dialog>
   );

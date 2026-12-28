@@ -42,7 +42,7 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
   const startOver = () => { setResult(null); for (const { key } of files) remove(key); setFiles([]); };
   if (!file) return <DropZone accept={tool.accept} multiple={false} onFiles={add} />;
   if (file.state === "broken") return <div className="panel narrow"><p role="alert" className="error">This PDF is damaged and cannot be opened here. The tool <a href="/repair-pdf">Repair PDF</a> may save it.</p><button type="button" className="button" onClick={startOver}>Choose another file</button></div>;
-  if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p role="status" className="muted center-text">Opening {file.name}</p>;
+  if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p role="status" className="muted opening">Opening {file.name}</p>;
   return (
     <>
       {result && <><ResultView result={result} onAgain={startOver} /><p className="row center keep-editing"><button type="button" className="button" onClick={() => setResult(null)}><FilePen aria-hidden /> Keep editing</button></p></>}
@@ -266,7 +266,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
           <span>{Math.round(zoom * 75)}%</span>
           <button type="button" className="icon" aria-label="Zoom in" title="Zoom in" onClick={() => zoomTo(zoom * 1.2)}><Plus aria-hidden /></button>
         </span>
-        <button type="button" className="button primary" disabled={saving} onClick={() => void save()}>{saving ? "Saving" : <>Save<span className="wide"> PDF</span></>}</button>
+        <button type="button" className="button primary" disabled={saving} onClick={() => void save()}>{saving ? "Saving" : <span>Save<span className="wide"> PDF</span></span>}</button>
       </header>
       <ToolBar editor={editor} />
       {editor.panel === "more" && <MoreMenu editor={editor} />}

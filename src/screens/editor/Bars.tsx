@@ -42,8 +42,10 @@ export function ToolBar({ editor }: { editor: Editor }) {
   );
   return (
     <nav ref={bar} className="tool-bar" aria-label="Tools">
-      {MAIN.map(button)}
-      {hidden && button(hidden.tool === "fill" ? { ...hidden, name: "Fill" } : hidden)}
+      <div className="tool-strip">
+        {MAIN.map(button)}
+        {hidden && button(hidden.tool === "fill" ? { ...hidden, name: "Fill" } : hidden)}
+      </div>
       <button type="button" className="tool-button" aria-expanded={panel === "more"} aria-haspopup="menu" onClick={() => editor.set({ panel: panel === "more" ? "" : "more" })}><MoreHorizontal aria-hidden /><span>More</span></button>
     </nav>
   );
@@ -61,7 +63,7 @@ export function MoreMenu({ editor }: { editor: Editor }) {
   );
 }
 
-const COLORS: [string, string][] = [["#1f1d1a", "Black"], ["#1f4e8c", "Blue"], ["#c0392b", "Red"], ["#1f7a4d", "Green"], ["#d97a1d", "Orange"], ["#ffffff", "White"]];
+const COLORS: [string, string][] = [["#0f1420", "Black"], ["#1f4e8c", "Blue"], ["#c0392b", "Red"], ["#1f7a4d", "Green"], ["#d97a1d", "Orange"], ["#ffffff", "White"]];
 const MARKER_COLORS: [string, string][] = [["#ffd84d", "Yellow"], ["#9be39b", "Green"], ["#8fd3ff", "Blue"], ["#ffb3b8", "Pink"], ["#ffc48a", "Orange"]];
 
 function Colors({ value, onChange, colors = COLORS, label = "Color" }: { value: string; onChange: (color: string) => void; colors?: [string, string][]; label?: string }) {
@@ -123,10 +125,6 @@ function TextOptions({ editor, block }: { editor: Editor; block: TextBlock | nul
   };
   return (
     <>
-      <select aria-label="Font" className="font" value={own ? style.font : familyOf(style.font)} onChange={(event) => void setFont(event.target.value.startsWith("doc:") ? event.target.value : `site:${event.target.value}-Regular`)}>
-        {block && fonts().length > 0 && <optgroup label="In this PDF">{fonts().map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}</optgroup>}
-        <optgroup label="Other fonts">{SITE_FONTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
-      </select>
       <Size value={style.size} onChange={(size) => (block ? void editor.resize(size) : editor.setLook({ text: { ...style, size } }))} />
       <span className="toggles">
         <Toggle on={bold} label="Bold" icon={Bold} onClick={() => void variant(!bold, italic)} />
@@ -134,6 +132,10 @@ function TextOptions({ editor, block }: { editor: Editor; block: TextBlock | nul
         {block && <Toggle on={Boolean(style.underline)} label="Underline" icon={Underline} onClick={underline} />}
       </span>
       <Colors value={style.color} onChange={setColor} />
+      <select aria-label="Font" className="font" value={own ? style.font : familyOf(style.font)} onChange={(event) => void setFont(event.target.value.startsWith("doc:") ? event.target.value : `site:${event.target.value}-Regular`)}>
+        {block && fonts().length > 0 && <optgroup label="In this PDF">{fonts().map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}</optgroup>}
+        <optgroup label="Other fonts">{SITE_FONTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
+      </select>
       {block && (
         <>
           <span className="toggles">{([["left", "Align left", AlignLeft], ["center", "Center", AlignCenter], ["right", "Align right", AlignRight], ["justify", "Justify", AlignJustify]] as const).map(([to, label, icon]) => <Toggle key={to} on={block.align === to} label={label} icon={icon} onClick={() => align(to)} />)}</span>

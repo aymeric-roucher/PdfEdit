@@ -23,7 +23,7 @@ export interface Picture {
 
 export type Panel = "" | "sign" | "find" | "redact-find" | "more";
 
-const STANDARD: Style = { font: "site:LiberationSans-Regular", name: "Arial", size: 14, color: "#1f1d1a", opacity: 1, rise: 0, spacing: 0, stroke: 0, underline: null, link: "" };
+const STANDARD: Style = { font: "site:LiberationSans-Regular", name: "Arial", size: 14, color: "#0f1420", opacity: 1, rise: 0, spacing: 0, stroke: 0, underline: null, link: "" };
 
 /** The document being edited: its changes, what is selected, and the tool in hand. */
 export class Editor {
