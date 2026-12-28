@@ -2,7 +2,7 @@
 import { asDrawn, FORMS, inOrder, isRtl, RTL } from "./right-to-left";
 import { safeAddress } from "./address";
 import { mupdf, type Pdf } from "./pdf";
-import { gridOf, readDrawings, type Art, type Panel, type Rule } from "./drawings";
+import { gridOf, readDrawings, type Art, type Grid, type Panel, type Rule } from "./drawings";
 import { renderRegion } from "./region";
 
 export { RTL };
@@ -77,7 +77,7 @@ export interface Table {
   cells: Cell[]; // row after row, without the places covered by a merged cell
   frame: boolean; // only a box around a text
   radius: number;
-  unsure?: true; // no lines show its columns, and some of its texts do not stand clearly in one
+  unsure?: "columns" | "rows"; // no lines show them, and some of its texts do not stand clearly in one
 }
 
 export interface Picture {
@@ -375,12 +375,12 @@ function region(content: Content, area: Box, context: Context): Block[] {
     if (done.some((box) => meet(grow(box, -1), grow(container.box, -1)))) continue;
     done.push(container.box);
     if ("grid" in container) {
-      const { grid } = container;
+      const { grid, unsure } = splitRows(container.grid, (box) => inside(box).pieces);
       const cells: Cell[] = grid.cells.map((cell) => {
         const fill = panels.findLast((panel) => panel.fill && holds(grow(panel.box, 1), middle(cell.box)) && height(panel.box) < 1.5 * height(grid.box))?.fill;
         return { ...cell, fill, blocks: region(inside(cell.box), cell.box, within) };
       });
-      items.push({ kind: "table", box: grid.box, columns: grid.columns, rows: grid.rows, cells: alignCells(cells), frame: false, radius: 0 });
+      items.push({ kind: "table", box: grid.box, columns: grid.columns, rows: grid.rows, cells: alignCells(cells), frame: false, radius: 0, unsure });
     } else {
       const { box, panel } = container;
       const side = panel.border;
@@ -403,6 +403,51 @@ function cutAt(piece: Piece, box: Box): Piece[] {
     return (left + right) / 2 >= box[0] && (left + right) / 2 < box[2];
   }), piece.baseline, piece.size);
   return part ? [{ ...part, justified: piece.justified }] : [];
+}
+
+/** The rows of a table without lines between them: texts that face each other, with amounts, are on a row of their own. */
+function splitRows(grid: Grid, textsIn: (box: Box) => Piece[]): { grid: Grid; unsure?: "rows" } {
+  let unsure: "rows" | undefined;
+  const bands = grid.rows.slice(1).map((bottom, row): number[] => {
+    const own = grid.cells.filter((cell) => cell.row === row && cell.rowSpan === 1);
+    const texts = own.map((cell) => textsIn(cell.box));
+    const numbers = texts.map((column) => column.filter((piece) => VALUE.test(textOf(piece))).length);
+    const lines: Piece[][][] = []; // the texts of each line in each column
+    for (const [column, piece] of texts.flatMap((pieces, index) => pieces.map((each) => [index, each] as const)).toSorted(([, a], [, b]) => a.baseline - b.baseline)) {
+      const last = lines.at(-1)?.flat()[0];
+      if (!last || piece.baseline - last.baseline > 0.4 * piece.size) lines.push(own.map(() => []));
+      lines.at(-1)![column]!.push(piece);
+    }
+    const counted = lines.filter((line) => line.some((cell, column) => cell.length && numbers[column]! > 1 && numbers[column]! >= 0.6 * texts[column]!.length));
+    if (counted.length < 2 || texts.filter((pieces) => pieces.length).length < 2) return [bottom];
+    if (counted.filter((line) => line.filter((cell) => cell.length).length > 1).length < 0.7 * counted.length) {
+      unsure = "rows";
+      return [bottom];
+    }
+    const baseline = (line: Piece[][]): number => line.flat()[0]!.baseline;
+    const usual = median(counted.slice(1).map((line, index) => baseline(line) - baseline(counted[index]!)));
+    const hasFirst = counted.filter((line) => line[0]!.length).length > 0.7 * counted.length;
+    /** Whether a line is the end of a text that starts above it. */
+    const goesOn = (line: Piece[][], above: Piece[][]): boolean => !counted.includes(line) && line.every(([first], column) => {
+      if (!first) return true;
+      const last = above[column]!.at(-1), { box } = own[column]!;
+      if (!last) return false;
+      const side = Math.min(...texts[column]!.map((piece) => piece.box[0])) - box[0], room = box[2] - side - last.box[2];
+      return (hasFirst && !line[0]!.length) || first.size < last.size - 0.5 || baseline(line) - baseline(above) < 0.85 * usual || words(first)[0]!.box[2] - first.box[0] + 0.25 * first.size > room;
+    });
+    const edges = lines.slice(1).flatMap((line, index) => (goesOn(line, lines[index]!) ? [] : [(Math.max(...lines[index]!.flat().map((piece) => piece.box[3])) + Math.min(...line.flat().map((piece) => piece.box[1]))) / 2]));
+    return [...edges, bottom];
+  });
+  const place = (row: number): number => bands.slice(0, row).flat().length;
+  const cells = grid.cells.flatMap((cell) => {
+    if (cell.rowSpan > 1) return [{ ...cell, row: place(cell.row), rowSpan: place(cell.row + cell.rowSpan) - place(cell.row) }];
+    const band = bands[cell.row]!;
+    return band.map((bottom, index) => ({
+      ...cell, row: place(cell.row) + index, box: [cell.box[0], band[index - 1] ?? cell.box[1], cell.box[2], bottom] as Box,
+      borders: { ...cell.borders, top: index ? undefined : cell.borders.top, bottom: index < band.length - 1 ? undefined : cell.borders.bottom },
+    }));
+  });
+  return { grid: { ...grid, rows: [grid.rows[0]!, ...bands.flat()], cells: cells.toSorted((a, b) => a.row - b.row || a.column - b.column) }, unsure };
 }
 
 /** Whether a colored or outlined box surrounds a text, and is not the color of a table row. */
@@ -830,7 +875,7 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
       blocks: stack(own.map((piece) => ({ box: piece.box, piece })), place, context),
     };
   }));
-  return { kind: "table", box: [edges[0]!, heights[0]!, edges.at(-1)!, heights.at(-1)!], columns: edges, rows: heights, cells: alignCells(cells), frame: false, radius: 0, unsure: unsure || undefined };
+  return { kind: "table", box: [edges[0]!, heights[0]!, edges.at(-1)!, heights.at(-1)!], columns: edges, rows: heights, cells: alignCells(cells), frame: false, radius: 0, unsure: unsure ? "columns" : undefined };
 }
 
 /** The texts of a column of cells are above each other by their left, their right or their middle. */

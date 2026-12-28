@@ -305,6 +305,7 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: 
   ["two justified columns", [...justified(40, 100), ...justified(301, 106)], `${PROSE}\n\n${PROSE}\n`],
   ["rows under two texts drawn over each other", [[40, 100, "Contract for the year 2026"], [60, 100, "DRAFT"], ...["1.50", "2.50", "4.50"].flatMap((amount, row): Placed[] => [[40, 116 + 16 * row, `Item number ${row + 1}`], [400, 116 + 16 * row, amount, "right"]])], "Item number 1\t1.50\nItem number 2\t2.50\n"],
   ["a table that goes on with a mark beside it", PRICES(40, 700), "Water\t5.50\n-\t\nTea\t2.50\n", undefined, [[31.5, 40, "-"], ...PRICES(40, 56)]],
+  ["a table without lines between its rows", [[50, 112, "Item"], [300, 112, "Price", "right"], [400, 112, "Total", "right"], [50, 134, "Goods"], [50, 150, "Oak shelf"], [300, 150, "45.00", "right"], [400, 150, "90.00", "right"], [50, 166, "Discount"], [400, 166, "-10.00", "right"], [50, 182, "Steel bracket to hang a coat on"], [300, 182, "3.10", "right"], [400, 182, "37.20", "right"], [50, 194, "the wall"]], "Item\tPrice\tTotal\nGoods\t\t\nOak shelf\t45.00\t90.00\nDiscount\t\t-10.00\nSteel bracket to hang a coat on the wall\t3.10\t37.20\n", [[40, 98], [160, 110, 100], [20, 90]]],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
 ])("the columns of %s are kept apart", async (_, texts, expected, grid, next) => {
   expect(inside((await convert("pdf-to-text", "file", place(next ? [texts, next] : [texts], grid))).files[0]!)).toContain(expected);
@@ -366,10 +367,12 @@ test.each<[text: string, good: boolean]>([["the others", true], ["nothing", fals
   expect(warnings).toEqual(["empty.pdf: This file is empty.", expect.stringMatching(/^damaged\.pdf: This PDF is damaged/)]);
 });
 
-test("a table whose columns are not clear is announced", async () => {
-  const row = (y: number, name: string, amount: string): Placed[] => [[40, y, name], [300, y, amount, "right"]];
-  const { notes } = await convert("pdf-to-csv", "table", place([[...row(100, "Name", "Total"), ...row(116, "Door", "1.50"), ...row(132, "Lock", "2.50"), [40, 148, "Window"], [240, 148, "12.00"], [300, 148, "13.00", "right"], ...row(164, "Key", "4.50")]]));
-  expect(notes!.some((note) => note.includes("a table on page 1 has no lines to show the columns"))).toBe(true);
+test.each<[kind: string, texts: Placed[], grid?: Grid]>([
+  ["columns", [["Name", "Total"], ["Door", "1.50"], ["Lock", "2.50"], ["Window", "13.00"], ["Key", "4.50"]].flatMap(([name, amount], row): Placed[] => [[40, 100 + 16 * row, name!], [300, 100 + 16 * row, amount!, "right"]]).concat([[240, 148, "12.00"]])],
+  ["rows", ["1.50", "2.50", "4.50"].flatMap((amount, row): Placed[] => [[50, 120 + 20 * row, "Door"], [300, 129 + 20 * row, amount, "right"]]), [[40, 100], [200, 80], [80]]],
+])("a table whose %s are not clear is announced", async (kind, texts, grid) => {
+  const { notes } = await convert("pdf-to-csv", "table", place([texts], grid));
+  expect(notes!.some((note) => note.includes(`a table on page 1 has no lines to show the ${kind}`))).toBe(true);
 });
 
 test("a drawing on the left of all the texts is kept, with its words", async () => {

@@ -37,8 +37,10 @@ export function sayMissing({ pages }: DocumentLayout, { name }: InputFile, notes
   if (edges.size) notes.push(`${name}: the lines that come back at the top or at the bottom of the pages are left out: ${quoted([...edges.values()])}.`);
   const drawn = words ? pages.flatMap((page) => [...page.backdrop, ...picturesOf(page.blocks)]).flatMap((picture) => picture.words ?? []) : [];
   if (turned) drawn.push(...pages.flatMap((page) => page.turned.map(({ paragraph }) => plain(paragraph))));
-  const unsure = pages.filter((page) => tablesOf(page.blocks).some((table) => table.unsure)).map((page) => page.number);
-  if (unsure.length) notes.push(`${name}: ${unsure.length === 1 ? `a table on page ${unsure[0]} has` : `tables on pages ${unsure.join(", ")} have`} no lines to show the columns, and some texts could be in the wrong one. Compare with the PDF.`);
+  for (const kind of ["columns", "rows"] as const) {
+    const unsure = pages.filter((page) => tablesOf(page.blocks).some((table) => table.unsure === kind)).map((page) => page.number);
+    if (unsure.length) notes.push(`${name}: ${unsure.length === 1 ? `a table on page ${unsure[0]} has` : `tables on pages ${unsure.join(", ")} have`} no lines to show the ${kind}, and some texts could be in the wrong ${kind === "rows" ? "row" : "column"}. Compare with the PDF.`);
+  }
   if (drawn.length) notes.push(`${name}: some words are part of a drawing, so they are not in the text: ${quoted(drawn)}.`);
 }
 
