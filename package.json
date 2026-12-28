@@ -55,6 +55,7 @@
     "react-dom": "^19.3.1",
     "tesseract.js": "^7.0.0",
     "utif2": "^4.1.0",
+    "wasm-feature-detect": "^1.10.1",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
@@ -70,7 +71,6 @@
     "@tesseract.js-data/jpn": "^1.0.0",
     "@tesseract.js-data/kor": "^1.0.0",
     "@tesseract.js-data/nld": "^1.0.0",
-    "@tesseract.js-data/osd": "^1.0.0",
     "@tesseract.js-data/pol": "^1.0.0",
     "@tesseract.js-data/por": "^1.0.0",
     "@tesseract.js-data/rus": "^1.0.0",

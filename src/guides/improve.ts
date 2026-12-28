@@ -26,10 +26,10 @@ export const IMPROVE: Record<string, Guide> = {
     facts: [
       "The recognized words are laid, invisible, over the picture of the page.",
       "Pages that already have text are skipped, unless you turn that off.",
-      "Pages that lie on their side are read too.",
+      "Pages that lie on their side or upside down are read too.",
     ],
     questions: [
-      ["How long does it take?", "Usually a few seconds for each page, depending on your device. The progress is shown."],
+      ["How long does it take?", "Usually a few seconds for each page, depending on your device. The first time, the language is downloaded too, at most 5 MB. The progress is shown."],
       ["Can it read handwriting?", "No. It is made for printed letters."],
       ["How do I turn a scan into Word?", "Recognize the text here, then use PDF to Word on the result."],
       ["How do I get better results?", "A sharp scan at 300 dpi and the right language matter most. Clean a scan helps with gray or dark photos."],

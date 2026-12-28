@@ -21,6 +21,7 @@ const scans: [name: string, language: string, damage: Parameters<typeof makeScan
   ["latex", "eng", { tilt: -2 }, 0.95],
   ["report", "fra", { turn: 180, tilt: 1 }, 0.95],
   ["macos", "fra", { turn: 90 }, 0.93],
+  ["invoice", "fra", { turn: 270, tilt: -1 }, 0.9],
 ];
 for (const [name, language, damage, recovered] of scans) {
   test(`reads a scan of ${name}.pdf, and puts its words where they are`, async ({ page }) => {
@@ -47,6 +48,40 @@ for (const [name, language, damage, recovered] of scans) {
     expect(distances[Math.floor(distances.length * 0.95)]!).toBeLessThan(0.3);
   });
 }
+
+test("says how much the text recognition downloads, the first time only, and stops without an error", async ({ page }) => {
+  test.setTimeout(120_000);
+  const errors: string[] = [], asked: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => { if (message.type() === "error") errors.push(message.text()); });
+  page.on("request", (request) => asked.push(request.url()));
+  await page.goto("/ocr-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(makeScan(readFileSync("tests/fixtures/macos.pdf"), {})) });
+  await page.getByLabel("Language of the document").selectOption("fra");
+  const button = page.getByRole("button", { name: "Recognize text" }), told = page.locator(".progress span");
+  await expect(button).toBeEnabled();
+  const network = await page.context().newCDPSession(page);
+  const speed = (bytes: number) => network.send("Network.emulateNetworkConditions", { offline: false, latency: 20, downloadThroughput: bytes, uploadThroughput: bytes });
+  await speed(1e6);
+  await button.click();
+  await expect(told).toHaveText(/^Downloading the language, only once: \d\.\d of 2\.\d MB$/);
+  await page.getByRole("button", { name: "Stop" }).click();
+  await expect(button).toBeEnabled();
+  await page.waitForTimeout(1500);
+
+  await page.evaluate(() => {
+    const seen: [number, string][] = [];
+    Object.assign(window, { seen });
+    new MutationObserver(() => { const bar = document.querySelector("progress"); if (bar) seen.push([bar.value, bar.nextElementSibling!.textContent!]); }).observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  });
+  await button.click();
+  await expect(page.getByRole("button", { name: /^Download/ })).toBeVisible({ timeout: 60_000 });
+  const seen = await page.evaluate(() => (window as unknown as { seen: [number, string][] }).seen);
+  expect(new Set(seen.filter(([, text]) => text.startsWith("Downloading")).map(([value]) => value)).size).toBeGreaterThan(5);
+  expect(seen.map(([value]) => value)).toEqual(seen.map(([value]) => value).toSorted((a, b) => a - b));
+  expect(errors).toEqual([]);
+  expect(asked.filter((url) => url.includes("osd"))).toEqual([]);
+});
 
 const SENTENCES: Record<string, string> = {
   rus: "Сегодня утром мы получили новые документы. Договор вступает в силу первого января, и обе стороны подписали его вчера.",
