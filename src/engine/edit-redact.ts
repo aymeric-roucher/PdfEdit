@@ -1,4 +1,4 @@
-import type { RedactObject } from "./edit-types";
+import type { RedactObject, Told } from "./edit-types";
 import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
@@ -220,11 +220,19 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redacti
   return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second] };
 }
 
+/** What went away, in the words of the person when they searched for them. */
+function removed(objects: RedactObject[]): string {
+  const terms = Map.groupBy(objects, ({ term }) => term.replace(/\s+/g, " ").trim().toLowerCase()), drawn = terms.get("")?.length ?? 0;
+  terms.delete("");
+  const named = [...terms.values()].map((group) => { const term = group[0]!.term.replace(/\s+/g, " ").trim(); return `“${term.length > 60 ? `${term.slice(0, 57)}…` : term}”${group.length > 1 ? ` (${group.length} times)` : ""}`; });
+  return [...(named.length ? [list(named, 5)] : []), ...(drawn ? [`what was under ${drawn === 1 ? "the black zone" : `the ${drawn} black zones`}${named.length ? " that you drew" : ""}`] : [])].join(", and ");
+}
+
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
-export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubtful }: Redaction, count: number): { warnings: string[]; notes: string[] } {
-  const document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
+export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[]): Told {
+  const count = objects.length, document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
     if (left.length) throw new Error(`Some text is still under a zone of page ${number + 1}: ${left.join(" ")}`);
@@ -256,7 +264,7 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubt
       ...(unread.length ? [`${unread.length === 1 ? "An attached file stays" : `${unread.length} attached files stay`} in this PDF: ${list(unread, 5)}. Open ${unread.length === 1 ? "it" : "them"} to check, since documents inside a PDF cannot all be read from here.`] : []),
     ],
     notes: [
-      `Removed for good: the text, the parts of pictures and the drawings inside the ${count === 1 ? "zone" : `${count} zones`}, with the comments, links, fields and descriptions attached to them.`,
+      `Removed for good: ${removed(objects)}.`,
       ...notes,
       ...(shapes.size ? [`${shapes.size} simple shape${shapes.size === 1 ? "" : "s"} (a line, a frame or a background) that go${shapes.size === 1 ? "es" : ""} past the edge of a zone stay${shapes.size === 1 ? "s" : ""} whole under the black.`] : []),
       isDoubtful ? (looked.length ? `We searched the saved file for ${list(looked, 4)}, but this may not be what was under the ${count === 1 ? "zone" : "zones"}${isLeft ? ". The copies found are listed above" : ""}.` : "Nothing else was searched in the file.")
@@ -264,6 +272,10 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubt
         : words.hasOrdinary ? "There were only ordinary words under the zone, so nothing else was searched in the file. Use “Find words” to look for them."
         : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
         : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
+      ...(looked.length ? ["Words inside pictures, initials and other spellings were not searched: look at the pages once more."] : []),
+    ],
+    details: [
+      `Removed: the text, the parts of pictures and the drawings inside the ${count === 1 ? "zone" : `${count} zones`}, with the comments, links, fields and descriptions attached to them.`,
       ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, words written only in letters of another alphabet that look the same, days and amounts written in another form (like 90k), single letters, words parted between zones, words of less than 5 letters inside longer ones or with spaces between their letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one (like “the”), " : ""}coded text, hidden text whose font uses its own codes, the tables of fonts, and what is packed inside attached files.`] : []),
     ],
   };

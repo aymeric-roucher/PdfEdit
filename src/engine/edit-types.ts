@@ -343,6 +343,13 @@ export function withLinks(objects: Objects, before: TextBlock | undefined, after
 }
 
 /** Where a page has some words. */
+/** What the person should know about a saved file. */
+export interface Told {
+  warnings: string[]; // to look at first
+  notes: string[];
+  details: string[]; // for those who want to know all of it
+}
+
 export interface Found {
   found: { word: string; text: string; areas: Box[] }[]; // with the text around them
   isUnsure: boolean; // whether other words of the page may be read wrongly

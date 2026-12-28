@@ -2,6 +2,8 @@ html.editing { overflow: hidden; }
 html.editing body { visibility: hidden; } /* nothing behind the editor can be reached with the keyboard or read aloud, but for what the site itself says */
 :is(.editor-shell, .said, .download-notice) { visibility: visible; }
 .opening { text-align: center; }
+.searched { max-width: 640px; margin: 16px auto 0; }
+.searched summary { min-height: 44px; align-content: center; cursor: pointer; }
 /* Translate uses it too. */
 .ticked { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
 .ticked input { width: 18px; height: 18px; margin: 0; flex: none; }
@@ -153,7 +155,8 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .picture-zone { fill: transparent; stroke: transparent; vector-effect: non-scaling-stroke; }
   .picture-zone:hover { stroke: var(--accent); stroke-width: 1.5px; }
   .object.annotation:hover rect { stroke: var(--accent); stroke-width: 1px; }
-  .zone { fill: #000000cc; stroke: #000; }
+  .zone { fill: #000; stroke: #000; }
+  :is(.draft, .chosen) .zone { fill-opacity: 0.7; } /* while it is placed, one sees what is under */
   .link-zone { fill: color-mix(in srgb, var(--accent) 13%, transparent); stroke: var(--accent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
   .scan { position: absolute; top: 12px; left: 50%; translate: -50% 0; width: max-content; max-width: 90%; padding: 6px 14px; border-radius: 12px; background: color-mix(in srgb, var(--ink) 80%, transparent); color: #fff; font-size: 0.9rem; pointer-events: none; }
 

@@ -5,7 +5,7 @@ import { Fonts } from "./edit-fonts";
 import { check, redact } from "./edit-redact";
 import { findOnPage, plainOf, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
-import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock } from "./edit-types";
+import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock, type Told } from "./edit-types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
 
 interface PageModel {
@@ -131,11 +131,11 @@ export class EditDocument {
   }
 
   /** The PDF with its changes, and what the person should know about it. */
-  async save(changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[] }> {
-    const { document, redaction, count } = await this.make(changes, images, chosen);
+  async save(changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array } & Told> {
+    const { document, redaction, zones } = await this.make(changes, images, chosen);
     const bytes = savePdf(document, "garbage=3,compress=yes");
     document.destroy();
-    return { bytes, ...(redaction ? check(bytes, redaction, count) : { notes: [], warnings: [] }) };
+    return { bytes, ...(redaction ? check(bytes, redaction, zones.map(({ object }) => object)) : { notes: [], warnings: [], details: [] }) };
   }
 
   /** The letters of a page, without its paragraphs, or nothing when they do not say enough. */
@@ -168,7 +168,7 @@ export class EditDocument {
     for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images);
     fillFields(document, changes.values);
     const zones = pages.flatMap(({ number, objects }) => Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object }] : [])));
-    return { document, redaction: redact(document, zones, chosen), count: zones.reduce((sum, { object }) => sum + object.areas.length, 0) };
+    return { document, redaction: redact(document, zones, chosen), zones };
   }
 
   private apply(document: Pdf, saved: SavedFonts, model: PageModel, number: number, objects: PageChanges, images: Record<string, Uint8Array>): void {

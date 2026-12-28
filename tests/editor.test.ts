@@ -4,7 +4,7 @@ import { EditDocument } from "../src/engine/edit-document";
 import type { Rect } from "../src/engine/edit-content";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
-import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock } from "../src/engine/edit-types";
+import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { mayHold } from "../src/screens/editor/objects";
 
@@ -21,7 +21,7 @@ const find = (pdf: EditDocument, start: string, page = 0): [string, TextBlock] =
   if (!found) throw new Error(`No text starts with ${start} among ${texts(pdf, page).map(([, block]) => textOf(block).slice(0, 30)).join(" | ")}`);
   return found;
 };
-const save = async (pdf: EditDocument, objects: PageChanges, values: Changes["values"] = {}, images = {}): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[]; after: EditDocument }> => {
+const save = async (pdf: EditDocument, objects: PageChanges, values: Changes["values"] = {}, images = {}): Promise<{ bytes: Uint8Array; after: EditDocument } & Told> => {
   const saved = await pdf.save({ pages: { 0: objects }, values }, images);
   return { ...saved, after: new EditDocument(saved.bytes) };
 };
@@ -236,7 +236,8 @@ test.each([["a word", "Durand"], ["a turned page", "Durand"]])("removes %s from 
   const start = block.fragments[0]!.xs["Camille ".length]!, corners = [rotate(start - 0.5, y + 2, block.angle), rotate(x + w, y + block.leading - 3, block.angle)];
   const area = { x: Math.min(corners[0]![0], corners[1]![0]), y: Math.min(corners[0]![1], corners[1]![1]), w: Math.abs(corners[1]![0] - corners[0]![0]), h: Math.abs(corners[1]![1] - corners[0]![1]) };
   const { bytes, notes, after } = await save(pdf, { zone: { kind: "redact", areas: [area], term: word } });
-  expect(notes.join(" ")).toContain("found no other copy");
+  expect(notes[0]).toBe(`Removed for good: “${word}”.`);
+  expect(notes.join(" ")).toMatch(/found no other copy[^]*pictures[^]*not searched/);
   expect(textOf(find(after, "Camille")[1])).toContain("12 rue de la République");
   const open = openPdf(bytes);
   for (let number = 1; number < open.countObjects(); number++) {
@@ -365,8 +366,8 @@ test.each<[string, Uint8Array, RegExp]>([
   ["single letters", written(line("A")), /only single letters/i],
   ["a simple shape across the zone", written("50 700 400 15 re f "), /1 simple shape .* stays whole/],
 ])("never says that nothing is left with %s", async (_, bytes, told) => {
-  const { notes, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
-  expect([...warnings, ...notes].join("\n")).toMatch(told);
+  const { notes, warnings, details } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
+  expect([...warnings, ...notes, ...details].join("\n")).toMatch(told);
   expect(notes.join("\n")).not.toContain("found no other copy");
 });
 

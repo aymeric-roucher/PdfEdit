@@ -399,9 +399,9 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
               if (object.kind === "link" && !linkTool && selected?.id !== id) return null;
               if (!changed && object.kind === "picture") { const { x, y, w, h } = object.box; return texts ? <rect key={id} data-id={id} className="picture-zone" x={x} y={y} width={w} height={h} /> : null; }
               if (object.kind === "text") return <Shown key={id} editor={editor} place={place} object={object} />;
-              return <g key={id} data-id={id} className={`object ${object.kind}`}>{object.kind === "symbol" && <rect x={object.box.x} y={object.box.y} width={object.box.w} height={object.box.h} fill="transparent" />}<Shown editor={editor} place={place} object={object} /></g>;
+              return <g key={id} data-id={id} className={`object ${object.kind} ${selected?.id === id ? "chosen" : ""}`}>{object.kind === "symbol" && <rect x={object.box.x} y={object.box.y} width={object.box.w} height={object.box.h} fill="transparent" />}<Shown editor={editor} place={place} object={object} /></g>;
             })}
-            {draft && <Shown editor={editor} place={{ page, id: "draft" }} object={draft.object} />}
+            {draft && <g className="draft"><Shown editor={editor} place={{ page, id: "draft" }} object={draft.object} /></g>}
           </svg>
           {order.current.map((id) => {
             const object = all.get(id)!;

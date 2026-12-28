@@ -367,10 +367,9 @@ test("redacted words that are elsewhere are listed before saving", async ({ page
   await expect(more).toHaveCount(0);
   const [download] = await Promise.all([page.waitForEvent("download"), review.getByRole("button", { name: /^Clean/ }).click()]), after = openPdf(new Uint8Array(readFileSync(await download.path())));
   expect(after.getMetaData("info:Title") ?? "").not.toContain("quipe");
-  const warning = page.locator(".warning").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good");
+  const warning = page.locator(".warning").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good: what was under the black zone.");
   await expect(warning).toBeVisible();
   expect((await warning.boundingBox())!.y).toBeLessThan((await done.boundingBox())!.y);
-  await page.screenshot({ path: `tmp/editor/result-${test.info().project.name}.png` });
 });
 
 for (const rotation of [90, 180]) test(`a page turned by ${rotation}, with a shifted crop box`, async ({ page }) => {
@@ -406,6 +405,15 @@ test("find words finds a name on both pages, or says which pages cannot be read 
     if (name !== "scripts/hebrew") continue;
     await page.getByRole("button", { name: "Redact 2" }).click();
     await expect(page.locator(".find-panel .note")).toContainText("covered in black");
+    expect(await page.locator(".zone").first().evaluate((zone) => { const { fill, fillOpacity } = getComputedStyle(zone); return [fill, fillOpacity]; })).toEqual(["rgb(0, 0, 0)", "1"]); // nothing can be read through it
+    await page.getByRole("button", { name: /^Save/ }).click();
+    await page.getByRole("dialog").getByRole("button", { name: /^Clean/ }).click();
+    await expect(page.locator(".result .note").first()).toHaveText(`Removed for good: “${query}” (2 times).`);
+    await expect(page.locator(".result")).toContainText("Words inside pictures, initials and other spellings were not searched");
+    await expect(page.getByText(/^Not searched:/)).toBeHidden();
+    await page.getByText("what was not searched").click();
+    await expect(page.getByText(/^Not searched:/)).toBeVisible();
+    await page.screenshot({ path: `tmp/editor/result-${test.info().project.name}.png`, fullPage: true });
   }
 });
 

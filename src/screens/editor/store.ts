@@ -1,6 +1,6 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
-import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock } from "../../engine/edit-types";
+import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
 import { FontShelf, layOut, mainStyle, naturalWidth, restyle, spansOf, type TextBoxElement } from "./text";
@@ -459,7 +459,7 @@ export class Editor {
   }
 
   /** `chosen` are the places where the redacted words go away too. */
-  async save(chosen: string[] = []): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[] }> {
+  async save(chosen: string[] = []): Promise<{ bytes: Uint8Array } & Told> {
     const { changes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
     this.notify();
