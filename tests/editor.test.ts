@@ -514,6 +514,13 @@ test("says when a drawing stays whole under the black", async () => {
   expect(notes.join(" ")).toContain("nothing else was searched");
 });
 
+test("says on which other pages a picture under a zone stays whole", async () => {
+  const drawn = "q 600 0 0 800 0 0 cm /X1 Do Q ", next = (number: number) => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</XObject<</X1 6 0 R>>>>/Contents ${number} 0 R>>`;
+  const bytes = written(drawn, { 2: "<</Type/Pages/Kids[3 0 R 7 0 R 9 0 R]/Count 3>>", 6: ["/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8", "w"], 7: next(8), 8: ["", drawn], 9: next(10), 10: ["", "0 0 5 5 re f"] }, { resources: "/XObject<</X1 6 0 R>>" });
+  const { notes } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
+  expect(notes.join(" ")).toContain("A picture under a zone is also on page 2, where it stays whole.");
+});
+
 test.each(["chrome", "columns", "latex", "libreoffice", "macos", "report", "scripts/arabic", "scripts/hebrew", "scripts/chinese", "scripts/vertical"])("a search leaves out no page that has the words: %s", (name) => {
   const pdf = new EditDocument(sample(name));
   pdf.sizes.forEach((_, page) => {

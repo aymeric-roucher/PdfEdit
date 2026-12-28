@@ -234,6 +234,30 @@ function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
   page.destroy();
 }
 
+/** Whether some resources, or the ones of the drawings in them, hold a picture. */
+function holds(resources: mupdf.PDFObject, pictures: Set<number>, seen = new Set<number>()): boolean {
+  let isHeld = false;
+  resources.get("XObject").forEach((value) => {
+    const number = numberOf(value);
+    if (isHeld || seen.has(number)) return;
+    seen.add(number);
+    isHeld = pictures.has(number) || holds(value.get("Resources"), pictures, seen);
+  });
+  return isHeld;
+}
+
+/** The pages, from 1, where a picture that a zone cuts is also drawn, without a zone: it stays whole there. */
+function wholeOn(document: Pdf, zones: Zones): number[] {
+  const picturesOn = (index: number): { number: number; isCut: boolean }[] => {
+    const page = document.loadPage(index), areas = zones.filter(({ page: other }) => other === index).flatMap(({ areas: all }) => all), { pictures } = readContent(document, page);
+    page.destroy();
+    return pictures.flatMap(({ stream, op, box }) => { const name = stream.ops[op]!.args.at(-1); return name instanceof Name ? [{ number: numberOf(stream.resources.get("XObject", name.value)), isCut: areas.some((area) => overlap(area, box)) }] : []; });
+  };
+  const cut = new Set(zones.flatMap(({ page }) => picturesOn(page).filter(({ number, isCut }) => number && isCut).map(({ number }) => number)));
+  if (!cut.size) return [];
+  return Array.from({ length: document.countPages() }, (_, index) => index).filter((index) => holds(document.findPage(index).getInheritable("Resources"), cut) && picturesOn(index).some(({ number, isCut }) => !isCut && cut.has(number))).map((index) => index + 1);
+}
+
 /** Remove the zones, then the same words in the places that are chosen: by default, the hidden copies that nothing needs. */
 export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redaction | null {
   if (!zones.length) return null;
@@ -241,10 +265,12 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redacti
     const all = group.map(({ object }) => ({ isDrawn: !object.term, areas: object.areas.map(toRect) }));
     return { page, areas: all.flatMap(({ areas }) => areas), drawn: all.flatMap(({ isDrawn, areas }) => (isDrawn ? areas : [])) };
   });
+  const whole = wholeOn(document, first);
   const { lines, notes, isDoubtful, ink } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); }
+  if (whole.length) notes.push(`A picture under a zone is also on page${whole.length > 1 ? "s" : ""} ${list(whole.map(String), 5)}, where it stays whole.`);
   const bars = [...zones.map(({ page, object }) => ({ page, areas: (object.term ? barsOf(object.areas) : object.areas).map(toRect) })), ...more.map(({ page, areas }) => ({ page, areas: barsOf(areas.map(toBox)).map(toRect) }))];
   cover(document, bars);
   return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, ink };
