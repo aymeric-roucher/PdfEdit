@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { unzipSync } from "fflate";
 import { describe, expect, test, vi } from "vitest";
 import { diff } from "../src/engine/diff";
 import { openPdf } from "../src/engine/pdf";
@@ -6,6 +7,7 @@ import { archiveChecks, claimedLevel } from "../src/ops/archive";
 import { readEinvoice } from "../src/ops/einvoice";
 import { createInvoice } from "../src/ops/invoice";
 import { totals, type Invoice } from "../src/ops/invoice-model";
+import { pack } from "../src/ui/pack";
 import { findPaper, straighten, type Corners } from "../src/engine/scan-image";
 
 import site from "../worker";
@@ -114,4 +116,12 @@ test.each([
   vi.unstubAllGlobals();
   expect(answer.status).toBe(status);
   expect(sent).toBeLessThan(25_000_000);
+});
+
+test("a ZIP keeps files of the same name, and only compresses what gains from it", () => {
+  const bytes = new Uint8Array(5000).fill(65), made = pack(["a.pdf", "a.pdf", "b.JPG", "c.txt"].map((name) => ({ name, bytes })));
+  expect(Object.keys(unzipSync(made))).toEqual(["a.pdf", "a (2).pdf", "b.JPG", "c.txt"]);
+  const sizes: Record<string, number> = {};
+  unzipSync(made, { filter: ({ name, size }) => { sizes[name] = size; return false; } });
+  expect([sizes["a.pdf"], sizes["b.JPG"], sizes["c.txt"]! < 200]).toEqual([5000, 5000, true]);
 });

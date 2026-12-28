@@ -31,13 +31,12 @@ export function save(file: OutputFile): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export async function zip(name: string, files: OutputFile[]): Promise<OutputFile> {
-  const { zipSync } = await import("fflate");
-  const entries: Record<string, Uint8Array> = {};
-  for (const file of files) {
-    let unique = file.name;
-    for (let copy = 2; unique in entries; copy++) unique = file.name.replace(/(\.[^.]+)?$/, ` (${copy})$1`);
-    entries[unique] = file.bytes;
-  }
-  return { name, bytes: zipSync(entries, { level: 1 }), type: "application/zip" };
+/** Many files in one, made in a worker, since the page would freeze. */
+export function zip(name: string, files: OutputFile[]): Promise<OutputFile> {
+  const worker = new Worker(new URL("./zip-worker.ts", import.meta.url), { type: "module" });
+  return new Promise<OutputFile>((resolve, reject) => {
+    worker.onmessage = ({ data }: MessageEvent<Uint8Array>) => resolve({ name, bytes: data, type: "application/zip" });
+    worker.onerror = (event) => reject(new Error(`The ZIP could not be made: ${event.message}`));
+    worker.postMessage(files.map(({ name, bytes }) => ({ name, bytes })));
+  }).finally(() => worker.terminate());
 }
