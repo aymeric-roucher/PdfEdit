@@ -7,7 +7,7 @@ import { DropZone, Refused } from "./DropZone";
 import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
 import { canPreview, LivePreview } from "./LivePreview";
-import { accepts } from "./files";
+import { accepts, arePictures } from "./files";
 import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
 import { useFiles } from "./useFiles";
@@ -35,6 +35,9 @@ export function GenericTool({ tool }: { tool: Tool }) {
 
   const max = maxFiles(tool);
   const missing = max === 0 ? 0 : Math.max(0, (tool.min ?? 1) - files.length);
+  // Pictures go together into one PDF, unless one says otherwise. Documents stay apart.
+  const pictures = arePictures(files), given = options.together === null ? { ...options, together: pictures && files.length > 1 } : options;
+  const fields = tool.fields?.filter((field) => !field.many || files.length > 1).map((field) => (field.id === "together" ? { ...field, label: `One PDF with your ${files.length} ${pictures ? "pictures" : "files"}` } : field));
   const waiting = files.some((file) => file.state === "locked" || file.state === "opening");
 
   async function run(): Promise<void> {
@@ -43,7 +46,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
     say("Working");
     const current = running.current = new AbortController();
     try {
-      setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), options, (fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal));
+      setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), given, (fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal));
       scrollTo({ top: 0 });
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
@@ -64,7 +67,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   if (max > 0 && !files.length) return <><DropZone accept={tool.accept} multiple={max > 1} room={max} onFiles={add} onLeftOut={setLeftOut} />{said}</>;
 
   return (
-    <div className={`work ${tool.fields?.length ? "" : "plain"}`}>
+    <div className={`work ${fields?.length ? "" : "plain"}`}>
       {max > 0 && (
         <div className="stage">
           <FileList files={files} sortable preview={canPreview(tool, files) ? <LivePreview tool={tool} file={files[0]!} options={options} /> : undefined} onOrder={setFiles} onRemove={remove} onUnlock={unlock} />
@@ -73,7 +76,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
         </div>
       )}
       <form className="panel" onSubmit={(event) => { event.preventDefault(); if (!missing) void run(); }}>
-        {tool.fields && <Fields fields={tool.fields} options={options} onChange={setOptions} />}
+        {fields && <Fields fields={fields} options={given} onChange={setOptions} />}
         {problem && (
           <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
             {max > 0 && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}

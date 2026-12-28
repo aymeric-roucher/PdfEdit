@@ -58,7 +58,7 @@ function Control({ field, id, value, onChange }: { field: Field; id: string; val
         </span>
       );
     case "toggle":
-      return <input id={id} type="checkbox" role="switch" checked={value as boolean} onChange={(event) => onChange(event.target.checked)} />;
+      return <input id={id} type="checkbox" role="switch" checked={Boolean(value)} onChange={(event) => onChange(event.target.checked)} />;
   }
 }
 

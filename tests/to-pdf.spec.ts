@@ -258,3 +258,20 @@ test("a written document becomes a PDF, with its pages where they were cut", asy
   expect(textOf(pdf, 1)).toMatch(/After/);
   expect(pdf.loadPage(0).getBounds()).toEqual([0, 0, 612, 792]);
 });
+
+test("several pictures dropped on the home page give one PDF, or one each", async ({ page }) => {
+  const picture = (color: string) => page.evaluate((color) => { const canvas = Object.assign(document.createElement("canvas"), { width: 90, height: 60 }), pen = canvas.getContext("2d")!; pen.fillStyle = color; pen.fillRect(0, 0, 90, 60); return canvas.toDataURL("image/png").split(",")[1]!; }, color);
+  await page.goto("/");
+  await page.getByTestId("file-input").setInputFiles(await Promise.all(["red", "green", "blue"].map(async (color) => ({ name: `${color}.png`, mimeType: "image/png", buffer: Buffer.from(await picture(color), "base64") }))));
+  await page.getByRole("link", { name: /^Convert to PDF/ }).click();
+  await expect(page.getByRole("switch", { name: "One PDF with your 3 pictures" })).toBeChecked();
+  await page.getByRole("button", { name: "Move blue.png earlier" }).click();
+  await page.getByRole("button", { name: "Convert to PDF", exact: true }).click();
+  const made = await download(page), at = (index: number) => [...made.loadPage(index).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB).getPixels().slice(0, 3)].map((shade) => Math.round(shade / 255));
+  expect([made.countPages(), at(0), at(1)]).toEqual([3, [1, 0, 0], [0, 0, 1]]);
+  await expect(page.locator(".sent")).toContainText("pictures.pdf");
+  await page.getByRole("button", { name: "Change something" }).click();
+  await page.getByRole("switch").click();
+  await page.getByRole("button", { name: "Convert to PDF", exact: true }).click();
+  await expect(page.locator(".outputs li")).toHaveCount(3);
+});

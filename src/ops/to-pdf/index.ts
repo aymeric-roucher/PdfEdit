@@ -4,7 +4,7 @@ import { inWorker, isUserError } from "../../engine/client";
 import { layOut, type Scene } from "../../engine/html";
 import { kindOf } from "../../engine/kind";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../../types";
-import { extension, shorten } from "../../ui/files";
+import { arePictures, extension, shorten } from "../../ui/files";
 import type { Flow } from "./office/flow";
 import { unzip } from "./unzip";
 import type { Web } from "./web";
@@ -158,7 +158,7 @@ const convertAll = (mode?: "html"): Op => (files, options, { progress, signal })
     notes.push(...site.notes!);
     return pdfOf(nameOf(file), await drawWeb(site, api, notes));
   });
-  return { files: options.together ? [await join(made, made.length > 1 ? "pictures" : nameOf(files[0]!), api, false)] : made, notes: said.notes, warnings: said.failed };
+  return { files: options.together ? [await join(made, made.length < 2 ? nameOf(files[0]!) : arePictures(files) ? "pictures" : "documents", api, !arePictures(files))] : made, notes: said.notes, warnings: said.failed };
 }, signal);
 
 export const toPdf = convertAll();

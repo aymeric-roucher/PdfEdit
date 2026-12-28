@@ -32,6 +32,7 @@ interface FieldBase {
   label: string;
   help?: string;
   when?: [field: string, ...values: Value[]]; // only shown when this other field has one of these values
+  many?: boolean; // only shown with several files
 }
 
 export type Field = FieldBase &
@@ -43,7 +44,7 @@ export type Field = FieldBase &
     | { kind: "pages"; default: string } // like "1-3, 7", empty for all pages
     | { kind: "password"; default: string }
     | { kind: "color"; default: string }
-    | { kind: "toggle"; default: boolean }
+    | { kind: "toggle"; default: boolean | null } // null: on when all the files are pictures
     | { kind: "position"; default: string } // "top-left" to "bottom-right"
     | { kind: "file"; accept: string[]; default: null }
   );

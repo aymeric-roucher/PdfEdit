@@ -16,6 +16,7 @@ const paper: Field = {
   id: "paper", label: "Page size", kind: "choice", default: "a4",
   choices: [["a4", "A4"], ["letter", "US Letter"], ["legal", "US Legal"], ["a3", "A3"], ["a5", "A5"]],
 };
+const together: Field = { id: "together", label: "One PDF with all the files", kind: "toggle", default: null, many: true };
 const separator: Field = { id: "separator", label: "Between the cells", kind: "choice", default: "comma", choices: [["comma", "Comma"], ["semicolon", "Semicolon, for Excel in French, German, Spanish..."]] };
 const orientation: Field = { id: "orientation", label: "Orientation", kind: "choice", default: "auto", choices: [["auto", "Automatic"], ["portrait", "Portrait"], ["landscape", "Landscape"]] };
 const language: Field = {
@@ -29,9 +30,9 @@ const editor = (id: string, name: string, mode: string, blurb: string, popular =
 
 const toPdf = (id: string, name: string, accept: string[], popular = false): Tool => ({
   id, name: `${name} to PDF`, group: "Convert to PDF", accept, popular, action: "Convert to PDF",
-  blurb: `Turn ${name} files into PDF.`,
+  blurb: `Turn ${name} files into PDF.`, fields: [together],
 });
-const onPaper = (tool: Tool): Tool => ({ ...tool, fields: [paper] });
+const onPaper = (tool: Tool): Tool => ({ ...tool, fields: [paper, together] });
 
 const fromPdf = (id: string, name: string, blurb: string, fields: Field[] = [], popular = false): Tool => ({
   id, name: `PDF to ${name}`, group: "Convert from PDF", accept: PDF, blurb, fields, popular, action: `Convert to ${name}`,
@@ -144,12 +145,12 @@ export const TOOLS: Tool[] = [
   { id: "comments-to-csv", name: "Comments to CSV", group: "Convert from PDF", accept: PDF, action: "Get the comments", blurb: "List the comments and highlighted passages of PDFs, with their page and author.", fields: [separator] },
 
   // Convert to PDF
-  { id: "convert-to-pdf", name: "Anything to PDF", group: "Convert to PDF", accept: [], action: "Convert to PDF", blurb: "Drop any file: documents, pictures, books, emails and more." },
+  { id: "convert-to-pdf", name: "Anything to PDF", group: "Convert to PDF", accept: [], action: "Convert to PDF", blurb: "Drop any file: documents, pictures, books, emails and more.", fields: [together] },
   toPdf("word-to-pdf", "Word", [".docx", ".docm", ".dotx", ".dotm", ".doc", ".dot"], true),
   toPdf("powerpoint-to-pdf", "PowerPoint", [".pptx", ".ppsx", ".pptm", ".potx", ".ppsm", ".ppt", ".pps", ".pot"], true),
   toPdf("excel-to-pdf", "Excel", [".xlsx", ".xlsm", ".xltx", ".xltm", ".xls", ".xlsb"], true),
   { ...toPdf("jpg-to-pdf", "JPG", IMAGES, true), blurb: "Put your pictures in one PDF, in the order you want.",
-    fields: [{ id: "paper", label: "Page size", kind: "choice", default: "fit", choices: [["fit", "Same as the picture"], ["a4", "A4"], ["letter", "US Letter"]] }, orientation, { ...margin, label: "Margin", default: 0 }, { id: "together", label: "All in one PDF", kind: "toggle", default: true }] },
+    fields: [{ id: "paper", label: "Page size", kind: "choice", default: "fit", choices: [["fit", "Same as the picture"], ["a4", "A4"], ["letter", "US Letter"]] }, orientation, { ...margin, label: "Margin", default: 0 }, together] },
   toPdf("png-to-pdf", "PNG", [".png"]), toPdf("heic-to-pdf", "HEIC", [".heic", ".heif"]), toPdf("webp-to-pdf", "WebP", [".webp"]),
   toPdf("tiff-to-pdf", "TIFF", [".tif", ".tiff"]), toPdf("svg-to-pdf", "SVG", [".svg"]), toPdf("gif-to-pdf", "GIF", [".gif"]), toPdf("bmp-to-pdf", "BMP", [".bmp"]), toPdf("psd-to-pdf", "Photoshop", [".psd"]),
   { ...toPdf("html-to-pdf", "HTML", [".html", ".htm", ".xhtml", ".mhtml", ".zip"]), blurb: "Turn HTML files into PDF, with text you can select.", fields: [{ ...paper, default: "auto", choices: [["auto", "As the page says"], ...paper.choices!] }, { ...orientation, choices: [["auto", "As the page says"], ["portrait", "Portrait"], ["landscape", "Landscape"]] }, { ...margin, label: "Margin", default: 50 }] },

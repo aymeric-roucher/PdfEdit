@@ -4,7 +4,7 @@ export const TO_PDF: Record<string, Guide> = {
   "convert-to-pdf": {
     title: "Convert files to PDF: 90 file extensions, free",
     description: "Convert almost any file to PDF: Word, Excel, PowerPoint, pictures, books, emails, web pages, CAD drawings and more. Free, no account, nothing uploaded.",
-    steps: ["Drop your files, of any kind and all together.", "Press Convert to PDF.", "Download a PDF for each file."],
+    steps: ["Drop your files, of any kind and all together.", "Press Convert to PDF.", "Pictures come in one PDF, in the order shown. The other files make a PDF each, or one for all if you choose it."],
     facts: [
       "Pictures, Office files and PDFs are recognized by their content, even with a wrong extension.",
       "One damaged file does not stop the others: it is named with the reason.",
@@ -12,7 +12,7 @@ export const TO_PDF: Record<string, Guide> = {
     ],
     questions: [
       ["Which files cannot be converted?", "Videos and sounds, and also recent Pages and Keynote files, Publisher, Visio, WordPerfect and Hangul. For these documents, the tool says how to save them in a way that works."],
-      ["Can I get a single PDF from many files?", "Convert them, then press Merge PDF under the result. For pictures, JPG to PDF puts them together at once."],
+      ["Can I get a single PDF from many files?", "Yes: turn on One PDF with your files. For pictures, it is on from the start."],
       ["Are my documents sent to a server?", "No. Your browser reads them and writes the PDF on your device."],
     ],
     related: ["word-to-pdf", "jpg-to-pdf", "excel-to-pdf", "powerpoint-to-pdf", "html-to-pdf"],
@@ -72,7 +72,7 @@ export const TO_PDF: Record<string, Guide> = {
       "Photos taken sideways are turned upright, as the camera says.",
     ],
     questions: [
-      ["How do I put several photos in one PDF?", "Add them all: they go in one PDF, a page each. Turn off All in one PDF to get a file for each picture."],
+      ["How do I put several photos in one PDF?", "Add them all: they go in one PDF, a page each. Turn off One PDF to get a file for each picture."],
       ["Can I put several pictures on the same page?", "Yes, with Photo collage."],
       ["How do I make the PDF lighter?", "Run Compress PDF on the result. Photos of a phone usually become much smaller."],
       ["I took photos of a paper. Is there something better?", "Scan to PDF finds the edges of the paper, straightens it and whitens the background."],
@@ -82,10 +82,10 @@ export const TO_PDF: Record<string, Guide> = {
   "png-to-pdf": {
     title: "PNG to PDF converter that keeps every pixel",
     description: "Convert PNG pictures and screenshots to PDF without losing sharpness, clear background included. Many files at once, free, right in your browser.",
-    steps: ["Choose your PNG files.", "Press Convert to PDF.", "Download a PDF for each picture."],
-    facts: ["The pixels are kept as they are, so small text in a screenshot stays sharp.", "Each PNG makes a PDF of its own."],
+    steps: ["Choose your PNG files.", "Press Convert to PDF.", "They come in one PDF, in the order shown, or in one PDF each if you turn that off."],
+    facts: ["The pixels are kept as they are, so small text in a screenshot stays sharp."],
     questions: [
-      ["How do I put many PNG files in one PDF?", "Use JPG to PDF, which takes PNG too: it joins them and lets you choose the page size."],
+      ["How do I put many PNG files in one PDF?", "Choose them all together: they come in one PDF. To choose the page size too, use JPG to PDF, which also takes PNG."],
       ["Can the text of my screenshot be selected?", "Not at first, since it is a picture. OCR PDF adds the text over it."],
     ],
     related: ["jpg-to-pdf", "pdf-to-png", "ocr-pdf", "png-to-jpg"],
@@ -93,10 +93,10 @@ export const TO_PDF: Record<string, Guide> = {
   "heic-to-pdf": {
     title: "HEIC to PDF: iPhone photos to PDF, free",
     description: "Convert HEIC photos from an iPhone or iPad to PDF on Windows, Android or any computer, with no app and no upload. Free, many photos at once.",
-    steps: ["Choose your HEIC or HEIF photos.", "Press Convert to PDF.", "Download a PDF for each photo."],
+    steps: ["Choose your HEIC or HEIF photos.", "Press Convert to PDF.", "They come in one PDF, in the order shown, or in one PDF each if you turn that off."],
     facts: ["The photo is decoded in the browser, so Windows needs no extra extension.", "The picture is stored as a fine JPEG, at its full number of pixels."],
     questions: [
-      ["How do I join several iPhone photos in one PDF?", "Use JPG to PDF: it reads HEIC as well, and puts all the photos in one file."],
+      ["How do I join several iPhone photos in one PDF?", "Choose them all together: they come in one PDF, in the order shown."],
       ["Why are my photos in HEIC?", "Since iOS 11, iPhones save photos in this format, because it is lighter. In Settings, Camera, Formats, choose Most compatible to get JPG."],
       ["Are my photos uploaded?", "No. They are converted on your device."],
     ],
@@ -105,18 +105,18 @@ export const TO_PDF: Record<string, Guide> = {
   "webp-to-pdf": {
     title: "WebP to PDF: convert web pictures, free",
     description: "Convert WebP pictures saved from a website to PDF, one or many at a time. Clear backgrounds are kept. Free, with no account and no upload.",
-    steps: ["Choose your WebP pictures.", "Press Convert to PDF.", "Download a PDF for each one."],
+    steps: ["Choose your WebP pictures.", "Press Convert to PDF.", "They come in one PDF, in the order shown, or in one PDF each if you turn that off."],
     facts: ["A WebP with clear parts is stored without loss. The others become a fine JPEG inside the PDF."],
     questions: [
       ["Why did my browser save a WebP?", "Many sites send their pictures in this format because it is light. A PDF is easier to print or send."],
-      ["Can I join them in a single file?", "Yes. JPG to PDF takes WebP and puts all the pictures in one PDF."],
+      ["Can I join them in a single file?", "Yes. Choose them all together: they come in one PDF, in the order shown."],
     ],
     related: ["webp-to-jpg", "webp-to-png", "jpg-to-pdf", "pdf-to-webp"],
   },
   "tiff-to-pdf": {
     title: "TIFF to PDF: scans and faxes with all pages",
     description: "Convert TIFF scans and faxes to PDF with all their pages, one page of the PDF for each. Works with .tif and .tiff, many at once. Free and online.",
-    steps: ["Choose your TIFF files.", "Press Convert to PDF.", "Download a PDF for each TIFF."],
+    steps: ["Choose your TIFF files.", "Press Convert to PDF.", "They come in one PDF, in the order shown, or in one PDF each if you turn that off."],
     facts: ["A TIFF with ten pages gives a PDF of ten pages.", "The page takes the real size of the paper when the scanner has written its resolution."],
     questions: [
       ["Can I search the text of the scan?", "Run OCR PDF on the result: its words can then be searched and copied."],
@@ -138,7 +138,7 @@ export const TO_PDF: Record<string, Guide> = {
   "gif-to-pdf": {
     title: "GIF to PDF: save a GIF as a page",
     description: "Convert GIF pictures to PDF without losing any color. For an animated GIF, the first picture is used. Free and online, with nothing to install.",
-    steps: ["Choose your GIF files.", "Press Convert to PDF.", "Download a PDF for each GIF."],
+    steps: ["Choose your GIF files.", "Press Convert to PDF.", "They come in one PDF, in the order shown, or in one PDF each if you turn that off."],
     facts: ["The colors are kept exactly, since a GIF has few of them.", "A PDF page does not move: an animation is shown by its first picture, and you are told."],
     questions: [
       ["Can I get every picture of an animation?", "Not here. Save the pictures with a GIF editor, then join them with JPG to PDF."],
@@ -149,7 +149,7 @@ export const TO_PDF: Record<string, Guide> = {
   "bmp-to-pdf": {
     title: "BMP to PDF: old bitmaps in a light PDF",
     description: "Convert BMP pictures from old Windows programs and machines to PDF. The result keeps every pixel and is usually far lighter. Free, many files at once.",
-    steps: ["Choose your BMP files.", "Press Convert to PDF.", "Download a PDF for each picture."],
+    steps: ["Choose your BMP files.", "Press Convert to PDF.", "They come in one PDF, in the order shown, or in one PDF each if you turn that off."],
     facts: ["A BMP is not compressed. Inside the PDF it is, without any loss."],
     questions: [["Can I choose the page size?", "Use JPG to PDF, which takes BMP too, and has A4, US Letter and margins."]],
     related: ["jpg-to-pdf", "png-to-pdf", "pdf-to-bmp", "compress-images"],
@@ -158,7 +158,7 @@ export const TO_PDF: Record<string, Guide> = {
   "psd-to-pdf": {
     title: "PSD to PDF: Photoshop files without Photoshop",
     description: "Convert Photoshop PSD files to PDF to show or print a design, without Photoshop. The picture is taken as it was saved, layers merged. Free and online.",
-    steps: ["Choose your PSD files.", "Press Convert to PDF.", "Download a PDF for each design."],
+    steps: ["Choose your PSD files.", "Press Convert to PDF.", "They come in one PDF, in the order shown, or in one PDF each if you turn that off."],
     facts: ["The PDF shows the whole picture with its layers merged, not the layers one by one.", "It relies on the full picture that Photoshop saves in the file with the option Maximize compatibility."],
     questions: [
       ["Can I edit the text of the design?", "No. In the PDF it is part of the picture."],

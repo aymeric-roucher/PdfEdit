@@ -5,6 +5,8 @@ export const extension = (name: string): string => (/\.[^.]+$/.exec(name)?.[0] ?
 
 export const accepts = (accept: string[], name: string): boolean => !accept.length || accept.includes(extension(name));
 
+export const arePictures = (files: { name: string }[]): boolean => files.every(({ name }) => IMAGES.includes(extension(name)));
+
 /** What a tool takes, in words: "PDF and pictures". */
 export function kinds(accept: string[]): string {
   const others = accept.filter((kind) => !IMAGES.includes(kind)).map((kind) => (kind === ".pdf" ? "PDF" : kind));
