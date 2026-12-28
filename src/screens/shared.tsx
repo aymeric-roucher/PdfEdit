@@ -83,9 +83,9 @@ export function useRun() {
   async function run(work: (report: Report, signal: AbortSignal) => Promise<Result | null>): Promise<void> {
     setProblem("");
     setProgress({ fraction: 0 });
-    running.current = new AbortController();
+    const current = running.current = new AbortController();
     try {
-      const done = await work((fraction, label) => setProgress({ fraction, label }), running.current.signal);
+      const done = await work((fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal);
       setResult(done);
       if (done) scrollTo({ top: 0 });
     } catch (error) {
@@ -94,7 +94,10 @@ export function useRun() {
       setProblem(isUserError(error) ? (error as Error).message : `Something went wrong: ${(error as Error).message}`);
       if (!isUserError(error)) throw error;
     } finally {
-      setProgress(null);
+      if (running.current === current) {
+        running.current = null; // what the worker still had to say comes too late
+        setProgress(null);
+      }
     }
   }
   return { run, progress, problem, result, setResult, stop: () => running.current?.abort() };

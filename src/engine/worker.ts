@@ -2,7 +2,11 @@
 const early: MessageEvent[] = [];
 const keep = (event: MessageEvent) => early.push(event);
 addEventListener("message", keep);
-await import("./api");
+await import("./api").catch((error: unknown) => {
+  postMessage("lost"); // the page cannot see that a download failed here
+  throw error;
+});
+postMessage("ready");
 removeEventListener("message", keep);
 for (const { data } of early) dispatchEvent(new MessageEvent("message", { data }));
 

@@ -1,15 +1,37 @@
 import * as Comlink from "comlink";
 import { UserError, type InputFile, type Options, type Result } from "../types";
-import type { EngineApi } from "./api";
+import type { EngineApi, PdfSummary } from "./api";
 
 const start = () => {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-  return { worker, api: Comlink.wrap<EngineApi>(worker) };
+  const says = (word: string) => new Promise<void>((resolve) => worker.addEventListener("message", ({ data }) => { if (data === word) resolve(); }));
+  return { worker, api: Comlink.wrap<EngineApi>(worker), ready: says("ready"), lost: says("lost") };
 };
 
 /** Shows pages. It is apart from the tools, so that thumbnails never wait for a long conversion. */
 let viewer: ReturnType<typeof start> | undefined;
 export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= start()).api;
+
+/** What to tell the person who waits for the download of the engine. */
+export type Download = "" | "loading" | "lost";
+let download: Download = "", again = Promise.withResolvers<void>();
+const listeners = new Set<() => void>();
+function tell(next: Download): void {
+  download = next;
+  for (const listener of listeners) listener();
+}
+export const downloadNow = (): Download => download;
+export function onDownload(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+/** Download the engine again. The files that waited for it open then. */
+export function retryDownload(): void {
+  viewer = undefined;
+  tell("loading");
+  again.resolve();
+  again = Promise.withResolvers();
+}
 
 /** The files that the viewer is opening or drawing, once for each piece of work. */
 const atWork: string[] = [];
@@ -19,7 +41,18 @@ async function track<T>(file: string, work: Promise<T>): Promise<T> {
   atWork.push(file);
   return work.finally(() => atWork.splice(atWork.indexOf(file), 1));
 }
-export const openFile = (file: string, bytes: Uint8Array) => track(file, engine().open(file, bytes));
+async function open(file: string, bytes: Uint8Array): Promise<PdfSummary> {
+  engine();
+  const { api, ready, lost } = viewer!, slow = setTimeout(() => tell("loading"), 1000);
+  void ready.then(() => { clearTimeout(slow); tell(""); });
+  const summary = await Promise.race([api.open(file, bytes), lost]);
+  if (summary) return summary;
+  clearTimeout(slow);
+  tell("lost");
+  await again.promise;
+  return open(file, bytes);
+}
+export const openFile = (file: string, bytes: Uint8Array) => track(file, open(file, bytes));
 export const drawPage = (file: string, page: number, scale: number) => track(file, engine().render(file, page, scale));
 
 /** Stop the viewer at once, when it is stuck on a heavy file. It forgets the files it had open. */
@@ -27,14 +60,17 @@ export function restartEngine(): void {
   viewer?.worker.terminate();
   viewer = undefined;
   atWork.length = 0; // stopped work never ends
+  again = Promise.withResolvers();
+  tell("");
 }
 
 /** Do something heavy in a worker of its own. Aborting stops it at once, and its memory is freed at the end. */
 export async function inWorker<T>(work: (api: Comlink.Remote<EngineApi>) => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
   signal?.throwIfAborted();
-  const { worker, api } = start();
+  const { worker, api, lost } = start();
   const stopped = new Promise<never>((_, reject) => {
     signal?.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")));
+    void lost.then(() => reject(new UserError("The tool could not be downloaded. Check your connection, then try again.")));
     worker.addEventListener("error", (event) => reject(new Error(event.message)));
   });
   return Promise.race([work(api), stopped]).finally(() => worker.terminate());

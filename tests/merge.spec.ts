@@ -53,3 +53,46 @@ for (const [tool, names, message] of [
   await expect(page.getByRole("alert")).toHaveText(message);
   await expect(page.getByText(names[0]).first()).toBeVisible();
 });
+
+test("a tool that could not be downloaded says so, and opens the file on the next try", async ({ page }) => {
+  await page.route(/mupdf-wasm[^/]*\.wasm/, (route) => route.abort());
+  await page.goto("/merge-pdf");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await expect(page.getByRole("alert")).toContainText("The tool could not be downloaded");
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("1 page, 89 kB")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("the engine loads before a file is chosen, and a slow download is explained", async ({ page }) => {
+  const loading = page.waitForRequest(/mupdf-wasm[^/]*\.wasm/);
+  await page.route(/mupdf-wasm[^/]*\.wasm/, async (route) => { await new Promise((done) => setTimeout(done, 5000)); await route.continue(); });
+  await page.goto("/merge-pdf");
+  await loading;
+  const notice = page.getByText("Getting the tool ready");
+  await expect(notice).toHaveCount(0); // nobody waits for it yet
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await expect(notice).toBeVisible();
+  await expect(page.getByText("1 page, 89 kB")).toBeVisible({ timeout: 15_000 });
+  await expect(notice).toHaveCount(0);
+});
+
+/** Many pages, all the same. */
+function longPdf(count: number): Buffer {
+  const objects = ["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Count ${count}/Kids[${Array.from({ length: count }, (_, index) => `${index + 4} 0 R`).join(" ")}]>>`, "<</Length 22>>stream\n0 0 200 200 re f      \nendstream", ...Array.from({ length: count }, () => "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 3 0 R>>")];
+  return Buffer.from(`%PDF-1.7\n${objects.map((object, index) => `${index + 1} 0 obj${object}endobj\n`).join("")}trailer<</Size ${objects.length + 1}/Root 1 0 R>>\n%%EOF`, "latin1");
+}
+
+test("stopping a tool gives its button back for good", async ({ page }) => {
+  await page.goto("/pdf-to-jpg");
+  await page.getByTestId("file-input").setInputFiles({ name: "long.pdf", mimeType: "application/pdf", buffer: longPdf(2000) });
+  for (let time = 0; time < 3; time++) {
+    await page.getByRole("button", { name: /^Convert/ }).click();
+    await expect.poll(() => page.locator("progress").evaluate((bar: HTMLProgressElement) => bar.value)).toBeGreaterThan(0.005);
+    await page.getByRole("button", { name: "Stop" }).click();
+    await page.waitForTimeout(700);
+    await expect(page.getByRole("button", { name: /^Convert/ })).toBeEnabled();
+    await expect(page.locator("progress")).toHaveCount(0);
+  }
+});

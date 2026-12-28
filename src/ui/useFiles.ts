@@ -55,8 +55,9 @@ export function useFiles() {
 
   useEffect(() => {
     add(takeCarried());
-    const mine = keys.current;
+    const mine = keys.current, soon = setTimeout(engine, 300); // the engine is long to download: it starts before a file is chosen
     return () => {
+      clearTimeout(soon);
       if ([...mine].some(isBusy)) restartEngine();
       else for (const key of mine) void engine().close(key);
       mine.clear();

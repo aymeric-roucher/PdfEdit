@@ -6,6 +6,7 @@ import { CATALOG, search, entryOf, SECTIONS, type Entry } from "../catalog";
 import { HEADINGS } from "../headings";
 import { GROUPS, maxFiles, toolById, TOOLS } from "../tools";
 import type { InputFile, Tool } from "../types";
+import { DownloadNotice } from "./DownloadNotice";
 import { DropZone } from "./DropZone";
 import { accepts, shorten } from "./files";
 import { GenericTool } from "./GenericTool";
@@ -131,6 +132,7 @@ export function App({ initialPath }: { initialPath?: string }) {
         <a href="/#tools" className="all">All tools</a>
       </header>
       {path === "/" ? <Home key={visits} /> : tool ? <ToolPage key={entryOf.get(tool.id)!.name} tool={tool} entry={entryOf.get(tool.id)!} /> : <NotFound />}
+      <DownloadNotice />
       <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p><p><a href={SITE.source}>Source code</a>, under the AGPL license</p></footer>
     </>
   );

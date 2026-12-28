@@ -38,9 +38,9 @@ export function GenericTool({ tool }: { tool: Tool }) {
   async function run(): Promise<void> {
     setProblem("");
     setProgress({ fraction: 0 });
-    running.current = new AbortController();
+    const current = running.current = new AbortController();
     try {
-      setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), options, (fraction, label) => setProgress({ fraction, label }), running.current.signal));
+      setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), options, (fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal));
       scrollTo({ top: 0, behavior: "smooth" });
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
@@ -48,7 +48,10 @@ export function GenericTool({ tool }: { tool: Tool }) {
       setProblem(isUserError(error) ? (error as Error).message : `Something went wrong with this file: ${(error as Error).message}`);
       if (!isUserError(error)) throw error;
     } finally {
-      setProgress(null);
+      if (running.current === current) {
+        running.current = null; // what the worker still had to say comes too late
+        setProgress(null);
+      }
     }
   }
 
