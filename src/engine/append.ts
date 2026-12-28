@@ -1,4 +1,4 @@
-import type { Pdf } from "./pdf";
+import { unshared, type Pdf } from "./pdf";
 import type { Bookmark } from "./views";
 import type { PDFObject, OutlineIterator } from "mupdf";
 

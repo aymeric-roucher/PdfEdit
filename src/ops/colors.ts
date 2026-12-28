@@ -178,4 +178,5 @@ const rewrite = (suffix: string, args: string[], { note, prepare }: { note?: str
 
 export const grayscale = rewrite("-gray", ["-sColorConversionStrategy=Gray", "-dProcessColorModel=/DeviceGray"]);
 export const cmyk = rewrite("-cmyk", ["-sColorConversionStrategy=CMYK", "-dProcessColorModel=/DeviceCMYK"], { prepare: useBlackInk, note: "The colors were converted with a general CMYK profile. If your print shop gives you a profile of its own, ask them to check the colors." });
-export const outlines = rewrite("-outlines", ["-dNoOutputFonts"], { note: "The text can no longer be selected, searched or read aloud." });
+// The shapes of the letters are rounded to this resolution, and the usual 720 dots per inch shows on small text.
+export const outlines = rewrite("-outlines", ["-dNoOutputFonts", "-r1440"], { note: "The text can no longer be selected, searched or read aloud." });

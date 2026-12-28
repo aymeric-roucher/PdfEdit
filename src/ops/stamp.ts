@@ -1,7 +1,7 @@
 import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type Options } from "../types";
 import { wrapContent } from "./content";
-import { concat, copier, eachPdf, nameDrawing, numbers, pageDrawing, sizeOf, transformRect, uprightMatrix, type Matrix, type Obj, type Size } from "./objects";
+import { COMPACT, concat, copier, eachPdf, nameDrawing, numbers, pageDrawing, sizeOf, transformRect, uprightMatrix, type Matrix, type Obj, type Size } from "./objects";
 
 const color = (hex: string): string => [1, 3, 5].map((at) => (parseInt(hex.slice(at, at + 2), 16) / 255).toFixed(3)).join(" ");
 
@@ -135,7 +135,7 @@ export const bates: Op = async (files, options, { progress }) => {
     notes.push(`${file.name}: ${label(next)} to ${label(next + count - 1)}`);
     next += count;
     progress((index + 1) / files.length);
-    return pdfFile(rename(file.name, "-bates"), savePdf(pdf));
+    return pdfFile(rename(file.name, "-bates"), savePdf(pdf, COMPACT));
   });
   return { files: made, notes };
 };

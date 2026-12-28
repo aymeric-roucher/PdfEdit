@@ -1,7 +1,7 @@
-import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, unshared, type Pdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../types";
 import { pageContent, parseContent, wrapContent } from "./content";
-import { concat, copier, destinations, eachPdf, entries, formFields, invert, items, nameDrawing, numbers, PAPERS, pageDrawing, plural, rootOf, sizeOf, transformAnnotation, transformPage, transformRect, uprightMatrix, visibleBox, type Matrix, type Obj, type Size } from "./objects";
+import { COMPACT, concat, copier, destinations, eachPdf, entries, formFields, invert, items, nameDrawing, numbers, PAPERS, pageDrawing, plural, rootOf, sizeOf, transformAnnotation, transformPage, transformRect, uprightMatrix, visibleBox, type Matrix, type Obj, type Size } from "./objects";
 
 const withoutExtension = (name: string): string => name.replace(/\.[^.]+$/, "");
 const fileName = (text: string): string => text.replace(/[\\/:*?"<>|\p{Cc}]/gu, " ").replace(/\s+/g, " ").trim().replace(/^\.+|\.+$/g, "").slice(0, 100).trim();
@@ -121,7 +121,7 @@ function mergeOutlines(merged: Pdf, parts: { name: string; count: number; outlin
 export const merge: Op = async (files, options, { progress }) => {
   const { merged, parts, notes } = await mergeFiles(files, progress);
   mergeOutlines(merged, parts, options.outline as boolean);
-  return { files: [pdfFile("merged.pdf", savePdf(merged))], notes };
+  return { files: [pdfFile("merged.pdf", savePdf(merged, COMPACT))], notes };
 };
 
 export const mix: Op = async (files, options, { progress }) => {
@@ -135,7 +135,7 @@ export const mix: Op = async (files, options, { progress }) => {
   const order: number[] = [];
   while (piles.some((pile) => pile.length)) for (const pile of piles) order.push(...pile.splice(0, options.every as number));
   merged.rearrangePages(order);
-  return { files: [pdfFile("mixed.pdf", savePdf(merged))], notes };
+  return { files: [pdfFile("mixed.pdf", savePdf(merged, COMPACT))], notes };
 };
 
 // Split
@@ -164,7 +164,7 @@ function takePages(bytes: Uint8Array, pages: number[]): Uint8Array {
   const pdf = openPdf(bytes);
   pdf.rearrangePages(pages);
   dropUnusedResources(pdf);
-  const saved = savePdf(pdf, "garbage=3,compress=yes");
+  const saved = savePdf(pdf, "garbage=3,compress=yes,objstms=yes");
   pdf.destroy();
   return saved;
 }
@@ -366,7 +366,7 @@ export const halve = eachPdf("-halves", (pdf, options) => {
     const second = pdf.addObject({ Type: pdf.newName("Page") });
     for (const key of ["Resources", "Rotate", "Contents", "Group", "UserUnit"]) {
       const value = object.getInheritable(key);
-      if (!value.isNull()) second.put(key, value);
+      if (!value.isNull()) second.put(key, unshared(pdf, value));
     }
     const annotations = [pdf.newArray(), pdf.newArray()];
     for (const annotation of items(object.get("Annots"))) {

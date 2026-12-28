@@ -1,4 +1,4 @@
-import { mupdf, openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { mupdf, openPdf, pdfFile, rename, savePdf, unshared, type Pdf } from "../engine/pdf";
 import type { InputFile, Op, Options, OutputFile } from "../types";
 import { pageContent, wrapContent } from "./content";
 
@@ -13,6 +13,8 @@ export const PAPERS: Record<string, Size> = { a3: [841.89, 1190.55], a4: [595.28
 const nothing = mupdf.PDFObject.Null;
 Object.assign(nothing, { get: () => nothing, getInheritable: () => nothing, forEach: () => {}, delete: () => {} });
 
+export const COMPACT = "garbage=2,compress=yes,objstms=yes";
+
 type Work = (pdf: Pdf, options: Options, file: InputFile, progress: (fraction: number) => void) => string | void | Promise<string | void>;
 
 /** A tool that changes each PDF on its own. The work can return a note. */
@@ -23,7 +25,7 @@ export const eachPdf = (suffix: string, work: Work): Op => async (files, options
     const pdf = openPdf(file.bytes);
     const note = await work(pdf, options, file, (fraction) => progress((index + fraction) / files.length));
     if (note) notes.push(files.length > 1 ? `${file.name}: ${note}` : note);
-    made.push(pdfFile(rename(file.name, suffix), savePdf(pdf)));
+    made.push(pdfFile(rename(file.name, suffix), savePdf(pdf, COMPACT)));
     pdf.destroy();
     progress((index + 1) / files.length);
   }
@@ -152,7 +154,7 @@ export function formFields(pdf: Pdf): { name: string; field: Obj }[] {
 }
 
 /** A page as a drawing that can be placed on other pages, upright, with its bottom left corner at the origin. */
-export function pageDrawing(pdf: Pdf, page: mupdf.PDFPage, copy: (value: Obj) => Obj = (value) => value): Obj {
+export function pageDrawing(pdf: Pdf, page: mupdf.PDFPage, copy: (value: Obj) => Obj = (value) => unshared(pdf, value)): Obj {
   const matrix = invert(uprightMatrix(page));
   const resources = page.getObject().getInheritable("Resources");
   return pdf.addStream(pageContent(page.getObject()), {

@@ -1,7 +1,7 @@
 import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
 import { UserError, type Op } from "../types";
 import { join } from "./content";
-import { eachPdf, items, plural, rootOf, type Obj } from "./objects";
+import { COMPACT, eachPdf, items, plural, rootOf, type Obj } from "./objects";
 import { qpdf } from "./wasm";
 
 export const protect: Op = async (files, options, { progress }) => {
@@ -33,7 +33,7 @@ export const unlock: Op = async (files, _options, { progress }) => ({
   files: files.map((file, index) => {
     const pdf = openPdf(file.bytes);
     if (pdf.needsPassword()) throw new UserError(`Write the password of ${file.name} first.`);
-    const bytes = savePdf(pdf, "garbage=2,compress=yes,decrypt=yes");
+    const bytes = savePdf(pdf, `${COMPACT},decrypt=yes`);
     pdf.destroy();
     progress((index + 1) / files.length);
     return pdfFile(rename(file.name, "-unlocked"), bytes);

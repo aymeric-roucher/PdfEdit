@@ -16,6 +16,14 @@ export function savePdf(document: Pdf, options = "garbage=2,compress=yes"): Uint
   return document.saveToBuffer(options).asUint8Array().slice();
 }
 
+/** The same lists and dictionaries for a second place. Kept in two places at once, MuPDF would change their references twice when it numbers the objects anew. */
+export function unshared(pdf: Pdf, value: mupdf.PDFObject): mupdf.PDFObject {
+  if (value.isIndirect() || (!value.isArray() && !value.isDictionary())) return value;
+  const copy = value.isArray() ? pdf.newArray() : pdf.newDictionary();
+  value.forEach((item, key) => { if (value.isArray()) copy.push(unshared(pdf, item)); else copy.put(key, unshared(pdf, item)); });
+  return copy;
+}
+
 export const pdfFile = (name: string, bytes: Uint8Array): OutputFile => ({ name, bytes, type: "application/pdf" });
 
 /** "report.final.pdf" and "-small" give "report.final-small.pdf". */

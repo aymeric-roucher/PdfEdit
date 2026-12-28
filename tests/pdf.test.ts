@@ -42,10 +42,17 @@ function look(bytes: Uint8Array, page = 0, scale = 1) {
   const [data, width, height, stride] = [pixmap.getPixels().slice(), pixmap.getWidth(), pixmap.getHeight(), pixmap.getStride()];
   return { data, width, height, at: (x: number, y: number) => [...data.subarray(Math.round(y * scale) * stride + Math.round(x * scale) * 3).subarray(0, 3)] };
 }
+/** Drawn four times finer, then averaged: MuPDF moves letters and shrunk pictures by a part of a pixel, which is not a change of the page. */
 function difference(one: Uint8Array, other: Uint8Array, page = 0): number {
-  const [a, b] = [look(one, page), look(other, page)];
+  const [a, b] = [look(one, page, 4), look(other, page, 4)];
   expect([b.width, b.height]).toEqual([a.width, a.height]);
-  return a.data.reduce((sum, value, index) => sum + Math.abs(value - b.data[index]!), 0) / a.data.length;
+  const [columns, rows] = [Math.ceil(a.width / 4), Math.ceil(a.height / 4)];
+  const sums = new Float64Array(columns * rows * 3);
+  a.data.forEach((value, at) => {
+    const pixel = Math.floor(at / 3);
+    sums[(Math.floor(pixel / a.width / 4) * columns + Math.floor((pixel % a.width) / 4)) * 3 + (at % 3)]! += value - b.data[at]!;
+  });
+  return sums.reduce((sum, value) => sum + Math.abs(value), 0) / a.data.length;
 }
 const near = (value: number[], expected: number[], margin = 12) => value.forEach((part, index) => expect(Math.abs(part - expected[index]!), `${value} is not ${expected}`).toBeLessThanOrEqual(margin));
 
@@ -180,6 +187,24 @@ describe("organize", () => {
     expect(pdf.resolveLink(pdf.loadPage(0).getLinks()[0]!)).toBe(sheets - 1);
   });
 
+  // MuPDF numbers the objects anew when it saves, and does it twice for a list of fonts that two pages share.
+  test.each(["booklet", "pages-per-sheet", "poster", "halve-pages", "remove-watermark"])("%s keeps the fonts of every page", async (tool) => {
+    const pdf = new mupdf.PDFDocument();
+    for (let index = 0; index < 40; index++) pdf.addObject({ Unused: index });
+    const fonts = ["Helvetica", "Times-Roman", "Courier"].map((name) => pdf.addSimpleFont(new mupdf.Font(name), "Latin"));
+    for (const [index, font] of fonts.entries()) {
+      const page = pdf.addPage([0, 0, 400, 600], 0, {}, `BT /F 20 Tf 20 400 Td (Words ${index}) Tj ET BT /F 50 Tf 20 200 Td (DRAFT) Tj ET`);
+      page.put("Resources", { Font: { F: font } });
+      pdf.insertPage(-1, page);
+    }
+    // As the descriptions of tagged files do, this keeps the first pages in the file after they became drawings.
+    for (const [index, font] of fonts.entries()) font.put("Described", { Pg: pdf.findPage(index) });
+    const bytes = only(await run(tool, [file(pdf.saveToBuffer("").asUint8Array().slice())], tool === "remove-watermark" ? { text: "draft" } : {}));
+    const { stdout, stderr } = spawnSync("pdftotext", ["-", "-"], { input: bytes, encoding: "utf8" });
+    expect(stderr).toBe("");
+    for (const index of fonts.keys()) expect(stdout).toContain(`Words ${index}`);
+  });
+
   test("booklet folds in the right order", async () => {
     const bytes = only(await run("booklet", [file(makePdf(6))]));
     expect(Array.from({ length: 4 }, (_, page) => textOf(bytes, page).match(/Page \d/g))).toEqual([["Page 1"], ["Page 2"], ["Page 6", "Page 3"], ["Page 4", "Page 5"]]);
@@ -299,8 +324,11 @@ describe("stamps", () => {
     }
   });
 
-  test("nothing to remove is said", async () => {
-    await expect(run("remove-watermark", [fixture("latex")])).rejects.toThrow(/No watermark/);
+  test("nothing to remove is said, also when an empty drawing covers the pages", async () => {
+    const pdf = new mupdf.PDFDocument();
+    const empty = pdf.addStream(" ", { Type: pdf.newName("XObject"), Subtype: pdf.newName("Form"), BBox: [0, 0, 400, 400] });
+    for (let page = 0; page < 3; page++) pdf.insertPage(-1, pdf.addPage([0, 0, 400, 400], 0, { XObject: { Fm: empty } }, "q /Fm Do Q"));
+    for (const sample of [fixture("latex"), file(pdf.saveToBuffer("").asUint8Array().slice())]) await expect(run("remove-watermark", [sample])).rejects.toThrow(/No watermark/);
   });
 
   test.each([["horizontal", 390, 10], ["vertical", 10, 590]])("flip %s", async (direction, x, y) => {
@@ -376,11 +404,11 @@ describe("colors", () => {
 });
 
 describe("compress", () => {
-  test.each<[Picture, number, number]>([["photo", 0.12, 4], ["cmyk", 0.05, 5], ["masked", 0.12, 4], ["black", 0.9, 5], ["stencil", 0.9, 5], ["screenshot", 1, 4], ["indexed", 1, 4]])("a %s gets smaller and looks the same", async (kind, share, margin) => {
+  test.each<[Picture, number]>([["photo", 0.12], ["cmyk", 0.05], ["masked", 0.12], ["black", 0.9], ["stencil", 0.9], ["screenshot", 1], ["indexed", 1]])("a %s gets smaller and looks the same", async (kind, share) => {
     const before = pictured(kind);
     const bytes = only(await run("compress-pdf", [file(before)]));
     expect(bytes.length).toBeLessThan(before.length * share);
-    expect(difference(before, bytes)).toBeLessThan(margin);
+    expect(difference(before, bytes)).toBeLessThan(1);
   });
 
   test.each(["chrome", "latex", "libreoffice", "macos"])("%s looks the same, and is never larger", async (name) => {

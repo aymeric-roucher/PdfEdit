@@ -1,9 +1,10 @@
-import type { Pdf } from "../engine/pdf";
+import { unshared, type Pdf } from "../engine/pdf";
 import { UserError } from "../types";
 import { join, pageContent, parseContent, type Operation } from "./content";
 import { concat, eachPdf, items, plural, toNumbers, type Matrix, type Obj } from "./objects";
 
 const PAIRS: Record<string, string> = { q: "Q", BT: "ET", BDC: "EMC", BMC: "EMC" };
+const PAINTS = new Set(["Do", "Tj", "TJ", "'", '"', "f", "F", "f*", "S", "s", "B", "B*", "b", "b*", "sh", "BI"]);
 const letters = (text: string): string => text.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const latin = new TextDecoder("latin1");
 
@@ -58,6 +59,11 @@ class Page {
   }
   #drawing = (name: string): Obj => this.#resources.get("XObject", name.slice(1));
 
+  #isEmpty(name: string): boolean {
+    const drawing = this.#drawing(name);
+    return drawing.get("Subtype").toString() === "/Form" && !drawing.readStream().asString().trim();
+  }
+
   source({ first, last }: Unit): string {
     return latin.decode(this.bytes.subarray(this.operations[first]!.start, this.operations[last]!.end));
   }
@@ -94,13 +100,14 @@ class Page {
         slanted ||= isSlanted([a, b, c, d, 0, 0]);
       }
     }
-    return faint || slanted || large;
+    const draws = this.operations.slice(unit.first, unit.last + 1).some(({ name, operands }) => PAINTS.has(name) && !(name === "Do" && this.#isEmpty(operands[0]!)));
+    return draws && (faint || slanted || large);
   }
 
   /** What a piece of the page says, found by putting it alone on a page. */
   textOf(content: string): string {
     const bytes = Uint8Array.from(content, (char) => char.charCodeAt(0));
-    this.pdf.insertPage(-1, this.pdf.addPage([-20000, -20000, 20000, 20000], 0, this.#resources, bytes));
+    this.pdf.insertPage(-1, this.pdf.addPage([-20000, -20000, 20000, 20000], 0, unshared(this.pdf, this.#resources), bytes));
     const at = this.pdf.countPages() - 1;
     const text = this.pdf.loadPage(at).toStructuredText("preserve-whitespace").asText();
     this.pdf.deletePage(at);
