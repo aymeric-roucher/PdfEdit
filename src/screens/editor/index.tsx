@@ -88,8 +88,13 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
 
   useEffect(() => {
     const warn = (event: BeforeUnloadEvent) => { if (editor.unsaved) event.preventDefault(); };
+    const follow = (event: MouseEvent) => {
+      const link = (event.target as Element).closest("a");
+      if (link?.origin === location.origin && !link.target && !link.download && !leave()) event.preventDefault();
+    };
     addEventListener("beforeunload", warn);
-    return () => removeEventListener("beforeunload", warn);
+    document.addEventListener("click", follow, true);
+    return () => { removeEventListener("beforeunload", warn); document.removeEventListener("click", follow, true); };
   }, [editor]);
 
   // The back button first comes here, where unsaved changes can be kept.
@@ -201,6 +206,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     if (away) return;
     const typingElsewhere = () => Boolean(document.activeElement?.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, dialog"));
+    const onPage = () => document.activeElement === document.body || Boolean(document.activeElement?.matches(".sheets")); // on a button, keys act on the button
     const key = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey, letter = event.key.toLowerCase();
       if (command && letter === "s") { event.preventDefault(); void save(); return; }
@@ -209,7 +215,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       if (command && (letter === "=" || letter === "+" || letter === "-")) { event.preventDefault(); zoomTo(editor.zoom * (letter === "-" ? 1 / 1.2 : 1.2)); return; }
       if (editor.typing || typingElsewhere()) return;
       if (event.key === "Escape") { if (editor.panel) editor.set({ panel: "" }); else if (editor.selected) editor.set({ selected: null }); else editor.choose("edit"); return; }
-      if (!editor.selected) return;
+      if (!editor.selected || !onPage()) return;
       if (command && letter === "d") { event.preventDefault(); void editor.duplicate(); }
       else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); editor.remove(); }
       else if (event.key === "Enter" && editor.object(editor.selected)?.kind === "text") { event.preventDefault(); editor.set({ typing: editor.selected }); }
@@ -255,7 +261,8 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => { if (!editor.panel.includes("find")) setFound(null); }, [editor.panel]);
 
   return (
-    <div ref={shell} className={`editor-shell ${open ? "has-object" : ""}`} hidden={away}>
+    <div ref={shell} className={`editor-shell ${open ? "has-object" : ""}`} hidden={away}
+      onMouseDown={(event) => { if (!editor.typing && document.activeElement?.matches("body, .sheets") && (event.target as Element).closest("button")) event.preventDefault(); /* a mouse leaves the keys to the selected object */ }}>
       <header className="editor-top">
         <button type="button" className="icon" aria-label="Close the editor" title="Close" onClick={() => { if (leave()) onClose(); }}><X aria-hidden /></button>
         <span className="document-name"><b>{editor.name}</b><small role="status">{count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "No changes yet"}</small></span>

@@ -1,4 +1,6 @@
 html.editing { overflow: hidden; }
+html.editing body { visibility: hidden; } /* nothing behind the editor can be reached with the keyboard or read aloud, but for what the site itself says */
+:is(.editor-shell, .said, .download-notice) { visibility: visible; }
 .keep-editing { margin-top: 16px; }
 .opening { text-align: center; }
 /* Translate uses it too. */

@@ -272,16 +272,33 @@ test("pictures are added on every page, moved, replaced and deleted, in a file w
   expect(box.y + box.h / 2).toBeCloseTo(old.y + old.h / 2 + 100, -1);
 });
 
+test("keys on a button act on the button, not on the text that was changed", async ({ page }) => {
+  const sheet = await open(page, "/edit-pdf", sample("macos")), old = starting(pdfOf(sample("macos")), "Compte rendu");
+  await sheet.locator(".text-box").filter({ hasText: "Compte rendu" }).focus();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Zut");
+  await page.keyboard.press("Tab");
+  await page.getByRole("button", { name: /^Save/ }).focus();
+  for (const key of ["Backspace", "Delete", "ArrowDown", "ArrowRight", "ControlOrMeta+d"]) await page.keyboard.press(key);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  const after = starting(pdfOf(readFileSync(await download.path())), "Zut");
+  expect(after.baseline).toBeCloseTo(old.baseline, 0);
+});
+
 test("leaving with unsaved changes asks first", async ({ page }) => {
   const sheet = await open(page, "/edit-pdf", sample("macos")), questions: string[] = [];
-  page.on("dialog", (dialog) => { questions.push(dialog.message()); void (questions.length === 1 ? dialog.dismiss() : dialog.accept()); });
+  page.on("dialog", (dialog) => { questions.push(dialog.message()); void (questions.length <= 2 ? dialog.dismiss() : dialog.accept()); });
   await sheet.locator(".text-box").first().click();
   await page.keyboard.type("x");
   await page.goBack();
   await expect(sheet).toBeVisible();
+  const behind = page.locator("header.top a[href='/merge-pdf']");
+  expect(await behind.evaluate((link: HTMLElement) => { link.focus(); return document.activeElement === link; })).toBe(false);
+  await behind.evaluate((link: HTMLElement) => link.click());
+  await expect(sheet).toBeVisible();
   await page.getByRole("button", { name: "Close the editor" }).click();
   await expect(page.getByTestId("file-input")).toBeAttached();
-  expect(questions).toHaveLength(2);
+  expect(questions).toHaveLength(3);
 });
 
 test("redacted words that are elsewhere are listed before saving", async ({ page }) => {
@@ -301,7 +318,7 @@ test("redacted words that are elsewhere are listed before saving", async ({ page
   await expect(more).toHaveCount(0);
   const [download] = await Promise.all([page.waitForEvent("download"), review.getByRole("button", { name: /^Clean/ }).click()]), after = openPdf(new Uint8Array(readFileSync(await download.path())));
   expect(after.getMetaData("info:Title") ?? "").not.toContain("quipe");
-  const warning = page.getByRole("alert").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good");
+  const warning = page.locator(".warning").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good");
   await expect(warning).toBeVisible();
   expect((await warning.boundingBox())!.y).toBeLessThan((await done.boundingBox())!.y);
   await page.screenshot({ path: `tmp/editor/result-${test.info().project.name}.png` });
