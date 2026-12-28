@@ -520,3 +520,12 @@ test("the items of a list start at the left, even when their middles are one und
   const items: Placed[] = [[60, 100, "1."], [74, 100, "Counting at the door."], [58.1, 116, "2."], [72.1, 116, "Survey of 400 people."], [40, 160, "The visitors were counted at each of the doors of the museum all year long."]];
   expect(paragraphsOf(readDocument(openPdf(place([items]))).pages[0]!.blocks).map((paragraph) => paragraph.align)).toEqual(["left", "left", "left"]);
 });
+
+test.each([true, false])("bars beside their numbers stay in the table, behind the text, with lines between the rows: %s", (isRuled) => {
+  const pdf = new mupdf.PDFDocument();
+  const rows = ["Website", "Shop", "Archive", "Move"].map((name, row) => `${isRuled ? `0.8 G 60 ${572 - 20 * row} m 400 ${572 - 20 * row} l S` : ""} ${write(70, 560 - 20 * row, name)} 0 0.6 0 rg 160 ${560 - 20 * row} ${15 + 20 * row} 7 re f ${write(245, 560 - 20 * row, `${15 + 20 * row} %`)} ${write(330, 560 - 20 * row, `1${row}/03`)}`);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, rows.join(" ")));
+  const layout = readDocument(pdf);
+  expect(grid(layout)).toContainEqual(["Shop", "35 %", "11/03"]);
+  expect(layout.pages[0]!.backdrop.map(({ shape }) => shape?.fill)).toEqual(Array(4).fill("#009900"));
+});

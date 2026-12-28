@@ -1386,6 +1386,16 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const charts = findCharts(drawings, pieces.map((piece) => ({ box: piece.box, size: piece.size, text: textOf(piece), piece })), area);
   const inChart = (box: Box): boolean => charts.some((chart) => holds(chart.box, middle(box)));
 
+  // Bars that show the numbers of their lines, one under the other, perhaps over a bar of the whole length: they stand behind the text.
+  const thin = panels.filter((panel) => panel.fill && height(panel.box) < 14 && !inChart(panel.box) && pieces.some((piece) => {
+    const [, y] = middle(piece.box);
+    return VALUE.test(textOf(piece)) && Math.abs(y - middle(panel.box)[1]) < 0.9 * piece.size && !holds(panel.box, middle(piece.box));
+  }));
+  const gauges = thin.filter(({ box }) => {
+    const column = thin.filter((other) => near(other.box[0], box[0], 1) && near(height(other.box), height(box), 0.5));
+    return column.some((other) => other.box[1] > box[3] || other.box[3] < box[1]) && column.some((other) => width(other.box) > 4 * height(box));
+  });
+
   // Bullets that are drawn.
   const bullets = new Set<Box>();
   const squares = panels.filter(({ box, fill }) => fill && width(box) < 6 && near(width(box), height(box), 0.5));
@@ -1415,13 +1425,13 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
       || (texts.every((text) => VALUE.test(text)) && (between(0, columns) || between(1, rows)));
   });
   const inTable = (box: Box): boolean => grids.some((grid) => !drawnGrids.includes(grid) && !inChart(grid.box) && holds(grid.box, middle(box)) && hasText(grid.box));
-  const plainPanels = panels.filter((panel) => panel.fill && !bullets.has(panel.box) && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
+  const plainPanels = panels.filter((panel) => panel.fill && !bullets.has(panel.box) && !gauges.includes(panel) && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
   const seeds = [...drawings.arts.filter((art) => !bullets.has(art.box)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...charts.map((chart) => chart.box), ...plainPanels.map((panel) => panel.box)];
   const drawn = cluster(seeds.filter((box) => width(box) > 0.5 && height(box) > 0.5), 3).filter((box) => width(box) > 4 && height(box) > 4);
   // Dozens of drawings and no letters: the words are drawn as shapes.
   const outlined = raw.pieces.length === 0 && drawn.length > 40;
   const clusters = outlined ? [union(drawn)] : drawn;
-  const backdrop: Picture[] = [];
+  const backdrop: Picture[] = gauges.map(({ box, fill, radius }) => ({ ...pictureOf(box, false), shape: { fill: fill!, radius }, order: drawings.order.get(box) }));
   const pictures: Picture[] = [];
   const ocr = drawings.hiddenText;
   for (let box of clusters) {
@@ -1463,7 +1473,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const textArea = pieces.length ? union(pieces.map((piece) => piece.box)) : area;
   const right = Math.max(textArea[2], ...pictures.map((picture) => picture.box[2]));
   const body: Box = [textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
-  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
+  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !gauges.includes(panel)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
   // A line above the first text or below the last one is only drawn: no text stands beside it.
   for (const rule of rules) {
     const place: [number, number] = [(rule.from + rule.to) / 2, rule.at];
