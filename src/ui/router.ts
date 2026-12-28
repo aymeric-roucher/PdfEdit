@@ -67,7 +67,7 @@ function isSamePage(from: string, to: string): boolean {
 
 /** Go to a page without reloading, with files to open there. */
 export function go(address: string, files: InputFile[] = []): void {
-  const { pathname, hash } = new URL(address, location.href), [now] = pages;
+  const { pathname, hash } = new URL(address, location.href), [now] = present();
   if (!files.length && isSamePage(now!.path, pathname)) push({ page: now!.id, path: pathname }, address);
   else open(pathname, files, address);
   scrollTo(0, 0);
@@ -107,7 +107,7 @@ export const goOn = (): void => push({ page: pages[0]!.id, path: pathNow() });
 export function useHeld(files: { bytes: Uint8Array }[], isKept = false): void {
   const { id } = useContext(PageContext);
   useEffect(() => {
-    const page = pages.find((one) => one.id === id)!;
+    const page = present().find((one) => one.id === id)!;
     page.files = files;
     page.isKept ||= isKept;
   }, [files, isKept]);
@@ -117,7 +117,7 @@ export function useHeld(files: { bytes: Uint8Array }[], isKept = false): void {
 export const hasOthers = (): boolean => pages.length > 1;
 
 /** Whether files wait for the page they were brought to. */
-export const isCarrying = (): boolean => pages[0]!.carried.length > 0;
+export const isCarrying = (): boolean => present()[0]!.carried.length > 0;
 
 /** Makes a step of what is open in a page, so that the back button first closes it. `close` says whether it did. What was brought from a page needs none: back goes there, and forward returns. */
 export function useBack(close: () => boolean): void {
@@ -140,7 +140,7 @@ export function useBack(close: () => boolean): void {
 export function useCarried(): () => InputFile[] {
   const { id } = useContext(PageContext);
   return () => {
-    const page = pages.find((one) => one.id === id)!, files = page.carried;
+    const page = present().find((one) => one.id === id)!, files = page.carried;
     page.carried = [];
     return files;
   };
@@ -155,6 +155,7 @@ function subscribe(listener: () => void): () => void {
   };
 }
 
+/** The pages, which exist from the first time they are asked for: the page written in advance comes to life without them. */
 function present(): Page[] {
   if (!pages.length) arrive();
   return pages;
