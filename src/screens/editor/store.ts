@@ -2,7 +2,7 @@ import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
 import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock } from "../../engine/edit-types";
 import type { Trace } from "../../engine/edit-traces";
-import { frameOf, lettersOf, move, reframe } from "./objects";
+import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
 import { FontShelf, layOut, mainStyle, naturalWidth, restyle, spansOf, type TextBoxElement } from "./text";
 
 export type ToolName =
@@ -40,6 +40,8 @@ export class Editor {
   zoom = 1; // pixels in a point
   page = 0; // the one in the middle of the screen
   message = "";
+  keys = false; // the keyboard is in use, not a mouse or a finger
+  aim: { page: number; last: boolean } | null = null; // the page whose first or last field takes the focus once it is ready
   pending: ((x: number, y: number, page: number) => EditorObject) | null = null; // what the next click places
   signing: Place | null = null; // the field that waits for a signature
   look = { ink: "#1f4e8c", marker: "#ffd84d", shape: "#c0392b", fill: "", width: 2, stamp: "APPROVED", text: STANDARD, note: "#ffd84d" };
@@ -62,7 +64,7 @@ export class Editor {
     for (const listener of this.listeners) listener();
   }
 
-  set(change: Partial<Pick<Editor, "tool" | "panel" | "selected" | "typing" | "range" | "zoom" | "page" | "message" | "pending">>): void {
+  set(change: Partial<Pick<Editor, "tool" | "panel" | "selected" | "typing" | "range" | "zoom" | "page" | "message" | "pending" | "keys" | "aim">>): void {
     Object.assign(this, change);
     this.notify();
   }
@@ -194,6 +196,17 @@ export class Editor {
     if (object) this.change(this.selected!, move(object, dx, dy), `move ${this.selected!.id}`);
   }
 
+  /** Make the selected object larger or smaller. The ones without a size move. */
+  grow(dx: number, dy: number): void {
+    const object = this.object(this.selected);
+    if (!object) return;
+    if (object.kind !== "text" && !canResize(object)) { this.nudge(2 * dx, 2 * dy); return; }
+    const frame = frameOf(object), least = object.kind === "shape" ? 1 : 6;
+    let w = Math.max(least, frame.w + dx), h = Math.max(least, frame.h + dy);
+    if (keepsShape(object)) { w = Math.max(least, frame.w + dx + dy); h = (w * frame.h) / frame.w; }
+    this.change(this.selected!, reframe(object, { ...frame, w, h }), `size ${this.selected!.id}`);
+  }
+
   copy(): void {
     const object = this.object(this.selected);
     if (object) copied = { object: this.free(object, this.selected!), editor: this };
@@ -322,21 +335,25 @@ export class Editor {
     return `${base} ${count}`;
   }
 
-  addField(page: number, type: Exclude<FieldType, "button">, box: Box): void {
-    const names = { text: "Text", check: "Check box", radio: "Choice", combo: "List", list: "List", date: "Date", signature: "Signature" }, toggles = type === "check" || type === "radio", size = Math.max(12, Math.min(box.w, box.h));
+  addField(page: number, type: Exclude<FieldType, "button">, x: number, y: number, drawn?: Box): void {
+    const isMark = type === "check" || type === "radio", h = type === "list" ? 60 : type === "signature" ? 40 : 22, box = drawn ?? (isMark ? { x: x - 8, y: y - 8, w: 16, h: 16 } : { x, y: y - h / 2, w: 160, h });
+    const names = { text: "Text", check: "Check box", radio: "Choice", combo: "List", list: "List", date: "Date", signature: "Signature" }, size = Math.max(12, Math.min(box.w, box.h));
     const others = [...this.contents.keys()].flatMap((number) => Object.values(this.objects(number))).filter((object): object is FieldObject => object.kind === "field" && object.type === "radio");
     const field: FieldObject = {
-      kind: "field", type, name: type === "radio" ? (others.at(-1)?.name ?? "Choice") : this.freeName(names[type]), box: toggles ? { ...box, w: size, h: size } : box, options: type === "combo" || type === "list" ? ["First choice", "Second choice"] : [],
+      kind: "field", type, name: type === "radio" ? (others.at(-1)?.name ?? "Choice") : this.freeName(names[type]), box: isMark ? { ...box, w: size, h: size } : box, options: type === "combo" || type === "list" ? ["First choice", "Second choice"] : [],
       choice: type === "check" ? "Yes" : type === "radio" ? this.freeName("Option") : "", required: false, readOnly: false, multiline: type === "text" && box.h > 40, maxLength: 0, size: 0,
     };
     this.set({ selected: this.add(page, field) });
   }
 
-  // Placed by a click
+  // Placed by a click, or by Enter
 
-  async placeSymbol(page: number, x: number, y: number): Promise<void> {
+  /** What a tool puts where one clicks. */
+  async put(page: number, x: number, y: number): Promise<void> {
     const { tool, look } = this, { width, height } = this.sizes[page]!;
-    if (tool === "check" || tool === "cross" || tool === "dot") this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color });
+    if (tool === "place" && this.pending) this.set({ selected: this.add(page, this.pending(x, y, page)), tool: "edit", pending: null });
+    if (tool === "text") { const place = this.startText(page, x, y); this.set({ typing: place, selected: place }); } // at once: a phone shows its keyboard only during a tap
+    if (tool === "check" || tool === "cross" || tool === "dot") { const place = this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color }); if (this.keys) this.set({ selected: place }); }
     if (tool === "note") this.set({ selected: this.add(page, { kind: "note", box: { x: Math.min(x - 10, width - 24), y: Math.min(y - 10, height - 24), w: 20, h: 20 }, text: "", color: look.note }) });
     if (tool === "date") {
       const place = this.startText(page, x, y, new Date().toLocaleDateString());
@@ -347,6 +364,22 @@ export class Editor {
       await this.fonts.load("site:LiberationSans-Bold", look.stamp);
       this.set({ selected: this.add(page, this.stamp(look.stamp, look.shape, x, y, 18)), tool: "edit" });
     }
+  }
+
+  /** The same without a pointer: what would be drawn has a usual size. */
+  async putByKeys(page: number, x: number, y: number): Promise<void> {
+    const { tool, look } = this, around = (w: number, h: number): Box => ({ x: x - w / 2, y: y - h / 2, w, h }), zone = around(160, 24);
+    await this.load(page);
+    if (tool.startsWith("form-")) { this.addField(page, tool.slice(5) as Exclude<FieldType, "button">, x, y); return; }
+    const object: EditorObject | null = tool === "rectangle" || tool === "ellipse" || tool === "line" || tool === "arrow" ? { kind: "shape", shape: tool, points: [[x - 60, y - 30], [x + 60, y + 30]], color: look.shape, fill: look.fill, width: look.width, opacity: 1 }
+      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" ? { kind: "redact", areas: [zone], term: "" } : null;
+    if (object) this.set({ selected: this.add(page, object) }); else await this.put(page, x, y);
+  }
+
+  /** What the tool in hand makes of some words. */
+  marked(areas: Box[], text: string): EditorObject {
+    const { tool, look } = this;
+    return tool === "redact-text" ? { kind: "redact", areas, term: text } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
   }
 
   stamp(text: string, color: string, x: number, y: number, size: number): EditorObject {

@@ -10,11 +10,11 @@ import { save as download } from "../../ui/files";
 import { ResultView } from "../../ui/ResultView";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
-import { MoreMenu, OptionBar, StyleSheet, ToolBar } from "./Bars";
+import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar } from "./Bars";
 import "./editor.css";
 import { FindPanel } from "./FindPanel";
 import { frameOf } from "./objects";
-import { PageView } from "./PageView";
+import { isReachable, PageView, REACHABLE } from "./PageView";
 import { RedactReview } from "./RedactReview";
 import { SignDialog } from "./SignDialog";
 import { Editor, hasCopied } from "./store";
@@ -33,11 +33,32 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
     let made: Editor | null = null, alive = true;
     void engine().editOpen(ready, file!.bytes).then((sizes) => {
       made = new Editor(ready, file!.name, sizes, engine());
-      Object.assign(made, FIRST[tool.mode ?? ""]);
+      Object.assign(made, FIRST[tool.mode ?? ""], { keys: keys.current });
       if (alive) setEditor(made); else made.close();
     });
     return () => { alive = false; made?.close(); setEditor(null); };
   }, [ready]);
+
+  // The keyboard is in use from the first Tab, or the first button pressed with it, until a pointer is.
+  const keys = useRef(false);
+  useEffect(() => {
+    const hand = (event: Event) => {
+      const { key } = event as KeyboardEvent, now = event.type === "keydown" && (keys.current || key === "Tab" || (/^(Enter| |Arrow.*)$/.test(key) && document.activeElement!.matches("button, a")));
+      if (now === keys.current) return;
+      keys.current = now;
+      editor?.set({ keys: now });
+    };
+    addEventListener("keydown", hand, true);
+    addEventListener("pointerdown", hand, true);
+    return () => { removeEventListener("keydown", hand, true); removeEventListener("pointerdown", hand, true); };
+  }, [editor]);
+
+  useEffect(() => {
+    const title = result && document.querySelector<HTMLElement>(".result h2");
+    if (!title) return;
+    title.tabIndex = -1;
+    title.focus();
+  }, [result]);
 
   const startOver = () => { setResult(null); for (const { key } of files) remove(key); setFiles([]); };
   if (!file) return <DropZone accept={tool.accept} multiple={false} onFiles={add} />;
@@ -70,6 +91,43 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       download(saved);
       onSaved({ files: [saved], notes, warnings });
     }, (error: Error) => { setProblem(`The PDF could not be saved: ${error.message}`); throw error; }).finally(() => setSaving(false));
+  }
+
+  // The focus is never nowhere: it goes to the pages, where the keys act on what is selected.
+  useEffect(() => { if (document.activeElement === document.body) scroller.current!.focus({ preventScroll: true }); }, [editor]);
+  useEffect(() => {
+    if (!editor.keys || away) return;
+    const later = setTimeout(() => { if (!editor.typing && document.activeElement === document.body) scroller.current!.focus({ preventScroll: true }); }); // not while it goes from one text to the next
+    return () => clearTimeout(later);
+  });
+
+  /** Tab goes on to the next page that has something to change, even if that page is not drawn yet. */
+  function tab(event: KeyboardEvent): void {
+    const view = scroller.current!, active = document.activeElement!, step = event.shiftKey ? -1 : 1, sheet = active.closest<HTMLElement>(".sheet");
+    if (!view.contains(active) || (!sheet && step < 0)) return;
+    const isBeside = (other: Element) => other !== active && !(active.matches("[type=radio]") && active.getAttribute("name") === other.getAttribute("name")) && Boolean(active.compareDocumentPosition(other) & (step > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
+    if (sheet && [...sheet.querySelectorAll(REACHABLE)].some(isBeside)) return;
+    let page = (sheet ? Number(sheet.dataset.page) : editor.page - 1) + step;
+    while (sizes[page] && editor.contents.has(page) && !isReachable(editor, page)) page += step;
+    if (!sizes[page]) return;
+    event.preventDefault();
+    void (async () => {
+      for (; sizes[page]; page += step) {
+        await editor.load(page);
+        if (!isReachable(editor, page)) continue;
+        setNear((before) => new Set(before).add(page));
+        editor.set({ aim: { page, last: step < 0 } });
+        return;
+      }
+      (step > 0 ? shell.current!.querySelector<HTMLElement>(".find-panel input, .page-number input") : view)?.focus();
+    })();
+  }
+
+  /** Enter does what a click in the middle of the page on screen would do. */
+  function put(): void {
+    const view = scroller.current!.getBoundingClientRect(), { page } = editor, sheet = scroller.current!.querySelector(`[data-page="${page}"]`)!.getBoundingClientRect();
+    const middle = (from: number, to: number, start: number, end: number) => ((Math.max(from, start) + Math.min(to, end)) / 2 - from) / editor.zoom;
+    void editor.putByKeys(page, middle(sheet.left, sheet.right, view.left, view.right), middle(sheet.top, sheet.bottom, view.top, view.bottom));
   }
 
   const leave = () => !editor.unsaved || confirm("Leave without saving your changes?");
@@ -125,6 +183,10 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
 
   useEffect(() => { shell.current!.querySelector(".thumbs [aria-current]")?.scrollIntoView({ block: "nearest" }); }, [editor.page]);
 
+  /** In a very small window the bars scroll away: the name and Save come back when one goes up. Elsewhere there is nothing to scroll. */
+  const showBars = (isShown: boolean) => { shell.current!.scrollTop = shell.current!.querySelector<HTMLElement>(isShown ? ".editor-top" : ".editor-middle")!.offsetTop; };
+  useEffect(() => showBars(true), [editor.tool]);
+
   /** Change the size of the pages around a point of the screen, which stays in place. */
   function zoomTo(next: number, x?: number, y?: number): void {
     const { left, top, clientWidth, clientHeight } = Object.assign(scroller.current!.getBoundingClientRect(), { clientWidth: scroller.current!.clientWidth, clientHeight: scroller.current!.clientHeight });
@@ -150,7 +212,10 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       if (event.type === "touchstart") pinch = { distance: apart(event.touches), zoom: editor.zoom };
       else if (pinch) zoomTo((pinch.zoom * apart(event.touches)) / pinch.distance, (event.touches[0]!.clientX + event.touches[1]!.clientX) / 2, (event.touches[0]!.clientY + event.touches[1]!.clientY) / 2);
     };
+    let above = 0;
     const scroll = () => {
+      if (above !== view.scrollTop) showBars(view.scrollTop < above);
+      above = view.scrollTop;
       const middle = view.getBoundingClientRect().top + view.clientHeight / 2, sheets = [...view.querySelectorAll<HTMLElement>(".sheet")];
       let low = 0, high = sheets.length - 1;
       while (low < high) { const half = (low + high) >> 1; if (sheets[half]!.getBoundingClientRect().bottom < middle) low = half + 1; else high = half; }
@@ -169,6 +234,15 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     const from = sheet.getBoundingClientRect(), { left, top } = view.getBoundingClientRect();
     view.scrollBy({ top: from.top - top + (box ? box.y * editor.zoom - view.clientHeight / 3 : -12), left: box ? from.left - left + (box.x + box.w / 2) * editor.zoom - view.clientWidth / 2 : 0 });
   };
+
+  /** The arrows go from page to page in their list, which is one stop for Tab. */
+  function turn(event: React.KeyboardEvent): void {
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key], next = step && shell.current!.querySelector<HTMLElement>(`.thumbs button:nth-child(${editor.page + 1 + step})`);
+    if (!next) return;
+    event.preventDefault();
+    goTo(editor.page + step);
+    next.focus();
+  }
 
   // On a phone the letters of a page are too small to put a cursor between them: the page grows while one types.
   const smaller = useRef<{ before: number; now: number } | null>(null);
@@ -206,23 +280,26 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     if (away) return;
     const typingElsewhere = () => Boolean(document.activeElement?.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, dialog"));
-    const onPage = () => document.activeElement === document.body || Boolean(document.activeElement?.matches(".sheets")); // on a button, keys act on the button
+    const onPage = () => document.activeElement === document.body || Boolean(document.activeElement?.matches(".sheets, .text-end")); // on a button, keys act on the button
     const key = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey, letter = event.key.toLowerCase();
       if (command && letter === "s") { event.preventDefault(); void save(); return; }
       if (command && letter === "f") { event.preventDefault(); editor.set({ panel: "find" }); return; }
       if (command && (letter === "z" || letter === "y")) { event.preventDefault(); if (letter === "y" || event.shiftKey) editor.redo(); else editor.undo(); return; }
       if (command && (letter === "=" || letter === "+" || letter === "-")) { event.preventDefault(); zoomTo(editor.zoom * (letter === "-" ? 1 / 1.2 : 1.2)); return; }
+      if (event.key === "Tab" && !command && !event.altKey) { tab(event); return; }
+      if (event.key === "Escape" && document.activeElement?.closest(".option-bar")) { scroller.current!.focus({ preventScroll: true }); return; }
       if (editor.typing || typingElsewhere()) return;
       if (event.key === "Escape") { if (editor.panel) editor.set({ panel: "" }); else if (editor.selected) editor.set({ selected: null }); else editor.choose("edit"); return; }
-      if (!editor.selected || !onPage()) return;
+      if (!onPage()) return;
+      if (!editor.selected) { if (event.key === "Enter" && editor.keys) { event.preventDefault(); put(); } return; }
       if (command && letter === "d") { event.preventDefault(); void editor.duplicate(); }
       else if (event.key === "Delete" || event.key === "Backspace") { event.preventDefault(); editor.remove(); }
       else if (event.key === "Enter" && editor.object(editor.selected)?.kind === "text") { event.preventDefault(); editor.set({ typing: editor.selected }); }
       else if (event.key.startsWith("Arrow")) {
         event.preventDefault();
-        const step = event.shiftKey ? 10 : 1, [dx, dy] = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key] as [number, number];
-        editor.nudge(dx, dy);
+        const isSize = event.shiftKey && editor.keys, step = isSize ? 5 : event.shiftKey ? 10 : event.repeat && editor.keys ? 4 : 1, [dx, dy] = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key] as [number, number];
+        if (isSize) editor.grow(dx, dy); else editor.nudge(dx, dy);
       }
     };
     const copy = (event: ClipboardEvent) => {
@@ -261,11 +338,11 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => { if (!editor.panel.includes("find")) setFound(null); }, [editor.panel]);
 
   return (
-    <div ref={shell} className={`editor-shell ${open ? "has-object" : ""}`} hidden={away}
+    <div ref={shell} className={`editor-shell ${open ? "has-object" : ""} ${editor.keys ? "keys" : ""}`} hidden={away}
       onMouseDown={(event) => { if (!editor.typing && document.activeElement?.matches("body, .sheets") && (event.target as Element).closest("button")) event.preventDefault(); /* a mouse leaves the keys to the selected object */ }}>
       <header className="editor-top">
         <button type="button" className="icon" aria-label="Close the editor" title="Close" onClick={() => { if (leave()) onClose(); }}><X aria-hidden /></button>
-        <span className="document-name"><b>{editor.name}</b><small role="status">{count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "No changes yet"}</small></span>
+        <span className="document-name"><b role="heading" aria-level={1}>{editor.name}</b><small role="status">{count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "No changes yet"}</small></span>
         <span className="group">
           <button type="button" className="icon" aria-label="Undo" title="Undo" disabled={!editor.canUndo} onPointerDown={(event) => event.preventDefault()} onClick={() => editor.undo()}><Undo2 aria-hidden /></button>
           <button type="button" className="icon" aria-label="Redo" title="Redo" disabled={!editor.canRedo} onPointerDown={(event) => event.preventDefault()} onClick={() => editor.redo()}><Redo2 aria-hidden /></button>
@@ -282,11 +359,12 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       <OptionBar editor={editor} />
       {editor.panel === "style" && <StyleSheet editor={editor} />}
       <div className="editor-middle">
-        {sizes.length > 1 && <nav className="thumbs" aria-label="Pages">{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label="" /></span>{page + 1}</button>)}</nav>}
-        <div ref={scroller} className="sheets" tabIndex={-1}>
+        {sizes.length > 1 && <nav className="thumbs" aria-label="Pages" onKeyDown={turn}>{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} tabIndex={page === editor.page ? 0 : -1} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label="" /></span>{page + 1}</button>)}</nav>}
+        <div ref={scroller} className="sheets" tabIndex={-1} role="region" aria-label={`Pages of ${editor.name}`} aria-describedby={editor.keys ? "key-hint" : undefined}>
           {sizes.map((_, page) => <div key={page} className="sheet-place"><PageView editor={editor} page={page} near={near.has(page)} version={near.has(page) ? version : 0} />{found?.page === page && <div className="found-box" style={{ left: found.box.x * zoom, top: found.box.y * zoom, width: found.box.w * zoom, height: found.box.h * zoom }} />}</div>)}
         </div>
         {(editor.panel === "find" || editor.panel === "redact-find") && <FindPanel key={editor.panel} editor={editor} redacting={editor.panel === "redact-find"} />}
+        <KeyHint editor={editor} />
       </div>
       {sizes.length > 1 && <label className="page-number">Page <input key={editor.page} type="number" min={1} max={sizes.length} defaultValue={editor.page + 1} aria-label="Go to page" onChange={(event) => { const page = Number(event.target.value) - 1; if (sizes[page]) goTo(page); }} /> of {sizes.length}</label>}
       {(message || problem) && <p className={`editor-message ${problem ? "error" : ""}`} role="status"><span>{problem || message}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.set({ message: "" }); }}><X aria-hidden /></button></p>}

@@ -116,7 +116,7 @@ test("typing in the middle, undo, styles, Tab, move and delete", async ({ page, 
   await page.keyboard.press("Tab");
   await expect(sheet.locator(".text-box", { hasText: "Code de suivi" })).toBeFocused();
   await page.keyboard.press("Escape");
-  await page.keyboard.press("Shift+ArrowDown");
+  for (let index = 0; index < 10; index++) await page.keyboard.press("ArrowDown");
   await sheet.locator(".text-box", { hasText: "Conseil" }).click();
   await page.keyboard.press("Escape");
   await page.keyboard.press("Delete");
@@ -378,4 +378,109 @@ test("find words names the pages whose words are only pictures", async ({ page }
   await page.getByText("Other things to find").click();
   await page.getByLabel("Email addresses").check();
   await expect(notice).toHaveText(said);
+});
+
+const focused = (page: Page): Promise<string> => page.evaluate(() => { const element = document.activeElement!; return `${element.localName} ${element.className} ${element.getAttribute("aria-label") ?? element.textContent}`; });
+/** Choose a tool with the keyboard, which leaves the focus on the pages. */
+async function chooseByKeys(page: Page, name: string, choice = ""): Promise<void> {
+  const direct = page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name, exact: true });
+  if (await direct.count()) { await direct.focus(); await page.keyboard.press("Enter"); }
+  else {
+    await page.getByRole("button", { name: "More", exact: true }).focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => focused(page)).toContain("Check marks");
+    while (!(await focused(page)).includes(name)) await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+  }
+  if (choice) { await page.getByRole("toolbar").getByRole("button", { name: choice, exact: true }).focus(); await page.keyboard.press("Enter"); }
+  await expect.poll(() => focused(page)).toContain("sheets");
+}
+
+test("without a pointer, every tool puts its object on the page, where the arrows move it and change its size", async ({ page }) => {
+  await open(page, "/edit-pdf", sample("macos"));
+  for (const [name, choice, kind] of [["Shapes", "", "shape"], ["Shapes", "Arrow", "shape"], ["Check marks and dates", "Check", "symbol"], ["Stamp", "", "stamp"], ["Whiteout", "", "cover"], ["Redact", "", "redact"], ["Links", "", "link"], ["Note", "", "note"], ["Form fields", "", "field"]] as const) {
+    await chooseByKeys(page, name, choice);
+    await expect(page.locator(".key-hint")).toContainText("Enter puts");
+    await page.keyboard.press("Enter");
+    const frame = page.locator("[data-frame]"), size = async () => (await frame.boundingBox())!, before = await size();
+    if (kind === "link" || kind === "note") { await expect.poll(() => focused(page)).toMatch(/^(input|textarea)/); await page.keyboard.press("Escape"); } // they ask for their words first
+    for (const key of ["ArrowRight", "ArrowRight", "Shift+ArrowRight"]) await page.keyboard.press(key);
+    const after = await size();
+    expect(after.x, name).toBeGreaterThan(before.x);
+    if (kind !== "note") expect(after.width, name).toBeGreaterThan(before.width + 1);
+    await page.keyboard.press("Delete");
+    await expect(frame).toHaveCount(0);
+  }
+  await chooseByKeys(page, "Text");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("Typed");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowDown");
+  await page.getByRole("button", { name: "Sign", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByRole("tab", { name: "Type" }).press("Enter");
+  await page.getByLabel("Your name").fill("Ada");
+  await page.getByRole("button", { name: "Place it on the page" }).press("Enter");
+  await expect.poll(() => focused(page)).toContain("sheets");
+  await page.keyboard.press("Enter");
+  await chooseByKeys(page, "Highlight");
+  await page.keyboard.press("Tab");
+  await expect.poll(() => focused(page)).toContain("Réunion");
+  for (let index = 0; index < 6; index++) await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.type("no letter is written");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".object.mark")).toHaveCount(1);
+  await page.screenshot({ path: `tmp/editor/keys-${test.info().project.name}.png` });
+  await page.getByRole("button", { name: /^Save/ }).focus();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  await expect.poll(() => focused(page)).toMatch(/^h2 .*ready/);
+  const after = pdfOf(readFileSync(await download.path())), title = starting(after, "Réunion"), [mark] = objects(after, "annotation");
+  expect(words(after)).toContain("Typed");
+  expect(words(after)).toContain("Ada");
+  expect(mark!.box.w).toBeLessThan(0.8 * (lineRight(title, 0) - title.left));
+});
+
+test("Tab goes through all the fields and the texts, even of pages that are not drawn yet", async ({ page }) => {
+  const document = openPdf(new Uint8Array(sample("macos"))), blank = () => document.insertPage(-1, document.addPage([0, 0, 595, 842], 0, {}, ""));
+  for (let index = 0; index < 5; index++) blank();
+  document.graftPage(-1, openPdf(new Uint8Array(sample("macos"))), 0);
+  const made = new EditDocument(savePdf(document)), field = (name: string, y: number): FieldObject => ({ kind: "field", type: "text", name, box: { x: 100, y, w: 200, h: 22 }, options: [], choice: "", required: false, readOnly: false, multiline: false, maxLength: 0, size: 0 });
+  const { bytes } = await made.save({ pages: { 0: { a: field("First", 500), b: field("Second", 540) }, 6: { c: field("Third", 500) } }, values: {} }, {}, []);
+  await open(page, "/fill-pdf", Buffer.from(bytes));
+  await page.locator(".sheets").focus();
+  for (const name of ["First", "Second", "Third"]) { await page.keyboard.press("Tab"); await expect.poll(() => focused(page)).toContain(name); }
+  await page.keyboard.press("Shift+Tab");
+  await expect.poll(() => focused(page)).toContain("Second");
+});
+
+test("the focus stays in the editor, and its menu follows the arrows", async ({ page }) => {
+  await open(page, "/redact-pdf", sample("macos"));
+  expect(await focused(page)).toContain("sheets");
+  await page.keyboard.press("Tab");
+  await page.getByRole("button", { name: "Find words" }).press("Enter");
+  await page.keyboard.type("Compte");
+  await page.getByRole("button", { name: "Redact 1" }).press("Enter");
+  await expect.poll(() => focused(page)).toMatch(/^input .*Find/);
+  const more = page.getByRole("button", { name: "More", exact: true });
+  await more.press("Enter");
+  await expect.poll(() => focused(page)).toContain("Check marks");
+  await page.keyboard.press("ArrowUp");
+  expect(await focused(page)).toContain("Find and replace");
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  expect(await focused(page)).toContain("More");
+});
+
+test("in a very small window the bars leave the room to the page", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 200 });
+  const sheet = await open(page, "/edit-pdf", sample("macos")), room = () => page.locator(".sheets").evaluate((view) => { const { top, bottom } = view.getBoundingClientRect(); return Math.min(bottom, innerHeight) - Math.max(top, 0); });
+  expect(await room()).toBeGreaterThan(100);
+  await sheet.hover();
+  await page.mouse.wheel(0, 150);
+  await expect.poll(room).toBeGreaterThan(180);
+  await page.screenshot({ path: `tmp/editor/small-${test.info().project.name}.png` });
+  await page.mouse.wheel(0, -60);
+  await expect(page.getByRole("button", { name: /^Save/ })).toBeInViewport();
+  await page.getByRole("button", { name: "More", exact: true }).focus();
+  await expect(page.getByRole("button", { name: "More", exact: true })).toBeInViewport();
 });

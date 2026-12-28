@@ -52,12 +52,23 @@ export function ToolBar({ editor }: { editor: Editor }) {
 }
 
 export function MoreMenu({ editor }: { editor: Editor }) {
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => { menu.current!.querySelector("button")!.focus(); }, []);
+  function key(event: React.KeyboardEvent): void {
+    const items = [...menu.current!.querySelectorAll("button")], at = items.indexOf(document.activeElement as HTMLButtonElement), to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: -1 }[event.key];
+    if (to !== undefined) { event.preventDefault(); items.at(to % items.length)!.focus(); }
+    if (event.key !== "Escape" && event.key !== "Tab") return;
+    event.preventDefault();
+    event.stopPropagation();
+    editor.set({ panel: "" });
+    document.querySelector<HTMLElement>(".tool-button[aria-haspopup]")!.focus();
+  }
   return (
     <>
       <div className="backdrop" onClick={() => editor.set({ panel: "" })} />
-      <div className="more-menu" role="menu">
-        {MORE.map(({ tool, name, icon: Icon }) => <button key={tool} type="button" role="menuitem" onClick={() => editor.choose(tool)}><Icon aria-hidden /> {name}</button>)}
-        <button type="button" role="menuitem" onClick={() => editor.set({ panel: "find" })}><Search aria-hidden /> Find and replace</button>
+      <div ref={menu} className="more-menu" role="menu" aria-label="More tools" onKeyDown={key}>
+        {MORE.map(({ tool, name, icon: Icon }) => <button key={tool} type="button" role="menuitem" tabIndex={-1} onClick={() => editor.choose(tool)}><Icon aria-hidden /> {name}</button>)}
+        <button type="button" role="menuitem" tabIndex={-1} onClick={() => editor.set({ panel: "find" })}><Search aria-hidden /> Find and replace</button>
       </div>
     </>
   );
@@ -236,6 +247,19 @@ function ObjectOptions({ editor, object }: { editor: Editor; object: EditorObjec
 
 function Choices({ editor, tools }: { editor: Editor; tools: [ToolName, string, LucideIcon][] }) {
   return <span className="choices-row" role="group">{tools.map(([tool, name, Icon]) => <button key={tool} type="button" className="action" aria-pressed={editor.tool === tool} onClick={() => editor.choose(tool)}><Icon aria-hidden /> <span>{name}</span></button>)}</span>;
+}
+
+/** What the keys do now, for the person who uses them. */
+export function KeyHint({ editor }: { editor: Editor }) {
+  const { tool, keys, typing } = editor, object = editor.object(editor.selected);
+  if (!keys) return null;
+  const hint = typing ? "Press Escape, then the arrows move this text."
+    : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
+      : tool === "edit" || tool === "fill" ? "Tab goes to the next text or field."
+        : tool === "pen" ? "Drawing needs a mouse or a finger."
+          : [...MARKERS, "redact-text"].includes(tool) ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
+            : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";
+  return <p id="key-hint" className="key-hint" role="status">{hint}</p>;
 }
 
 const STAMPS = ["APPROVED", "DRAFT", "CONFIDENTIAL", "PAID", "FINAL", "COPY", "VOID", "URGENT"];

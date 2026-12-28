@@ -141,10 +141,14 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
     dispatchEvent(new CustomEvent("editor-show", { detail: { page: match.page, box: area } }));
   }
 
+  /** The button that was pressed has nothing more to do. On a phone, the focus would open the keyboard. */
+  const toFind = () => { if (editor.keys) input.current!.focus(); };
+
   async function replace(list: Match[]): Promise<void> {
     setBusy(true);
     const letters = await replaceMatches(editor, list, words);
     setBusy(false);
+    toFind();
     setDone(`${list.length} replaced.${letters ? ` This PDF does not have “${letters}”: a similar font draws it.` : ""}`);
   }
 
@@ -153,6 +157,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
     for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", areas: areasIn(match), term: match.areas ? query.trim() : match.text } };
     editor.commit(pages);
     setOut(new Set([...out, ...list.map(keyOf)]));
+    toFind();
     setDone(`${list.length} covered in black. Save the PDF to remove them from the file.`);
   }
 

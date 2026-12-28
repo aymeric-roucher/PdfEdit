@@ -1,11 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, stampText, symbolPath, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
+import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
+import { areasOf } from "./FindPanel";
 import { canMove, canResize, frameOf, keepsShape, lettersOf, move, reframe, selectText } from "./objects";
 import type { Editor, Place, ToolName } from "./store";
 import { TextBoxElement } from "./text";
 
 const toSvg = (path: Segment[]): string => path.map(([name, ...values]) => name + values.map((value) => +value.toFixed(2)).join(" ")).join("");
 const DRAGGED: ToolName[] = ["pen", "highlight", "underline", "strike", "rectangle", "ellipse", "line", "arrow", "cover", "link", "redact", "redact-text"];
+const MARKING: ToolName[] = ["highlight", "underline", "strike", "redact-text"];
 export const isDrawing = (tool: ToolName): boolean => DRAGGED.includes(tool) || tool.startsWith("form-");
 
 function Letters({ editor, block, fragments }: { editor: Editor; block: TextBlock; fragments: Fragment[] }) {
@@ -71,9 +73,10 @@ export function Shown({ editor, place, object }: { editor: Editor; place: Place;
 }
 
 /** A text to click and type in. It is invisible until it is edited: the image of the page shows it. */
-const TextBox = memo(function TextBox({ editor, place, block, open, active }: { editor: Editor; place: Place; block: TextBlock; open: boolean; active: boolean }) {
-  const host = useRef<HTMLDivElement>(null), element = useRef<TextBoxElement | null>(null);
-  const typing = editor.typing?.id === place.id;
+const TextBox = memo(function TextBox({ editor, place, block, open, active, marking }: { editor: Editor; place: Place; block: TextBlock; open: boolean; active: boolean; marking: boolean }) {
+  const host = useRef<HTMLDivElement>(null), end = useRef<HTMLSpanElement>(null), isMarking = useRef(marking), name = textOf(block).trim().slice(0, 80) || "New text", element = useRef<TextBoxElement | null>(null);
+  const typing = editor.typing?.id === place.id, editable = active || marking ? "plaintext-only" : "false";
+  isMarking.current = marking;
 
   useLayoutEffect(() => {
     if (element.current?.block === block) return; // it comes from here
@@ -81,12 +84,11 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active }: { 
     const range = editor.range, { box } = made;
     element.current = made;
     editor.boxes.set(place.id, made);
-    box.contentEditable = active ? "plaintext-only" : "false";
+    box.contentEditable = editable;
     box.spellcheck = false;
     box.dataset.text = place.id;
     box.setAttribute("role", "textbox");
     box.setAttribute("aria-multiline", "true");
-    box.setAttribute("aria-label", "Text of the page");
     listen(made);
     host.current!.replaceChildren(made.area);
     if (focused) { box.focus({ preventScroll: true }); if (range) made.select(...range); }
@@ -94,7 +96,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active }: { 
 
   function listen(made: TextBoxElement): void {
     const { box } = made;
-    box.addEventListener("focus", () => editor.set({ typing: place, selected: place, range: null }));
+    box.addEventListener("focus", () => { if (!isMarking.current) editor.set({ typing: place, selected: place, range: null }); });
     box.addEventListener("blur", () => {
       if (element.current !== made) return; // it was replaced while typing
       const now = editor.object(place);
@@ -102,13 +104,23 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active }: { 
       if (editor.typing?.id === place.id) editor.set({ typing: null });
       if (now?.kind === "text" && now.spans && !now.spans.some(({ text }) => text.trim())) { editor.change(place, null, `type ${place.id}`); editor.set({ selected: null }); }
     });
-    box.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.stopPropagation(); box.blur(); } });
-    box.addEventListener("beforeinput", (event) => { if (event.inputType === "historyUndo" || event.inputType === "historyRedo") event.preventDefault(); });
+    box.addEventListener("keydown", (event) => { 
+      if (event.key === "Escape") { event.stopPropagation(); box.blur(); end.current?.focus({ preventScroll: true }); } // Tab goes on from there
+      if (event.key === "Enter" && isMarking.current) { event.preventDefault(); mark(made); }
+    });
+    box.addEventListener("beforeinput", (event) => { if (isMarking.current || event.inputType === "historyUndo" || event.inputType === "historyRedo") event.preventDefault(); });
     box.addEventListener("input", () => {
       made.settle();
       editor.typed(place, made);
       void checkLetters(made);
     });
+  }
+
+  /** Highlight or redact the selected words, or the whole text. */
+  function mark(made: TextBoxElement): void {
+    const text = made.spans().map((span) => span.text).join(""), range = made.selection(), [start, stop] = range && range[0] < range[1] ? range : [0, text.length];
+    const plain = (at: number): number => text.slice(0, at).replaceAll(SOFT_HYPHEN, "").length;
+    editor.add(place.page, editor.marked(areasOf(made.block, plain(start), plain(stop)), textOf(made.block).slice(plain(start), plain(stop))));
   }
 
   /** Letters that the font does not have are drawn by the closest one, and the person is told. */
@@ -128,10 +140,11 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active }: { 
     if (message !== editor.message) editor.set({ message });
   }
 
-  useEffect(() => { if (element.current) element.current.box.contentEditable = active ? "plaintext-only" : "false"; }, [active]);
+  useEffect(() => { if (element.current) element.current.box.contentEditable = editable; }, [editable]);
+  useEffect(() => { if (!typing) { element.current!.box.setAttribute("aria-label", name); element.current!.box.ariaReadOnly = marking ? "true" : null; } }, [name, typing, marking, block]);
   useEffect(() => { if (typing && element.current && document.activeElement !== element.current.box) element.current.box.focus({ preventScroll: true }); }, [typing]);
   useEffect(() => () => { editor.boxes.delete(place.id); }, []);
-  return <div ref={host} className={`text-host ${open ? "open" : ""} ${active ? "active" : ""}`} />;
+  return <><div ref={host} className={`text-host ${open ? "open" : ""} ${active ? "active" : ""} ${marking ? "marking" : ""}`} /><span ref={end} className="text-end" tabIndex={-1} role="group" aria-label={`Selected: ${name}`} /></>;
 });
 
 function Field({ editor, place, field, active, changed }: { editor: Editor; place: Place; field: FieldObject; active: boolean; changed: boolean }) {
@@ -191,7 +204,7 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
   return (
     <div className={`frame ${text ? "around-text" : ""} ${canMove(object) ? "" : "still"}`} data-frame style={{ ...at(frame.x, frame.y), width: `calc(var(--pt) * ${frame.w})`, height: `calc(var(--pt) * ${frame.h})` }}
       onPointerDown={canMove(object) && !text ? drag : undefined}>
-      {text && <button type="button" className={`grip ${frame.x * editor.zoom > 44 ? "beside" : ""}`} aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
+      {text && <button type="button" tabIndex={-1} className={`grip ${frame.x * editor.zoom > 44 ? "beside" : ""}`} aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
       {text && !object.angle && [false, true].map((right) => <span key={String(right)} className={`handle side ${right ? "e" : "w"}`} onPointerDown={(event) => widen(event, right)} />)}
       {text && !object.angle && !object.wraps && <span className="handle corner" title="Drag to make it larger or smaller" onPointerDown={(event) => resize(event, 1, 1)} />}
       {line ? object.points.map(([x, y], index) => <span key={index} className="handle" style={{ left: `calc(var(--pt) * ${x - frame.x})`, top: `calc(var(--pt) * ${y - frame.y})` }}
@@ -221,6 +234,16 @@ function Raster({ editor, page, hidden, onShown }: { editor: Editor; page: numbe
   return <canvas ref={canvas} className="raster" role="img" aria-label={`Page ${page + 1}`} />;
 }
 
+/** What Tab goes through on a page. */
+export const REACHABLE = ".text-box[contenteditable=plaintext-only], .field-box:not(:disabled)";
+
+/** Whether a page has something that Tab goes to, even if it is not drawn yet. */
+export function isReachable(editor: Editor, page: number): boolean {
+  const { tool } = editor;
+  return Object.entries(editor.objects(page)).some(([id, object]) => object.kind === "text" ? !object.locked && (tool === "edit" || MARKING.includes(tool) || (tool === "fill" || tool === "text") && !editor.original({ page, id }))
+    : object.kind === "field" && (tool === "edit" || tool === "fill") && !object.readOnly && object.type !== "button");
+}
+
 type Draft = { object: EditorObject; text?: string } | null;
 
 export const PageView = memo(function PageView({ editor, page, near }: { editor: Editor; page: number; near: boolean; version: number }) {
@@ -247,7 +270,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
     if (tool === "redact") return { object: { kind: "redact", areas: [box], term: "" } };
     if (tool === "highlight" || tool === "underline" || tool === "strike" || tool === "redact-text") {
       const { areas, text } = selectText(lettersOf(editor.texts(page)), start, end), all = areas.length ? areas : [box];
-      return { text, object: tool === "redact-text" ? { kind: "redact", areas: all, term: text } : { kind: "mark", mark: tool, areas: all, color: tool === "highlight" ? look.marker : look.shape } };
+      return { text, object: editor.marked(all, text) };
     }
     return { object: { kind: "cover", box, color: "#00000022" } };
   }
@@ -299,8 +322,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   function finish(from: [number, number], points: [number, number][], latest: Draft): void {
     const end = points.at(-1)!, distance = Math.hypot(end[0] - from[0], end[1] - from[1]) * editor.zoom;
     if (tool.startsWith("form-")) {
-      const type = tool.slice(5) as Exclude<FieldType, "button">, toggles = type === "check" || type === "radio", h = type === "list" ? 60 : type === "signature" ? 40 : 22;
-      editor.addField(page, type, distance > 6 ? boxOf([from, end]) : { x: from[0] - (toggles ? 8 : 0), y: from[1] - (toggles ? 8 : h / 2), w: toggles ? 16 : 160, h: toggles ? 16 : h });
+      editor.addField(page, tool.slice(5) as Exclude<FieldType, "button">, ...from, distance > 6 ? boxOf([from, end]) : undefined);
       return;
     }
     if (distance < 4 && tool !== "pen") { // a click takes what is there: a word, or an object made before
@@ -318,17 +340,19 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   function click(event: React.MouseEvent): void {
     if (!ready || (event.target as Element).closest("[data-frame], .field-box:not(:disabled)")) return;
     const [x, y] = point(event);
-    if (tool === "place" && editor.pending) { const object = editor.pending(x, y, page); editor.set({ selected: editor.add(page, object), tool: "edit", pending: null }); return; }
     if (tool === "text") {
       if (leaving.current) { leaving.current = false; return; }
-      const typed = (event.target as Element).closest(".text-box");
-      if (typed) return;
-      const place = editor.startText(page, x, y);
-      editor.set({ typing: place, selected: place }); // at once: a phone shows its keyboard only during a tap
-      return;
+      if ((event.target as Element).closest(".text-box")) return;
     }
-    void editor.placeSymbol(page, x, y);
+    void editor.put(page, x, y);
   }
+  useEffect(() => {
+    if (!ready || editor.aim?.page !== page) return;
+    const inputs = sheet.current!.querySelectorAll<HTMLElement>(REACHABLE), aimed = inputs[editor.aim.last ? inputs.length - 1 : 0];
+    editor.aim = null;
+    aimed?.focus();
+  });
+
   const leaving = useRef(false); // this click only ends the text being typed
 
   const objects = ready ? Object.entries(editor.objects(page)) : [], original = editor.contents.get(page)?.objects ?? {};
@@ -354,7 +378,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
             {draft && <Shown editor={editor} place={{ page, id: "draft" }} object={draft.object} />}
           </svg>
           {inputs.map(([id, object]) => object.kind === "text" && !object.locked && (
-            <TextBox key={id} editor={editor} place={{ page, id }} block={object} open={original[id] ? shown.objects.includes(id) : editor.typing?.id === id} active={texts || (tool === "fill" || tool === "text") && !original[id]} />
+            <TextBox key={id} editor={editor} place={{ page, id }} block={object} open={original[id] ? shown.objects.includes(id) : editor.typing?.id === id} active={texts || (tool === "fill" || tool === "text") && !original[id]} marking={editor.keys && MARKING.includes(tool)} />
           ))}
           {inputs.map(([id, object]) => object.kind === "field" && (tool.startsWith("form-")
             ? <div key={id} data-id={id} className="field-outline" style={{ left: object.box.x * editor.zoom, top: object.box.y * editor.zoom, width: object.box.w * editor.zoom, height: object.box.h * editor.zoom }}><span>{object.type === "radio" ? object.choice : object.name}{object.required && " *"}</span></div>
