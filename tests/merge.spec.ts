@@ -50,7 +50,8 @@ for (const [tool, names, message] of [
 ] as const) test(`${tool} names the dropped files that it leaves out`, async ({ page }) => {
   await page.goto(`/${tool}`);
   await page.getByTestId("file-input").first().setInputFiles(names.map((name) => `tests/fixtures/${name}`));
-  await expect(page.getByRole("alert")).toHaveText(message);
+  await expect(page.locator(".problem")).toHaveText(message);
+  await expect(page.locator("#said")).toContainText(message);
   await expect(page.getByText(names[0]).first()).toBeVisible();
 });
 

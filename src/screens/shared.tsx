@@ -4,6 +4,7 @@ import { engine, isUserError } from "../engine/client";
 import type { Result, Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
 import { Unlock } from "../ui/FileList";
+import { say, useSaid } from "../ui/live";
 import { ResultView } from "../ui/ResultView";
 import { useFiles, type OpenFile } from "../ui/useFiles";
 import "./shared.css";
@@ -78,11 +79,13 @@ export function useRun() {
   const [result, setResult] = useState<Result | null>(null);
   const [problem, setProblem] = useState("");
   const running = useRef<AbortController | null>(null);
+  useSaid(problem);
   useEffect(() => () => running.current?.abort(), []);
 
   async function run(work: (report: Report, signal: AbortSignal) => Promise<Result | null>): Promise<void> {
     setProblem("");
     setProgress({ fraction: 0 });
+    say("Working");
     const current = running.current = new AbortController();
     try {
       const done = await work((fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal);
@@ -90,7 +93,7 @@ export function useRun() {
       if (done) scrollTo({ top: 0 });
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
-      if ((error as Error).name === "AbortError") return;
+      if ((error as Error).name === "AbortError") return say("Stopped");
       setProblem(isUserError(error) ? (error as Error).message : `Something went wrong: ${(error as Error).message}`);
       if (!isUserError(error)) throw error;
     } finally {
@@ -108,10 +111,10 @@ export type Run = ReturnType<typeof useRun>;
 export function ActionBar({ run, label, disabled = false, onAction, children }: { run: Run; label: string; disabled?: boolean; onAction: () => void; children?: ReactNode }) {
   return (
     <div className="action-bar">
-      {run.problem && <p role="alert" className="error">{run.problem}</p>}
+      {run.problem && <p role="group" aria-label="Problem" className="error">{run.problem}</p>}
       {run.progress ? (
-        <div className="progress" role="status">
-          <progress value={run.progress.fraction || undefined} max={1} />
+        <div className="progress">
+          <progress aria-label="Progress" value={run.progress.fraction || undefined} max={1} />
           <span>{run.progress.label ?? "Working"}</span>
           <button type="button" className="button quiet" onClick={run.stop}>Stop</button>
         </div>
@@ -151,8 +154,8 @@ export function Pager({ page, count, onPage }: { page: number; count: number; on
 /** A file that cannot be shown yet: it needs its password, or it is damaged. */
 export function Waiting({ file, onUnlock }: { file: OpenFile; onUnlock: (password: string) => Promise<boolean> }) {
   if (file.state === "locked") return <div className="panel narrow"><p><b>{file.name}</b> needs its password.</p><Unlock name={file.name} onUnlock={onUnlock} /></div>;
-  if (file.state === "broken") return <p role="alert" className="note">{file.name} is damaged and cannot be shown. <a href="/repair-pdf">Try to repair it</a>.</p>;
-  return <p role="status" className="muted center-text">Opening {file.name}</p>;
+  if (file.state === "broken") return <p className="note">{file.name} is damaged and cannot be shown. <a href="/repair-pdf">Try to repair it</a>.</p>;
+  return <p className="muted center-text">Opening {file.name}</p>;
 }
 
 /** For the screens that work on one PDF: ask for it, for its password, then show the screen. */

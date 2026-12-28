@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { engine, isBusy, openFile, restartEngine } from "../engine/client";
 import type { InputFile } from "../types";
 import { extension } from "./files";
+import { say } from "./live";
 import { takeCarried } from "./router";
 
 export interface OpenFile extends InputFile {
@@ -17,19 +18,20 @@ export function useFiles() {
 
   const update = (key: string, change: Partial<OpenFile>) => setFiles((all) => all.map((file) => (file.key === key ? { ...file, ...change } : file)));
 
-  async function open(key: string, bytes: Uint8Array): Promise<void> {
+  async function open({ key, name, bytes }: InputFile & { key: string }): Promise<void> {
     keys.current.add(key);
     // A damaged file still goes to the tools: one of them repairs it.
     await openFile(key, bytes).then(
-      ({ pages, locked }) => update(key, { bytes, pages, state: locked ? "locked" : "ready" }),
-      () => update(key, { state: "broken" }),
+      ({ pages, locked }) => { update(key, { bytes, pages, state: locked ? "locked" : "ready" }); if (locked) say(`${name} needs its password`); },
+      () => { update(key, { state: "broken" }); say(`${name} is damaged`); },
     );
   }
 
   function add(added: InputFile[]): void {
     const fresh = added.map((file): OpenFile => ({ ...file, key: crypto.randomUUID(), pages: [], state: extension(file.name) === ".pdf" ? "opening" : "ready" }));
     setFiles((all) => [...all, ...fresh]);
-    for (const file of fresh) if (file.state === "opening") void open(file.key, file.bytes);
+    if (fresh.length) say(`${fresh.length > 1 ? `${fresh.length} files` : fresh[0]!.name} added`);
+    for (const file of fresh) if (file.state === "opening") void open(file);
   }
 
   function remove(key: string): void {
@@ -41,15 +43,16 @@ export function useFiles() {
     restartEngine();
     for (const file of others) if (keys.current.has(file.key)) {
       update(file.key, { state: "opening" });
-      void open(file.key, file.bytes);
+      void open(file);
     }
   }
 
   async function unlock(key: string, password: string): Promise<boolean> {
-    const bytes = await engine().unlock(files.find((file) => file.key === key)!.bytes, password);
+    const file = files.find((each) => each.key === key)!, bytes = await engine().unlock(file.bytes, password);
     if (!bytes) return false;
     await engine().close(key);
-    await open(key, bytes);
+    await open({ ...file, bytes });
+    say(`${file.name} is open`);
     return true;
   }
 

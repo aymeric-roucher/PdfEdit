@@ -53,6 +53,6 @@ export function FileImage({ file, pdf }: { file: InputFile; pdf: string | null }
     return () => URL.revokeObjectURL(made);
   }, [file]);
   if (pdf) return <PageImage pdf={pdf} page={0} width={300} label={`First page of ${file.name}`} />;
-  if (url) return <img src={url} alt="" />;
+  if (url) return <img src={url} alt={`Preview of ${file.name}`} />;
   return <span className="file-icon"><FileIcon aria-hidden /><b>{extension(file.name).slice(1)}</b></span>;
 }

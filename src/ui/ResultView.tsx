@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { TOOLS } from "../tools";
 import type { OutputFile, Result } from "../types";
 import { extension, formatSize, save, zip } from "./files";
+import { say } from "./live";
 import { go } from "./router";
 import { PdfImage } from "./Thumbnail";
 
@@ -27,22 +28,32 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
   const pdfs = files.filter((file) => extension(file.name) === ".pdf");
   const shareable = files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type }));
   const canShare = files.length > 0 && Boolean(navigator.canShare?.({ files: shareable }));
+  const size = `${formatSize(total)}${before > 0 && total < before ? `, ${Math.round(100 - (100 * total) / before)}% smaller` : ""}`;
+  useEffect(() => say(["Done", ...(files.length ? [size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". ")), [result]);
+  const [packing, setPacking] = useState(false);
+  async function download(): Promise<void> {
+    if (files.length === 1) return save(files[0]!);
+    if (packing) return;
+    setPacking(true);
+    say("Preparing the ZIP");
+    save(await zip(`${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip`, files).finally(() => setPacking(false)));
+  }
   return (
-    <section className="result" aria-live="polite">
+    <section className="result">
       {files.length > 0 && (
         <>
           {files.length === 1 && pdfs.length === 1 && <PdfImage file={files[0]!} width={260} />}
           {files.length === 1 && shows(files[0]!) && <Preview file={files[0]!} />}
           <h2><Check aria-hidden /> Your {files.length > 1 ? `${files.length} files are` : "file is"} ready</h2>
-          <p className="muted">{files.length === 1 && <b>{files[0]!.name}</b>}{formatSize(total)}{before > 0 && total < before && `, ${Math.round(100 - (100 * total) / before)}% smaller`}</p>
+          <p className="muted">{files.length === 1 && <b>{files[0]!.name}</b>}{size}</p>
           <div className="row center">
-            <button type="button" className="button primary large" onClick={async () => save(files.length === 1 ? files[0]! : await zip(`${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip`, files))}><Download aria-hidden /> Download{files.length > 1 && " all (ZIP)"}</button>
+            <button type="button" className="button primary large" onClick={() => void download()}><Download aria-hidden /> {packing ? "Preparing the ZIP" : `Download${files.length > 1 ? " all (ZIP)" : ""}`}</button>
             {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
           </div>
         </>
       )}
       {warnings && warnings.length > 0 && (
-        <div className="warning" role="alert"><h3><TriangleAlert aria-hidden /> Check before you share</h3><ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>
+        <div className="warning"><h3><TriangleAlert aria-hidden /> Check before you share</h3><ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>
       )}
       {notes?.map((note) => <p key={note} className="note">{note}</p>)}
       {report?.map(({ title, rows }) => (
@@ -51,7 +62,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
       {files.length > 1 && (
         <ul className="outputs">
           {files.map((file, index) => (
-            <li key={index}>{shows(file) && files.length <= 60 && <Preview file={file} />}<span className="file-name">{file.name}</span><small>{formatSize(file.bytes.length)}</small><button type="button" className="icon" aria-label={`Download ${file.name}`} onClick={() => save(file)}><Download /></button></li>
+            <li key={index}>{shows(file) && files.length <= 60 && <Preview file={file} />}<span className="file-name">{file.name}</span><small>{formatSize(file.bytes.length)}</small><button type="button" className="icon" aria-label={`Download ${file.name}`} onClick={() => save(file)}><Download aria-hidden /></button></li>
           ))}
         </ul>
       )}

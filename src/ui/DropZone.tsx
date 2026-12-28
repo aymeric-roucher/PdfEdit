@@ -2,6 +2,7 @@ import { FileUp, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { InputFile } from "../types";
 import { accepts, kinds, readFiles } from "./files";
+import { useSaid } from "./live";
 
 interface Props {
   accept: string[];
@@ -15,7 +16,10 @@ interface Props {
 
 const named = (files: File[]): string => files.map((file) => file.name).join(", ");
 
-export const Refused = ({ message }: { message: string }) => <div role="alert" className="problem"><TriangleAlert aria-hidden /><p>{message}</p></div>;
+export function Refused({ message }: { message: string }) {
+  useSaid(message);
+  return <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{message}</p></div>;
+}
 
 /** Takes files from the picker, from a drop anywhere on the page, or pasted. */
 export function DropZone({ accept, multiple, compact = false, label = "Add files", room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {

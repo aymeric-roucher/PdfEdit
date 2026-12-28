@@ -1,5 +1,5 @@
 import { Check, Search } from "lucide-react";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { SCREENS } from "../screens";
 import { SITE } from "../site";
 import { CATALOG, search, entryOf, SECTIONS, type Entry } from "../catalog";
@@ -14,6 +14,7 @@ import { GuideText } from "./GuideText";
 import { HOME_TITLE, pageTitle } from "./head";
 import { HeroPicture } from "./HeroPicture";
 import { Badge, Links, tint } from "./Links";
+import { focusOn, keepFocus } from "./live";
 import { go, usePath, useVisits } from "./router";
 import { PdfImage } from "./Thumbnail";
 
@@ -103,7 +104,7 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   if (tool.screen && !Screen) throw new Error(`The screen ${tool.screen} does not exist`);
   const [ready, setReady] = useState(false); // tools need a browser, so the page prepared in advance only has their text
   useEffect(() => setReady(true), []);
-  const waiting = <div className={maxFiles(tool) && tool.screen !== "workflow" ? "drop" : "space"} role="status" />; // a workflow asks for its steps before its files
+  const waiting = <div className={maxFiles(tool) && tool.screen !== "workflow" ? "drop" : "space"} />; // a workflow asks for its steps before its files
   const guide = useMemo(() => <Suspense><GuideText tool={tool} /></Suspense>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
   return (
     <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)}>
@@ -124,8 +125,16 @@ export function App({ initialPath }: { initialPath?: string }) {
   const visits = useVisits();
   const tool = toolById.get(path.slice(1));
   useEffect(() => { if (!tool) document.title = pageTitle(path === "/" ? HOME_TITLE : "This page does not exist"); }, [path, tool]); // a tool has its title in its guide
+  useEffect(keepFocus, []);
+  const arrived = useRef(`${path} ${visits}`);
+  useEffect(() => {
+    if (arrived.current === `${path} ${visits}`) return;
+    arrived.current = `${path} ${visits}`;
+    if (!document.activeElement!.matches("select")) focusOn(document.querySelector<HTMLElement>(location.hash === "#tools" ? "#tools h2" : "main h1")!); // the arrows of the keyboard go on in a list of tools
+  }, [path, visits]);
   return (
     <>
+      <p id="said" className="said" role="status" />
       <header className="top">
         <a href="/" className="brand"><img src="/favicon.svg" alt="" /> {SITE.name}</a>
         <nav aria-label="Main tools">{CATALOG.filter(({ name }) => COMMON.includes(name)).map((entry) => <a key={entry.name} href={address(entry)} style={tint(entry.color)} aria-current={tool && entryOf.get(tool.id) === entry ? "page" : undefined}>{entry.name}</a>)}</nav>

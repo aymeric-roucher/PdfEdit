@@ -8,6 +8,7 @@ import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
 import { canPreview, LivePreview } from "./LivePreview";
 import { accepts } from "./files";
+import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
 import { useFiles } from "./useFiles";
 
@@ -18,6 +19,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const [progress, setProgress] = useState<{ fraction: number; label?: string } | null>(null);
   const [result, setResult] = useState<Result | null>(null);
   const [problem, setProblem] = useState("");
+  useSaid(problem);
   const [leftOut, setLeftOut] = useState("");
   const running = useRef<AbortController | null>(null);
   const [shown, setShown] = useState(tool);
@@ -38,13 +40,14 @@ export function GenericTool({ tool }: { tool: Tool }) {
   async function run(): Promise<void> {
     setProblem("");
     setProgress({ fraction: 0 });
+    say("Working");
     const current = running.current = new AbortController();
     try {
       setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), options, (fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal));
-      scrollTo({ top: 0, behavior: "smooth" });
+      scrollTo({ top: 0 });
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
-      if ((error as Error).name === "AbortError") return;
+      if ((error as Error).name === "AbortError") return say("Stopped");
       setProblem(isUserError(error) ? (error as Error).message : `Something went wrong with this file: ${(error as Error).message}`);
       if (!isUserError(error)) throw error;
     } finally {
@@ -72,13 +75,13 @@ export function GenericTool({ tool }: { tool: Tool }) {
       <form className="panel" onSubmit={(event) => { event.preventDefault(); if (!missing) void run(); }}>
         {tool.fields && <Fields fields={tool.fields} options={options} onChange={setOptions} />}
         {problem && (
-          <div role="alert" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
+          <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
             {max > 0 && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
           </div>
         )}
         {progress ? (
-          <div className="progress" role="status">
-            <progress value={progress.fraction || undefined} max={1} />
+          <div className="progress">
+            <progress aria-label="Progress" value={progress.fraction || undefined} max={1} />
             <span>{progress.label ?? "Working"}</span>
             <button type="button" className="button quiet" onClick={() => running.current!.abort()}>Stop</button>
           </div>
