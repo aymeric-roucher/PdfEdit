@@ -1,0 +1,110 @@
+import { Check, Download, EyeOff, Undo2 } from "lucide-react";
+import type { Hunspell } from "hunspell-wasm";
+import { useEffect, useMemo, useState } from "react";
+import { textOf, type TextBlock } from "../engine/edit-types";
+import { languageName, languageOf } from "../smart/language";
+import { DICTIONARIES, loadDictionary, mistakesIn } from "../smart/spelling";
+import type { Tool } from "../types";
+import { save } from "../ui/files";
+import type { OpenFile } from "../ui/useFiles";
+import { NoText } from "./Ask";
+import { areasOf, replaceMatches } from "./editor/FindPanel";
+import type { Editor } from "./editor/store";
+import { OnePdf } from "./shared";
+import { SidePage } from "./SidePage";
+import { hasText, useTexts, useVersion, wholeText } from "./texts";
+import "./Spellcheck.css";
+
+interface Found { page: number; id: string; start: number; end: number; before: string; after: string }
+interface Word { word: string; name: boolean; places: Found[] }
+
+function wordsOf(editor: Editor, dictionary: Hunspell): Word[] {
+  const words = new Map<string, Word>();
+  for (const page of editor.sizes.keys()) for (const [id, block] of editor.texts(page)) {
+    if (block.locked) continue;
+    const text = textOf(block);
+    for (const { word, name, start, end } of mistakesIn(text, dictionary)) {
+      if (!words.has(word)) words.set(word, { word, name: true, places: [] });
+      const known = words.get(word)!;
+      known.name &&= name;
+      known.places.push({ page, id, start, end, before: text.slice(Math.max(0, start - 30), start), after: text.slice(end, end + 30) });
+    }
+  }
+  return [...words.values()];
+}
+
+/** A word to look at, with what it could be. */
+function Row({ editor, dictionary, item: { word, places }, onSee, onIgnore, onReplaced }: { editor: Editor; dictionary: Hunspell; item: Word; onSee: (place: Found) => void; onIgnore: () => void; onReplaced: () => void }) {
+  const [own, setOwn] = useState("");
+  const [at, setAt] = useState(0);
+  const suggestions = useMemo(() => dictionary.getSpellingSuggestions(word.replaceAll("’", "'")).slice(0, 4), [word]);
+  const place = places[at % places.length]!;
+  const replace = (by: string) => { onReplaced(); void replaceMatches(editor, places, by); };
+  return (
+    <li className="mistake">
+      <button type="button" className="context" onClick={() => { onSee(place); setAt(at + 1); }}><span>{place.before}<mark>{word}</mark>{place.after}</span><small>Page {place.page + 1}{places.length > 1 && `, ${places.length} times`}</small></button>
+      <div className="row">
+        {suggestions.map((one) => <button key={one} type="button" className="button" onClick={() => replace(one)}>{one}</button>)}
+        <form className="own" onSubmit={(event) => { event.preventDefault(); if (own.trim()) replace(own.trim()); }}><input type="text" aria-label={`Write ${word} otherwise`} placeholder="Other" value={own} onChange={(event) => setOwn(event.target.value)} />{own.trim() && <button className="icon" aria-label="Replace"><Check /></button>}</form>
+        <button type="button" className="icon" aria-label={`Ignore ${word}`} title="Ignore" onClick={onIgnore}><EyeOff /></button>
+      </div>
+    </li>
+  );
+}
+
+const SHOWN = 60; // finding suggestions takes time
+
+function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
+  const version = useVersion(editor);
+  const [language, setLanguage] = useState(() => {
+    const guessed = languageOf(wholeText(editor));
+    return DICTIONARIES.includes(guessed) ? guessed : /^en-(?!US)/.test(navigator.language) ? "en-GB" : "en-US";
+  });
+  const [loaded, setLoaded] = useState<{ language: string; dictionary: Hunspell } | null>(null);
+  const [ignored, setIgnored] = useState<Set<string>>(new Set());
+  const [place, setPlace] = useState<Found | null>(null);
+  const [page, setPage] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const dictionary = loaded?.language === language ? loaded.dictionary : null;
+  useEffect(() => {
+    let alive = true;
+    void loadDictionary(language).then((made) => { if (alive) setLoaded({ language, dictionary: made }); });
+    return () => { alive = false; };
+  }, [language]);
+  useEffect(() => () => loaded?.dictionary.dispose(), [loaded]);
+
+  const words = useMemo(() => (dictionary ? wordsOf(editor, dictionary) : []), [dictionary, editor.changes]);
+  const left = words.filter(({ word }) => !ignored.has(word)), sure = left.filter(({ name }) => !name), names = left.filter(({ name }) => name);
+  const marks = useMemo(() => { const block = place && editor.object(place); return block?.kind === "text" && place!.page === (page ?? 0) ? areasOf(block as TextBlock, place!.start, place!.end) : []; }, [place, page, version]);
+
+  async function download(): Promise<void> {
+    setSaving(true);
+    const { bytes } = await editor.save().finally(() => setSaving(false));
+    save({ name: file.name.replace(/(\.pdf)?$/i, "-corrected.pdf"), bytes, type: "application/pdf" });
+  }
+  const list = (items: Word[]) => <ul className="mistakes">{items.slice(0, SHOWN).map((item) => <Row key={item.word} editor={editor} dictionary={dictionary!} item={item} onSee={(seen) => { setPlace(seen); setPage(seen.page); }} onIgnore={() => setIgnored(new Set([...ignored, item.word]))} onReplaced={() => setPlace(null)} />)}</ul>;
+  return (
+    <div className="beside">
+      <div className="ask">
+        <div className="row"><label className="wanted">Language <select value={language} onChange={(event) => { setPlace(null); setLanguage(event.target.value); }}>{DICTIONARIES.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
+          {editor.canUndo && <><button type="button" className="button" onClick={() => editor.undo()}><Undo2 aria-hidden /> Undo</button><button type="button" className="button primary" disabled={saving} onClick={() => void download()}><Download aria-hidden /> {saving ? "Saving" : "Download"}</button></>}</div>
+        {!dictionary ? <p role="status" className="muted">Loading the dictionary</p> : <p role="status"><b>{sure.length ? `${sure.length} word${sure.length > 1 ? "s" : ""} to check` : "No spelling mistake found"}</b></p>}
+        {dictionary && list(sure)}
+        {sure.length > SHOWN && <p className="muted">The first {SHOWN} are shown. The others follow as you go.</p>}
+        {names.length > 0 && <details className="names"><summary>{names.length} unknown name{names.length > 1 ? "s" : ""}</summary>{list(names)}</details>}
+        <small>This finds words that are not in the dictionary, not grammar mistakes.</small>
+      </div>
+      <SidePage file={file} page={page} onPage={(next) => { setPlace(null); setPage(next); }} onClose={() => setPage(null)} marks={marks} editor={editor} />
+    </div>
+  );
+}
+
+function Reading({ file }: { file: OpenFile }) {
+  const editor = useTexts(file);
+  if (!editor) return <p role="status" className="muted center-text">Reading {file.name}</p>;
+  return hasText(editor) ? <Checking file={file} editor={editor} /> : <NoText file={file} />;
+}
+
+export default function Spellcheck({ tool }: { tool: Tool }) {
+  return <OnePdf tool={tool}>{(file) => <Reading key={file.key} file={file} />}</OnePdf>;
+}

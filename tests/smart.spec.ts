@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { wordsOf, type PlacedWord } from "../src/engine/text-layer";
 import { makeScan } from "./scan";
 
-const firstPage = (bytes: Uint8Array) => mupdf.Document.openDocument(bytes, "application/pdf").asPDF()!.loadPage(0);
+const firstPage = (bytes: Uint8Array) => mupdf.Document.openDocument(bytes, "application/pdf").asPDF()!.loadPage(0) as mupdf.PDFPage;
 
 /** Where words go when their page is turned around its center. */
 function turnWords(words: PlacedWord[], degrees: number, [width, height]: number[]): PlacedWord[] {
@@ -80,3 +80,56 @@ for (const [language, sentence] of Object.entries(SENTENCES)) {
     expect(found.length / words.length).toBeGreaterThan(0.75);
   });
 }
+
+/** A page that cannot hold these words without a mistake. */
+async function printed(page: import("@playwright/test").Page, html: string): Promise<Buffer> {
+  const printer = await page.context().newPage();
+  await printer.setContent(`<body style="font: 15px/1.6 Georgia">${html}`);
+  const bytes = await printer.pdf({ format: "A4" });
+  await printer.close();
+  return bytes;
+}
+
+test("corrects the spelling on the page", async ({ page }) => {
+  const buffer = await printed(page, "<p>Nous avons discutté du <b>calandrier</b> avec l'éqipe. Le calandrier sera envoyé demain à Mme Kowalczyk.</p>");
+  await page.goto("/spellcheck-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "note.pdf", mimeType: "application/pdf", buffer });
+  await expect(page.getByText("3 words to check")).toBeVisible({ timeout: 20_000 });
+  for (const good of ["discuté", "calendrier", "équipe"]) await page.getByRole("button", { name: good, exact: true }).click();
+  await expect(page.getByText("No spelling mistake found")).toBeVisible();
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download" }).click();
+  const text = firstPage(readFileSync(await (await download).path())).toStructuredText("").asText().replace(/\s+/g, " ");
+  expect(text).toContain("Nous avons discuté du calendrier avec l'équipe. Le calendrier sera envoyé demain à Mme Kowalczyk.");
+});
+
+test("reads aloud one sentence after the other, and shows it on the page", async ({ page }) => {
+  await page.addInitScript(() => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    speechSynthesis.getVoices = () => [{ name: "Cloud", lang: "en-GB", voiceURI: "cloud", localService: false, default: true }, { name: "Local", lang: "en-GB", voiceURI: "local", localService: true, default: false }];
+    window.SpeechSynthesisUtterance = class { constructor(readonly text: string) {} } as never;
+    speechSynthesis.speak = (words) => { said.push(`${words.voice!.name}: ${words.text}`); setTimeout(() => words.onend?.(new Event("end") as SpeechSynthesisEvent), 300); };
+    speechSynthesis.cancel = () => {};
+  });
+  const buffer = await printed(page, "<p>The first sentence is here. The second one is not far.</p>");
+  await page.goto("/pdf-to-speech");
+  await page.getByTestId("file-input").setInputFiles({ name: "note.pdf", mimeType: "application/pdf", buffer });
+  await page.getByRole("button", { name: "Listen" }).click();
+  await expect(page.locator("[aria-current]", { hasText: "The second one" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Listen" })).toBeVisible();
+  // A voice of the cloud would send the text away.
+  expect(await page.evaluate(() => (window as unknown as { said: string[] }).said)).toEqual(["Local: The first sentence is here.", "Local: The second one is not far."]);
+});
+
+test.describe("before a model is there", () => {
+  const cases: [address: string, name: string, mimeType: string][] = [["chat-pdf", "note.pdf", "application/pdf"], ["speech-to-text", "note.wav", "audio/wav"]];
+  for (const [address, name, mimeType] of cases) test(`${address} says how large it is, and asks`, async ({ page }) => {
+    const asked: string[] = [];
+    await page.context().route(/huggingface\.co/, (route) => { asked.push(route.request().url()); return route.abort(); });
+    await page.goto(`/${address}`);
+    await page.getByTestId("file-input").setInputFiles({ name, mimeType, buffer: name.endsWith("pdf") ? readFileSync("tests/fixtures/latex.pdf") : Buffer.from("RIFF") });
+    await expect(page.getByRole("button", { name: /^Download \([\d.]+ [MG]B\)$/ })).toBeVisible({ timeout: 20_000 });
+    expect(asked).toEqual([]);
+  });
+});

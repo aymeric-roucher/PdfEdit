@@ -1,5 +1,5 @@
 import react from "@vitejs/plugin-react";
-import { type Plugin } from "vite";
+import { defaultClientConditions, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import { relay } from "./functions/relay";
 
@@ -18,6 +18,7 @@ const relayPlugin: Plugin = {
 
 export default defineConfig({
   plugins: [react(), relayPlugin],
+  resolve: { conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions] }, // its engine is in public/, packed
   server: { port: 5199, strictPort: true, headers },
   preview: { port: 5198, strictPort: true, headers },
   worker: { format: "es" },

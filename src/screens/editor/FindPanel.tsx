@@ -24,7 +24,7 @@ function checksum(text: string): boolean {
   return text.length >= 15 && text.length <= 34 && [...digits].reduce((rest, digit) => (rest * 10 + Number(digit)) % 97, 0) === 1;
 }
 
-interface Match extends Place {
+export interface Match extends Place {
   start: number; // in the text of the paragraph
   end: number;
   text: string;
@@ -33,7 +33,7 @@ interface Match extends Place {
 }
 
 /** Where a part of the text of a paragraph is on the page. */
-function areasOf(block: TextBlock, start: number, end: number): Box[] {
+export function areasOf(block: TextBlock, start: number, end: number): Box[] {
   const areas: Box[] = [], text = textOf(block);
   let at = 0, line = 0;
   for (const { text: letters, xs, right, line: own, style } of block.fragments) {
@@ -51,6 +51,23 @@ function areasOf(block: TextBlock, start: number, end: number): Box[] {
 }
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s+");
+
+/** Write other words at some places. Returns the letters that the fonts of the PDF do not have. */
+export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | "id" | "start" | "end">[], words: string): Promise<string> {
+  const pages: Record<number, PageChanges> = {}, letters = new Set<string>();
+  for (const [, group] of Map.groupBy(list, ({ page, id }) => `${page} ${id}`)) {
+    const { page, id } = group[0]!, block = editor.object({ page, id }) as TextBlock;
+    await editor.fonts.loadFor([block]);
+    const spans = spansOf(editor.fonts, block), all = spans.map(({ text }) => text).join(""), places: number[] = []; // without the hidden hyphens, as it was searched
+    [...all].forEach((letter, index) => { if (letter !== SOFT_HYPHEN) places.push(index); });
+    const ranges = group.sort((a, b) => a.start - b.start).map(({ start, end }): [number, number] => [places[start]!, places[end - 1]! + 1]);
+    const next = await layOut(editor.fonts, { ...block, spans: replaceIn(spans, ranges, words) });
+    for (const { style } of next.spans!) { const font = editor.fonts.ready.get(style.font)!; for (const letter of words) if (letter.trim() && !font.own.includes(letter)) letters.add(letter); }
+    pages[page] = { ...pages[page], [id]: next.fragments.length ? next : null };
+  }
+  editor.commit(pages);
+  return [...letters].join("");
+}
 
 export function FindPanel({ editor, redacting }: { editor: Editor; redacting: boolean }) {
   const [query, setQuery] = useState(""), [words, setWords] = useState(""), [matchCase, setMatchCase] = useState(false), [kinds, setKinds] = useState<string[]>([]);
@@ -89,20 +106,9 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
 
   async function replace(list: Match[]): Promise<void> {
     setBusy(true);
-    const pages: Record<number, PageChanges> = {}, letters = new Set<string>();
-    for (const [, group] of Map.groupBy(list, ({ page, id }) => `${page} ${id}`)) {
-      const { page, id } = group[0]!, block = editor.object({ page, id }) as TextBlock;
-      await editor.fonts.loadFor([block]);
-      const spans = spansOf(editor.fonts, block), all = spans.map(({ text }) => text).join(""), places: number[] = []; // without the hidden hyphens, as it was searched
-      [...all].forEach((letter, index) => { if (letter !== SOFT_HYPHEN) places.push(index); });
-      const ranges = group.sort((a, b) => a.start - b.start).map(({ start, end }): [number, number] => [places[start]!, places[end - 1]! + 1]);
-      const next = await layOut(editor.fonts, { ...block, spans: replaceIn(spans, ranges, words) });
-      for (const { style } of next.spans!) { const font = editor.fonts.ready.get(style.font)!; for (const letter of words) if (letter.trim() && !font.own.includes(letter)) letters.add(letter); }
-      pages[page] = { ...pages[page], [id]: next.fragments.length ? next : null };
-    }
-    editor.commit(pages);
+    const letters = await replaceMatches(editor, list, words);
     setBusy(false);
-    setDone(`${list.length} replaced.${letters.size ? ` This PDF does not have “${[...letters].join("")}”: a similar font draws it.` : ""}`);
+    setDone(`${list.length} replaced.${letters ? ` This PDF does not have “${letters}”: a similar font draws it.` : ""}`);
   }
 
   function redact(list: Match[]): void {
