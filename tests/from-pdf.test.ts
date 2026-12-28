@@ -189,15 +189,15 @@ function statement(): Uint8Array {
 
 /** Letters that a font draws from left to right, though they are read from right to left: "رقم العقد (نسخة) 2026.", with a sign for two letters, and each word on its own as programs write them. */
 function arabic(): Uint8Array {
-  const letters = ["", ".", "2", "0", "6", " ", ")", "ة", "خ", "س", "ن", "(", "د", "ق", "ع", "لا", "م", "ر"];
+  const letters = ["", ".", "2", "0", "6", " ", ")", "ة", "خ", "س", "ن", "(", "د", "ق", "ع", "لا", "م", "ر", "-"];
   const hex = (text: string): string => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at).toString(16).padStart(4, "0")).join("");
   const map = `/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /A def /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange ${letters.length - 1} beginbfchar ${letters.slice(1).map((letter, at) => `<${(at + 1).toString(16).padStart(2, "0")}> <${hex(letter)}>`).join(" ")} endbfchar endcmap end end`;
   const line = (words: string[], y: number): string => { let x = 300; return words.map((word) => { const codes = word.split(" ").map(Number); x += 6 * codes.length; return `BT /F 12 Tf ${x - 6 * codes.length} ${y} Td <${codes.map((code) => code.toString(16).padStart(2, "0")).join("")}> Tj ET`; }).join("\n"); };
   return writePdf({
     1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>",
     3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>",
-    4: ["", line(["1", "2 3 2 4", "5", "11 7 8 9 10 6", "5", "12 13 14 15", "5", "16 13 17"], 700)],
-    5: `<</Type/Font/Subtype/TrueType/BaseFont/Arial/FirstChar 0/LastChar 17/Widths[${letters.map(() => 500).join(" ")}]/ToUnicode 6 0 R/FontDescriptor 7 0 R>>`,
+    4: ["", line(["1", "2 3 2 4", "5", "11 7 8 9 10 6", "5", "12 13 14 15", "5", "16 13 17"], 700) + "\n" + line(["3 4", "18", "2 3 2 4", "5", "16 13 17"], 660)],
+    5: `<</Type/Font/Subtype/TrueType/BaseFont/Arial/FirstChar 0/LastChar 18/Widths[${letters.map(() => 500).join(" ")}]/ToUnicode 6 0 R/FontDescriptor 7 0 R>>`,
     6: ["", map],
     7: "<</Type/FontDescriptor/FontName/Arial/Flags 4/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 900/Descent -200/CapHeight 700/StemV 80>>",
   });
@@ -237,9 +237,25 @@ test("a table without lines keeps its rows and its columns from page to page", a
   expect([rows[0], rows[37], rows[39], rows[79]]).toEqual(["Date,Description,Paid out,Paid in,Balance", '09 Nov 2026,Card payment SHOP 0042,259.47,,"2,137.11"', '11 Nov 2026,Salary ACME LTD,,"2,450.00","4,139.11"', '23 Nov 2026,Salary ACME LTD,,"2,450.00","8,179.11"']);
 });
 
+const PRICES = (x: number, y: number): Placed[] => ["Tea", "Coffee", "Fresh juice", "Water"].flatMap((name, row): Placed[] => [[x, y + 16 * row, name], [x + 200, y + 16 * row, `${row + 2}.50`, "right"]]);
+test.each<[text: string, texts: Placed[], expected: string]>([
+  ["an address above a table", [
+    [40, 50, "Mr John Example"], [390, 50, "Account 00012345"], [40, 62, "12 Lilac Street"], [390, 62, "March 2026"], [40, 95, "Date"], [90, 95, "Label"], [410, 95, "Debit"], [490, 95, "Credit"], [90, 111, "Opening balance"], [555, 111, "1204.55", "right"],
+    ...[["12.30", 479], ["30.07", 555], ["47.84", 479], ["65.61", 479]].flatMap(([amount, x], row): Placed[] => [[40, 127 + 16 * row, "01/03"], [90, 127 + 16 * row, "Card payment at the bakery on the main street of town"], [Number(x), 127 + 16 * row, String(amount), "right"]]),
+  ], "Date\tLabel\tDebit\tCredit\n\tOpening balance\t\t1204.55\n01/03\tCard payment at the bakery on the main street of town\t12.30\t\n01/03\tCard payment at the bakery on the main street of town\t\t30.07\n"],
+  ["two lists of prices side by side", [...PRICES(40, 100), ...PRICES(320, 106)], "Tea\t2.50\nCoffee\t3.50\nFresh juice\t4.50\nWater\t5.50\n\nTea\t2.50\nCoffee\t3.50\n"],
+  ["totals under a table", [
+    ...["Item", "Window", "Door", "Lock"].flatMap((name, row): Placed[] => [[40, 100 + 16 * row, name], [420, 100 + 16 * row, row ? String(row) : "Qty", "right"], [429, 100 + 16 * row, row ? "120.50" : "Rate"], [555, 100 + 16 * row, row ? `${row}20.50` : "Total", "right"]]),
+    [400, 172, "Total net"], [555, 172, "660.50", "right"], [400, 188, "Tax"], [555, 188, "132.10", "right"], [400, 204, "Total due"], [555, 204, "792.60", "right"],
+  ], "Lock\t3\t120.50\t320.50\n\nTotal net\t660.50\nTax\t132.10\nTotal due\t792.60\n"],
+  ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
+])("the columns of %s are kept apart", async (_, texts, expected) => {
+  expect(inside((await convert("pdf-to-text", "file", place([texts]))).files[0]!)).toContain(expected);
+});
+
 test("Arabic is read from right to left, with its numbers, its brackets and its direction in Word", async () => {
   const line = "رقم لاعقد (نسخة) 2026.";
-  expect(inside((await convert("pdf-to-text", "arabic", arabic())).files[0]!)).toBe(`${line}\n`);
+  expect(inside((await convert("pdf-to-text", "arabic", arabic())).files[0]!)).toBe(`${line}\n\nرقم 2026-06\n`);
   const document = inside((await convert("pdf-to-word", "arabic", arabic())).files[0]!);
   expect(document).toMatch(/<w:bidi\/>/);
   expect(document.replace(/<\/w:p>.*/s, "").replace(/<[^>]*>/g, "")).toContain(line);
