@@ -1,6 +1,6 @@
 import { strToU8, zipSync, type Zippable } from "fflate";
 import type { Border, Cell, Paragraph, Picture, Run } from "../../engine/layout";
-import { escapeXml, RTL, sizeOf } from "./shared";
+import { escapeXml, sizeOf } from "./shared";
 
 const SPACES = Object.entries({
   office: "urn:oasis:names:tc:opendocument:xmlns:office:1.0", style: "urn:oasis:names:tc:opendocument:xmlns:style:1.0", text: "urn:oasis:names:tc:opendocument:xmlns:text:1.0", table: "urn:oasis:names:tc:opendocument:xmlns:table:1.0",
@@ -85,12 +85,11 @@ export function fontProperties(style: Pick<Run["style"], "font" | "color" | "bol
 
 const textProperties = (paragraph: Paragraph, run: Run, scale: number): string => xml("style:text-properties", {
   ...fontProperties(run.style, sizeOf(paragraph, run) * scale),
-  "style:text-underline-style": run.style.underline ? "solid" : "none", "style:text-line-through-style": run.style.strike ? "solid" : undefined,
+  "style:text-underline-style": run.style.underline ? "solid" : "none", "style:text-line-through-style": run.style.strike ? "solid" : undefined, "fo:background-color": run.style.highlight,
   "style:text-position": run.style.rise ? `${run.style.rise > 0 ? "super" : "sub"} 62%` : undefined,
 });
 
 export const ALIGN = { left: "start", right: "end", center: "center", justify: "justify" };
-export const isRtl = (paragraph: Paragraph): boolean => paragraph.runs.some((run) => RTL.test(run.text));
 
 export function borderProperties(borders: Cell["borders"]): Record<string, string> {
   const line = (border: Border | undefined): string => (border ? `${pt(Math.max(0.25, border.width))} solid ${border.color}` : "none");

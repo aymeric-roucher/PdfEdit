@@ -3,7 +3,7 @@ import { paragraphsOf, width, type Block, type DocumentLayout, type Paragraph, t
 import { mupdf, openPdf, type Pdf } from "../../engine/pdf";
 import type { Op } from "../../types";
 import { pageSvg } from "./images";
-import { base64, cellText, documentOp, encode, escapeXml, flowOf, isCode, RTL } from "./shared";
+import { base64, cellText, documentOp, encode, escapeXml, flowOf, isCode, isRtl } from "./shared";
 
 interface Target {
   source: (picture: Picture) => string; // the attributes that say where a picture is
@@ -25,6 +25,7 @@ export class HtmlWriter {
       if (style.italic) content = `<em>${content}</em>`;
       if (style.bold && !heading) content = `<strong>${content}</strong>`;
       if (style.strike) content = `<s>${content}</s>`;
+      if (style.highlight && !this.target.simple) content = `<span style="background:${style.highlight}">${content}</span>`;
       if (style.link) return `<a href="${escapeXml(style.link)}">${content}</a>`;
       if (style.underline) content = `<u>${content}</u>`;
       return style.color === color || this.target.simple || (!fill && isLight(style.color)) ? content : `<span style="color:${style.color}">${content}</span>`;
@@ -37,8 +38,8 @@ export class HtmlWriter {
   private color?: string;
 
   private look(paragraph: Paragraph): string {
-    const align = paragraph.align === "center" || paragraph.align === "right" ? paragraph.align : "";
-    return `${paragraph.runs.some((run) => RTL.test(run.text)) ? ' dir="rtl"' : ""}${align && (this.target.simple ? ` align="${align}"` : ` style="text-align:${align}"`)}`;
+    const align = paragraph.align === "center" || paragraph.align === (paragraph.rtl ? "left" : "right") ? paragraph.align : "";
+    return `${paragraph.rtl ? ' dir="rtl"' : ""}${align && (this.target.simple ? ` align="${align}"` : ` style="text-align:${align}"`)}`;
   }
 
   blocks(blocks: Block[], fill = ""): string {
@@ -63,7 +64,7 @@ export class HtmlWriter {
       return `<${name}${this.look(block)}>${this.inline(block, block.level > 0, fill)}</${name}>`;
     }
     if (block.kind === "separator") return "<hr/>";
-    if (block.kind === "picture") return `<p><img ${source(block)} alt=""${simple ? "" : ` style="width:${Math.round(width(block.box) * 4 / 3)}px"`}/></p>`;
+    if (block.kind === "picture") return `<p><img ${source(block)} alt="${escapeXml(block.words ?? "")}"${simple ? "" : ` style="width:${Math.round(width(block.box) * 4 / 3)}px"`}/></p>`;
     if (block.kind === "columns") return simple ? block.columns.map((column) => this.blocks(column.blocks)).join("\n") : `<div class="side">${block.columns.map((column) => `<div style="flex:${Math.round(width(column.box))}">${this.blocks(column.blocks, fill)}</div>`).join("")}</div>`;
     if (!block.frame) return this.table(block, fill);
     const [cell] = block.cells;
@@ -104,7 +105,7 @@ export class HtmlWriter {
       });
       return `<tr>${cells.join("")}</tr>`;
     });
-    const written = `<table${simple ? ' border="1" cellpadding="4"' : lined ? ' class="lined"' : ""}>${rows.join("\n")}</table>`;
+    const written = `<table${isRtl([table]) ? ' dir="rtl"' : ""}${simple ? ' border="1" cellpadding="4"' : lined ? ' class="lined"' : ""}>${rows.join("\n")}</table>`;
     return simple ? written : `<div class="wide">${written}</div>`;
   }
 }
@@ -135,7 +136,7 @@ ${body}
 </html>
 `);
 
-const flowing = documentOp({ extension: "html", type: "text/html" }, (layout, _options, file) => {
+const flowing = documentOp({ extension: "html", type: "text/html", flowing: true }, (layout, _options, file) => {
   const writer = new HtmlWriter(layout, { source: ({ bytes, type }) => `src="data:${type};base64,${base64(bytes)}"` });
   const style = `body{max-width:46rem;margin:2rem auto;padding:0 1rem;font:1.05rem/1.6 "${layout.bodyFont}",${isSerif(layout) ? "Georgia,serif" : "system-ui,sans-serif"};color:#222;background:#fff}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.6em 0 .5em}${STYLE}.wide{overflow-x:auto}.side{display:flex;flex-wrap:wrap;gap:0 2rem}.side>div{min-width:min(14rem,100%)}`;
   return page(layout.language, layout.title || file.name.replace(/\.pdf$/i, ""), style, writer.blocks(flowOf(layout.pages)));

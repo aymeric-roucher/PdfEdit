@@ -1,6 +1,6 @@
 import { height, width, type Block, type Box, type Cell, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { Lists, partsOf, settle, sidesOf, stylesOf, type Part, type Place } from "./document";
-import { ALIGN, borderProperties, fontProperties, isRtl, Package, pt, rowCells, xml } from "./opendocument";
+import { alignOf, Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, type Part, type Place } from "./document";
+import { ALIGN, borderProperties, fontProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { documentOp, escapeXml, localeOf, withPageNumber } from "./shared";
 
 interface More {
@@ -32,20 +32,20 @@ class Writer {
   }
 
   private paragraph(paragraph: Paragraph, place: Place, more: More): string | Item {
-    const { align, tabs, level, list } = paragraph;
+    const { tabs, level, list } = paragraph;
     const { before, left, right, first, line, exact } = settle(paragraph, place);
     const { page } = more;
     const numbered = (text: string): string => withPageNumber(text, page!.number, this.layout.pages.length).map((part) => ("text" in part ? escapeXml(part.text) : `<text:page-${part.field === "page" ? "number" : "count"}/>`)).join("");
     const content = (more.before ?? "") + this.file.runs(paragraph, 1, page && numbered);
-    const stops = tabs.length ? xml("style:tab-stops", {}, tabs.map((tab) => xml("style:tab-stop", { "style:position": pt(tab.at - place.left - left), "style:type": tab.align === "right" ? "right" : undefined })).join("")) : "";
+    const stops = tabs.length ? xml("style:tab-stops", {}, tabs.map((tab) => xml("style:tab-stop", { "style:position": pt(tabPlace(paragraph, tab.at, place) - (paragraph.rtl ? right : left)), "style:type": tab.align === "right" ? "right" : undefined })).join("")) : "";
     const style = this.style({
-      "fo:text-align": ALIGN[align], "fo:margin-top": pt(before), "fo:margin-left": list ? undefined : pt(left), "fo:margin-right": pt(right), "fo:text-indent": list ? undefined : pt(first),
-      ...(line ? { [exact ? "fo:line-height" : "style:line-height-at-least"]: pt(line) } : {}), "style:writing-mode": isRtl(paragraph) ? "rl-tb" : undefined,
+      "fo:text-align": ALIGN[alignOf(paragraph)], "fo:margin-top": pt(before), "fo:margin-left": list ? undefined : pt(left), "fo:margin-right": pt(right), "fo:text-indent": list ? undefined : pt(first),
+      ...(line ? { [exact ? "fo:line-height" : "style:line-height-at-least"]: pt(line) } : {}), "style:writing-mode": paragraph.rtl ? "rl-tb" : undefined,
     }, more, level ? `Heading_20_${level}` : undefined, stops);
     if (level) return xml("text:h", { "text:style-name": style, "text:outline-level": level }, content);
     const written = xml("text:p", { "text:style-name": style }, content);
     if (!list) return written;
-    const item = this.lists.use(paragraph, place.left);
+    const item = this.lists.use(paragraph, place);
     const { found } = this.lists;
     const levels = found[item.list]!.map((one) => {
       const position = xml("style:list-level-properties", { "text:list-level-position-and-space-mode": "label-alignment" }, xml("style:list-level-label-alignment", { "text:label-followed-by": "listtab", "text:list-tab-stop-position": pt(one.left), "fo:text-indent": pt(-one.hanging), "fo:margin-left": pt(one.left) }));
@@ -175,7 +175,7 @@ class Writer {
   }
 }
 
-export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.opendocument.text" }, (layout) => {
+export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.opendocument.text", drawsTurned: true }, (layout) => {
   const writer = new Writer(layout);
   const { file, body, titles } = writer;
   const kinds: { layout: string; master: string }[] = [];

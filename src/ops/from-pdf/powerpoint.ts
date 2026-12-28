@@ -23,7 +23,7 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
         const { fill, border, radius } = item;
         target.addShape(radius ? "roundRect" : "rect", { ...place, fill: fill ? { color: hex(fill) } : { type: "none" }, line: border ? { color: hex(border.color), width: border.width * slide.scale } : { type: "none" }, rectRadius: radius ? inches(radius * slide.scale) : undefined });
       } else if (item.kind === "picture") {
-        target.addImage({ ...place, data: `${item.picture.type};base64,${base64(item.picture.bytes)}` });
+        target.addImage({ ...place, data: `${item.picture.type};base64,${base64(item.picture.bytes)}`, altText: item.picture.words });
       } else if (item.kind === "table") {
         target.addTable(tableRows(item.table, slide.scale), { x: place.x, y: place.y, w: place.w, colW: steps(item.table.columns, slide.scale), rowH: steps(item.table.rows, slide.scale) });
       } else if (item.angle) {
@@ -51,7 +51,7 @@ function runsOf(paragraphs: Paragraph[], scale: number): PptxGenJS.TextProps[] {
       ? { type: "number", style: list.marker.endsWith(")") ? "arabicParenR" : "arabicPeriod", numberStartAt: Number(ordered[0]), indent: Math.max(9, -indent * scale) }
       : list.ordered ? undefined : { characterCode: list.marker.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"), indent: Math.max(9, -indent * scale) };
     const shared: PptxGenJS.TextPropsOptions = {
-      align: paragraph.align, bullet, indentLevel: list?.level || undefined,
+      align: paragraph.align, rtlMode: paragraph.rtl, bullet, indentLevel: list?.level || undefined,
       paraSpaceBefore: index ? spaceAbove(paragraphs[index - 1]!, paragraph) * scale : undefined,
       lineSpacing: lines.length > 1 ? leading * scale : undefined,
     };

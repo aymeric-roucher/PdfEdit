@@ -1,6 +1,6 @@
 import { height, width, type Block, type Border, type Box, type Cell, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Run, type Style } from "../../engine/layout";
-import { Lists, partsOf, settle, sidesOf, stylesOf, type Place } from "./document";
-import { documentOp, encode, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
+import { Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, type Place } from "./document";
+import { documentOp, encode, localeOf, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
 /** RTF is written with plain letters. The others are their code in Windows, or a number of 16 bits with its sign. */
@@ -42,7 +42,7 @@ class Writer {
   }
 
   look(style: Style, size: number): string {
-    return `\\f${this.font(style.font)}\\fs${Math.round(size * 2)}\\cf${this.color(style.color)}${style.bold ? "\\b" : ""}${style.italic ? "\\i" : ""}${style.underline ? "\\ul" : ""}${style.strike ? "\\strike" : ""}${style.rise > 0 ? "\\super" : style.rise < 0 ? "\\sub" : ""}`;
+    return `\\f${this.font(style.font)}\\fs${Math.round(size * 2)}\\cf${this.color(style.color)}${style.bold ? "\\b" : ""}${style.italic ? "\\i" : ""}${style.underline ? "\\ul" : ""}${style.strike ? "\\strike" : ""}${style.rise > 0 ? "\\super" : style.rise < 0 ? "\\sub" : ""}${style.highlight ? `\\chcbpat${this.color(style.highlight)}` : ""}`;
   }
 
   private run(paragraph: Paragraph, run: Run, page?: PageLayout): string {
@@ -55,13 +55,13 @@ class Writer {
   private paragraph(paragraph: Paragraph, place: Place, more: More): string {
     const { align, tabs, level, list } = paragraph;
     const { before, left, right, first, line, exact } = settle(paragraph, place);
-    const item = list && this.lists.use(paragraph, place.left);
+    const item = list && this.lists.use(paragraph, place);
     const own = item && this.lists.found[item.list]!.find((one) => one.level === item.level)!;
     return [
-      own ? `{\\listtext\\pard\\plain ${escape(list.marker)}\\tab}` : "", start(more), level ? `\\s${level}\\outlinelevel${level - 1}\\keepn` : "", ALIGN[align], RTL.test(paragraph.runs.map((run) => run.text).join("")) ? "\\rtlpar" : "",
+      own ? `{\\listtext\\pard\\plain ${escape(list.marker)}\\tab}` : "", start(more), level ? `\\s${level}\\outlinelevel${level - 1}\\keepn` : "", ALIGN[align], paragraph.rtl ? "\\rtlpar" : "",
       `\\sb${twips(before)}\\sa0`, line ? `\\sl${exact ? -twips(line) : twips(line)}\\slmult0` : "",
       own ? `\\ls${item.list + 1}\\ilvl${item.level}\\li${twips(own.left)}\\fi${-twips(own.hanging)}` : `\\li${twips(left)}\\fi${twips(first)}`, `\\ri${twips(right)}`,
-      ...tabs.map((tab) => `${tab.align === "right" ? "\\tqr" : ""}\\tx${twips(tab.at - place.left)}`), " ",
+      ...tabs.map((tab) => `${tab.align === "right" ? "\\tqr" : ""}\\tx${twips(tabPlace(paragraph, tab.at, place))}`), " ",
       more.before ?? "", ...paragraph.runs.map((run) => this.run(paragraph, run, more.page)), "\\par\n",
     ].join("");
   }
@@ -148,7 +148,7 @@ class Writer {
   }
 }
 
-export const rtf = documentOp({ extension: "rtf", type: "application/rtf" }, (layout) => {
+export const rtf = documentOp({ extension: "rtf", type: "application/rtf", drawsTurned: true }, (layout) => {
   const writer = new Writer(layout);
   const { pages } = layout;
   const written: string[] = [];

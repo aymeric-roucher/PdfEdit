@@ -2,12 +2,14 @@ import ExcelJS from "exceljs";
 import { strFromU8, unzipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
+import * as XLSX from "xlsx";
 import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout } from "../src/engine/layout";
 import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
 import { cadToSvg } from "../src/ops/to-pdf/cad";
 import { conventionsOf, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
+import { writePdf } from "./make-pdf";
 
 const read = (name: string): DocumentLayout => readDocument(openPdf(readFileSync(`tests/fixtures/${name}.pdf`)));
 const texts = (layout: DocumentLayout): string[] => layout.pages.flatMap((page) => paragraphsOf(page.blocks).map(plain));
@@ -147,4 +149,87 @@ test("drawings keep their old lines and turned texts, and say what is missing", 
   expect(drawn).toMatch(/rotate\(90 20 10\)[^]*>45°<\/text>/);
   for (const line of ["First", "words here", "End"]) expect(drawn).toMatch(new RegExp(`>${line}<`));
   expect(notes).toEqual(["Some parts of plan.dxf are not drawn: shape."]);
+});
+
+type Placed = [x: number, y: number, text: string, align?: "right"];
+/** Pages of texts at given places, from the top left. */
+function place(pages: Placed[][]): Uint8Array {
+  const pdf = new mupdf.PDFDocument();
+  const face = new mupdf.Font("Helvetica");
+  const font = pdf.addSimpleFont(face, "Latin");
+  const long = (text: string): number => [...text].reduce((sum, letter) => sum + 10 * face.advanceGlyph(face.encodeCharacter(letter.codePointAt(0)!)), 0);
+  for (const texts of pages) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, texts.map(([x, y, text, align]) => `BT /F 10 Tf ${align ? x - long(text) : x} ${842 - y} Td (${text.replace(/[()]/g, "\\$&")}) Tj ET`).join("\n")));
+  return pdf.saveToBuffer("").asUint8Array().slice();
+}
+
+const KINDS = [["Card payment SHOP 0042", 0], ["Direct debit ENERGY CO", 0], ["Salary ACME LTD", 1], ["Transfer to J. Smith", 0]] as const;
+/** The movements of an account over three pages, with the titles of the columns on the first one only. */
+function statement(): Uint8Array {
+  let count = 0;
+  return place([36, 41, 2].map((rows, page) => [
+    ...(page ? [] : [[47, 50, "BANK STATEMENT"], [47, 105, "Date"], [133, 105, "Description"], [418, 105, "Paid out", "right"], [480, 105, "Paid in", "right"], [549, 105, "Balance", "right"]] as Placed[]),
+    ...Array.from({ length: rows }, (_, row): Placed[] => {
+      const y = (page ? 48 : 123) + 18 * row, [kind, income] = KINDS[count % 4]!;
+      const day = String(1 + (count++ % 28)).padStart(2, "0");
+      return [[47, y, `${day} Nov 2026`], [133, y, kind], income ? [480, y, "2,450.00", "right"] : [418, y, `${count * 7}.${10 + count % 80}`, "right"], [549, y, `${1 + (count % 9)},${100 + count}.11`, "right"]];
+    }).flat(),
+  ]));
+}
+
+/** Letters that a font draws from left to right, though they are read from right to left: "رقم العقد (نسخة) 2026.", with a sign for two letters, and each word on its own as programs write them. */
+function arabic(): Uint8Array {
+  const letters = ["", ".", "2", "0", "6", " ", ")", "ة", "خ", "س", "ن", "(", "د", "ق", "ع", "لا", "م", "ر"];
+  const hex = (text: string): string => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at).toString(16).padStart(4, "0")).join("");
+  const map = `/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /A def /CMapType 2 def 1 begincodespacerange <00> <ff> endcodespacerange ${letters.length - 1} beginbfchar ${letters.slice(1).map((letter, at) => `<${(at + 1).toString(16).padStart(2, "0")}> <${hex(letter)}>`).join(" ")} endbfchar endcmap end end`;
+  const line = (words: string[], y: number): string => { let x = 300; return words.map((word) => { const codes = word.split(" ").map(Number); x += 6 * codes.length; return `BT /F 12 Tf ${x - 6 * codes.length} ${y} Td <${codes.map((code) => code.toString(16).padStart(2, "0")).join("")}> Tj ET`; }).join("\n"); };
+  return writePdf({
+    1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>",
+    3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>",
+    4: ["", line(["1", "2 3 2 4", "5", "11 7 8 9 10 6", "5", "12 13 14 15", "5", "16 13 17"], 700)],
+    5: `<</Type/Font/Subtype/TrueType/BaseFont/Arial/FirstChar 0/LastChar 17/Widths[${letters.map(() => 500).join(" ")}]/ToUnicode 6 0 R/FontDescriptor 7 0 R>>`,
+    6: ["", map],
+    7: "<</Type/FontDescriptor/FontName/Arial/Flags 4/FontBBox[0 -200 1000 900]/ItalicAngle 0/Ascent 900/Descent -200/CapHeight 700/StemV 80>>",
+  });
+}
+
+const wordsIn = (text: string): string[] => text.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).map((word) => (/[\u0590-\u08ff]/.test(word) ? [...word].sort().join("") : word));
+/** What a result shows, as its reader sees it. */
+function shown(tool: string, { bytes }: { bytes: Uint8Array }): string {
+  if (tool !== "pdf-to-excel") return inside({ bytes }).replace(/<\/w:p>|<w:tab\/>|<w:br\/>/g, " ").replace(/<[^>]*>/g, "").replaceAll("&apos;", "'");
+  const { Sheets } = XLSX.read(bytes);
+  return Object.values(Sheets).flatMap((sheet) => Object.values(sheet).map((cell: XLSX.CellObject) => cell.w ?? "")).join("\n");
+}
+
+test.each(["chrome", "columns", "invoice", "latex", "report", "slides", "a statement", "Arabic"])("no word of %s is lost without a note", async (name) => {
+  const bytes = name === "a statement" ? statement() : name === "Arabic" ? arabic() : fixture(name);
+  const pdf = openPdf(bytes);
+  const pages = Array.from({ length: pdf.countPages() }, (_, page) => pdf.loadPage(page).toStructuredText("preserve-whitespace").asText());
+  // Words cut at the end of a line are whole again in the results.
+  const expected = Map.groupBy(wordsIn(pages.join("\n").replace(/\p{L}+[-\u00ad\u2010]\s*\n\s*\p{L}+/gu, " ")), (word) => word);
+  for (const tool of ["pdf-to-text", "pdf-to-csv", "pdf-to-excel", "pdf-to-word"]) {
+    if (tool === "pdf-to-csv" && ["columns", "latex", "Arabic"].includes(name)) continue; // they have no table
+    const { files, notes } = await convert(tool, "file", bytes, { sheets: "pages" });
+    const said = notes!.join("\n"), found = Map.groupBy(wordsIn(files.map((file) => shown(tool, file)).join("\n")), (word) => word);
+    if (said.includes("only the tables are in the result")) continue;
+    // Word numbers its lists and its pages by itself, and the note about page numbers shows only the first one.
+    const excused = (word: string): boolean => wordsIn(said).includes(word) || (tool === "pdf-to-word" ? /^\d$/.test(word) || pages.every((page) => wordsIn(page).includes(word)) : said.includes("come back") && Number(word) <= pages.length);
+    const missing = [...expected].filter(([word, all]) => (found.get(word)?.length ?? 0) < all.length && !excused(word));
+    expect(missing.map(([word, all]) => `${tool}: ${word} ${found.get(word)?.length ?? 0}/${all.length}`)).toEqual([]);
+  }
+});
+
+test("a table without lines keeps its rows and its columns from page to page", async () => {
+  const { files } = await convert("pdf-to-csv", "statement", statement());
+  expect(files).toHaveLength(1);
+  const rows = inside(files[0]!).trim().split("\r\n");
+  expect(rows).toHaveLength(80);
+  expect([rows[0], rows[37], rows[39], rows[79]]).toEqual(["Date,Description,Paid out,Paid in,Balance", '09 Nov 2026,Card payment SHOP 0042,259.47,,"2,137.11"', '11 Nov 2026,Salary ACME LTD,,"2,450.00","4,139.11"', '23 Nov 2026,Salary ACME LTD,,"2,450.00","8,179.11"']);
+});
+
+test("Arabic is read from right to left, with its numbers, its brackets and its direction in Word", async () => {
+  const line = "رقم لاعقد (نسخة) 2026.";
+  expect(inside((await convert("pdf-to-text", "arabic", arabic())).files[0]!)).toBe(`${line}\n`);
+  const document = inside((await convert("pdf-to-word", "arabic", arabic())).files[0]!);
+  expect(document).toMatch(/<w:bidi\/>/);
+  expect(document.replace(/<\/w:p>.*/s, "").replace(/<[^>]*>/g, "")).toContain(line);
 });

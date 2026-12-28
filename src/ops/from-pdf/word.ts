@@ -3,10 +3,10 @@ import {
   Paragraph as Text, SectionType, ShadingType, Tab, Table as Grid, TableCell, TableLayoutType, TableRow, TabStopType, TextRun, UnderlineType, VerticalAlignTable, VerticalPositionRelativeFrom, WidthType,
   type ILevelsOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from "docx";
-import { height, plain, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { height, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { mupdf } from "../../engine/pdf";
-import { Lists, partsOf, settle, sidesOf, stylesOf, type Place } from "./document";
-import { documentOp, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
+import { alignOf, labelOf, Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, type Place } from "./document";
+import { documentOp, fromRight, isRtl, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
 const hex = (color: string): string => color.slice(1);
@@ -40,7 +40,8 @@ class Writer {
       strike: style.strike || undefined,
       superScript: style.rise > 0 || undefined,
       subScript: style.rise < 0 || undefined,
-      rightToLeft: RTL.test(run.text) || undefined,
+      shading: style.highlight ? { type: ShadingType.CLEAR, fill: hex(style.highlight), color: "auto" } : undefined,
+      rightToLeft: RTL.test(run.text) || (paragraph.rtl && !/\p{L}/u.test(run.text)) || undefined,
     };
   }
 
@@ -51,7 +52,7 @@ class Writer {
         if (piece === "\n") return [new TextRun({ ...format, break: 1 })];
         if (piece === "\t") return [new TextRun({ ...format, children: [new Tab()] })];
         if (!page) return [new TextRun({ ...format, text: piece })];
-        return withPageNumber(piece, page.number, this.layout.pages.length).map((part) => new TextRun({ ...format, children: ["text" in part ? part.text : part.field === "page" ? PageNumber.CURRENT : PageNumber.TOTAL_PAGES] }));
+        return withPageNumber(piece, labelOf(this.layout.pages, page), this.layout.pages.length).map((part) => new TextRun({ ...format, children: ["text" in part ? part.text : part.field === "page" ? PageNumber.CURRENT : PageNumber.TOTAL_PAGES] }));
       });
       return run.style.link ? [new ExternalHyperlink({ link: run.style.link, children: pieces })] : pieces;
     });
@@ -70,18 +71,20 @@ class Writer {
   }
 
   paragraph(paragraph: Paragraph, place: Place, more: { before?: ParagraphChild[]; pageBreakBefore?: boolean; page?: PageLayout } = {}): Text {
-    const { align, tabs, level } = paragraph;
-    const { before, left, right, first, line, exact } = settle(paragraph, place);
-    const item = paragraph.list && this.lists.use(paragraph, place.left);
+    const { tabs, level, rtl } = paragraph;
+    const { before, first, line, exact, ...sides } = settle(paragraph, place);
+    // Word counts from the side where the lines start.
+    const [left, right] = rtl ? [sides.right, sides.left] : [sides.left, sides.right];
+    const item = paragraph.list && this.lists.use(paragraph, place);
     return new Text({
       heading: level ? HEADINGS[level - 1] : undefined,
-      alignment: ALIGN[align],
+      alignment: ALIGN[alignOf(paragraph)],
       pageBreakBefore: more.pageBreakBefore,
-      bidirectional: RTL.test(plain(paragraph)) || undefined,
+      bidirectional: rtl,
       numbering: item && { reference: `list-${item.list}`, level: item.level },
       spacing: { before: twips(before), after: 0, ...(line ? { line: twips(line), lineRule: exact ? LineRuleType.EXACT : LineRuleType.AT_LEAST } : {}) },
       indent: { ...(left && !item ? { left: twips(left) } : {}), ...(right ? { right: twips(right) } : {}), ...(first ? { firstLine: twips(first) } : {}) },
-      tabStops: tabs.map((tab) => ({ type: tab.align === "right" ? TabStopType.RIGHT : TabStopType.LEFT, position: twips(tab.at - place.left) })),
+      tabStops: tabs.map((tab) => ({ type: tab.align === "right" ? TabStopType.RIGHT : TabStopType.LEFT, position: twips(tabPlace(paragraph, tab.at, place)) })),
       children: [...(more.before ?? []), ...this.children(paragraph, more.page)],
     });
   }
@@ -91,6 +94,7 @@ class Writer {
     const emu = (points: number): number => Math.round(points * 12700);
     return new ImageRun({
       type: picture.type === "image/png" ? "png" : "jpg", data: picture.bytes,
+      altText: picture.words ? { name: "Drawing", description: picture.words } : undefined,
       transformation: { width: across * (4 / 3), height: down * (4 / 3) },
       floating: floating ? {
         behindDocument: true, allowOverlap: true,
@@ -137,7 +141,8 @@ class Writer {
     return children;
   }
 
-  private table(table: Table, place: Place): Grid {
+  private table(drawn: Table, place: Place): Grid {
+    const rtl = isRtl([drawn]), table = rtl ? fromRight(drawn) : drawn;
     const offsets = table.cells.filter((cell) => cell.blocks.length).map((cell) => Math.min(...cell.blocks.map((block) => block.box[0])) - cell.box[0]);
     const padding = Math.min(Math.max(0, Math.min(5.4, ...offsets)), 20);
     const after = Math.max(0, Math.min(padding, ...table.cells.flatMap((cell) => cell.blocks.map((block) => cell.box[2] - block.box[2] - 0.5))));
@@ -159,7 +164,8 @@ class Writer {
       }),
     }));
     return new Grid({
-      layout: TableLayoutType.FIXED, rows, indent: { size: twips(table.box[0] - place.left), type: WidthType.DXA },
+      visuallyRightToLeft: rtl || undefined,
+      layout: TableLayoutType.FIXED, rows, indent: { size: twips(rtl ? place.right - table.box[2] : table.box[0] - place.left), type: WidthType.DXA },
       width: { size: twips(width(table.box)), type: WidthType.DXA },
       columnWidths: table.columns.slice(1).map((edge, index) => twips(edge - table.columns[index]!)),
       margins: { left: twips(padding), right: twips(after), top: 0, bottom: 0, marginUnitType: WidthType.DXA },
@@ -187,7 +193,7 @@ class Writer {
 
 const borderOf = (border: Border | undefined) => (border ? { style: BorderStyle.SINGLE, size: Math.max(2, Math.round(border.width * 8)), color: hex(border.color) } : NONE);
 
-export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" }, async (layout) => {
+export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", drawsTurned: true }, async (layout) => {
   const writer = new Writer(layout);
   const { pages } = layout;
   const background = pages.every((page) => page.background === pages[0]!.background) ? pages[0]!.background : "";
@@ -205,6 +211,7 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
           properties: {
             type: first ? SectionType.NEXT_PAGE : SectionType.CONTINUOUS,
             page: {
+              pageNumbers: !sections.length && labelOf(pages, page) !== page.number ? { start: labelOf(pages, page) } : undefined,
               size: { width: twips(page.width), height: twips(page.height) },
               margin: {
                 left: twips(left), right: twips(page.width - right), top: twips(frame.top), bottom: twips(page.height - frame.bottom),

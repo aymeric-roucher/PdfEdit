@@ -6,20 +6,45 @@ interface Target {
   extension: string;
   type: string; // its media type
   pictures?: boolean; // whether it needs the pictures of the pages, true by default
+  flowing?: boolean; // one text without pages, so without their headers and footers
+  drawsTurned?: boolean; // whether texts that are not horizontal are pictures in it
+  words?: boolean; // whether it writes the words of the drawings too
 }
 
 /** One document for each PDF, made from the text of its pages. */
-export const documentOp = ({ extension, type, pictures = true }: Target, make: (layout: DocumentLayout, options: Options, file: InputFile, notes: string[]) => Uint8Array | Promise<Uint8Array>): Op =>
+export const documentOp = ({ extension, type, pictures = true, flowing = false, drawsTurned = false, words = false }: Target, make: (layout: DocumentLayout, options: Options, file: InputFile, notes: string[]) => Uint8Array | Promise<Uint8Array>): Op =>
   async (files, options, { progress }) => {
     const notes: string[] = [];
     const made = [];
     for (const [index, file] of files.entries()) {
       const layout = readText(file, pictures, (fraction) => progress((index + 0.9 * fraction) / files.length), notes);
+      sayMissing(layout, file, notes, { margins: flowing, words: !words, turned: drawsTurned });
       made.push({ name: rename(file.name, "", extension), bytes: await make(layout, options, file, notes), type });
       progress((index + 1) / files.length);
     }
     return { files: made, notes };
   };
+
+const quoted = (texts: string[]): string => texts.map((text) => `“${text.replace(/\s+/g, " ").trim()}”`).join(", ");
+
+/** Says which texts of a PDF its result does not have. */
+export function sayMissing({ pages }: DocumentLayout, { name }: InputFile, notes: string[], { margins, words, turned = false }: { margins: boolean; words: boolean; turned?: boolean }): void {
+  const edges = new Map<string, string>(); // each line once, whatever its page number
+  if (margins) for (const paragraph of pages.flatMap((page) => paragraphsOf([...page.header, ...page.footer]))) {
+    const line = plain(paragraph), key = line.replace(/\d+/g, "#");
+    if (!edges.has(key)) edges.set(key, line);
+  }
+  if (edges.size) notes.push(`${name}: the lines that come back at the top or at the bottom of the pages are left out: ${quoted([...edges.values()])}.`);
+  const drawn = words ? pages.flatMap((page) => [...page.backdrop, ...picturesOf(page.blocks)]).flatMap((picture) => picture.words ?? []) : [];
+  if (turned) drawn.push(...pages.flatMap((page) => page.turned.map(({ paragraph }) => plain(paragraph))));
+  if (drawn.length) notes.push(`${name}: some words are part of a drawing, so they are not in the text: ${quoted(drawn)}.`);
+}
+
+const picturesOf = (blocks: Block[]): Picture[] => blocks.flatMap((block) => {
+  if (block.kind === "picture") return [block];
+  if (block.kind === "table") return block.cells.flatMap((cell) => picturesOf(cell.blocks));
+  return block.kind === "columns" ? block.columns.flatMap((column) => picturesOf(column.blocks)) : [];
+});
 
 export function readText(file: InputFile, pictures: boolean, progress: (fraction: number) => void, notes: string[]): DocumentLayout {
   const document = openPdf(file.bytes);
@@ -31,7 +56,7 @@ export function readText(file: InputFile, pictures: boolean, progress: (fraction
   return layout;
 }
 
-export const RTL = /[\u0590-\u08ff]/; // Hebrew and Arabic
+export { RTL } from "../../engine/layout";
 const COUNTRIES: Record<string, string> = { en: "US", fr: "FR", es: "ES", de: "DE", it: "IT", pt: "PT", nl: "NL" };
 /** A language with its country, as spelling checkers want it: "fr" gives ["fr", "FR"]. */
 export function localeOf(language: string): [language: string, country: string] | undefined {
@@ -101,17 +126,43 @@ export function joinTables(above: Table, below: Table): Table {
   };
 }
 
+/** Whether most texts of some blocks are read from right to left. */
+export function isRtl(blocks: Block[]): boolean {
+  const paragraphs = paragraphsOf(blocks).filter((paragraph) => /\p{L}/u.test(plain(paragraph)));
+  return paragraphs.filter((paragraph) => paragraph.rtl).length > paragraphs.length / 2;
+}
+
+/** A table whose first column is on the right, with its columns in the order of reading. */
+export function fromRight(table: Table): Table {
+  const count = table.columns.length - 1, [left, right] = [table.columns[0]!, table.columns.at(-1)!];
+  return {
+    ...table, columns: table.columns.map((edge) => left + right - edge).reverse(),
+    cells: table.cells.map((cell) => ({ ...cell, column: count - cell.column - cell.columnSpan })).sort((a, b) => a.row - b.row || a.column - b.column),
+  };
+}
+
+/** Columns and tables in the order of reading. */
+const inOrder = (blocks: Block[]): Block[] => blocks.map((block): Block => {
+  if (block.kind === "columns") {
+    const columns = block.columns.map((column) => ({ ...column, blocks: inOrder(column.blocks) }));
+    return { ...block, columns: isRtl([block]) ? columns.reverse() : columns };
+  }
+  if (block.kind !== "table") return block;
+  const table = { ...block, cells: block.cells.map((cell) => ({ ...cell, blocks: inOrder(cell.blocks) })) };
+  return isRtl([block]) ? fromRight(table) : table;
+});
+
 /** The whole text in reading order, without pages: columns one after the other, and paragraphs and tables cut by a page whole again. */
 export function flowOf(pages: PageLayout[]): Block[] {
   const flat = (blocks: Block[]): Block[] => blocks.flatMap((block) => (block.kind === "columns" && block.flowing ? block.columns.flatMap((column) => flat(column.blocks)) : [block]));
   const blocks: Block[] = [];
   for (const page of pages) {
-    const own = [...page.backdrop.filter((picture) => !picture.shape && !isWide(picture, page)), ...flat(page.blocks)];
+    const own = [...page.backdrop.filter((picture) => !picture.shape && !isWide(picture, page)), ...flat(inOrder(page.blocks))];
     // Pictures at the edge of a page or a column do not cut a sentence.
-    for (const block of own) {
+    for (const [index, block] of own.entries()) {
       const place = blocks.findLastIndex((other) => other.kind !== "picture");
       const last = blocks[place];
-      if (last && block !== last && sameTable(last, block) && isFirst(page, block)) blocks[place] = joinTables(last as Table, block as Table);
+      if (last && block !== last && sameTable(last, block) && own.slice(0, index).every((other) => other.kind === "picture")) blocks[place] = joinTables(last as Table, block as Table);
       else if (goesOn(last, block)) blocks[place] = joinParagraphs(last as Paragraph, block as Paragraph);
       else blocks.push(block);
     }
@@ -120,7 +171,6 @@ export function flowOf(pages: PageLayout[]): Block[] {
 }
 
 const isWide = (picture: Picture, page: PageLayout): boolean => (picture.box[2] - picture.box[0]) * (picture.box[3] - picture.box[1]) > 0.5 * page.width * page.height;
-const isFirst = (page: PageLayout, block: Block): boolean => page.blocks[0] === block;
 
 /** The blocks without the boxes and the columns around them, for formats that cannot show those. */
 export const unboxed = (blocks: Block[]): Exclude<Block, Columns>[] => blocks.flatMap((block): Exclude<Block, Columns>[] => {

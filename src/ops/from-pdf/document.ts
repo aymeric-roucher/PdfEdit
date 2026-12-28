@@ -1,5 +1,5 @@
 /** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
-import { paragraphsOf, width, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Style, type Table } from "../../engine/layout";
+import { paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Style, type Table } from "../../engine/layout";
 import { goesOn, joinParagraphs, joinTables, sameTable } from "./shared";
 
 const NATURAL = 1.17; // the usual height of a line, for a letter size of 1
@@ -13,7 +13,7 @@ export interface Place {
 
 /** The space around a paragraph, in points. The place moves below it. */
 export function settle(paragraph: Paragraph, place: Place): { before: number; left: number; right: number; first: number; line: number; exact: boolean } {
-  const { box, lines, align, wraps, indent } = paragraph;
+  const { box, lines, align, wraps, indent, rtl } = paragraph;
   const size = lines[0]!.size;
   const single = lines.length === 1;
   const leading = single ? NATURAL * size : paragraph.leading;
@@ -21,16 +21,22 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
   const before = Math.max(0, top - place.y);
   place.y = Math.max(top, place.y) + leading * lines.length;
   const notable = (length: number): number => (length > 1.5 ? length : 0);
+  const [start, end] = rtl ? [place.right - box[2], box[0] - place.left - 0.5 * size] : [box[0] - place.left, place.right - paragraph.right];
+  const away = align === (rtl ? "left" : "right");
+  const spaces = [away || (align === "center" && !wraps) ? 0 : notable(start - Math.min(0, indent)), away || wraps ? notable(end) : 0] as const;
   return {
-    before,
-    left: align === "right" || (align === "center" && !wraps) ? 0 : notable(box[0] - Math.min(0, indent) - place.left),
-    right: align === "right" || wraps ? notable(place.right - paragraph.right) : 0,
+    before, left: spaces[rtl ? 1 : 0], right: spaces[rtl ? 0 : 1],
     first: paragraph.list ? 0 : notable(indent),
     // A hair less than on the page, so that a text cut in other places does not need one more page.
     line: single ? 0 : wraps && lines.length > 2 ? 0.985 * leading : leading,
     exact: leading < 1.22 * size,
   };
 }
+
+/** The side of a text, where "left" is the one where its lines start. */
+export const alignOf = ({ align, rtl }: Paragraph): Align => (!rtl || align === "center" || align === "justify" ? align : align === "left" ? "right" : "left");
+/** Where a tab goes, from the side where the lines start. */
+export const tabPlace = ({ rtl }: Paragraph, at: number, place: Place): number => (rtl ? place.right - at : at - place.left);
 
 /** The style of the text, and the one of each level of titles. */
 export function stylesOf(layout: DocumentLayout): { body: Style; titles: Map<number, Style> } {
@@ -66,7 +72,7 @@ export class Lists {
   readonly found: ListLevel[][] = [];
   private readonly open = new Map<number, { list: number; level: ListLevel; next: number }>();
 
-  use(paragraph: Paragraph, edge: number): { list: number; level: number } {
+  use(paragraph: Paragraph, place: Place): { list: number; level: number } {
     const { marker, ordered, level } = paragraph.list!;
     const number = ordered ? /\d+|[a-z]+/i.exec(marker)![0] : "";
     const [before, after] = ordered ? [marker.slice(0, marker.indexOf(number)), marker.slice(marker.indexOf(number) + number.length)] : ["", ""];
@@ -80,7 +86,7 @@ export class Lists {
       const parent = this.open.get(level - 1)?.list;
       const joins = parent !== undefined && value === 1 && !this.found[parent]!.some((other) => other.level === level);
       const list = joins ? parent : this.found.push([]) - 1;
-      const added: ListLevel = { level, format, marker, before, after, start: value, left: paragraph.box[0] - paragraph.indent - edge, hanging: Math.max(9, -paragraph.indent) };
+      const added: ListLevel = { level, format, marker, before, after, start: value, left: (paragraph.rtl ? place.right - paragraph.box[2] : paragraph.box[0] - place.left) - paragraph.indent, hanging: Math.max(9, -paragraph.indent) };
       this.found[list]!.push(added);
       this.open.set(level, { list, level: added, next: value + 1 });
     }
@@ -97,6 +103,26 @@ function romanValue(text: string): number {
 /** The page whose header and footer are used from a page on. */
 export const sidesOf = (pages: PageLayout[], page: PageLayout): PageLayout =>
   pages.slice(pages.indexOf(page)).find((other) => other.width === page.width && (other.header.length || other.footer.length)) ?? page;
+
+const edgeText = ({ header, footer }: PageLayout): string => paragraphsOf([...header, ...footer]).map(plain).join("\n");
+const NUMBERS = /\d+/g;
+
+/** The number written on a page, when it follows the pages without being their own number, as in a part of a longer document. */
+export function labelOf(pages: PageLayout[], page: PageLayout): number {
+  const text = edgeText(page), numbers = (text.match(NUMBERS) ?? []).map(Number);
+  for (const other of pages) {
+    if (other === page || edgeText(other).replace(NUMBERS, "#") !== text.replace(NUMBERS, "#")) continue;
+    const found = (edgeText(other).match(NUMBERS) ?? []).map(Number).findIndex((number, index) => number - numbers[index]! === other.number - page.number);
+    if (found >= 0) return numbers[found]!;
+  }
+  return page.number;
+}
+
+/** What the header and the footer say, whatever the page number. */
+function sidesKey(pages: PageLayout[], page: PageLayout): string {
+  const sides = sidesOf(pages, page), label = labelOf(pages, sides);
+  return edgeText(sides).replace(NUMBERS, (number) => (Number(number) === label ? "#" : number));
+}
 
 /** Pages of the same size share their margins. */
 export interface Frame {
@@ -151,7 +177,7 @@ export function partsOf(pages: PageLayout[]): Part[] {
     for (const [index, { columns, blocks }] of own.entries()) {
       const edges = columns?.columns.flatMap(({ box }) => [Math.round(box[0] / 6), Math.round(box[2] / 6)]) ?? [];
       const part: Part = {
-        page, frame, columns, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges].join(" "),
+        page, frame, columns, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges, sidesKey(pages, page)].join(" "),
         groups: columns ? columns.columns.map((column) => ({ blocks: [...column.blocks], place: { left: column.box[0], right: column.box[2], y } })) : [{ blocks, place: { left: frame.left, right: frame.right, y } }],
       };
       const previous = parts.at(-1);

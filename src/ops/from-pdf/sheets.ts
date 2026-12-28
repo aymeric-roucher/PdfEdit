@@ -1,6 +1,6 @@
-import { paragraphsOf, plain, tablesOf, type Align, type Block, type Cell, type DocumentLayout } from "../../engine/layout";
+import { paragraphsOf, plain, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
 import type { Options } from "../../types";
-import { cellText, flowOf } from "./shared";
+import { cellText, flowOf, isRtl } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
 
 export interface SheetCell {
@@ -24,6 +24,7 @@ export interface Sheet {
   name: string;
   widths: number[]; // in points
   rows: { height: number; cells: SheetCell[] }[];
+  rtl: boolean; // whether its first column is on the right
 }
 
 /** What a spreadsheet shows of a PDF: its tables, and each other text on a row of its own. */
@@ -32,7 +33,8 @@ export function sheetsOf(layout: DocumentLayout, options: Options, notes: string
   const every = layout.pages.flatMap((page) => tablesOf(page.blocks).flatMap((table) => table.cells.map(cellText)));
   const conventions = conventionsOf(every, layout.language);
 
-  const sheet = (name: string, blocks: Block[]): Sheet => {
+  const sheet = (name: string, pages: PageLayout[]): Sheet => {
+    const blocks = flowOf(pages), turned = pages.flatMap((page) => page.turned.map(({ paragraph }) => paragraph));
     const widths: number[] = [];
     const rows: Sheet["rows"] = [];
     const text = (block: Block, more: Partial<SheetCell>, content: string): SheetCell => {
@@ -68,6 +70,7 @@ export function sheetsOf(layout: DocumentLayout, options: Options, notes: string
       }
     };
     add(blocks);
+    add(turned);
     // Long texts take the width of the tables, and as many lines as they need.
     if (!widths.length) widths.push(480);
     const wide = widths.reduce((sum, width) => sum + width, 0);
@@ -78,8 +81,8 @@ export function sheetsOf(layout: DocumentLayout, options: Options, notes: string
       row.height = Math.ceil((cell!.text.length * cell!.size * 0.47) / wide) * cell!.size * 1.3;
     }
     while (rows.length && !rows.at(-1)!.cells.length) rows.pop();
-    return { name, widths, rows };
+    return { name, widths, rows, rtl: isRtl(blocks) };
   };
 
-  return options.sheets === "one" ? [sheet("PDF", flowOf(layout.pages))] : layout.pages.map((page) => sheet(`Page ${page.number}`, flowOf([page])));
+  return options.sheets === "one" ? [sheet("PDF", layout.pages)] : layout.pages.map((page) => sheet(`Page ${page.number}`, [page]));
 }

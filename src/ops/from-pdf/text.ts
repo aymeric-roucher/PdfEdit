@@ -1,7 +1,7 @@
 import { paragraphsOf, plain, tablesOf, type Paragraph, type Run, type Table } from "../../engine/layout";
 import { rename } from "../../engine/pdf";
 import { UserError, type Op } from "../../types";
-import { cellText, documentOp, encode, flowOf, isCode, readText, unboxed } from "./shared";
+import { cellText, documentOp, encode, flowOf, isCode, readText, sayMissing, unboxed } from "./shared";
 
 /** The rows of a table. The places that a merged cell covers are empty. */
 function gridOf(table: Table, write: (cell: Table["cells"][number]) => string): string[][] {
@@ -12,7 +12,7 @@ function gridOf(table: Table, write: (cell: Table["cells"][number]) => string): 
 
 const indent = ({ list }: Paragraph): string => "  ".repeat(list?.level ?? 0);
 
-export const text = documentOp({ extension: "txt", type: "text/plain", pictures: false }, (layout) => {
+export const text = documentOp({ extension: "txt", type: "text/plain", pictures: false, flowing: true, words: true }, (layout) => {
   let written = "";
   let inList = false;
   const add = (content: string, isItem = false): void => {
@@ -21,6 +21,7 @@ export const text = documentOp({ extension: "txt", type: "text/plain", pictures:
   };
   for (const block of unboxed(flowOf(layout.pages))) {
     if (block.kind === "paragraph") add(block.list ? `${indent(block)}${block.list.marker} ${plain(block)}` : plain(block), !!block.list);
+    if (block.kind === "picture" && block.words) add(block.words);
     if (block.kind === "table") add(gridOf(block, (cell) => cellText(cell).replace(/\s*\n\s*/g, " ")).map((row) => row.join("\t")).join("\n"));
   }
   for (const { paragraph } of layout.pages.flatMap((page) => page.turned)) add(plain(paragraph));
@@ -53,13 +54,14 @@ function inline(runs: Run[], { bold }: { bold: boolean }): string {
   }).join("").replace(/\t/g, " ");
 }
 
-export const markdown = documentOp({ extension: "md", type: "text/markdown", pictures: false }, (layout) => {
+export const markdown = documentOp({ extension: "md", type: "text/markdown", pictures: false, flowing: true, words: true }, (layout) => {
   const parts: string[] = [];
   let last: Paragraph | undefined;
   for (const block of unboxed(flowOf(layout.pages))) {
     const before = last;
     last = block.kind === "paragraph" ? block : undefined;
     if (block.kind === "separator") parts.push("\n---\n");
+    if (block.kind === "picture" && block.words) parts.push(`\n${escapeMarkdown(block.words)}\n`);
     if (block.kind === "table") {
       const rows = gridOf(block, (cell) => paragraphsOf(cell.blocks).map((paragraph) => (paragraph.list ? `${escapeMarkdown(paragraph.list.marker)} ` : "") + inline(paragraph.runs, { bold: cell.row > 0 })).join("<br>").replace(/\s*\n\s*/g, "<br>"));
       const line = (cells: string[]): string => `| ${cells.join(" | ")} |`;
@@ -82,6 +84,7 @@ export const markdown = documentOp({ extension: "md", type: "text/markdown", pic
       parts.push(`\n${content.replace(/^(\s*)([#+-]|\d+(?=[.)]\s))/, (_, space: string, sign: string) => (/\d/.test(sign) ? `${space}${sign}\\` : `${space}\\${sign}`)).replace(/ *\n */g, "  \n")}\n`);
     }
   }
+  for (const { paragraph } of layout.pages.flatMap((page) => page.turned)) parts.push(`\n${escapeMarkdown(plain(paragraph))}\n`);
   return encode(parts.join("").trimStart());
 });
 
@@ -94,8 +97,11 @@ export const csv: Op = async (files, options, { progress }) => {
   const notes: string[] = [];
   for (const [index, file] of files.entries()) {
     const layout = readText(file, false, (fraction) => progress((index + fraction) / files.length), notes);
-    const tables = tablesOf(flowOf(layout.pages));
+    const flow = flowOf(layout.pages), tables = tablesOf(flow);
     if (!tables.length) throw new UserError(`No table was found in ${file.name}. Use "PDF to text" to get its text.`);
+    sayMissing(layout, file, notes, { margins: true, words: true });
+    const written = new Set(tables.flatMap((table) => paragraphsOf([table])));
+    if (paragraphsOf(flow).some((paragraph) => !written.has(paragraph)) || layout.pages.some((page) => page.turned.length)) notes.push(`${file.name}: only the tables are in the result. "PDF to Excel" and "PDF to text" also keep the texts around them.`);
     for (const [number, table] of tables.entries()) {
       const rows = gridOf(table, (cell) => quoted(cellText(cell).replace(/\u00a0|\u202f/g, " "), separator));
       // The first character tells Excel how the letters are written.

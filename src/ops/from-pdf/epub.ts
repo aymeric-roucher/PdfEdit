@@ -5,7 +5,7 @@ import { HtmlWriter, STYLE } from "./html";
 import { xml } from "./opendocument";
 import { documentOp, escapeXml, pixels } from "./shared";
 
-export const epub = documentOp({ extension: "epub", type: "application/epub+zip" }, (layout, _options, file) => {
+export const epub = documentOp({ extension: "epub", type: "application/epub+zip", flowing: true }, (layout, _options, file) => {
   const { title, chapters, cover } = bookOf(layout, file);
   const language = layout.language || "und";
   const pictures: { name: string; picture: Picture }[] = [];

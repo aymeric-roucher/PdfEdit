@@ -1,5 +1,6 @@
 import { height, width, type Box, type Paragraph, type Table } from "../../engine/layout";
-import { ALIGN, borderProperties, isRtl, Package, pt, rowCells, xml } from "./opendocument";
+import { ALIGN, borderProperties, Package, pt, rowCells, xml } from "./opendocument";
+import { alignOf } from "./document";
 import { documentOp } from "./shared";
 import { slidesOf, spaceAbove, textBox, type Slide } from "./slides";
 
@@ -40,12 +41,12 @@ const placeOf = ({ scale, left, top }: Slide, box: Box) => ({ "svg:x": pt(left +
 
 function texts(file: Package, paragraphs: Paragraph[], scale: number): string {
   return paragraphs.map((paragraph, index) => {
-    const { list, lines, leading, align, indent } = paragraph;
+    const { list, lines, leading, indent } = paragraph;
     const hanging = list ? Math.max(9, -indent) * scale : 0;
     const left = hanging + (list ? list.level * hanging : 0);
     const style = file.style("paragraph", xml("style:paragraph-properties", {
-      "fo:text-align": ALIGN[align], "fo:margin-top": pt(index ? spaceAbove(paragraphs[index - 1]!, paragraph) * scale : 0), "fo:margin-bottom": "0pt", "fo:line-height": lines.length > 1 ? pt(leading * scale) : undefined,
-      "fo:margin-left": list ? undefined : "0pt", "fo:text-indent": list ? undefined : pt(Math.max(0, indent) * scale), "style:writing-mode": isRtl(paragraph) ? "rl-tb" : undefined,
+      "fo:text-align": ALIGN[alignOf(paragraph)], "fo:margin-top": pt(index ? spaceAbove(paragraphs[index - 1]!, paragraph) * scale : 0), "fo:margin-bottom": "0pt", "fo:line-height": lines.length > 1 ? pt(leading * scale) : undefined,
+      "fo:margin-left": list ? undefined : "0pt", "fo:text-indent": list ? undefined : pt(Math.max(0, indent) * scale), "style:writing-mode": paragraph.rtl ? "rl-tb" : undefined,
     }));
     const content = xml("text:p", { "text:style-name": style }, file.runs(paragraph, scale));
     if (!list) return content;
