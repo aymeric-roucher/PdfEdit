@@ -1,9 +1,10 @@
 import { zlibSync } from "fflate";
+import { appendPages } from "../engine/append";
 import { mupdf, openPdf, pdfFile, savePdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type OutputFile } from "../types";
 import { extension } from "../ui/files";
 import { decode, imageToPdf } from "./images";
-import { PAPERS } from "./objects";
+import { numbers, PAPERS, pageDrawing } from "./objects";
 
 type Format = "jpg" | "png" | "webp";
 const TYPES: Record<Format, string> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
@@ -61,11 +62,13 @@ export const imageTo = (format: Format): Op => async (files, options, { progress
 export const compressImages: Op = async (files, options, { progress }) => {
   const made: OutputFile[] = [];
   const kept: string[] = [];
+  const shortened: string[] = [];
   const quality = Number(options.quality);
   for (const [index, file] of files.entries()) {
     const kind = extension(file.name);
     // A PNG stays a PNG and a WebP a WebP. The kinds that few programs read become JPEG.
     const format = kind === ".png" || kind === ".gif" || kind === ".svg" ? "png" : kind === ".webp" ? "webp" : "jpg";
+    if (/^\.(tiff?|gif)$/.test(kind) && mupdf.Document.openDocument(file.bytes, kind === ".gif" ? "image/gif" : "image/tiff").countPages() > 1) shortened.push(file.name);
     const { canvas, context } = await pixelsOf(file, Number(options.widest));
     const bytes = format === "png" ? await smallPng(context.getImageData(0, 0, canvas.width, canvas.height), quality) : await write(canvas, context, format, quality);
     const same = kind === `.${format}` || (kind === ".jpeg" && format === "jpg");
@@ -75,7 +78,10 @@ export const compressImages: Op = async (files, options, { progress }) => {
     } else made.push(output(file, format, bytes));
     progress((index + 1) / files.length);
   }
-  return { files: made, notes: kept.length ? [`${kept.join(", ")} ${kept.length === 1 ? "was" : "were"} already as light as possible, and did not change.`] : [] };
+  const notes = [];
+  if (kept.length) notes.push(`${kept.join(", ")} ${kept.length === 1 ? "was" : "were"} already as light as possible, and did not change.`);
+  if (shortened.length) notes.push(`Only the first picture of ${shortened.join(", ")} is kept.`);
+  return { files: made, notes };
 };
 
 /** A PNG with a table of at most 256 colors, a third of the weight of the usual one. */
@@ -124,25 +130,26 @@ export const collage: Op = async (files, options, { progress }) => {
   const [width, height] = PAPERS[String(options.paper)]!;
   const [wide, high] = [(width - gap * (columns + 1)) / columns, (height - gap * (rows + 1)) / rows];
   if (wide < 10 || high < 10) throw new UserError("There is no place left for the pictures. Choose less space between them, or fewer on each page.");
-  const buffer = new mupdf.Buffer();
-  const writer = new mupdf.DocumentWriter(buffer, "pdf", "compress=yes");
-  for (let start = 0; start < files.length; start += columns * rows) {
-    const device = writer.beginPage([0, 0, width, height]);
-    for (const [index, file] of files.slice(start, start + columns * rows).entries()) {
-      const page = openPdf(await imageToPdf(file)).loadPage(0);
+  const pdf = new mupdf.PDFDocument();
+  for (const [index, file] of files.entries()) {
+    appendPages(pdf, openPdf(await imageToPdf(file)));
+    progress((index + 1) / files.length);
+  }
+  const count = pdf.countPages(); // some files hold several pictures
+  for (let start = 0; start < count; start += columns * rows) {
+    const drawings: Record<string, mupdf.PDFObject> = {};
+    let content = "";
+    for (let index = 0; index < columns * rows && start + index < count; index++) {
+      const page = pdf.loadPage(start + index);
       const [left, top, right, bottom] = page.getBounds();
       const [across, down] = [wide / (right - left), high / (bottom - top)];
       const scale = options.crop ? Math.max(across, down) : Math.min(across, down);
-      const [x, y] = [gap + (index % columns) * (wide + gap), gap + Math.floor(index / columns) * (high + gap)];
-      const frame = new mupdf.Path();
-      frame.rect(x, y, x + wide, y + high);
-      device.clipPath(frame, false, mupdf.Matrix.identity);
-      page.run(device, [scale, 0, 0, scale, x + (wide - (right - left) * scale) / 2 - left * scale, y + (high - (bottom - top) * scale) / 2 - top * scale]);
-      device.popClip();
-      progress((start + index + 1) / files.length);
+      const [x, y] = [gap + (index % columns) * (wide + gap), height - (Math.floor(index / columns) + 1) * (high + gap)];
+      drawings[`Picture${index}`] = pageDrawing(pdf, page);
+      content += `q ${numbers([x, y, wide, high])} re W n ${numbers([scale, 0, 0, scale, x + (wide - (right - left) * scale) / 2, y + (high - (bottom - top) * scale) / 2])} cm /Picture${index} Do Q\n`;
     }
-    writer.endPage();
+    pdf.insertPage(-1, pdf.addPage([0, 0, width, height], 0, { XObject: drawings }, content));
   }
-  writer.close();
-  return { files: [pdfFile("collage.pdf", savePdf(openPdf(buffer.asUint8Array().slice())))] };
+  for (let index = 0; index < count; index++) pdf.deletePage(0);
+  return { files: [pdfFile("collage.pdf", savePdf(pdf))] };
 };

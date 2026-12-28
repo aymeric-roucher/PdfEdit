@@ -152,7 +152,7 @@ export const TOOLS: Tool[] = [
   toPdf("odt-to-pdf", "ODT", [".odt", ".ott", ".fodt"], ["openoffice"]), toPdf("ods-to-pdf", "ODS", [".ods", ".ots", ".fods"], ["openoffice"]), toPdf("odp-to-pdf", "ODP", [".odp", ".otp", ".fodp"], ["openoffice"]), toPdf("odg-to-pdf", "ODG", [".odg"], ["openoffice"]),
   toPdf("pages-to-pdf", "Apple Pages", [".pages"], ["iwork"]), toPdf("numbers-to-pdf", "Apple Numbers", [".numbers"], ["iwork"]), toPdf("keynote-to-pdf", "Apple Keynote", [".key"], ["iwork"]),
   toPdf("publisher-to-pdf", "Publisher", [".pub"], ["pub"]), toPdf("visio-to-pdf", "Visio", [".vsd", ".vsdx"]), toPdf("hwp-to-pdf", "HWP", [".hwp", ".hwpx"], ["hangul"]), toPdf("wps-to-pdf", "Works", [".wps"], ["wps"]),
-  toPdf("xps-to-pdf", "XPS", [".xps", ".oxps"]), toPdf("ofd-to-pdf", "OFD", [".ofd"]), toPdf("djvu-to-pdf", "DjVu", [".djvu", ".djv"]), toPdf("ps-to-pdf", "PostScript", [".ps", ".eps"], ["eps"]), toPdf("ai-to-pdf", "Illustrator", [".ai"]),
+  toPdf("xps-to-pdf", "XPS", [".xps", ".oxps"]), toPdf("djvu-to-pdf", "DjVu", [".djvu", ".djv"]), toPdf("ps-to-pdf", "PostScript", [".ps", ".eps"], ["eps"]), toPdf("ai-to-pdf", "Illustrator", [".ai"]),
   toPdf("dxf-to-pdf", "AutoCAD", [".dxf", ".dwg"], ["dwg", "dxf", "cad"]), onPaper(toPdf("email-to-pdf", "Email", [".eml", ".msg"], ["eml", "outlook"])), onPaper(toPdf("xml-to-pdf", "XML", [".xml"])), onPaper(toPdf("chm-to-pdf", "CHM", [".chm"])), toPdf("dicom-to-pdf", "DICOM", [".dcm", ".dicom"], ["medical"]),
   { ...toPdf("zip-to-pdf", "ZIP", [".zip"]), blurb: "Turn all the files of a ZIP into one PDF." },
 

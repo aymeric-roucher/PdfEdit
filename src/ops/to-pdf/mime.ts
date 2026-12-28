@@ -10,7 +10,7 @@ export function mimeParts(bytes: Uint8Array): MimePart[] {
     const field = (name: string) => new RegExp(`^${name}:\\s*(.*)$`, "im").exec(head)?.[1]!.trim() ?? "";
     const type = field("Content-Type");
     const boundary = /boundary="?([^";]+)"?/i.exec(type)?.[1];
-    if (boundary) return body.split(`--${boundary}`).slice(1, -1).flatMap((part) => read(part.replace(/^\r?\n/, "")));
+    if (boundary) return body.split(`--${boundary}`).slice(1).filter((part) => !part.startsWith("--")).flatMap((part) => read(part.replace(/^\r?\n/, "")));
     const encoding = field("Content-Transfer-Encoding").toLowerCase();
     const data = encoding === "base64" ? atob(body.replace(/[^\w+/=]/g, "")) : encoding === "quoted-printable" ? body.replace(/=\r?\n/g, "").replace(/=([\da-f]{2})/gi, (_, code: string) => String.fromCharCode(parseInt(code, 16))) : body;
     const charset = /charset="?([\w-]+)"?/i.exec(type)?.[1];

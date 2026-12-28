@@ -104,7 +104,8 @@ async function prepare(page: Document): Promise<void> {
     if (css.position === "fixed" || css.position === "sticky") changes.push(() => element.style.setProperty("position", css.position === "fixed" ? "absolute" : "static", "important"));
     for (const place of ["::before", "::after"] as const) {
       const pseudo = view.getComputedStyle(element, place);
-      const text = /^"(.*)"$/s.exec(pseudo.content)?.[1]?.replace(/\\(.)/g, "$1");
+      // Counters and pictures are left out. What follows a slash is only for screen readers.
+      const text = [...pseudo.content.split('" / "')[0]!.matchAll(/"((?:[^"\\]|\\.)*)("|$)/gs)].map(([, part]) => part!.replace(/\\(.)/gs, "$1")).join("");
       if (!text || pseudo.display === "none") continue;
       const span = page.createElement("span");
       span.textContent = text;
@@ -281,9 +282,10 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       const box = boxOf(rect);
       if (!box.width || !box.height) continue;
       const add = (part: Box, ink: Color, round = 0) => ink[3] > 0 && part.width > 0 && part.height > 0 && items.push({ kind: "box", ...part, fill: ink, radius: round, ...(state.clip && { clip: state.clip }) });
+      if (css.maskImage !== "none") continue; // an icon cut in a color, that would show as a full square
       add(box, fill, radius);
       const picture = /^url\("((?:data|blob):[^"]+)"\)/.exec(css.backgroundImage)?.[1];
-      if (picture) addPicture(picture, box, state);
+      if (picture) addBackground(picture, box, css, state);
       const side = (name: "Top" | "Right" | "Bottom" | "Left"): number => (/none|hidden/.test(css[`border${name}Style`]) ? 0 : Number.parseFloat(css[`border${name}Width`]));
       const ink = (name: "Top" | "Right" | "Bottom" | "Left") => fade(color(css[`border${name}Color`]), state.opacity);
       const [top, right, bottom, left] = [side("Top"), side("Right"), side("Bottom"), side("Left")];
@@ -292,6 +294,43 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       if (index === 0) add({ ...box, width: left }, ink("Left"));
       if (index === rects.length - 1) add({ ...box, x: box.x + box.width - right, width: right }, ink("Right"));
     }
+  }
+
+  /** The picture behind a box, at its size and place, repeated if asked. */
+  function addBackground(address: string, box: Box, css: CSSStyleDeclaration, state: State): void {
+    const item: Item = { kind: "image", ...box, bytes: new Uint8Array(), svg: false, ...(state.clip && { clip: state.clip }) };
+    items.push(item);
+    pictures.push((async () => {
+      const image = new Image();
+      await new Promise((resolve) => { image.onload = image.onerror = resolve; image.src = address; });
+      const fine = Math.min(2, 4000 / Math.max(box.width, box.height));
+      const canvas = new OffscreenCanvas(Math.max(1, Math.round(box.width * fine)), Math.max(1, Math.round(box.height * fine)));
+      const context = canvas.getContext("2d")!;
+      const [wide, high] = [image.naturalWidth || box.width, image.naturalHeight || box.height];
+      if (image.naturalWidth || address.startsWith("data:image/svg")) {
+        const length = (value: string | undefined, whole: number): number | undefined => (!value || value === "auto" ? undefined : value.endsWith("%") ? (Number.parseFloat(value) / 100) * whole : Number.parseFloat(value));
+        const [first, second] = css.backgroundSize.split(",")[0]!.trim().split(" ");
+        const fit = first === "cover" ? Math.max(box.width / wide, box.height / high) : first === "contain" ? Math.min(box.width / wide, box.height / high) : undefined;
+        const [askedWidth, askedHeight] = fit ? [wide * fit, high * fit] : [length(first, box.width), length(second, box.height)];
+        const width = askedWidth ?? (askedHeight ? (askedHeight * wide) / high : wide);
+        const height = askedHeight ?? (askedWidth ? (askedWidth * high) / wide : high);
+        const place = (value: string, room: number) => value.trim().split(/ (?![^(]*\))/)[0]!.replace(/^calc\((.*)\)$/, "$1").split(" + ").reduce((sum, part) => sum + length(part, room)!, 0);
+        const [x, y] = [place(css.backgroundPositionX.split(",")[0]!, box.width - width), place(css.backgroundPositionY.split(",")[0]!, box.height - height)];
+        const repeat = css.backgroundRepeat.split(",")[0]!.trim();
+        const [across, down] = [/^(repeat|repeat-x|round|space)( |$)/.test(repeat), /^(repeat|repeat-y|round|space)$/.test(repeat) || / repeat$/.test(repeat)];
+        context.scale(fine, fine);
+        if (width > 0.5 && height > 0.5) {
+          for (let left = across ? (x % width) - width : x; left < box.width; left += width) {
+            for (let top = down ? (y % height) - height : y; top < box.height; top += height) {
+              context.drawImage(image, left, top, width, height);
+              if (!down) break;
+            }
+            if (!across) break;
+          }
+        }
+      }
+      item.bytes = new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer());
+    })());
   }
 
   function addPicture(address: string, box: Box, state: State, svg = false): void {

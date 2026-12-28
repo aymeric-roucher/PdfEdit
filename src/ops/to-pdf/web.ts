@@ -75,7 +75,7 @@ export async function embed(html: string, base: string, read: Read): Promise<Doc
     element.removeAttribute("srcset");
     if (reference) work.push(picture(reference, base).then((found) => { if (found) element.src = found; }));
   }
-  for (const element of document.querySelectorAll("picture source, script, iframe, object, embed, template")) element.remove();
+  for (const element of document.querySelectorAll("picture source, script, link:not([rel~=stylesheet]), iframe, object, embed, template")) element.remove();
   for (const link of document.querySelectorAll<HTMLLinkElement>("link[rel~=stylesheet][href]")) {
     const address = URL.parse(link.getAttribute("href")!, base)?.href;
     work.push((async () => {

@@ -11,7 +11,7 @@ export async function unpack({ name, bytes }: InputFile): Promise<InputFile[]> {
   program.FS.close(stream);
   program.callMain(["x", "/archive", "-o/out", "-y", "-pnone"]);
   const report = log.join("\n");
-  if (/password|encrypted/i.test(report)) throw new UserError(`${name} is protected by a password. Extract its files first.`);
+  if (/Wrong password|Encrypted = \+/.test(report)) throw new UserError(`${name} is protected by a password. Extract its files first.`);
   if (!/Everything is Ok/.test(report)) throw new UserError(`${name} is damaged, or is not an archive.`);
   const files: InputFile[] = [];
   const visit = (folder: string): void => {

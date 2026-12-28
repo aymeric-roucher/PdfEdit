@@ -5,7 +5,7 @@ import { mupdf, openPdf, savePdf } from "../../engine/pdf";
 import { UserError, type InputFile, type Options } from "../../types";
 import { extension } from "../../ui/files";
 import { appendPages } from "../../engine/append";
-import { printDocument, type Place } from "../documents";
+import { placePages, printDocument, type Place } from "../documents";
 import { imageToPdf } from "../images";
 import { PAPERS } from "../objects";
 import { ghostscript } from "../wasm";
@@ -23,8 +23,14 @@ const image: Convert = async (file, options) => {
   const margin = Number(options.margin ?? 0);
   const paper = PAPERS[String(options.paper)];
   if (!paper && !margin) return pdf;
-  return printDocument(openPdf(pdf), onSheet(paper, margin, String(options.orientation ?? "auto")));
+  return placed(pdf, onSheet(paper, margin, String(options.orientation ?? "auto")));
 };
+
+function placed(bytes: Uint8Array, place: Place): Uint8Array {
+  const pdf = openPdf(bytes);
+  placePages(pdf, place);
+  return savePdf(pdf);
+}
 
 /** In the middle of a sheet, or with a margin around when there is no sheet. */
 const onSheet = (paper: [number, number] | undefined, margin: number, orientation: string): Place => (width, height) => {
@@ -74,13 +80,14 @@ const postScript: Convert = async (file) => {
 const drawing: Convert = async (file) => {
   const { cadToSvg } = await import("./cad");
   const { svgToPdf } = await import("../../engine/svg");
-  return printDocument(openPdf(await svgToPdf(await cadToSvg(file))), onSheet(PAPERS.a3!, 28, "auto"));
+  return placed(await svgToPdf(await cadToSvg(file)), onSheet(PAPERS.a3!, 28, "auto"));
 };
 
 const scanned: Convert = async (file) => {
   // @ts-expect-error The package has no types.
   const { default: DjVuDocument } = await import("djvujs-dist/library/src/DjVuDocument.js") as { default: new (bytes: ArrayBuffer) => DjVu };
   const source = new DjVuDocument(file.bytes.slice().buffer as ArrayBuffer);
+  if (!source.isBundled()) throw new UserError(`${file.name} is only the list of a DjVu document whose pages are in other files.`);
   const document = new mupdf.PDFDocument();
   const font = invisibleFont(document);
   for (let number = 1; number <= source.getPagesQuantity(); number++) {
@@ -95,6 +102,7 @@ const scanned: Convert = async (file) => {
   return savePdf(document);
 };
 interface DjVu {
+  isBundled(): boolean;
   getPagesQuantity(): number;
   getPage(number: number): Promise<{ getDpi(): number; getImageData(): ImageData; getNormalizedTextZones(): { x: number; y: number; width: number; height: number; text: string }[] | null }>;
 }
