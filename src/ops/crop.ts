@@ -1,9 +1,19 @@
 import { crossing, cutOutside, dropUnused } from "../engine/leftovers";
-import { mupdf, openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
+import { mupdf, openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import { prune, remember } from "../engine/structure";
 import type { Box } from "../engine/views";
 import type { Op } from "../types";
 import { items, plural, toNumbers, transformRect } from "./objects";
+
+/** How many bookmarks lead to a place outside the frame of its page. Titles are often just above the place that they name. */
+function bookmarksOutside(document: Pdf, frames: (Box | null)[]): number {
+  const count = (level: NonNullable<ReturnType<Pdf["loadOutline"]>>): number => level.reduce((sum, { uri, down }) => {
+    const place = uri?.startsWith("#") ? document.resolveLinkDestination(uri) : null, frame = place && frames[place.page];
+    const isOut = frame && Number.isFinite(place.y) && (place.y < frame[1] - 20 || place.y > frame[3]);
+    return sum + (isOut ? 1 : 0) + count(down ?? []);
+  }, 0);
+  return count(document.loadOutline() ?? []);
+}
 
 /** `frames` is in JSON: for each page, what to keep in points from the top left corner of the page as it is seen, or null to leave it. With `remove`, what is outside is deleted. */
 export const crop: Op = async ([file], options, { progress }) => {
@@ -11,7 +21,8 @@ export const crop: Op = async ([file], options, { progress }) => {
   const frames = JSON.parse(options.frames as string) as (Box | null)[];
   const cropped = frames.flatMap((frame, index) => (frame ? [document.findPage(index)] : []));
   const before = options.remove ? remember(cropped) : undefined;
-  const left = { drawings: 0, patterns: 0, comments: 0 };
+  const left = { drawings: 0, patterns: 0, masks: 0, comments: 0 };
+  const cut = options.remove ? bookmarksOutside(document, frames) : 0;
   for (const [index, frame] of frames.entries()) {
     progress(index / frames.length);
     if (!frame) continue;
@@ -32,9 +43,10 @@ export const crop: Op = async ([file], options, { progress }) => {
       }
       cutOutside(document, index, kept);
       dropUnused(document, object);
-      const { drawings, patterns } = crossing(document, index, kept);
+      const { drawings, patterns, masks } = crossing(document, index, kept);
       left.drawings += drawings;
       left.patterns += patterns;
+      left.masks += masks;
     }
     // The boxes are given in the space of the page itself, which may be turned.
     const box = transformRect(kept, mupdf.Matrix.invert(matrix));
@@ -46,7 +58,8 @@ export const crop: Op = async ([file], options, { progress }) => {
     for (const page of cropped) for (const key of ["Thumb", "PieceInfo"]) page.delete(key);
     prune(document, undefined, before);
   }
-  const whole = [left.drawings && plural(left.drawings, "drawing"), left.patterns && plural(left.patterns, "repeated pattern"), left.comments && plural(left.comments, "comment or field", "comments and fields")].filter(Boolean);
-  const notes = whole.length ? [`Still whole in the file, since the edge goes through: ${whole.join(", ")}. The part outside is hidden, but someone could bring it back. To remove it too, turn the pages into pictures with Rasterize PDF.`] : [];
+  const whole = [left.drawings && plural(left.drawings, "drawing"), left.patterns && plural(left.patterns, "pattern"), left.masks && plural(left.masks, "mask with words or pictures", "masks with words or pictures"), left.comments && plural(left.comments, "comment or field", "comments and fields")].filter(Boolean);
+  const notes = whole.length ? [`Still whole in the file, since only a part of it shows: ${whole.join(", ")}. The part outside is hidden, but someone could bring it back. To remove it too, turn the pages into pictures with Rasterize PDF.`] : [];
+  if (cut) notes.push(`${plural(cut, "bookmark")} ${cut === 1 ? "leads" : "lead"} to a part that was cut off, and ${cut === 1 ? "its title is" : "their titles are"} still in the file. Edit bookmarks can remove ${cut === 1 ? "it" : "them"}.`);
   return { files: [pdfFile(rename(file!.name, "-cropped"), savePdf(document))], notes };
 };

@@ -18,6 +18,8 @@ const WHOLE: Corners = [[0, 0], [1, 0], [1, 1], [0, 1]];
 
 interface Shot { id: string; photo: HTMLCanvasElement; corners: Corners }
 
+/** A phone or a tablet has a good camera: it comes first there. */
+const TOUCH = matchMedia("(pointer: coarse)").matches;
 const pixels = (canvas: HTMLCanvasElement) => canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height);
 
 function drawn(source: CanvasImageSource, width: number, height: number, largest: number): HTMLCanvasElement {
@@ -238,8 +240,9 @@ export default function Scan({ tool }: { tool: Tool }) {
       {problem && <p role="alert" className="note scan-problem">{problem}</p>}
       {!shots.length ? (
         <div className="scan-start">
-          <button type="button" className="button primary large" onClick={() => { setProblem(""); setCamera(true); }}><Camera aria-hidden /> Use the camera</button>
-          <DropZone accept={tool.accept} multiple onFiles={addFiles} />
+          {!TOUCH && <DropZone accept={tool.accept} multiple onFiles={addFiles} />}
+          <button type="button" className={`button ${TOUCH ? "primary large" : ""}`} onClick={() => { setProblem(""); setCamera(true); }}><Camera aria-hidden /> Use the camera</button>
+          {TOUCH && <DropZone compact accept={tool.accept} multiple onFiles={addFiles} />}
           {run.progress && <p role="status" className="muted">{run.progress.label}</p>}
           {run.problem && <p role="alert" className="error">{run.problem}</p>}
         </div>

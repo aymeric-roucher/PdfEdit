@@ -103,7 +103,7 @@ function Editor({ tool, file, close }: { tool: Tool; file: OpenFile; close: () =
           {rows.map((each) => (
             <li key={each.id} data-id={each.id} data-depth={each.depth} className={each.id === at ? "current" : ""} style={{ paddingLeft: Math.min(each.depth, 5) * 18 }}>
               <input type="text" aria-label="Title" value={each.title} onFocus={() => { setAt(each.id); if (each.page >= 0) setPage(each.page); }} onChange={(event) => edit(each.id, { title: event.target.value })} />
-              <label>page <input type="number" aria-label={`Page of ${each.title}`} min={1} max={file.pages.length} value={each.page < 0 ? "" : each.page + 1}
+              <label><span>page</span> <input type="number" aria-label={`Page of ${each.title}`} min={1} max={file.pages.length} value={each.page < 0 ? "" : each.page + 1}
                 onChange={(event) => { const to = event.target.valueAsNumber - 1; if (to >= 0 && to < file.pages.length) { edit(each.id, { page: to, uri: "" }); setPage(to); } }} /></label>
             </li>
           ))}

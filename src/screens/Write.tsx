@@ -1,4 +1,4 @@
-import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, FilePlus2, Image, Italic, Link, List, ListOrdered, Redo2, SeparatorHorizontal, Table, Trash2, Underline, Undo2 } from "lucide-react";
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Ellipsis, FilePlus2, Image, Italic, Link, List, ListOrdered, Redo2, SeparatorHorizontal, Table, Trash2, Underline, Undo2 } from "lucide-react";
 import { useEffect, useRef, useState, type ClipboardEvent } from "react";
 import { runTool } from "../engine/client";
 import type { Tool } from "../types";
@@ -52,6 +52,7 @@ export default function Write({ tool }: { tool: Tool }) {
   const picker = useRef<HTMLInputElement>(null);
   const caret = useRef<Range | null>(null); // where to insert, after a dialog took the focus
   const [title, setTitle] = useState("");
+  const [more, setMore] = useState(false); // the rare buttons, on a phone
   const [paper, setPaper] = useState("A4");
   const [ready, setReady] = useState<Draft | null>(null);
   const [state, setState] = useState({ block: "p", bold: false, italic: false, underline: false, bullets: false, numbers: false, align: "left" });
@@ -171,20 +172,27 @@ export default function Write({ tool }: { tool: Tool }) {
       <div className="tool-bar" role="toolbar" aria-label="Writing" onMouseDown={(event) => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
         <select aria-label="Style" value={state.block} onChange={(event) => command("formatBlock", event.target.value)}>{BLOCKS.map(([tag, name]) => <option key={tag} value={tag}>{name}</option>)}</select>
         <ToolButton icon={Bold} label="Bold" pressed={state.bold} onClick={() => command("bold")} />
-        <ToolButton icon={Italic} label="Italic" pressed={state.italic} onClick={() => command("italic")} />
-        <ToolButton icon={Underline} label="Underline" pressed={state.underline} onClick={() => command("underline")} />
+        <span className={`rare ${more ? "open" : ""}`}>
+          <ToolButton icon={Italic} label="Italic" pressed={state.italic} onClick={() => command("italic")} />
+          <ToolButton icon={Underline} label="Underline" pressed={state.underline} onClick={() => command("underline")} />
+        </span>
         <ToolButton icon={List} label="List" pressed={state.bullets} onClick={() => command("insertUnorderedList")} />
-        <ToolButton icon={ListOrdered} label="Numbers" pressed={state.numbers} onClick={() => command("insertOrderedList")} />
-        <ToolButton icon={AlignLeft} label="Left" pressed={state.align === "left"} onClick={() => command("justifyLeft")} />
-        <ToolButton icon={AlignCenter} label="Center" pressed={state.align === "center"} onClick={() => command("justifyCenter")} />
-        <ToolButton icon={AlignRight} label="Right" pressed={state.align === "right"} onClick={() => command("justifyRight")} />
-        <ToolButton icon={AlignJustify} label="Justify" pressed={state.align === "full"} onClick={() => command("justifyFull")} />
-        <ToolButton icon={Link} label="Link" onClick={() => setAddress(caret.current?.startContainer.parentElement?.closest("a")?.href ?? "")} />
-        <ToolButton icon={Image} label="Picture" onClick={() => picker.current!.click()} />
-        <ToolButton icon={Table} label="Table" onClick={() => insert(`<table><tbody>${`<tr>${"<td><br></td>".repeat(3)}</tr>`.repeat(3)}</tbody></table><p><br></p>`)} />
-        <ToolButton icon={SeparatorHorizontal} label="New page" onClick={() => insert(`${BREAK}<p><br></p>`)} />
+        <span className={`rare ${more ? "open" : ""}`}>
+          <ToolButton icon={ListOrdered} label="Numbers" pressed={state.numbers} onClick={() => command("insertOrderedList")} />
+          <ToolButton icon={AlignLeft} label="Left" pressed={state.align === "left"} onClick={() => command("justifyLeft")} />
+          <ToolButton icon={AlignCenter} label="Center" pressed={state.align === "center"} onClick={() => command("justifyCenter")} />
+          <ToolButton icon={AlignRight} label="Right" pressed={state.align === "right"} onClick={() => command("justifyRight")} />
+          <ToolButton icon={AlignJustify} label="Justify" pressed={state.align === "full"} onClick={() => command("justifyFull")} />
+          <ToolButton icon={Link} label="Link" onClick={() => setAddress(caret.current?.startContainer.parentElement?.closest("a")?.href ?? "")} />
+          <ToolButton icon={Image} label="Picture" onClick={() => picker.current!.click()} />
+          <ToolButton icon={Table} label="Table" onClick={() => insert(`<table><tbody>${`<tr>${"<td><br></td>".repeat(3)}</tr>`.repeat(3)}</tbody></table><p><br></p>`)} />
+          <ToolButton icon={SeparatorHorizontal} label="New page" onClick={() => insert(`${BREAK}<p><br></p>`)} />
+        </span>
         <ToolButton icon={Undo2} label="Undo" onClick={() => command("undo")} />
-        <ToolButton icon={Redo2} label="Redo" onClick={() => command("redo")} />
+        <span className={`rare ${more ? "open" : ""}`}>
+          <ToolButton icon={Redo2} label="Redo" onClick={() => command("redo")} />
+        </span>
+        <span className="only-small"><ToolButton icon={Ellipsis} label="More" pressed={more} onClick={() => setMore(!more)} /></span>
         {address !== null && (
           <form className="context" onSubmit={link}><input type="text" inputMode="url" autoFocus aria-label="Address of the link" placeholder="https://example.com" value={address} onChange={(event) => setAddress(event.target.value)} /><button className="button primary">Add link</button><button type="button" className="button quiet" onClick={() => setAddress(null)}>Cancel</button></form>
         )}
@@ -197,12 +205,12 @@ export default function Write({ tool }: { tool: Tool }) {
           onInput={() => changed()} onPaste={paste} onClick={(event) => setPicture(event.target instanceof HTMLImageElement ? event.target : null)}
           onDrop={(event) => { const pictures = [...event.dataTransfer.files].filter(({ type }) => type.startsWith("image/")); if (pictures.length) { event.preventDefault(); void insertPictures(pictures); } }} />
       </div>
-      <div className="row center settings">
-        <label>Name <input type="text" placeholder="document" value={title} onChange={(event) => { setTitle(event.target.value); changed({ title: event.target.value }); }} /></label>
-        <label>Paper <select value={paper} onChange={(event) => { setPaper(event.target.value); changed({ paper: event.target.value }); }}>{PAPERS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
-      </div>
       <p className="muted center-text saved">Your draft is kept on this device.</p>
-      <ActionBar run={run} label={tool.action} disabled={empty} onAction={save}><button type="button" className="button quiet" onClick={fresh}><FilePlus2 aria-hidden /> New</button></ActionBar>
+      <ActionBar run={run} label={tool.action} disabled={empty} onAction={save}>
+        <label><span>Name</span> <input type="text" placeholder="Name of the file" value={title} onChange={(event) => { setTitle(event.target.value); changed({ title: event.target.value }); }} /></label>
+        <label><span>Paper</span> <select value={paper} onChange={(event) => { setPaper(event.target.value); changed({ paper: event.target.value }); }}>{PAPERS.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select></label>
+        <button type="button" className="button quiet" onClick={fresh}><FilePlus2 aria-hidden /> New</button>
+      </ActionBar>
     </div>
   );
 }

@@ -3,11 +3,12 @@
 .write .tool-button { min-width: 54px; padding: 4px 5px; }
 .write .context { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; width: 100%; padding: 6px; border-top: 1px solid var(--line); }
 .write .context input { flex: 1; max-width: 420px; }
-.desk { background: var(--wash); border-radius: 16px; padding: 24px 16px; }
-.write .settings { gap: 16px; margin-top: 16px; }
-.write .settings label { display: flex; align-items: center; gap: 8px; }
-.write .settings input { width: 220px; }
-.write .settings select { width: auto; }
+.desk { background: var(--wash); border-radius: 20px; padding: 24px 16px; }
+.write .action-bar label { display: flex; align-items: center; gap: 8px; padding-left: 8px; }
+.write .action-bar input { width: 170px; }
+.write .action-bar select { width: auto; }
+.write .rare { display: contents; }
+.write .only-small { display: none; }
 .write .saved { margin-top: 10px; font-size: 0.9rem; }
 
 /* The page looks as it will in the PDF. */
@@ -29,11 +30,22 @@
 .written hr.page-break { border: 0; border-top: 2px dashed #b6bcc8; margin: 24px -2cm; }
 
 @media (max-width: 860px) {
-  .write .tool-bar { margin-inline: -8px; flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; }
-  .write .tool-bar:has(.context) { flex-wrap: wrap; }
-  .write .tool-bar > select { width: 112px; flex: none; }
-  .write .context { justify-content: flex-start; }
+  .write .tool-bar { margin-inline: -8px; }
   .desk { margin-inline: -8px; padding: 8px; }
   .written { padding: 24px 18px; font-size: 16px; }
   .written hr.page-break { margin-inline: -18px; }
+}
+@media (max-width: 600px) {
+  .write .tool-bar { justify-content: flex-start; }
+  .write .tool-bar > select { width: 104px; }
+  .write .tool-button { flex: 1 0 50px; min-width: 50px; padding: 4px 0; }
+  .write .tool-button span { font-size: 0.75rem; }
+  .write .rare { display: none; }
+  .write .rare.open { display: contents; }
+  .write .only-small { display: grid; }
+  .write .context { justify-content: flex-start; }
+  .write .action-bar label { padding: 0; position: relative; }
+  .write .action-bar label > span { position: absolute; opacity: 0; pointer-events: none; }
+  .write .action-bar label:first-of-type { flex: 1 0 140px; }
+  .write .action-bar input { flex: 1; width: 0; }
 }

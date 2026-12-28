@@ -220,7 +220,7 @@ test("workflow: two tools in a row, kept for next time", async ({ page }) => {
   expect(made.loadPage(1).getWidgets()).toHaveLength(0);
 });
 
-test("write: the draft is still there after closing the page", async ({ page }) => {
+test("write: the draft is still there after closing the page, and becomes a PDF", async ({ page, isMobile }) => {
   await page.goto("/create-pdf");
   const paper = page.getByRole("textbox", { name: "Your document" });
   await paper.click();
@@ -231,6 +231,7 @@ test("write: the draft is still there after closing the page", async ({ page }) 
   await page.keyboard.type("Strong");
   await press(page, "Bold");
   await page.keyboard.type(" words");
+  if (isMobile) await press(page, "More");
   await press(page, "Table");
   await expect(paper.locator("td")).toHaveCount(9);
   await page.waitForTimeout(1500); // the draft is kept shortly after typing
@@ -238,4 +239,9 @@ test("write: the draft is still there after closing the page", async ({ page }) 
   await expect(paper.locator("h1")).toHaveText("Plan");
   await expect(paper.locator("b, strong")).toHaveText("Strong");
   await expect(paper.locator("td")).toHaveCount(9);
+  await page.getByLabel("Paper").selectOption("A5");
+  await press(page, "Create PDF");
+  const made = await result(page);
+  expect(text(made, 0)).toMatch(/Plan\s+Strong words/);
+  expect(made.loadPage(0).getBounds().map(Math.round)).toEqual([0, 0, 420, 595]);
 });

@@ -119,7 +119,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
         )}
         {steps.length > 0 && (
           <form className="save-chain" onSubmit={(event) => { event.preventDefault(); save(); }}>
-            <input type="text" aria-label="Name of this workflow" placeholder="Name, to use it again" value={name} onChange={(event) => setName(event.target.value)} />
+            <input type="text" aria-label="Name of this workflow" placeholder="Name it" value={name} onChange={(event) => setName(event.target.value)} />
             <button className="button" disabled={!name.trim()}><Save aria-hidden /> Save</button>
             <button type="button" className="button quiet" onClick={() => { setSteps([]); setName(""); }}>Clear</button>
             {saved.some((chain) => chain.name === name.trim()) && <small role="status">Saved on this device, without passwords.</small>}

@@ -22,10 +22,12 @@ interface Item {
 /** What a click on a page does. */
 type Click = "select" | "delete" | "turn";
 const CLICKS: [Click, string, LucideIcon][] = [["select", "Select", MousePointerClick], ["delete", "Delete", Trash2], ["turn", "Turn", RotateCw]];
+const TOUCH = matchMedia("(pointer: coarse)").matches;
+const PRESS = TOUCH ? "Tap" : "Click";
 const HINTS: Record<Click, string> = {
-  select: "Click pages to select them. Drag to move them.",
-  delete: "Click the pages to delete. Click again to keep one.",
-  turn: "Click a page to turn it.",
+  select: `${PRESS} pages to select them. ${TOUCH ? "Hold one, then drag it" : "Drag"} to move ${TOUCH ? "it" : "them"}.`,
+  delete: `${PRESS} the pages to delete. ${PRESS} again to keep one.`,
+  turn: `${PRESS} a page to turn it.`,
 };
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const turned = (item: Item, by: number): Item => ({ ...item, turn: (((item.turn + by) % 360) + 360) % 360 });
@@ -303,8 +305,8 @@ export default function Organize({ tool }: { tool: Tool }) {
       {waiting.some((file) => file.state === "broken") && !items.length && <div className="row center"><button type="button" className="button" onClick={again}>Choose another file</button></div>}
       <div hidden={!items.length && !past.length}>
         <div className="tool-bar" role="toolbar" aria-label="Pages">
-          <div className="clicks" role="radiogroup" aria-label="A click on a page">
-            <span className="muted">Click to</span>
+          <div className="clicks" role="radiogroup" aria-label={`${PRESS} on a page`}>
+            <span className="muted">{PRESS} to</span>
             {CLICKS.map(([key, word, Icon]) => <label key={key} className={click === key ? "chosen" : ""}><input type="radio" name="click" checked={click === key} onChange={() => setClick(key)} /><Icon aria-hidden /> {word}</label>)}
           </div>
           <div className="acts">
