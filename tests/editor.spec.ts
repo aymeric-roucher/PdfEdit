@@ -300,6 +300,21 @@ test("a signature goes to the second page, and an object dragged to an edge to t
   expect([0, 1].map((number) => looks(after, number).equals(looks(before, number)))).toEqual([false, true]);
 });
 
+test("a text of the PDF goes to the next page, once", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  await open(page, "/edit-pdf", sample("report"));
+  const words = "building that was made for something else", box = page.locator(".sheet[data-page='0'] .text-box", { hasText: words }), second = page.locator(".sheet[data-page='1']"), count = (pdf: EditDocument, number: number) => objects(pdf, "text", number).filter((block) => textOf(block as TextBlock).includes(words)).length;
+  await box.click();
+  const grip = (await page.getByRole("button", { name: "Move this text" }).boundingBox())!, view = (await page.locator(".sheets").boundingBox())!;
+  await page.mouse.move(grip.x + 10, grip.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 14, view.y + view.height - 10, { steps: 6 });
+  await expect(second.locator(".text-box", { hasText: words })).toBeVisible();
+  await page.mouse.up();
+  const after = await save(page);
+  expect([count(after, 0), count(after, 1)]).toEqual([0, 1]);
+});
+
 test("undo takes a new text away with its first words", async ({ page }) => {
   const sheet = await open(page, "/edit-pdf", sample("macos"));
   await choose(page, "Text");
