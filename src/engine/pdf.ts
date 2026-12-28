@@ -5,6 +5,10 @@ export { parsePages } from "./pages";
 export { mupdf };
 export type Pdf = mupdf.PDFDocument;
 
+// What is missing has nothing in it. MuPDF fails instead when one looks further.
+const nothing = mupdf.PDFObject.Null;
+Object.assign(nothing, { get: () => nothing, getInheritable: () => nothing, resolve: () => nothing, forEach: () => {}, delete: () => {} });
+
 export function openPdf(bytes: Uint8Array): Pdf {
   const document = mupdf.Document.openDocument(bytes, "application/pdf").asPDF();
   if (!document) throw new UserError("This file is not a PDF.");

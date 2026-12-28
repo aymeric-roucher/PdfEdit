@@ -1,3 +1,5 @@
+import { keepPages } from "../engine/append";
+import { plainLabels, readLabels, writeLabels, type Label } from "../engine/labels";
 import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, unshared, type Pdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../types";
 import { pageContent, parseContent, wrapContent } from "./content";
@@ -18,6 +20,8 @@ async function mergeFiles(files: InputFile[], progress: (fraction: number) => vo
   const fonts = merged.newDictionary();
   const layers = { OCGs: merged.newArray(), Order: merged.newArray(), OFF: merged.newArray(), Locked: merged.newArray(), RBGroups: merged.newArray() };
   const parts: { name: string; count: number; outline: Obj }[] = [];
+  const labels: { own: Label[] | null; count: number }[] = [];
+  let language = "";
   const taken = new Set<string>();
   const attached = new Set<string>();
   const notes: string[] = [];
@@ -48,6 +52,11 @@ async function mergeFiles(files: InputFile[], progress: (fraction: number) => vo
     }
     if (renamed) notes.push(`${plural(renamed, "form field")} of ${file.name} had the same name as a field of another file, and got a new name.`);
 
+    labels.push({ own: readLabels(source), count: source.countPages() });
+    const spoken = from.get("Lang").isString() ? from.get("Lang").asString() : "";
+    language ||= spoken;
+    // A PDF has one language, so the pages of a file in another one say it themselves.
+    if (spoken && spoken !== language) for (let page = 0; page < source.countPages(); page++) wrapContent(source, source.findPage(page), `/Span <</Lang ${source.newString(spoken)}>> BDC`, "EMC");
     const pages = copy(from.get("Pages"));
     pages.put("Parent", root.get("Pages"));
     kids.push(pages);
@@ -81,6 +90,12 @@ async function mergeFiles(files: InputFile[], progress: (fraction: number) => vo
   for (const kid of items(pages.get("Kids"))) kid.put("Parent", pages);
   if (fields.length) root.put("AcroForm", { Fields: fields, CO: order, DR: { Font: fonts }, DA: formStyle ?? merged.newString("/Helv 0 Tf 0 g") });
   if (layers.OCGs.length) root.put("OCProperties", { OCGs: layers.OCGs, D: { Order: layers.Order, OFF: layers.OFF, Locked: layers.Locked, RBGroups: layers.RBGroups } });
+  if (language) root.put("Lang", merged.newString(language));
+  if (labels.some(({ own }) => own)) {
+    const all: Label[] = [];
+    for (const { own, count } of labels) all.push(...(own ?? plainLabels(count, all.length + 1)));
+    writeLabels(merged, all);
+  }
   return { merged, parts, notes };
 }
 
@@ -134,7 +149,7 @@ export const mix: Op = async (files, options, { progress }) => {
   });
   const order: number[] = [];
   while (piles.some((pile) => pile.length)) for (const pile of piles) order.push(...pile.splice(0, options.every as number));
-  merged.rearrangePages(order);
+  keepPages(merged, order);
   return { files: [pdfFile("mixed.pdf", savePdf(merged, COMPACT))], notes };
 };
 
@@ -162,7 +177,7 @@ function dropUnusedResources(pdf: Pdf): void {
 
 function takePages(bytes: Uint8Array, pages: number[]): Uint8Array {
   const pdf = openPdf(bytes);
-  pdf.rearrangePages(pages);
+  keepPages(pdf, pages);
   dropUnusedResources(pdf);
   const saved = savePdf(pdf, "garbage=3,compress=yes,objstms=yes");
   pdf.destroy();
@@ -289,7 +304,7 @@ function arrange(pdf: Pdf, sheets: { size: Size; places: Place[]; extra?: string
   }
   const root = rootOf(pdf);
   for (const key of ["AcroForm", "PageLabels", "StructTreeRoot"]) root.delete(key);
-  pdf.rearrangePages(range(count, count + sheets.length));
+  keepPages(pdf, range(count, count + sheets.length));
 }
 
 const GRIDS: Record<string, Size> = { 2: [2, 1], 4: [2, 2], 6: [3, 2], 9: [3, 3], 16: [4, 4] };

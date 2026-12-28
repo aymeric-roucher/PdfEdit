@@ -2,10 +2,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import * as mupdf from "mupdf";
 import { beforeAll, describe, expect, test } from "vitest";
-import { pdfOps } from "../src/ops/pdf";
+import { OPS } from "../src/ops/index";
 import { toolById } from "../src/tools";
 import type { InputFile, Options, Result } from "../src/types";
-import { makePdf } from "./make-pdf";
+import { everythingIn, makePdf, makeTagged, TAGGED_WORDS } from "./make-pdf";
 
 const FOLDER = "tmp/pdfops/tests";
 beforeAll(() => { mkdirSync(FOLDER, { recursive: true }); });
@@ -15,7 +15,7 @@ const file = (bytes: Uint8Array, name = "sample.pdf"): InputFile => ({ name, byt
 
 async function run(tool: string, files: InputFile[], options: Options = {}): Promise<Result> {
   const defaults = Object.fromEntries((toolById.get(tool)!.fields ?? []).map((field) => [field.id, field.default]));
-  return (await pdfOps[tool]!())(files, { ...defaults, ...options }, { progress: () => {} });
+  return (await OPS[tool]!())(files, { ...defaults, ...options }, { progress: () => {} });
 }
 
 const open = (bytes: Uint8Array) => new mupdf.PDFDocument(bytes);
@@ -120,6 +120,36 @@ function pictured(kind: Picture): Uint8Array {
 }
 
 describe("organize", () => {
+  const plan = (...pages: number[]) => ({ plan: JSON.stringify(pages.map((page) => ({ file: 0, page, turn: 0 }))), suffix: "-new" });
+  const PAGE_2 = { bookmarks: ["Chapter2"], fields: ["Field2"], label: "A-5" };
+
+  test.each<[string, Options]>([["split-pdf", { by: "ranges", ranges: "2" }], ["extract-pages", plan(1)], ["delete-pages", plan(1)], ["organize-pdf", { ...plan(1), each: true }]])("%s takes all of a page, and nothing of the others", async (tool, options) => {
+    const bytes = checked((await run(tool, [file(makeTagged())], options)).files[0]!.bytes);
+    const all = everythingIn(bytes);
+    expect(TAGGED_WORDS.flatMap((word) => [`${word}1`, `${word}3`]).filter((word) => all.includes(word))).toEqual([]);
+    expect(TAGGED_WORDS.map((word) => `${word}2`).filter((word) => !all.includes(word))).toEqual([]);
+    const pdf = open(bytes), root = pdf.getTrailer().get("Root");
+    expect([(pdf.loadOutline() ?? []).map(({ title }) => title), pdf.loadPage(0).getWidgets().map((field) => field.getName()), pdf.loadPage(0).getLabel()]).toEqual([PAGE_2.bookmarks, PAGE_2.fields, PAGE_2.label]);
+    expect(root.get("Lang").asString()).toBe("fr-FR");
+    expect(Array.from({ length: pdf.countObjects() - 1 }, (_, index) => pdf.newIndirect(index + 1)).filter((object) => object.isDictionary() && object.get("Type").toString() === "/Page")).toHaveLength(1);
+    const paragraph = root.get("StructTreeRoot", "ParentTree", "Nums", 1, 0);
+    expect([paragraph.get("ActualText").asString(), paragraph.get("Pg").asIndirect()]).toEqual(["Actual2", pdf.findPage(0).asIndirect()]);
+  });
+
+  test("merge keeps the page numbers and the language of each file", async () => {
+    const bytes = only(await run("merge-pdf", [file(makePdf(2, "Plain", undefined, false)), file(makeTagged())]));
+    const pdf = open(bytes);
+    expect(Array.from({ length: 5 }, (_, page) => pdf.loadPage(page).getLabel())).toEqual(["1", "2", "i", "A-5", "A-6"]);
+    expect(pdf.getTrailer().get("Root", "Lang").asString()).toBe("fr-FR");
+  });
+
+  test("keeps the order of tags, labels and links when pages change places", async () => {
+    const pdf = open(only(await run("organize-pdf", [file(makeTagged())], plan(2, 0, 0, 1))));
+    expect([0, 1, 2, 3].map((page) => pdf.loadPage(page).getLabel())).toEqual(["A-6", "i", "i", "A-5"]);
+    expect([0, 1, 2, 3].map((page) => pdf.resolveLink(pdf.loadPage(page).getLinks()[0]!))).toEqual([1, 3, 3, 0]);
+    expect(pdf.loadOutline()!.map(({ page }) => page)).toEqual([1, 3, 0]);
+  });
+
   test("merge keeps links, fields, layers and bookmarks", async () => {
     const latex = fixture("latex");
     const { files, notes } = await run("merge-pdf", [file(makePdf(3, "First"), "one.pdf"), file(makePdf(300, "Second"), "two.pdf"), latex]);

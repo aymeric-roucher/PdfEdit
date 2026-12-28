@@ -9,10 +9,6 @@ export const { concat, invert } = mupdf.Matrix;
 
 export const PAPERS: Record<string, Size> = { a3: [841.89, 1190.55], a4: [595.28, 841.89], a5: [419.53, 595.28], letter: [612, 792], legal: [612, 1008] };
 
-// What is missing has nothing in it. MuPDF fails instead when one looks further.
-const nothing = mupdf.PDFObject.Null;
-Object.assign(nothing, { get: () => nothing, getInheritable: () => nothing, forEach: () => {}, delete: () => {} });
-
 export const COMPACT = "garbage=2,compress=yes,objstms=yes";
 
 type Work = (pdf: Pdf, options: Options, file: InputFile, progress: (fraction: number) => void) => string | void | Promise<string | void>;

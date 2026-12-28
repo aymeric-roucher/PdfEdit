@@ -1,4 +1,7 @@
+import { entries } from "../ops/objects";
+import { readLabels, writeLabels, type Label } from "./labels";
 import { unshared, type Pdf } from "./pdf";
+import { prune } from "./structure";
 import type { Bookmark } from "./views";
 import type { PDFObject, OutlineIterator } from "mupdf";
 
@@ -91,7 +94,7 @@ function mergeFonts(into: PDFObject, from: PDFObject): void {
 export function duplicatePage(document: Pdf, index: number): PDFObject {
   const original = document.findPage(index);
   const copy = document.addObject({});
-  original.forEach((value, key) => { if (key !== "Parent") copy.put(key, unshared(document, value)); });
+  original.forEach((value, key) => { if (key !== "Parent" && key !== "StructParents") copy.put(key, unshared(document, value)); });
   for (const key of ["Resources", "MediaBox", "CropBox", "Rotate"]) {
     const value = original.getInheritable(key);
     if (!value.isNull()) copy.put(key, unshared(document, value));
@@ -101,7 +104,7 @@ export function duplicatePage(document: Pdf, index: number): PDFObject {
   const copies = document.newArray();
   annotations.forEach((annotation) => {
     const twin = document.addObject({});
-    annotation.forEach((value, key) => twin.put(key, value));
+    annotation.forEach((value, key) => { if (key !== "StructParent") twin.put(key, unshared(document, value)); });
     twin.put("P", copy);
     if (annotation.get("Subtype").asName() === "Widget") {
       if (annotation.get("T").isString()) splitField(document, annotation, twin);
@@ -132,24 +135,13 @@ function splitField(document: Pdf, widget: PDFObject, twin: PDFObject): void {
   siblings.forEach((sibling, position) => { if (sibling.asIndirect() === widget.asIndirect()) siblings.put(position, field); });
 }
 
-/** Keep these pages, in this order, with the links, fields and bookmarks that still lead somewhere. */
-export function keepPages(document: Pdf, order: number[]): void {
+/** Keep these pages, in this order, with the links, fields, bookmarks, tags and page numbers that still lead somewhere. The rest leaves the file. */
+export function keepPages(document: Pdf, order: number[], labels: (Label | undefined)[] | null = readLabels(document)): void {
   const root = document.getTrailer().get("Root");
-  const form = root.get("AcroForm"); // taken away by rearrangePages
-  const fields: PDFObject[] = [];
-  form.get("Fields").forEach((field) => fields.push(field));
+  prune(document, order.map((index) => document.findPage(index)));
+  // MuPDF only leaves some of what the document says of itself.
+  const kept = entries(root).filter(([key]) => key !== "Pages" && key !== "PageLabels");
   document.rearrangePages(order);
-  if (!fields.length) return;
-  const shown = new Set<number>();
-  for (let index = 0; index < document.countPages(); index++) document.findPage(index).get("Annots").forEach((annotation) => shown.add(annotation.asIndirect()));
-  const alive = (field: PDFObject): boolean => {
-    const kids = field.get("Kids");
-    if (!kids.isArray()) return shown.has(field.asIndirect());
-    const kept: PDFObject[] = [];
-    kids.forEach((kid) => { if (alive(kid)) kept.push(kid); });
-    field.put("Kids", kept);
-    return kept.length > 0;
-  };
-  form.put("Fields", fields.filter(alive));
-  root.put("AcroForm", form);
+  for (const [key, value] of kept) document.getTrailer().get("Root").put(key, value);
+  if (labels) writeLabels(document, order.map((index) => labels[index] ?? { style: "", prefix: "", number: 1 }));
 }
