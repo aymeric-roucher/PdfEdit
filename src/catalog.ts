@@ -24,12 +24,12 @@ export const CATALOG: Entry[] = [
   entry("Everyday", Signature, "Sign PDF", "Draw, type or import your signature, and place it.", ["sign-pdf"]),
   entry("Everyday", ClipboardList, "Forms", "Fill a form, create one, or gather the answers.", ["fill-pdf", "create-form", "fill-from-list", "form-to-csv"], "What to do"),
   entry("Everyday", Combine, "Merge PDF", "Combine PDFs and pictures into one file.", ["merge-pdf", "mix-pdf", "overlay-pdf", "attach-files"], "How to combine"),
-  entry("Everyday", Scissors, "Split PDF", "Cut a PDF into several files.", ["split-pdf"]),
   entry("Everyday", Shrink, "Compress PDF", "Make a PDF lighter while keeping it sharp.", ["compress-pdf", "web-optimize"], "Goal"),
   entry("Everyday", FileInput, "Convert to PDF", "Word, Excel, PowerPoint, pictures, web pages, books: drop any file.", ["convert-to-pdf", ...group("Convert to PDF", ["convert-to-pdf"]), "read-einvoice"]),
   entry("Everyday", FileOutput, "Convert a PDF", "Turn a PDF into Word, Excel, PowerPoint, pictures, text and more.", group("Convert from PDF", ["form-to-csv"]), "Convert to"),
   entry("Everyday", Camera, "Scan to PDF", "Use your camera as a scanner.", ["scan-to-pdf"]),
 
+  entry("Pages", Scissors, "Split PDF", "Cut a PDF into several files.", ["split-pdf"]),
   entry("Pages", LayoutGrid, "Organize pages", "Move, duplicate, delete, extract and add pages.", ["organize-pdf", "delete-pages", "extract-pages"]),
   entry("Pages", RotateCw, "Rotate pages", "Turn one page or all of them.", ["rotate-pdf"]),
   entry("Pages", Crop, "Crop pages", "Drag a frame around what to keep.", ["crop-pdf"]),

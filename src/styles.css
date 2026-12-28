@@ -179,3 +179,5 @@ main.tool:not(:has(.drop:not(.compact))) > header { margin-bottom: 20px; }
 main.tool:not(:has(.drop:not(.compact))) > header .badge, main.tool:not(:has(.drop:not(.compact))) > header .lead { display: none; }
 main.tool:not(:has(.drop:not(.compact))) > header h1 { font-size: 2rem; }
 main.tool:not(:has(.drop:not(.compact))) { padding-top: 28px; }
+input[type="file"] { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 12px; color: var(--muted); }
+input[type="file"]::file-selector-button { min-height: 36px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--soft); color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; }
