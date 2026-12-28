@@ -103,6 +103,8 @@ main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; 
 .variants a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 18px; border-radius: 24px; background: var(--wash); text-decoration: none; }
 .variants a:hover { background: var(--soft); }
 .variants a[aria-current] { background: var(--ink); color: white; }
+.variants.led a:not([aria-current], :first-child) { background: none; color: var(--muted); font-weight: 500; }
+.variants.led a:hover:not([aria-current]) { background: var(--wash); }
 .variants select { width: auto; font-weight: 600; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-weight: 650; cursor: pointer; text-decoration: none; transition: background 0.15s, box-shadow 0.15s; }
 .button:hover { border-color: var(--accent); }
@@ -230,6 +232,13 @@ input[role="switch"]::before { content: ""; position: absolute; inset: -9px 0; }
 .files.single:has(.page-image) .picture { height: auto; }
 .files.single .picture img, .files.single .picture canvas { max-height: 380px; }
 .page-image { background: white; }
+.closer { display: flex; justify-content: center; width: 100%; height: 72px; margin-top: 10px; overflow: hidden; border-radius: 6px; box-shadow: 0 1px 4px #0003;
+  &[data-place$="left"] { justify-content: flex-start; }
+  &[data-place$="right"] { justify-content: flex-end; }
+  &[data-place^="middle"] { align-items: center; }
+  &[data-place^="bottom"] { align-items: flex-end; }
+}
+.files.single .picture .closer canvas { flex: none; width: 640px; max-width: none; height: auto; max-height: none; box-shadow: none; }
 
 .result > .page-image, .result > img { justify-self: center; max-width: 100%; max-height: 240px; border-radius: 6px; box-shadow: 0 2px 6px #0f14201f, 0 12px 32px #0f14201f; }
 .sent { overflow-wrap: anywhere; }
@@ -240,7 +249,14 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
   :root:has(main.tool:not([hidden])) { --header: 0px; }
   :root:has(main.tool:not([hidden])) .top { position: static; }
   .picture-hero { height: 280px; }
-  .result h2 { flex-direction: column; font-size: 1.5rem; }
+  .result { gap: 12px; }
+  .result h2 { font-size: 1.4rem; }
+  .result > .page-image, .result > img { max-height: 130px; }
+  .result .row { flex-wrap: nowrap; }
+  .result .row .button { padding-inline: 14px; }
+  .next { margin-top: 0; }
+  .next .row { justify-content: flex-start; overflow-x: auto; margin-inline: -20px; padding: 4px 20px; }
+  .next .button { flex: none; }
   .action-bar .button.large:disabled { opacity: 1; border-color: transparent; background: color-mix(in srgb, var(--accent) 45%, white); }
   :root { scroll-padding-bottom: 96px; }
 }

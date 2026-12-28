@@ -32,7 +32,8 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
   const shareable = useMemo(() => files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })), [files]);
   const canShare = files.length > 0 && Boolean(navigator.canShare?.({ files: shareable }));
   const size = `${formatSize(total)}${before > 0 && total < before ? `, ${Math.round(100 - (100 * total) / before)}% smaller` : ""}`;
-  const [packing, setPacking] = useState(false), [failed, setFailed] = useState(false);
+  const [packing, setPacking] = useState(false), [failed, setFailed] = useState(false), [waited, setWaited] = useState(false);
+  useEffect(() => { const later = setTimeout(() => setWaited(true), 6000); return () => clearTimeout(later); }, []);
   const name = files.length > 1 ? `${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip` : files[0]?.name;
   useEffect(() => { if (!sent.has(result)) say(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". ")); }, [result]);
   async function download(): Promise<void> {
@@ -57,7 +58,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
           {failed
             ? <p className="error">These files are too large for one ZIP. Save them one by one below.</p>
             : <p className="sent">{packing ? "Preparing" : "Sent to your downloads as"} <b>{name}</b> <span className="muted">({size})</span></p>}
-          {!packing && !failed && <small className="muted">Nothing there? Your browser may be asking you first, or have stopped it. Then press Download again.</small>}
+          {waited && !packing && !failed && <small className="muted">Not there? Press Download again.</small>}
           <div className="row center">
             <button type="button" className="button large" onClick={() => void download()}><Download aria-hidden /> {packing ? "Preparing the ZIP" : "Download again"}</button>
             {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
@@ -79,7 +80,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
           ))}
         </ul>
       )}
-      <div className="row center">
+      <div className="row center again">
         <button type="button" className="button quiet" onClick={() => history.back()}><Undo2 aria-hidden /> Change something</button>
         <button type="button" className="button quiet" onClick={onAgain}><RotateCcw aria-hidden /> Start over</button>
       </div>
