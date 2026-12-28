@@ -1399,6 +1399,12 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const right = Math.max(textArea[2], ...pictures.map((picture) => picture.box[2]));
   const body: Box = [textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
   const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
+  // A line above the first text or below the last one is only drawn: no text stands beside it.
+  for (const rule of rules) {
+    const place: [number, number] = [(rule.from + rule.to) / 2, rule.at];
+    if (!rule.flat || rule.to - rule.from <= 30 || holds(body, place) || drawnOver(rule) || blocks.some((block) => holds(grow(block.box, 5), place))) continue;
+    backdrop.push({ ...pictureOf([rule.from, rule.at - rule.width / 2, rule.to, rule.at + rule.width / 2], false), shape: { fill: rule.color, radius: 0 } });
+  }
   const side = (own: Piece[]): Block[] => {
     const found = stack(own.map((piece) => ({ box: piece.box, piece })), body, context);
     calm(found, true);
