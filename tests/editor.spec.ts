@@ -234,10 +234,11 @@ for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`
   await dialog.getByLabel("Keep it on this device").check();
   await dialog.getByRole("button", { name: "Place it on the page" }).click();
   const place = page.locator("[data-frame]"), middle = async (locator: Locator) => { const { x, y, width, height } = (await locator.boundingBox())!; return [x + width / 2, y + height / 2] as const; };
-  if (isMobile) { // it is on the page already, and a finger moves it
-    await expect(page.locator(".editor-message")).toContainText("Drag your signature");
-    const [x, y] = await middle(place), [, center] = await middle(page.locator(".sheets"));
-    expect(Math.abs(y - center)).toBeLessThan(60);
+  if (isMobile) { // it goes where the finger taps, which moves it then
+    await expect(page.locator(".editor-message")).toContainText("Tap where to put your signature");
+    await expect(place).toHaveCount(0);
+    await sheet.tap({ position: { x: 150, y: 200 } });
+    const [x, y] = await middle(place);
     const grip = page.getByRole("button", { name: "Move this text" }), [fromX, fromY] = await middle(way === "Type" ? grip : place), { x: left, y: top, width } = (await sheet.boundingBox())!, scale = width / 595;
     await page.mouse.move(fromX, fromY);
     await page.mouse.down();
@@ -255,12 +256,58 @@ for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`
     await expect(ghost).toHaveCount(0);
   }
   await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
+  await expect(page.locator(".tool-button[aria-pressed=true]")).toHaveText("Edit");
   await expect(page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: "Date", exact: true })).toBeInViewport();
   const after = await save(page), content = after.render(0, 1, { objects: [], lines: {} }), row = (y: number) => Buffer.from(content.getPixels()).subarray(y * content.getStride(), (y + 1) * content.getStride());
   if (way === "Type") expect(words(after)).toContain("Camille Durand");
   if (way === "Picture") expect(objects(after, "picture")).toHaveLength(1);
   expect(Array.from({ length: 40 }, (_, index) => row(580 + index)).some((line) => line.some((value) => value < 120))).toBe(true);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("signatures")!).length)).toBe(1);
+});
+
+test("a signature goes to the second page, and an object dragged to an edge to the page before", async ({ page, isMobile }) => {
+  await open(page, "/sign-pdf", sample("report"));
+  const dialog = page.getByRole("dialog"), second = page.locator(".sheet[data-page='1']"), frame = page.locator("[data-frame]");
+  await dialog.getByRole("tab", { name: "Draw" }).click();
+  const pad = (await page.getByTestId("signature-pad").boundingBox())!;
+  await page.mouse.move(pad.x + 40, pad.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(pad.x + 200, pad.y + 90, { steps: 8 });
+  await page.mouse.up();
+  await dialog.getByRole("button", { name: "Place it on the page" }).click();
+  await second.evaluate((element) => { const view = element.closest(".sheets")!; view.scrollTop += element.getBoundingClientRect().top - view.getBoundingClientRect().top - 150; });
+  await expect(second.locator(".raster")).toBeVisible();
+  if (isMobile) await second.tap({ position: { x: 200, y: 160 } }); else await second.click({ position: { x: 300, y: 160 } });
+  await expect(second.locator("[data-frame]")).toBeVisible();
+
+  const box = (await frame.boundingBox())!, view = (await page.locator(".sheets").boundingBox())!, from = [box.x + box.width / 2, box.y + box.height / 2] as const, touch = isMobile ? await page.context().newCDPSession(page) : null;
+  const finger = async (type: "touchStart" | "touchMove" | "touchEnd", x: number, y: number) => {
+    if (touch) await touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
+    else if (type === "touchMove") await page.mouse.move(x, y); else { await page.mouse.move(x, y); await page.mouse[type === "touchStart" ? "down" : "up"](); }
+  };
+  await finger("touchStart", ...from);
+  for (let step = 1; step <= 6; step++) await finger("touchMove", from[0], from[1] + ((view.y + 12 - from[1]) * step) / 6);
+  await expect(page.locator(".sheet[data-page='0'] [data-frame]")).toBeVisible(); // the pages scroll under it
+  await finger("touchEnd", from[0], view.y + 12);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(second.locator(".object.ink")).toHaveCount(1); // the whole gesture is undone at once
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).click()]);
+  expect(download.suggestedFilename()).toBe("sample-signed.pdf");
+  const after = pdfOf(readFileSync(await download.path()));
+  const looks = (pdf: EditDocument, number: number) => Buffer.from(pdf.render(number, 1, { objects: [], lines: {} }).getPixels()), before = pdfOf(sample("report"));
+  expect([0, 1].map((number) => looks(after, number).equals(looks(before, number)))).toEqual([false, true]);
+});
+
+test("undo takes a new text away with its first words", async ({ page }) => {
+  const sheet = await open(page, "/edit-pdf", sample("macos"));
+  await choose(page, "Text");
+  await clickAt(sheet, 300, 600);
+  await page.keyboard.type("Hello");
+  await page.waitForTimeout(1600);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByText("No changes yet")).toBeVisible();
 });
 
 test("a form is made, then filled", async ({ page }) => {

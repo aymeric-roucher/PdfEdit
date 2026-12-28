@@ -61,6 +61,8 @@ export class Editor {
   private readonly loading = new Map<number, Promise<PageContent>>();
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
   private readonly listeners = new Set<() => void>();
+  dragging = false; // an object follows the pointer: nothing else moves the view
+  readonly signatures = new Set<string>(); // the objects that sign
   version = 0;
 
   constructor(readonly key: string, readonly name: string, readonly sizes: { width: number; height: number }[], readonly engine: Comlink.Remote<EngineApi>) {
@@ -178,7 +180,21 @@ export class Editor {
 
   change({ page, id }: Place, object: EditorObject | null, merge = ""): void {
     const before = this.object({ page, id }), links = before?.kind === "text" && (object === null || object.kind === "text") ? withLinks(this.objects(page), before, object) : {};
-    this.commit({ [page]: { [id]: object, ...links } }, {}, merge && `${page} ${merge}`);
+    this.commit({ [page]: { [id]: object, ...links } }, {}, merge && (merge.startsWith("drag") ? merge : `${page} ${merge}`));
+  }
+
+  /** Whether an object can go to another page. What belongs to a page of the PDF, like its fields, links and comments, stays there. */
+  canCross(place: Place): boolean {
+    const object = this.original(place);
+    return !object || object.kind === "text" || (object.kind === "picture" && this.pictures[`${place.page} ${place.id}`] !== undefined);
+  }
+
+  /** Take an object to another page, as a part of a gesture. `object` is as it will be there. */
+  cross(from: Place, page: number, object: EditorObject, merge: string): Place {
+    const to = { page, id: this.original(from) ? crypto.randomUUID() : from.id }, before = this.object(from)!, links = before.kind === "text" ? withLinks(this.objects(from.page), before, null) : {};
+    this.commit({ [from.page]: { [from.id]: null, ...links }, [page]: { [to.id]: object } }, {}, merge);
+    this.set({ selected: to });
+    return to;
   }
 
   add(page: number, object: EditorObject): Place {
@@ -239,7 +255,7 @@ export class Editor {
   }
 
   /** The same object, that does not depend on what is in the PDF. */
-  private free(object: EditorObject, { page, id }: Place): EditorObject {
+  free(object: EditorObject, { page, id }: Place): EditorObject {
     if (object.kind === "picture" && !object.image) return { ...object, image: `${page} ${id}` };
     if (object.kind === "text") return { ...object, spans: spansOf(this.fonts, object).map((span) => ({ ...span, style: { ...span.style, link: "" } })), fragments: object.fragments.map((fragment) => ({ ...fragment, style: { ...fragment.style, link: "" } })) };
     if (object.kind === "field") return object.type === "radio" ? { ...object, choice: this.freeName(object.choice) } : { ...object, name: this.freeName(object.name) };
@@ -304,7 +320,9 @@ export class Editor {
       kind: "text", left: x, right: this.sizes[page]!.width - 12, baseline: y + 0.35 * style.size, leading: 1.25 * style.size, indent: 0, angle: 0, align: "left", wraps: false,
       fragments: [], endings: [""], spans: [{ text: words, style, stretch: 0 }], background: "", locked: false,
     };
-    return this.add(page, block);
+    const place = this.add(page, block);
+    if (!words) this.merging = { key: `${page} type ${place.id}`, time: Infinity }; // undone with the first words
+    return place;
   }
 
   /** What was typed in a text on screen. */
@@ -380,7 +398,11 @@ export class Editor {
   /** What a tool puts where one clicks. */
   async put(page: number, x: number, y: number): Promise<void> {
     const { tool, look } = this, { width, height } = this.sizes[page]!;
-    if (tool === "place" && this.pending) this.set({ selected: this.add(page, this.pending(x, y, page)), tool: this.after, pending: null });
+    if (tool === "place" && this.pending) {
+      const place = this.add(page, this.pending(x, y, page));
+      this.signatures.add(place.id);
+      this.set({ selected: place, tool: "edit", pending: null, message: matchMedia("(pointer: coarse)").matches ? "Drag it to move it, also to another page. Pull a corner to change its size." : "" });
+    }
     if (tool === "text" || (tool === "fill" && this.filling)) { const place = this.startText(page, x, y); this.set({ typing: place, selected: place }); } // at once: a phone shows its keyboard only during a tap
     if (tool === "check" || tool === "cross" || tool === "dot") { const place = this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color }); if (this.keys) this.set({ selected: place }); }
     if (tool === "note") this.set({ selected: this.add(page, { kind: "note", box: { x: Math.min(x - 10, width - 24), y: Math.min(y - 10, height - 24), w: 20, h: 20 }, text: "", color: look.note }) });
@@ -422,7 +444,9 @@ export class Editor {
     const field = this.object(this.signing);
     if (field?.kind === "field") {
       const { page } = this.signing!, { object, box } = make(page), scale = Math.min((0.9 * field.box.w) / box.w, (0.9 * field.box.h) / box.h), w = box.w * scale, h = box.h * scale;
-      this.set({ panel: "", selected: this.add(page, reframe(object, { x: field.box.x + (field.box.w - w) / 2, y: field.box.y + (field.box.h - h) / 2, w, h })), tool: this.after });
+      const place = this.add(page, reframe(object, { x: field.box.x + (field.box.w - w) / 2, y: field.box.y + (field.box.h - h) / 2, w, h }));
+      this.signatures.add(place.id);
+      this.set({ panel: "", selected: place, tool: "edit" });
       return;
     }
     this.set({
@@ -466,6 +490,14 @@ export class Editor {
   /** The other places of the file with the words that are redacted, for the person to decide. */
   async traces(): Promise<Trace[]> {
     return Object.values(this.changes.pages).some((page) => Object.values(page).some((object) => object?.kind === "redact")) ? this.engine.editTraces(this.key, this.changes, this.images()) : [];
+  }
+
+  /** What the name of the saved file says: what matters most of what was done. */
+  get suffix(): string {
+    const all = Object.values(this.changes.pages).flatMap((page) => Object.entries(page)).flatMap(([id, object]) => (object ? [{ id, object }] : []));
+    if (all.some(({ object }) => object.kind === "redact")) return "-redacted";
+    if (all.some(({ id }) => this.signatures.has(id))) return "-signed";
+    return this.filling || Object.keys(this.changes.values).length ? "-filled" : "-edited";
   }
 
   /** `chosen` are the places where the redacted words go away too. */

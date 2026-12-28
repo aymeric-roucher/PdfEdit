@@ -162,6 +162,44 @@ function Field({ editor, place, field, active, changed }: { editor: Editor; plac
   return multiline ? <textarea {...common} maxLength={maxLength || undefined} value={value} onChange={(event) => fill(event.target.value)} /> : <input type="text" {...common} maxLength={maxLength || undefined} value={value} onChange={(event) => fill(event.target.value)} />;
 }
 
+const EDGE = 56; // how close to the edge of the view a dragged object scrolls it, in pixels
+
+/** Drag an object with the pointer. Near an edge of the view the pages scroll, and the object goes from one page to the next. */
+function carry(event: { pointerId: number; timeStamp: number; clientX: number; clientY: number }, editor: Editor, from: Place, least = 0): void {
+  const view = document.querySelector<HTMLElement>(".sheets")!, start = editor.object(from)!, box = frameOf(start), key = `drag ${event.timeStamp}`, original = editor.original(from);
+  const sheets = [...view.querySelectorAll<HTMLElement>(".sheet")], at = (page: number, x: number, y: number): [number, number] => { const { left, top } = sheets[page]!.getBoundingClientRect(); return [(x - left) / editor.zoom, (y - top) / editor.zoom]; };
+  const [x0, y0] = at(from.page, event.clientX, event.clientY);
+  let place = from, pointer: [number, number] = [event.clientX, event.clientY], frame = 0;
+  if (original?.kind === "picture") void editor.engine.editPicture(editor.key, from.page, from.id, 3).then((bytes) => editor.keepPicture(`${from.page} ${from.id}`, bytes));
+  view.setPointerCapture(event.pointerId); // the frame of the object is drawn again on another page
+  const follow = () => {
+    let page = place.page;
+    if (editor.canCross(place)) while (page + 1 < sheets.length && pointer[1] > sheets[page]!.getBoundingClientRect().bottom) page++;
+    if (editor.canCross(place)) while (page > 0 && pointer[1] < sheets[page]!.getBoundingClientRect().top) page--;
+    const size = editor.sizes[page]!, [x, y] = at(page, ...pointer), within = (value: number, before: number, length: number, room: number, whole: number) => (before >= 0 && before + length <= whole ? Math.min(Math.max(value, 0), Math.max(0, room - length)) : value);
+    const home = editor.sizes[from.page]!, next = { ...box, x: within(box.x + x - x0, box.x, box.w, size.width, home.width), y: within(box.y + y - y0, box.y, box.h, size.height, home.height) };
+    const moved = (object: EditorObject) => move(object, next.x - box.x, next.y - box.y);
+    if (page === place.page) editor.change(place, moved(place.page === from.page && place.id === from.id ? start : editor.free(start, from)), key);
+    else place = editor.cross(place, page, moved(editor.free(start, from)), key);
+  };
+  const scroll = () => {
+    const { top, bottom, left, right } = view.getBoundingClientRect(), [x, y] = pointer, speed = (low: number, high: number, value: number) => (value < low + EDGE ? Math.max(-1, (value - low - EDGE) / EDGE) : value > high - EDGE ? Math.min(1, (value - high + EDGE) / EDGE) : 0) * 14;
+    const before = [view.scrollLeft, view.scrollTop];
+    view.scrollBy(speed(left, right, x), speed(top, bottom, y));
+    if (view.scrollLeft !== before[0] || view.scrollTop !== before[1]) follow();
+    frame = requestAnimationFrame(scroll);
+  };
+  const go = (next: PointerEvent) => {
+    pointer = [next.clientX, next.clientY];
+    if (!editor.dragging && Math.hypot(pointer[0] - event.clientX, pointer[1] - event.clientY) <= least) return;
+    if (!editor.dragging) { editor.dragging = true; frame = requestAnimationFrame(scroll); }
+    follow();
+  };
+  const stop = () => { cancelAnimationFrame(frame); editor.dragging = false; view.removeEventListener("pointermove", go); for (const name of ["pointerup", "pointercancel"] as const) view.removeEventListener(name, stop); };
+  view.addEventListener("pointermove", go);
+  for (const name of ["pointerup", "pointercancel"] as const) view.addEventListener(name, stop);
+}
+
 const HANDLES = [["nw", 0, 0], ["ne", 1, 0], ["sw", 0, 1], ["se", 1, 1]] as const;
 
 /** Around the selected object: drag it, or pull its corners. */
@@ -182,7 +220,7 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
     target.addEventListener("pointercancel", stop);
   }
 
-  const drag = (event: ReactPointerEvent) => { const [x0, y0] = point(event.nativeEvent), start = editor.object(place)!; follow(event, (x, y) => move(start, x - x0, y - y0)); };
+  const drag = (event: ReactPointerEvent) => { event.preventDefault(); event.stopPropagation(); carry(event, editor, place); };
 
   function resize(event: ReactPointerEvent, right: number, bottom: number): void {
     const start = frameOf(editor.object(place)!), whole = editor.object(place)!, fixed = [start.x + (right ? 0 : start.w), start.y + (bottom ? 0 : start.h)] as const, ratio = start.h / start.w;
@@ -332,17 +370,8 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
       if (!id) { if (editor.selected) editor.set({ selected: null }); return; }
       const object = editor.object({ page, id })!;
       editor.set({ selected: { page, id } });
-      if (canMove(object) && event.pointerType !== "touch") drag(event, id, object, from);
+      if (canMove(object) && event.pointerType !== "touch") carry(event, editor, { page, id }, 3);
     }
-  }
-
-  function drag(event: ReactPointerEvent<HTMLDivElement>, id: string, object: EditorObject, from: [number, number]): void {
-    const { currentTarget } = event, key = `drag ${event.timeStamp}`;
-    currentTarget.setPointerCapture(event.pointerId);
-    const go = (next: PointerEvent) => { const [x, y] = point(next); if (Math.hypot(x - from[0], y - from[1]) * editor.zoom > 3) editor.change({ page, id }, move(object, x - from[0], y - from[1]), key); };
-    const stop = () => { currentTarget.removeEventListener("pointermove", go); currentTarget.removeEventListener("pointerup", stop); };
-    currentTarget.addEventListener("pointermove", go);
-    currentTarget.addEventListener("pointerup", stop);
   }
 
   function finish(from: [number, number], points: [number, number][], latest: Draft): void {
@@ -364,7 +393,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
 
   /** What a tool puts where one clicks. */
   function click(event: React.MouseEvent): void {
-    if (!ready || isTaken.current || (event.target as Element).closest("[data-frame], .field-box:not(:disabled), .text-box")) return;
+    if ((!ready && tool !== "place") || isTaken.current || (tool !== "place" && (event.target as Element).closest("[data-frame], .field-box:not(:disabled), .text-box"))) return;
     const [x, y] = point(event);
     void editor.put(page, x, y);
   }
@@ -394,7 +423,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link";
   return (
     <div ref={sheet} className={`sheet tool-${tool} ${isDrawing(tool) ? "drawing" : ""}`} data-page={page} style={{ width: width * editor.zoom, height: height * editor.zoom, "--pt": `${editor.zoom}px` } as React.CSSProperties}
-      onPointerDownCapture={(event) => { isTaken.current = Boolean(document.activeElement?.matches(".field-box:is(input, textarea)") || (event.target as Element).closest("[data-id]")); }} onPointerDown={start} onClick={click}
+      onPointerDownCapture={(event) => { isTaken.current = tool !== "place" && Boolean(document.activeElement?.matches(".field-box:is(input, textarea)") || (event.target as Element).closest("[data-id]")); }} onPointerDown={start} onClick={click}
       onPointerMove={isPlacing ? (event) => setDraft({ object: editor.pending!(...point(event), page) }) : undefined} onPointerLeave={isPlacing ? () => setDraft(null) : undefined}>
       {near && <Raster editor={editor} page={page} hidden={editor.hidden(page)} onShown={setShown} />}
       {ready && (

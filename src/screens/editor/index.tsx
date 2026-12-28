@@ -96,7 +96,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     await (chosen ? Promise.resolve([]) : editor.traces()).then(async (found) => {
       if (found.length) { setTraces(found); return; }
       const { bytes, ...told } = await editor.save(chosen);
-      const saved = { name: file.name.replace(/(\.pdf)?$/i, "-edited.pdf"), bytes, type: "application/pdf" };
+      const saved = { name: file.name.replace(/(\.pdf)?$/i, `${editor.suffix}.pdf`), bytes, type: "application/pdf" };
       onSaved({ files: [saved], ...told, page: editor.changedPage });
     }, (error: Error) => { setProblem(`The PDF could not be saved: ${error.message}`); throw error; }).finally(() => setSaving(false));
   }
@@ -140,11 +140,10 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     void editor.putByKeys(page, middle(sheet.left, sheet.right, view.left, view.right), middle(sheet.top, sheet.bottom, view.top, view.bottom));
   }
 
-  // A finger or a key has no pointer to follow: the signature goes to the middle of the page on screen, ready to be moved.
+  // A key has no pointer to follow: the signature goes to the middle of the page on screen, ready to be moved. A finger says where.
   useEffect(() => {
-    if (editor.tool !== "place" || !(editor.keys || matchMedia("(pointer: coarse)").matches)) return;
-    put();
-    if (!editor.keys) editor.set({ message: "Drag your signature to its place. Pull a corner to change its size." });
+    if (editor.tool !== "place") return;
+    if (editor.keys) put(); else if (matchMedia("(pointer: coarse)").matches) editor.set({ message: "Tap where to put your signature, on any page." });
   }, [editor.tool]);
 
   const leave = () => !editor.unsaved || confirm("Leave without saving your changes?");
@@ -271,7 +270,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   // What is typed or selected stays in view, above the keyboard.
   useEffect(() => {
     const place = editor.typing ?? editor.selected, view = scroller.current!;
-    if (!place) return;
+    if (!place || editor.dragging) return;
     const reveal = () => {
       const object = editor.object(place), sheet = view.querySelector<HTMLElement>(`[data-page="${place.page}"]`)!;
       if (!object || !sheet) return;
