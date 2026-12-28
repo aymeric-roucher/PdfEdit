@@ -2,6 +2,8 @@ import { PDFDocument } from "@cantoo/pdf-lib";
 import ExcelJS from "exceljs";
 import { strFromU8, strToU8, unzipSync } from "fflate";
 import { readFileSync } from "node:fs";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { expect, test } from "vitest";
 import * as XLSX from "xlsx";
 import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout } from "../src/engine/layout";
@@ -286,4 +288,16 @@ test("the answer of round buttons is the text of the choice, to a list and back"
   expect(await read(bytes)).toContain("form.pdf,Oui");
   const { files } = await (await pdfOps["fill-from-list"]!())([{ name: "form.pdf", bytes }], { list: { name: "list.csv", bytes: strToU8("choice\nNon\n") } }, { progress: () => {} });
   expect(await read(files[0]!.bytes)).toContain("form.pdf,Non");
+});
+
+test("reading pages with gradients leaves the memory of MuPDF whole", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  for (let round = 0; round < 25; round++) for (const name of ["chrome", "slides"]) {
+    const pdf = openPdf(fixture(name));
+    readDocument(pdf);
+    pdf.destroy();
+    collect();
+    await new Promise((done) => setTimeout(done, 2)); // what was collected is freed now
+  }
 });

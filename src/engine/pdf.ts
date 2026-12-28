@@ -9,6 +9,9 @@ export type Pdf = mupdf.PDFDocument;
 const nothing = mupdf.PDFObject.Null;
 Object.assign(nothing, { get: () => nothing, getInheritable: () => nothing, resolve: () => nothing, forEach: () => {}, delete: () => {} });
 
+// MuPDF lends the gradients of a page to those who look at its drawings, but its JavaScript part frees them as if they were given. That spoils its memory, and any later work may fail.
+Object.assign(mupdf.Shade, { _drop: () => {} });
+
 /** What MuPDF and the browser say of files that they cannot read, and what it means. */
 const EXPLAINED: [RegExp, string][] = [
   [/no objects found|cycle in|page tree|cannot find (page|object|startxref|version)|not in xref|object out of range|invalid (number of )?page|expected (object|'obj')|trailer|corrupt/i, "This PDF is damaged, so it cannot be used as it is. Repair PDF may recover it."],
