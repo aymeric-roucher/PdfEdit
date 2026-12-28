@@ -113,6 +113,14 @@ export function findCharts<Text extends Label>({ rules, panels, arts }: Drawings
     const names = texts.filter((text) => isShort(text) && text.box[2] < bars[0]!.box[0] + 2 && text.box[2] > bars[0]!.box[0] - 3 * text.size && middle(text.box, 1) > chart[1] && middle(text.box, 1) < chart[3]);
     found.push({ box: around([chart, ...names.map((name) => name.box)]), own });
   }
+  for (const bars of barsOf(fills, 0)) {
+    // Without an axis, the number at the end of each one tells its length. The bars of a table have their numbers in a column.
+    const ends = bars.map((bar) => texts.find((text) => NUMBER.test(text.text) && near(middle(text.box, 1), middle(bar.box, 1), 0.5 * text.size) && text.box[0] > bar.box[2] && text.box[0] < bar.box[2] + 1.5 * text.size));
+    const scales = bars.map((bar, index) => valueOf(ends[index]?.text ?? "") / span(bar.box, 0));
+    if (bars.length < 3 || !ends.every((end) => end) || !(spread(scales) < 0.1 * Math.max(...scales)) || found.some((chart) => isIn(bars[0]!.box, chart.box))) continue;
+    const names = bars.flatMap((bar) => texts.filter((text) => isShort(text) && near(middle(text.box, 1), middle(bar.box, 1), 0.5 * text.size) && text.box[2] < bar.box[0] + 1 && text.box[2] > bar.box[0] - 2 * text.size));
+    found.push({ box: around([...bars.map((bar) => bar.box), ...[...ends, ...names].map((text) => text!.box)]), own: bars });
+  }
   for (const bars of barsOf(fills, 1)) {
     // Without an axis, wide ones may be cards.
     if (bars.length < 3 || Math.max(...bars.map(({ box }) => span(box, 1))) < 1.2 * span(bars[0]!.box, 0) || found.some((chart) => isIn(bars[0]!.box, chart.box))) continue;

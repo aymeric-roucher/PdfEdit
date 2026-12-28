@@ -455,6 +455,7 @@ test.each<[kind: string, drawn: string[], words: string]>([
   ], "0 100 200 300 Site Shop"],
   ["a curve and a legend, without lines", [...LEVELS.map((value) => write(80, 397 + value, value)), `0 0 1 RG 110 450 m 240 520 l 370 480 l 490 640 l S 510 550 m 526 550 l S ${write(531, 547, "Site")}`], "0 100 200 300 Site"],
   ["points", [...LEVELS.map((value) => write(80, 397 + value, value)), ...Array.from({ length: 8 }, (_, index) => `0 0 1 rg ${130 + 40 * index} ${430 + 47 * (index * 3 % 5)} m ${133 + 40 * index} ${434 + 47 * (index * 3 % 5)} l ${136 + 40 * index} ${430 + 47 * (index * 3 % 5)} l h f`)], "0 100 200 300"],
+  ["bars from left to right with their numbers, without lines", VISITS.map((value, index) => `0 0 1 rg 150 ${430 + 40 * index} ${value} 15 re f ${write(155 + value, 434 + 40 * index, value)} ${write(120, 434 + 40 * index, "Shop")}`), "120 Shop 250 Shop 180 Shop"],
   ["parts of a circle and a legend", [`0 0 1 rg 200 500 m 300 500 l 300 600 200 600 200 600 c h f 1 0 0 rg 200 500 m 200 600 l 100 600 100 500 100 500 c h f 0 0 1 rg 340 550 7 7 re f ${write(351, 550, "Site")} 1 0 0 rg 340 530 7 7 re f ${write(351, 530, "Shop")}`], "Site Shop"],
 ])("a chart with %s is a drawing, not a table", (_, drawn, words) => {
   const pdf = new mupdf.PDFDocument();
