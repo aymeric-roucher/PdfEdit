@@ -124,7 +124,7 @@ function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor
         )}
         {step === "work" && <WithModel models={models} load={(api, model, report) => api.loadTranslator(model, Comlink.proxy(report))}>{(loaded) => <Work editor={editor} loaded={loaded} from={from} stopped={stopped} onDone={() => void finish()} />}</WithModel>}
         {step === "saving" && <p role="status" className="muted">Saving the PDF</p>}
-        {result && <ResultView result={result} onAgain={onAgain} />}
+        {result && <ResultView result={result} onBack={() => { while (editor.canUndo) editor.undo(); stopped.current = false; setResult(null); setStep("choose"); }} onAgain={onAgain} />}
         {step !== "choose" && <div className="row center"><button type="button" className="button see-page" onClick={() => setPage(editor.page)}><Eye aria-hidden /> See the page</button><label className="ticked"><input type="checkbox" checked={original} onChange={(event) => setOriginal(event.target.checked)} /> Show the original</label></div>}
       </div>
       <SidePage file={file} page={page} onPage={setPage} onClose={() => setPage(null)} editor={original ? undefined : editor} />

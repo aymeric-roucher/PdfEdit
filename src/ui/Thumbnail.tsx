@@ -24,8 +24,8 @@ export function PageImage({ pdf, page, width, label }: { pdf: string; page: numb
   return <canvas ref={canvas} width={210} height={297} role="img" aria-label={label} className="page-image" />;
 }
 
-/** The first page of a PDF that is not among the open files, like a result. A new one takes the place of the last once it is ready. */
-export function PdfImage({ file, width }: { file: InputFile; width: number }) {
+/** A page of a PDF that is not among the open files, like a result. A new one takes the place of the last once it is ready. */
+export function PdfImage({ file, width, page = 0 }: { file: InputFile; width: number; page?: number }) {
   const [shown, setShown] = useState("");
   useEffect(() => {
     let alive = true;
@@ -38,7 +38,7 @@ export function PdfImage({ file, width }: { file: InputFile; width: number }) {
   }, [file.bytes]);
   // Runs once the picture of the old file has left the page, which would otherwise ask for a closed file.
   useEffect(() => () => { if (shown) void engine().close(shown); }, [shown]);
-  return shown ? <PageImage pdf={shown} page={0} width={width} label={`First page of ${file.name}`} /> : null;
+  return shown ? <PageImage pdf={shown} page={page} width={width} label={`${page ? `Page ${page + 1}` : "First page"} of ${file.name}`} /> : null;
 }
 
 const PICTURES = new Set([".jpg", ".jpeg", ".jfif", ".png", ".webp", ".avif", ".gif", ".bmp", ".svg"]);

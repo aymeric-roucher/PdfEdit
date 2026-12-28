@@ -15,6 +15,7 @@ export interface Result {
   files: OutputFile[];
   notes?: string[]; // what the person should know, like "2 images were already small"
   warnings?: string[]; // what the person must look at before using the files, shown first
+  page?: number; // the one to show, when the first one says nothing of what was done
   report?: { title: string; rows: [string, string][] }[];
 }
 

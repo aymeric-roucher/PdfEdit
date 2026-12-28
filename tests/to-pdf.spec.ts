@@ -14,7 +14,7 @@ const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQD
 
 async function download(page: Page): Promise<mupdf.PDFDocument> {
   const waiting = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download", exact: true }).click();
+  await page.getByRole("button", { name: "Download again", exact: true }).click();
   return mupdf.Document.openDocument(await readFile(await (await waiting).path()), "application/pdf").asPDF()!;
 }
 const textOf = (document: mupdf.PDFDocument, page: number) => document.loadPage(page).toStructuredText("").asText().replace(/\s+/g, " ");

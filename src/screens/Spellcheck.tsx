@@ -4,8 +4,8 @@ import { useEffect, useMemo, useState } from "react";
 import { textOf, type TextBlock } from "../engine/edit-types";
 import { isForeign, languageName, mainLanguage } from "../smart/language";
 import { around, DICTIONARIES, loadDictionary, mistakesIn } from "../smart/spelling";
-import type { Tool } from "../types";
-import { save } from "../ui/files";
+import type { Result, Tool } from "../types";
+import { ResultView } from "../ui/ResultView";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
 import { areasOf, replaceMatches } from "./editor/FindPanel";
@@ -56,7 +56,7 @@ function Row({ editor, dictionary, item: { word, places }, onSee, onIgnore, onRe
 
 const SHOWN = 60; // finding suggestions takes time
 
-function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
+function Checking({ file, editor, onAgain }: { file: OpenFile; editor: Editor; onAgain: () => void }) {
   const version = useVersion(editor);
   const [language, setLanguage] = useState(() => {
     const guessed = mainLanguage(allTexts(editor));
@@ -66,7 +66,7 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [place, setPlace] = useState<Found | null>(null);
   const [page, setPage] = useState<number | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, setSaving] = useState(false), [result, setResult] = useState<Result | null>(null);
   const dictionary = loaded?.language === language ? loaded.dictionary : null;
   useEffect(() => {
     let alive = true;
@@ -82,14 +82,15 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   async function download(): Promise<void> {
     setSaving(true);
     const { bytes } = await editor.save().finally(() => setSaving(false));
-    save({ name: file.name.replace(/(\.pdf)?$/i, "-corrected.pdf"), bytes, type: "application/pdf" });
+    setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, "-corrected.pdf"), bytes, type: "application/pdf" }], page: editor.changedPage });
   }
   const list = (items: Word[]) => <ul className="mistakes">{items.slice(0, SHOWN).map((item) => <Row key={item.word} editor={editor} dictionary={dictionary!} item={item} onSee={(seen) => { setPlace(seen); setPage(seen.page); }} onIgnore={() => setIgnored(new Set([...ignored, item.word]))} onReplaced={() => setPlace(null)} />)}</ul>;
+  if (result) return <ResultView result={result} onBack={() => setResult(null)} onAgain={onAgain} />;
   return (
     <div className="beside">
       <div className="ask">
         <div className="row"><label className="wanted">Language <select value={language} onChange={(event) => { setPlace(null); setLanguage(event.target.value); }}>{DICTIONARIES.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
-          {editor.canUndo && <><button type="button" className="button" onClick={() => editor.undo()}><Undo2 aria-hidden /> Undo</button><button type="button" className="button primary" disabled={saving} onClick={() => void download()}><Download aria-hidden /> {saving ? "Saving" : "Download"}</button></>}</div>
+          {editor.canUndo && <><button type="button" className="button" onClick={() => editor.undo()}><Undo2 aria-hidden /> Undo</button><button type="button" className="button primary" disabled={saving} onClick={() => void download()}><Download aria-hidden /> {saving ? "Saving" : "Save PDF"}</button></>}</div>
         {!dictionary ? <p role="status" className="muted">Loading the dictionary</p> : <p role="status"><b>{sure.length ? `${sure.length} word${sure.length > 1 ? "s" : ""} to check` : "No spelling mistake found"}</b></p>}
         {dictionary && list(sure)}
         {sure.length > SHOWN && <p className="muted">The first {SHOWN} are shown. The others follow as you go.</p>}
@@ -102,12 +103,12 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   );
 }
 
-function Reading({ file }: { file: OpenFile }) {
+function Reading({ file, close }: { file: OpenFile; close: () => void }) {
   const editor = useTexts(file);
   if (!editor) return <p role="status" className="muted center-text">Reading {file.name}</p>;
-  return hasText(editor) ? <Checking file={file} editor={editor} /> : <NoText file={file} />;
+  return hasText(editor) ? <Checking file={file} editor={editor} onAgain={close} /> : <NoText file={file} />;
 }
 
 export default function Spellcheck({ tool }: { tool: Tool }) {
-  return <OnePdf tool={tool}>{(file) => <Reading key={file.key} file={file} />}</OnePdf>;
+  return <OnePdf tool={tool}>{(file, close) => <Reading key={file.key} file={file} close={close} />}</OnePdf>;
 }

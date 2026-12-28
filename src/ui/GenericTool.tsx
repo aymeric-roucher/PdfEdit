@@ -58,7 +58,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
     }
   }
 
-  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onAgain={() => { setResult(null); setLeftOut(""); setFiles([]); }} />;
+  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onBack={() => setResult(null)} onAgain={() => { setResult(null); setLeftOut(""); setFiles([]); }} />;
 
   const said = leftOut && <Refused message={leftOut} />;
   if (max > 0 && !files.length) return <><DropZone accept={tool.accept} multiple={max > 1} room={max} onFiles={add} onLeftOut={setLeftOut} />{said}</>;

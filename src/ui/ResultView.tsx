@@ -1,5 +1,5 @@
-import { Check, Download, RotateCcw, Share2, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Check, Download, RotateCcw, Share2, TriangleAlert, Undo2 } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
 import { TOOLS } from "../tools";
 import type { OutputFile, Result } from "../types";
 import { extension, formatSize, save, zip } from "./files";
@@ -21,33 +21,39 @@ function Preview({ file }: { file: OutputFile }) {
   return url ? <img src={url} alt={file.name} /> : null;
 }
 
-/** The end of every tool: download, share, or go on with another tool. */
-export function ResultView({ result, before = 0, onAgain }: { result: Result; before?: number; onAgain: () => void }) {
+/** The end of every tool: the file goes to the downloads by itself, then one can share it, go on with it, or come back to change something. */
+export function ResultView({ result, before = 0, onAgain, onBack }: { result: Result; before?: number; onAgain: () => void; onBack: () => void }) {
   const { files, notes, warnings, report } = result;
   const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
   const pdfs = files.filter((file) => extension(file.name) === ".pdf");
-  const shareable = files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type }));
+  const shareable = useMemo(() => files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })), [files]);
   const canShare = files.length > 0 && Boolean(navigator.canShare?.({ files: shareable }));
   const size = `${formatSize(total)}${before > 0 && total < before ? `, ${Math.round(100 - (100 * total) / before)}% smaller` : ""}`;
-  useEffect(() => say(["Done", ...(files.length ? [size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". ")), [result]);
-  const [packing, setPacking] = useState(false);
+  const [packing, setPacking] = useState(false), [failed, setFailed] = useState(false);
+  const name = files.length > 1 ? `${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip` : files[0]?.name;
+  useEffect(() => say(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". ")), [result]);
   async function download(): Promise<void> {
     if (files.length === 1) return save(files[0]!);
     if (packing) return;
     setPacking(true);
-    say("Preparing the ZIP");
-    save(await zip(`${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip`, files).finally(() => setPacking(false)));
+    setFailed(false);
+    save(await zip(name!, files).catch((error: Error) => { setFailed(true); throw error; }).finally(() => setPacking(false)));
   }
+  // It follows a press on the main button. A browser can still refuse it or ask first, without telling the page.
+  useEffect(() => { if (files.length) void download(); }, [result]);
   return (
     <section className="result">
       {files.length > 0 && (
         <>
-          {files.length === 1 && pdfs.length === 1 && <PdfImage file={files[0]!} width={260} />}
+          {files.length === 1 && pdfs.length === 1 && <PdfImage file={files[0]!} width={260} page={result.page} />}
           {files.length === 1 && shows(files[0]!) && <Preview file={files[0]!} />}
           <h2><Check aria-hidden /> Your {files.length > 1 ? `${files.length} files are` : "file is"} ready</h2>
-          <p className="muted">{files.length === 1 && <b>{files[0]!.name}</b>}{size}</p>
+          {failed
+            ? <p className="error">These files are too large for one ZIP. Save them one by one below.</p>
+            : <p className="sent">{packing ? "Preparing" : "Sent to your downloads as"} <b>{name}</b> <span className="muted">({size})</span></p>}
+          {!packing && !failed && <small className="muted">Nothing there? Your browser may be asking you first, or have stopped it. Then press Download again.</small>}
           <div className="row center">
-            <button type="button" className="button primary large" onClick={() => void download()}><Download aria-hidden /> {packing ? "Preparing the ZIP" : `Download${files.length > 1 ? " all (ZIP)" : ""}`}</button>
+            <button type="button" className="button large" onClick={() => void download()}><Download aria-hidden /> {packing ? "Preparing the ZIP" : "Download again"}</button>
             {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
           </div>
         </>
@@ -67,6 +73,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
         </ul>
       )}
       <div className="row center">
+        <button type="button" className="button quiet" onClick={onBack}><Undo2 aria-hidden /> Change something</button>
         <button type="button" className="button quiet" onClick={onAgain}><RotateCcw aria-hidden /> Start over</button>
       </div>
       {pdfs.length > 0 && (

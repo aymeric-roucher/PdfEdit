@@ -227,7 +227,7 @@ input[role="switch"]::before { content: ""; position: absolute; inset: -9px 0; }
 .page-image { background: white; }
 
 .result > .page-image, .result > img { justify-self: center; max-width: 100%; max-height: 240px; border-radius: 6px; box-shadow: 0 2px 6px #0f14201f, 0 12px 32px #0f14201f; }
-.result .muted b { display: block; color: var(--ink); overflow-wrap: anywhere; }
+.sent { overflow-wrap: anywhere; }
 main.tool:has(.result) :is(.variants, .guide), main.takes-files:not(.screen-scan):not(:has(.drop:not(.compact))) .guide, main.screen-scan:has(.work) .guide { display: none; }
 main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--muted); letter-spacing: -0.01em; }
 
@@ -262,3 +262,4 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 /* Four in a row, or two under two where they must be large enough for a finger. */
 @media (pointer: fine) { .order .icon { width: 32px; min-width: 32px; } }
 @media (pointer: coarse) { .order { flex-wrap: wrap; width: 88px; margin: 0 auto; } }
+.sent .muted { white-space: nowrap; }

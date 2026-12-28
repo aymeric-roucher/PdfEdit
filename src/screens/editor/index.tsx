@@ -1,4 +1,4 @@
-import { FilePen, Minus, Plus, Redo2, Undo2, X } from "lucide-react";
+import { Minus, Plus, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { engine } from "../../engine/client";
 import type { Box } from "../../engine/edit-types";
@@ -6,7 +6,6 @@ import type { Trace } from "../../engine/edit-traces";
 import type { Result, Tool } from "../../types";
 import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
-import { save as download } from "../../ui/files";
 import { useSaid } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
 import { PageImage } from "../../ui/Thumbnail";
@@ -21,8 +20,8 @@ import { SignDialog } from "./SignDialog";
 import { Editor, hasCopied, nameOfPlace } from "./store";
 
 const FIRST: Record<string, Partial<Editor>> = {
-  annotate: { tool: "highlight" }, text: { tool: "text" }, image: { tool: "image" }, whiteout: { tool: "cover" }, fill: { tool: "fill" }, form: { tool: "form-text" },
-  link: { tool: "link" }, sign: { tool: "sign", panel: "sign" }, redact: { tool: "redact" }, replace: { panel: "find" },
+  annotate: { tool: "highlight" }, text: { tool: "text" }, image: { tool: "image" }, whiteout: { tool: "cover" }, fill: { tool: "fill", filling: true }, form: { tool: "form-text" },
+  link: { tool: "link" }, sign: { tool: "sign", panel: "sign", filling: true }, redact: { tool: "redact" }, replace: { panel: "find" },
 };
 
 export default function EditorScreen({ tool }: { tool: Tool }) {
@@ -67,7 +66,7 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
   if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p className="muted opening">Opening {file.name}</p>;
   return (
     <>
-      {result && <><ResultView result={result} onAgain={startOver} /><p className="row center keep-editing"><button type="button" className="button" onClick={() => setResult(null)}><FilePen aria-hidden /> Keep editing</button></p></>}
+      {result && <ResultView result={result} onBack={() => setResult(null)} onAgain={startOver} />}
       <Workspace editor={editor} file={file} away={result !== null} onClose={startOver} onSaved={setResult} />
     </>
   );
@@ -92,8 +91,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       if (found.length) { setTraces(found); return; }
       const { bytes, notes, warnings } = await editor.save(chosen);
       const saved = { name: file.name.replace(/(\.pdf)?$/i, "-edited.pdf"), bytes, type: "application/pdf" };
-      download(saved);
-      onSaved({ files: [saved], notes, warnings });
+      onSaved({ files: [saved], notes, warnings, page: editor.changedPage });
     }, (error: Error) => { setProblem(`The PDF could not be saved: ${error.message}`); throw error; }).finally(() => setSaving(false));
   }
 

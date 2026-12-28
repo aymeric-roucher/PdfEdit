@@ -27,6 +27,9 @@ export type Panel = "" | "sign" | "find" | "redact-find" | "more" | "style";
 
 const STANDARD: Style = { font: "site:LiberationSans-Regular", name: "Arial", size: 14, color: "#0f1420", opacity: 1, rise: 0, spacing: 0, stroke: 0, underline: null, link: "" };
 
+/** What one does on a form: these tools stay in the bar together. "fill" writes where one clicks, and fills the fields. */
+export const FILLING: ToolName[] = ["fill", "check", "cross", "dot", "date", "sign"];
+
 /** The document being edited: its changes, what is selected, and the tool in hand. */
 export class Editor {
   changes: Changes = { pages: {}, values: {} };
@@ -35,6 +38,7 @@ export class Editor {
   private merging = { key: "", time: 0 };
   savedAs: Changes = this.changes;
   tool: ToolName = "edit";
+  filling = false; // a form is being filled
   panel: Panel = "";
   selected: Place | null = null;
   typing: Place | null = null;
@@ -79,6 +83,7 @@ export class Editor {
 
   choose(tool: ToolName): void {
     (document.activeElement as HTMLElement | null)?.blur();
+    this.filling = tool === "fill" || (this.filling && (tool === "edit" || FILLING.includes(tool)));
     this.set({ tool, pending: null, selected: null, message: "", panel: tool === "sign" ? "sign" : ["more", "sign", "style"].includes(this.panel) ? "" : this.panel });
   }
 
@@ -171,6 +176,14 @@ export class Editor {
     const place = { page, id: crypto.randomUUID() };
     this.commit({ [page]: { [place.id]: object } });
     return place;
+  }
+
+  /** A text where nothing was written goes away. If it was just added, undo does not bring it back. */
+  leaveEmpty(place: Place): void {
+    const before = this.past.at(-1);
+    if (before && !before.pages[place.page]?.[place.id] && !this.original(place)) { this.changes = this.past.pop()!; this.merging.key = ""; }
+    else this.change(place, null, `type ${place.id}`);
+    this.set({ selected: null });
   }
 
   private travel(from: Changes[], to: Changes[]): void {
@@ -351,17 +364,20 @@ export class Editor {
 
   // Placed by a click, or by Enter
 
+  /** The tool once an object is on the page, to move it. On a form, the next click writes. */
+  get after(): ToolName { return this.filling ? "fill" : "edit"; }
+
   /** What a tool puts where one clicks. */
   async put(page: number, x: number, y: number): Promise<void> {
     const { tool, look } = this, { width, height } = this.sizes[page]!;
-    if (tool === "place" && this.pending) this.set({ selected: this.add(page, this.pending(x, y, page)), tool: "edit", pending: null });
-    if (tool === "text") { const place = this.startText(page, x, y); this.set({ typing: place, selected: place }); } // at once: a phone shows its keyboard only during a tap
+    if (tool === "place" && this.pending) this.set({ selected: this.add(page, this.pending(x, y, page)), tool: this.after, pending: null });
+    if (tool === "text" || (tool === "fill" && this.filling)) { const place = this.startText(page, x, y); this.set({ typing: place, selected: place }); } // at once: a phone shows its keyboard only during a tap
     if (tool === "check" || tool === "cross" || tool === "dot") { const place = this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color }); if (this.keys) this.set({ selected: place }); }
     if (tool === "note") this.set({ selected: this.add(page, { kind: "note", box: { x: Math.min(x - 10, width - 24), y: Math.min(y - 10, height - 24), w: 20, h: 20 }, text: "", color: look.note }) });
     if (tool === "date") {
       const place = this.startText(page, x, y, new Date().toLocaleDateString());
       this.change(place, await layOut(this.fonts, this.object(place) as TextBlock), "date");
-      this.set({ selected: place, tool: "edit" });
+      this.set({ selected: place, tool: this.after });
     }
     if (tool === "stamp") {
       await this.fonts.load("site:LiberationSans-Bold", look.stamp);
@@ -396,7 +412,7 @@ export class Editor {
     const field = this.object(this.signing);
     if (field?.kind === "field") {
       const { page } = this.signing!, { object, box } = make(page), scale = Math.min((0.9 * field.box.w) / box.w, (0.9 * field.box.h) / box.h), w = box.w * scale, h = box.h * scale;
-      this.set({ panel: "", selected: this.add(page, reframe(object, { x: field.box.x + (field.box.w - w) / 2, y: field.box.y + (field.box.h - h) / 2, w, h })), tool: "edit" });
+      this.set({ panel: "", selected: this.add(page, reframe(object, { x: field.box.x + (field.box.w - w) / 2, y: field.box.y + (field.box.h - h) / 2, w, h })), tool: this.after });
       return;
     }
     this.set({
@@ -429,6 +445,12 @@ export class Editor {
   /** Where the paragraphs that were changed since were. */
   changedOn(page: number): Box[] {
     return Object.keys(this.changes.pages[page] ?? {}).flatMap((id) => { const before = this.contents.get(page)?.objects[id]; return before?.kind === "text" ? [extentOf(before)] : []; });
+  }
+
+  /** The page to show once it is saved: the one on the screen if it changed, or the first that did. */
+  get changedPage(): number {
+    const changed = Object.entries(this.changes.pages).filter(([, objects]) => Object.keys(objects).length).map(([page]) => Number(page));
+    return !changed.length || changed.includes(this.page) ? this.page : Math.min(...changed);
   }
 
   /** The other places of the file with the words that are redacted, for the person to decide. */

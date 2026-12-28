@@ -125,15 +125,8 @@ export function ActionBar({ run, label, disabled = false, onAction, children }: 
   );
 }
 
-/** The result, with a way back to what was being done. */
-export function Done({ run, onAgain }: { run: Run; onAgain: () => void }) {
-  return (
-    <>
-      <div className="row center back"><button type="button" className="button quiet" onClick={() => run.setResult(null)}><ArrowLeft aria-hidden /> Back to my changes</button></div>
-      <ResultView result={run.result!} onAgain={() => { run.setResult(null); onAgain(); }} />
-    </>
-  );
-}
+/** The result of a screen, with a way back to what was being done. */
+export const Done = ({ run, onAgain }: { run: Run; onAgain: () => void }) => <ResultView result={run.result!} onBack={() => run.setResult(null)} onAgain={() => { run.setResult(null); onAgain(); }} />;
 
 /** An icon with its word below. */
 export function ToolButton({ icon: Icon, label, title, onClick, disabled, pressed }: { icon: LucideIcon; label: string; title?: string; onClick: () => void; disabled?: boolean; pressed?: boolean }) {

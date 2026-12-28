@@ -133,7 +133,7 @@ test("corrects the spelling on the page", async ({ page }) => {
   for (const good of ["discuté", "calendrier", "équipe"]) await page.getByRole("button", { name: good, exact: true }).click();
   await expect(page.getByText("No spelling mistake found")).toBeVisible();
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download" }).click();
+  await page.getByRole("button", { name: "Save PDF" }).click();
   const text = firstPage(readFileSync(await (await download).path())).toStructuredText("").asText().replace(/\s+/g, " ");
   expect(text).toContain("Nous avons discuté du calendrier avec l'équipe. Le calendrier sera envoyé demain à Mme Kowalczyk.");
 });

@@ -15,9 +15,8 @@ for (const [tool, name, part, content] of formats) {
   test(`${tool} gives ${name}`, async ({ page }) => {
     await page.goto(`/${tool}`);
     await page.getByTestId("file-input").setInputFiles("tests/fixtures/invoice.pdf");
-    await page.locator("main").getByRole("button", { name: /^(Convert|Get|Make|Save)/ }).click();
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: /^Download/ }).or(page.getByRole("link", { name: /^Download/ })).first().click();
+    await page.locator("main").getByRole("button", { name: /^(Convert|Get|Make|Save)/ }).click();
     const saved = await download;
     expect(saved.suggestedFilename()).toBe(name);
     const bytes = new Uint8Array(readFileSync(await saved.path()));

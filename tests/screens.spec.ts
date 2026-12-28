@@ -10,7 +10,7 @@ const drawn = (page: Page) => page.locator("canvas[data-drawn]").first().waitFor
 
 async function result(page: Page): Promise<mupdf.PDFDocument> {
   const download = page.waitForEvent("download");
-  await press(page, "Download");
+  await press(page, "Download again");
   return mupdf.Document.openDocument(await readFile(await (await download).path()), "application/pdf").asPDF()!;
 }
 const text = (document: mupdf.PDFDocument, page: number) => document.loadPage(page).toStructuredText("").asText();
@@ -318,7 +318,7 @@ test("with the keyboard and a screen reader: the focus is never lost, and each s
   await enter("Move file 10.pdf to the start");
   await step("moved to the start", "Move file 10.pdf later", "file 10.pdf is now 1 of 4");
   await enter(/^Merge$/);
-  await step("done", "Your file is ready", "Done");
+  await step("done", "Your file is ready", "sent to your downloads");
   await enter("Compress PDF");
   await step("continue", /Compress/, "merged.pdf added");
   await expect(page).toHaveURL(/compress-pdf/);

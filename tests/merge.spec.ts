@@ -7,10 +7,14 @@ test("merges two PDFs from the page", async ({ page }) => {
   await expect(page.getByRole("button", { name: /Merge|more file/ })).toHaveCount(0); // a button that does nothing would mislead
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/latex.pdf");
   await expect(page.locator("canvas")).toHaveCount(2);
-  await page.getByRole("button", { name: "Merge", exact: true }).click();
-  const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "Download" }).click();
-  expect((await download).suggestedFilename()).toBe("merged.pdf");
+  for (const [press, name] of [["Merge", "merged.pdf"], ["Download again", "merged.pdf"]] as const) { // saved without another press
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", { name: press, exact: true }).click();
+    expect((await download).suggestedFilename()).toBe(name);
+  }
+  await expect(page.locator(".result")).toContainText("Sent to your downloads as merged.pdf");
+  await page.getByRole("button", { name: "Change something" }).click();
+  await expect(page.locator(".file-name")).toHaveText(["chrome.pdf", "latex.pdf"]);
 });
 
 /** A PDF that takes minutes to open: its pages are listed 200,000 times. */
