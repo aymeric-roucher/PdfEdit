@@ -1,0 +1,93 @@
+import type PptxGenJS from "pptxgenjs";
+import { height, width, type Border, type Box, type Paragraph, type Table } from "../../engine/layout";
+import { base64, documentOp, sizeOf } from "./shared";
+import { slidesOf, spaceAbove, textBox, type Slide } from "./slides";
+
+const hex = (color: string): string => color.slice(1).toUpperCase();
+const inches = (points: number): number => points / 72;
+
+export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd.openxmlformats-officedocument.presentationml.presentation" }, async (layout) => {
+  const { default: Pptx } = await import("pptxgenjs");
+  const deck = new Pptx();
+  const { width: wide, height: tall, slides } = slidesOf(layout);
+  deck.defineLayout({ name: "PDF", width: inches(wide), height: inches(tall) });
+  deck.layout = "PDF";
+  deck.title = layout.title;
+  deck.author = layout.author;
+  for (const slide of slides) {
+    const target = deck.addSlide();
+    if (slide.page.background) target.background = { color: hex(slide.page.background) };
+    for (const item of slide.items) {
+      const place = placeOf(slide, item.box);
+      if (item.kind === "shape") {
+        const { fill, border, radius } = item;
+        target.addShape(radius ? "roundRect" : "rect", { ...place, fill: fill ? { color: hex(fill) } : { type: "none" }, line: border ? { color: hex(border.color), width: border.width * slide.scale } : { type: "none" }, rectRadius: radius ? inches(radius * slide.scale) : undefined });
+      } else if (item.kind === "picture") {
+        target.addImage({ ...place, data: `${item.picture.type};base64,${base64(item.picture.bytes)}` });
+      } else if (item.kind === "table") {
+        target.addTable(tableRows(item.table, slide.scale), { x: place.x, y: place.y, w: place.w, colW: steps(item.table.columns, slide.scale), rowH: steps(item.table.rows, slide.scale) });
+      } else if (item.angle) {
+        // A turned text box is placed as if it was not turned, around the same middle.
+        const upright = Math.abs(item.angle) === 90;
+        const [w, h] = upright ? [place.h * 1.05, place.w] : [place.w, place.h];
+        target.addText(runsOf(item.paragraphs, slide.scale), { x: place.x + (place.w - w) / 2, y: place.y + (place.h - h) / 2, w, h, rotate: (item.angle + 360) % 360, margin: 0, wrap: false, valign: "middle", align: "center" });
+      } else {
+        const { box, wraps } = textBox(item);
+        target.addText(runsOf(item.paragraphs, slide.scale), { ...placeOf(slide, box), margin: 0, wrap: wraps, valign: "top", fit: "none" });
+      }
+    }
+  }
+  return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+});
+
+const placeOf = ({ scale, left, top }: Slide, box: Box) => ({ x: inches(left + box[0] * scale), y: inches(top + box[1] * scale), w: inches(width(box) * scale), h: inches(height(box) * scale) });
+const steps = (edges: number[], scale: number): number[] => edges.slice(1).map((edge, index) => inches((edge - edges[index]!) * scale));
+
+function runsOf(paragraphs: Paragraph[], scale: number): PptxGenJS.TextProps[] {
+  return paragraphs.flatMap((paragraph, index) => {
+    const { list, leading, lines, indent } = paragraph;
+    const ordered = list?.ordered ? /\d+/.exec(list.marker) : undefined;
+    const bullet: PptxGenJS.TextPropsOptions["bullet"] = !list ? undefined : ordered
+      ? { type: "number", style: list.marker.endsWith(")") ? "arabicParenR" : "arabicPeriod", numberStartAt: Number(ordered[0]), indent: Math.max(9, -indent * scale) }
+      : list.ordered ? undefined : { characterCode: list.marker.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"), indent: Math.max(9, -indent * scale) };
+    const shared: PptxGenJS.TextPropsOptions = {
+      align: paragraph.align, bullet, indentLevel: list?.level || undefined,
+      paraSpaceBefore: index ? spaceAbove(paragraphs[index - 1]!, paragraph) * scale : undefined,
+      lineSpacing: lines.length > 1 ? leading * scale : undefined,
+    };
+    const parts = paragraph.runs.flatMap((run) => run.text.split(/(\n)/).filter(Boolean).map((text) => ({ text, run })));
+    if (list?.ordered && !ordered) parts.unshift({ text: `${list.marker} `, run: paragraph.runs[0]! });
+    const texts: PptxGenJS.TextProps[] = [];
+    let broken = false;
+    for (const { text, run } of parts) {
+      if (text === "\n") { broken = true; continue; }
+      const { style } = run;
+      texts.push({ text, options: {
+        ...shared, softBreakBefore: broken || undefined, fontFace: style.font, fontSize: Math.round(sizeOf(paragraph, run) * scale * 10) / 10, color: hex(style.color), bold: style.bold, italic: style.italic,
+        underline: style.underline ? { style: "sng" } : undefined, strike: style.strike ? "sngStrike" : undefined, superscript: style.rise > 0 || undefined, subscript: style.rise < 0 || undefined,
+        hyperlink: style.link ? { url: style.link } : undefined,
+      } });
+      broken = false;
+    }
+    if (index < paragraphs.length - 1) texts.at(-1)!.options!.breakLine = true;
+    return texts;
+  });
+}
+
+function tableRows(table: Table, scale: number): PptxGenJS.TableRow[] {
+  const line = (border: Border | undefined): PptxGenJS.BorderProps => (border ? { type: "solid", color: hex(border.color), pt: Math.max(0.25, border.width * scale) } : { type: "none" });
+  return table.rows.slice(1).map((_, row) => table.cells.filter((cell) => cell.row === row).map((cell) => {
+    const paragraphs = cell.blocks.filter((block) => block.kind === "paragraph");
+    const box = cell.blocks.length ? cell.blocks.map((block) => block.box) : [cell.box];
+    const [left, right] = [Math.min(...box.map((own) => own[0])) - cell.box[0], cell.box[2] - Math.max(...box.map((own) => own[2]))];
+    const align = paragraphs[0]?.align ?? "left";
+    const side = (space: number): number => inches(Math.max(1, Math.min(8, space - 1)) * scale);
+    return {
+      text: runsOf(paragraphs, scale) as PptxGenJS.TableCell[],
+      options: {
+        fill: cell.fill ? { color: hex(cell.fill) } : undefined, rowspan: cell.rowSpan > 1 ? cell.rowSpan : undefined, colspan: cell.columnSpan > 1 ? cell.columnSpan : undefined, valign: "middle", align,
+        margin: [0, align === "right" ? side(right) : 0.01, 0, align === "right" ? 0.01 : side(left)], border: [line(cell.borders.top), line(cell.borders.right), line(cell.borders.bottom), line(cell.borders.left)],
+      },
+    } as PptxGenJS.TableCell;
+  }));
+}

@@ -32,6 +32,11 @@ export function readText(file: InputFile, pictures: boolean, progress: (fraction
 }
 
 export const RTL = /[\u0590-\u08ff]/; // Hebrew and Arabic
+export function base64(bytes: Uint8Array): string {
+  let text = "";
+  for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));
+  return btoa(text);
+}
 export const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 export const escapeXml = (text: string): string => text.replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
 

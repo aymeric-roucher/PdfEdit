@@ -1,0 +1,86 @@
+import { height, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
+
+/** Something at its place on a slide, in points, from back to front. */
+export type Item =
+  | { kind: "text"; box: Box; paragraphs: Paragraph[]; angle: number }
+  | { kind: "shape"; box: Box; fill?: string; border?: Border; radius: number }
+  | { kind: "picture"; box: Box; picture: Picture }
+  | { kind: "table"; box: Box; table: Table };
+
+export interface Slide {
+  page: PageLayout;
+  scale: number; // from the page to the slide, when the pages do not all have the size of the first one
+  left: number;
+  top: number;
+  items: Item[];
+}
+
+export function slidesOf(layout: DocumentLayout): { width: number; height: number; slides: Slide[] } {
+  const [{ width: wide, height: tall }] = layout.pages as [PageLayout];
+  return {
+    width: wide, height: tall,
+    slides: layout.pages.map((page) => {
+      const scale = Math.min(wide / page.width, tall / page.height);
+      return {
+        page, scale, left: (wide - page.width * scale) / 2, top: (tall - page.height * scale) / 2,
+        items: [
+          ...page.backdrop.map((picture): Item => (picture.shape ? { kind: "shape", box: picture.box, ...picture.shape } : { kind: "picture", box: picture.box, picture })),
+          ...itemsOf([...page.header, ...page.blocks, ...page.footer]),
+          ...page.turned.map(({ paragraph }): Item => ({ kind: "text", box: paragraph.box, paragraphs: [paragraph], angle: paragraph.angle })),
+        ],
+      };
+    }),
+  };
+}
+
+function itemsOf(blocks: Block[]): Item[] {
+  const items: Item[] = [];
+  let open: Paragraph[] = [];
+  const close = () => {
+    if (open.length) items.push({ kind: "text", box: union(open.map((paragraph): Box => [paragraph.box[0], paragraph.box[1], paragraph.right, paragraph.box[3]])), paragraphs: open, angle: 0 });
+    open = [];
+  };
+  for (const block of blocks) {
+    if (block.kind === "paragraph") {
+      if (open.length && !together(open.at(-1)!, block)) close();
+      open.push(block);
+      continue;
+    }
+    close();
+    if (block.kind === "picture") items.push(block.shape ? { kind: "shape", box: block.box, ...block.shape } : { kind: "picture", box: block.box, picture: block });
+    else if (block.kind === "separator") items.push({ kind: "shape", box: block.box, fill: block.border.color, radius: 0 });
+    else if (block.kind === "columns") items.push(...block.columns.flatMap((column) => itemsOf(column.blocks)));
+    else if (block.frame) {
+      const [cell] = block.cells as [Table["cells"][number]];
+      items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius }, ...itemsOf(cell.blocks));
+    } else items.push({ kind: "table", box: block.box, table: block });
+  }
+  close();
+  return items;
+}
+
+/** Whether two paragraphs belong in one text box: a list, or a text of one kind. */
+function together(above: Paragraph, below: Paragraph): boolean {
+  const size = below.lines[0]!.size;
+  if (below.box[1] - above.box[3] > 2.2 * size || above.level !== below.level || above.angle !== below.angle || above.align !== below.align) return false;
+  if (above.list || below.list) return Boolean(above.list && below.list);
+  return Math.abs(above.box[0] - below.box[0]) < size && Math.abs(above.lines[0]!.size - size) < 0.6 && !above.tabs.length && !below.tabs.length;
+}
+
+/** Room for letters that are a little wider on another computer. The text stays on its side of the box. */
+export function textBox({ box, paragraphs }: { box: Box; paragraphs: Paragraph[] }): { box: Box; wraps: boolean } {
+  const wraps = paragraphs.some((paragraph) => paragraph.wraps || paragraph.list);
+  const { align } = paragraphs[0]!;
+  const extra = wraps ? 3 : 0.06 * width(box) + 4;
+  const [before, after] = align === "right" ? [extra, 0] : align === "center" ? [extra / 2, extra / 2] : [0, extra];
+  // Programs put the first letters lower than the top of the box, by their height or by the space between the lines.
+  const { size } = paragraphs[0]!.lines[0]!;
+  const up = paragraphs[0]!.lines.length > 1 ? 0.8 * paragraphs[0]!.leading - 0.78 * size : 0.14 * size;
+  return { box: [box[0] - before, box[1] - up, box[2] + after, box[1] - up + height(box)], wraps };
+}
+
+/** The space above each paragraph of a text box after the first. */
+export const spaceAbove = (above: Paragraph, below: Paragraph): number => {
+  const size = below.lines[0]!.size;
+  return Math.max(0, below.box[1] - above.box[3] - (below.lines.length > 1 ? below.leading - size : 0.2 * size));
+};

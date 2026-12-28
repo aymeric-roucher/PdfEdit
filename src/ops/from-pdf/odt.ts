@@ -1,0 +1,207 @@
+import { height, width, type Block, type Box, type Cell, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { Lists, partsOf, settle, sidesOf, stylesOf, type Part, type Place } from "./document";
+import { ALIGN, borderProperties, fontProperties, isRtl, Package, pt, rowCells, xml } from "./opendocument";
+import { documentOp, escapeXml, withPageNumber } from "./shared";
+
+interface More {
+  before?: string; // written at the start of the first paragraph
+  cut?: "page" | "column";
+  master?: string; // the kind of page that starts here
+  page?: PageLayout; // whose numbers are written by the program
+}
+
+class Writer {
+  readonly file = new Package();
+  readonly body: Style;
+  readonly titles: Map<number, Style>;
+  private readonly lists = new Lists();
+  private readonly last = new Map<string, string>(); // the last part of each list, by its number and level
+
+  constructor(readonly layout: DocumentLayout) {
+    ({ body: this.body, titles: this.titles } = stylesOf(layout));
+  }
+
+  private style(properties: Record<string, string | undefined>, { cut, master }: More, parent = "Standard", tabs = ""): string {
+    return this.file.style("paragraph", xml("style:paragraph-properties", { "fo:margin-bottom": "0pt", "fo:break-before": cut, ...properties }, tabs), { "style:parent-style-name": parent, "style:master-page-name": master });
+  }
+
+  private paragraph(paragraph: Paragraph, place: Place, more: More): string {
+    const { align, tabs, level, list } = paragraph;
+    const { before, left, right, first, line, exact } = settle(paragraph, place);
+    const { page } = more;
+    const numbered = (text: string): string => withPageNumber(text, page!.number, this.layout.pages.length).map((part) => ("text" in part ? escapeXml(part.text) : `<text:page-${part.field === "page" ? "number" : "count"}/>`)).join("");
+    const content = (more.before ?? "") + this.file.runs(paragraph, 1, page && numbered);
+    const stops = tabs.length ? xml("style:tab-stops", {}, tabs.map((tab) => xml("style:tab-stop", { "style:position": pt(tab.at - place.left - left), "style:type": tab.align === "right" ? "right" : undefined })).join("")) : "";
+    const style = this.style({
+      "fo:text-align": ALIGN[align], "fo:margin-top": pt(before), "fo:margin-left": list ? undefined : pt(left), "fo:margin-right": pt(right), "fo:text-indent": list ? undefined : pt(first),
+      ...(line ? { [exact ? "fo:line-height" : "style:line-height-at-least"]: pt(line) } : {}), "style:writing-mode": isRtl(paragraph) ? "rl-tb" : undefined,
+    }, more, level ? `Heading_20_${level}` : undefined, stops);
+    if (level) return xml("text:h", { "text:style-name": style, "text:outline-level": level }, content);
+    const written = xml("text:p", { "text:style-name": style }, content);
+    if (!list) return written;
+    const item = this.lists.use(paragraph, place.left);
+    const key = `${item.list} ${item.level}`;
+    const { found } = this.lists;
+    const levels = found[item.list]!.map((one) => {
+      const position = xml("style:list-level-properties", { "text:list-level-position-and-space-mode": "label-alignment" }, xml("style:list-level-label-alignment", { "text:label-followed-by": "listtab", "text:list-tab-stop-position": pt(one.left), "fo:text-indent": pt(-one.hanging), "fo:margin-left": pt(one.left) }));
+      const shared = { "text:level": one.level + 1 };
+      return one.format === "bullet" ? xml("text:list-level-style-bullet", { ...shared, "text:bullet-char": one.marker }, position)
+        : xml("text:list-level-style-number", { ...shared, "style:num-format": { decimal: "1", letter: "a", roman: "i" }[one.format], "style:num-prefix": one.before || undefined, "style:num-suffix": one.after, "text:start-value": one.start }, position);
+    });
+    this.definitions.set(item.list, xml("text:list-style", { "style:name": `List_${item.list}` }, levels.join("")));
+    const id = `list${this.count++}`;
+    const goesOn = this.last.get(key);
+    this.last.set(key, id);
+    // A deeper item is in a list of its own inside the others.
+    let nested = xml("text:list-item", {}, written);
+    for (let depth = item.level; depth > 0; depth--) nested = xml("text:list-item", {}, xml("text:list", {}, nested));
+    return xml("text:list", { "xml:id": id, "text:style-name": `List_${item.list}`, "text:continue-list": goesOn }, nested);
+  }
+  readonly definitions = new Map<number, string>();
+  private count = 0;
+
+  image(picture: Picture, floating: boolean): string {
+    const [across, down] = [width(picture.box), height(picture.box)];
+    const look = this.file.style("graphic", xml("style:graphic-properties", floating
+      ? { "style:wrap": "run-through", "style:run-through": "background", "style:horizontal-pos": "from-left", "style:horizontal-rel": "page", "style:vertical-pos": "from-top", "style:vertical-rel": "page" }
+      : { "style:vertical-pos": "top", "style:vertical-rel": "baseline" }));
+    const place = floating ? { "text:anchor-type": "char", "svg:x": pt(picture.box[0]), "svg:y": pt(picture.box[1]) } : { "text:anchor-type": "as-char" };
+    return xml("draw:frame", { "draw:style-name": look, ...place, "svg:width": pt(across), "svg:height": pt(down) }, xml("draw:image", { "xlink:href": this.file.picture(picture), "xlink:type": "simple", "xlink:show": "embed", "xlink:actuate": "onLoad" }));
+  }
+
+  /** A line of no height, where only its space or its border counts. */
+  private thin(before: number, more: More, properties: Record<string, string> = {}): string {
+    return xml("text:p", { "text:style-name": this.style({ "fo:margin-top": pt(Math.max(0, before)), "fo:line-height": "1pt", ...properties }, more) }, more.before ?? "");
+  }
+
+  blocks(blocks: Block[], place: Place, more: More = {}): string {
+    return blocks.map((block, index) => {
+      const first: More = index ? { page: more.page } : more;
+      if (block.kind === "paragraph") return this.paragraph(block, place, first);
+      const before = Math.max(0, block.box[1] - place.y);
+      place.y = Math.max(place.y, block.box[1]) + height(block.box);
+      if (block.kind === "picture") {
+        const centered = Math.abs(block.box[0] + block.box[2] - place.left - place.right) < 4;
+        return xml("text:p", { "text:style-name": this.style({ "fo:margin-top": pt(before), "fo:text-align": centered ? "center" : "start", "fo:margin-left": centered ? undefined : pt(block.box[0] - place.left) }, first) }, (first.before ?? "") + this.image(block, false));
+      }
+      if (block.kind === "separator") {
+        place.y = block.box[3] + 1;
+        return this.thin(before - 1, first, { "fo:margin-left": pt(Math.max(0, block.box[0] - place.left)), "fo:margin-right": pt(Math.max(0, place.right - block.box[2])), "fo:border-bottom": `${pt(Math.max(0.25, block.border.width))} solid ${block.border.color}` });
+      }
+      const needed = before > 1 || first.cut || first.master || first.before || (index > 0 && blocks[index - 1]!.kind !== "paragraph");
+      return (needed ? this.thin(before - 1, first) : "") + (block.kind === "table" ? this.table(block, place) : this.sideBySide(block, place));
+    }).join("");
+  }
+
+  private cell(blocks: Block[], box: Box, centered: boolean): string {
+    const y = centered && blocks.length ? Math.min(...blocks.map((block) => block.box[1])) - 2 : box[1];
+    const content = this.blocks(blocks, { left: box[0], right: box[2], y });
+    return !blocks.length || blocks.at(-1)!.kind === "table" || blocks.at(-1)!.kind === "columns" ? content + this.thin(0, {}) : content;
+  }
+
+  private grid(columns: number[], left: number, heights: number[], cells: (Pick<Cell, "row" | "column" | "rowSpan" | "columnSpan" | "borders" | "fill"> & { centered: boolean; padding: [number, number]; content: string })[]): string {
+    const count = columns.length - 1;
+    const look = this.file.style("table", xml("style:table-properties", { "style:width": pt(columns.at(-1)! - columns[0]!), "table:align": "left", "fo:margin-left": pt(left), "table:border-model": "collapsing" }));
+    const rows = heights.map((_, row) => ({ cells: cells.filter((cell) => cell.row === row) }));
+    return xml("table:table", { "table:style-name": look }, columns.slice(1).map((edge, index) => xml("table:table-column", { "table:style-name": this.file.style("table-column", xml("style:table-column-properties", { "style:column-width": pt(edge - columns[index]!) })) })).join("") +
+      heights.map((tall, row) => xml("table:table-row", { "table:style-name": this.file.style("table-row", xml("style:table-row-properties", { "style:min-row-height": pt(tall - 0.5), "fo:keep-together": "always" })) }, rowCells(rows, row, count).map((cell) => {
+        if (cell === "covered") return "<table:covered-table-cell/>";
+        if (!cell) return "<table:table-cell/>";
+        const own = this.file.style("table-cell", xml("style:table-cell-properties", { ...borderProperties(cell.borders), "fo:background-color": cell.fill, "style:vertical-align": cell.centered ? "middle" : "top", "fo:padding-top": "0pt", "fo:padding-bottom": "0pt", "fo:padding-left": pt(cell.padding[0]), "fo:padding-right": pt(cell.padding[1]) }));
+        return xml("table:table-cell", { "table:style-name": own, "office:value-type": "string", "table:number-columns-spanned": cell.columnSpan > 1 ? cell.columnSpan : undefined, "table:number-rows-spanned": cell.rowSpan > 1 ? cell.rowSpan : undefined }, cell.content);
+      }).join(""))).join(""));
+  }
+
+  private table(table: Table, place: Place): string {
+    const { columns, rows, cells, box } = table;
+    const offsets = (space: (cell: Cell, block: Block) => number): number => Math.max(0, Math.min(5.4, ...cells.flatMap((cell) => cell.blocks.map((block) => space(cell, block)))));
+    const padding: [number, number] = [offsets((cell, block) => block.box[0] - cell.box[0]), offsets((cell, block) => cell.box[2] - block.box[2] - 0.5)];
+    return this.grid(columns, box[0] - place.left, rows.slice(1).map((edge, row) => edge - rows[row]!), cells.map((cell) => {
+      const [top, bottom] = [Math.min(...cell.blocks.map((block) => block.box[1])) - cell.box[1], cell.box[3] - Math.max(...cell.blocks.map((block) => block.box[3]))];
+      const centered = Math.abs(top - bottom) < 4;
+      return { ...cell, centered, padding, content: this.cell(cell.blocks, [cell.box[0] + padding[0], cell.box[1], cell.box[2] - padding[1], cell.box[3]], centered) };
+    }));
+  }
+
+  private sideBySide({ columns, box }: Columns, place: Place): string {
+    const edges = [Math.min(place.left, box[0]), ...columns.slice(1).map((column) => column.box[0]), Math.max(place.right, box[2])];
+    return this.grid(edges, edges[0]! - place.left, [height(box)], columns.map((column, index) => ({
+      row: 0, column: index, rowSpan: 1, columnSpan: 1, borders: {}, centered: false, padding: [0, 0],
+      content: this.cell(column.blocks, [edges[index]!, box[1], index < columns.length - 1 ? column.box[2] : edges[index + 1]!, box[3]], false),
+    })));
+  }
+
+  /** A kind of page: its size, its margins, its header and its footer. */
+  master({ page, frame }: Part, index: number): { layout: string; master: string } {
+    const sides = sidesOf(this.layout.pages, page);
+    const edge = (blocks: Block[], y: number): string => this.blocks(blocks, { left: frame.left, right: frame.right, y }, { page: sides });
+    const [head, foot] = [sides.header.map((block) => block.box), sides.footer.map((block) => block.box)];
+    const [headTop, headBottom] = [Math.min(frame.top, ...head.map((box) => box[1])), Math.max(0, ...head.map((box) => box[3]))];
+    const [footTop, footBottom] = [Math.min(page.height, ...foot.map((box) => box[1])), Math.max(frame.bottom, ...foot.map((box) => box[3]))];
+    const name = `Page_${index}`;
+    return {
+      layout: xml("style:page-layout", { "style:name": name }, xml("style:page-layout-properties", {
+        "fo:page-width": pt(page.width), "fo:page-height": pt(page.height), "style:print-orientation": page.width > page.height ? "landscape" : "portrait", "fo:background-color": page.background || undefined,
+        "fo:margin-left": pt(frame.left), "fo:margin-right": pt(page.width - frame.right), "fo:margin-top": pt(headTop), "fo:margin-bottom": pt(page.height - (foot.length ? footBottom : frame.bottom)),
+      }) + (head.length ? xml("style:header-style", {}, xml("style:header-footer-properties", { "fo:min-height": pt(frame.top - headTop), "fo:margin-bottom": pt(Math.max(0, frame.top - headBottom - 2)) })) : "")
+        + (foot.length ? xml("style:footer-style", {}, xml("style:header-footer-properties", { "fo:min-height": pt(footBottom - frame.bottom), "fo:margin-top": pt(Math.max(0, footTop - frame.bottom - 2)) })) : "")),
+      master: xml("style:master-page", { "style:name": name, "style:page-layout-name": name }, (head.length ? xml("style:header", {}, edge(sides.header, headTop)) : "") + (foot.length ? xml("style:footer", {}, edge(sides.footer, footTop)) : "")),
+    };
+  }
+}
+
+export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.opendocument.text" }, (layout) => {
+  const writer = new Writer(layout);
+  const { file, body, titles } = writer;
+  const kinds: { layout: string; master: string }[] = [];
+  const written: string[] = [];
+  let last: { kind: string; key: string; name: string } | undefined;
+  let open: { style: string; content: string } | undefined; // the texts in columns
+  const close = () => {
+    if (open) written.push(xml("text:section", { "text:style-name": open.style, "text:name": `Columns ${written.length + 1}` }, open.content));
+    open = undefined;
+  };
+  for (const part of partsOf(layout.pages)) {
+    const { page, frame, columns, key, first, groups } = part;
+    const kind = [page.width, page.height, page.background, frame.top, frame.left].map((value) => (typeof value === "number" ? Math.round(value) : value)).join(" ");
+    const starts = first && last?.kind !== kind;
+    if (starts) kinds.push(writer.master(part, kinds.length + 1));
+    const name = `Page_${kinds.length}`;
+    if (starts || last?.key !== key || !first) close();
+    let anchors = first ? [...page.backdrop, ...page.turned.map(({ picture }) => picture)].map((picture) => writer.image(picture, true)).join("") : "";
+    if (anchors && !groups.some((group) => group.blocks.length)) groups[0]!.blocks.push({ kind: "separator", box: [frame.left, frame.top, frame.left, frame.top], border: { color: "#ffffff", width: 0 } });
+    let master = starts ? name : undefined;
+    if (columns && master) {
+      // The section cannot say which kind of page it needs.
+      written.push(xml("text:p", { "text:style-name": file.style("paragraph", xml("style:paragraph-properties", { "fo:line-height": "1pt" }), { "style:parent-style-name": "Standard", "style:master-page-name": master }) }, anchors));
+      [anchors, master] = ["", undefined];
+    }
+    for (const { blocks, place, break: cut } of groups) {
+      if (!blocks.length) continue;
+      const content = writer.blocks(blocks, place, { before: anchors, master, cut: master ? undefined : cut });
+      [anchors, master] = ["", undefined];
+      if (!columns) {
+        written.push(content);
+        continue;
+      }
+      open ??= {
+        content: "",
+        style: file.style("section", xml("style:section-properties", { "text:dont-balance-text-columns": "true", "fo:margin-left": pt(columns.columns[0]!.box[0] - frame.left), "fo:margin-right": pt(Math.max(0, frame.right - columns.columns.at(-1)!.box[2])) }, columnsOf(columns))),
+      };
+      open.content += content;
+    }
+    last = { kind, key, name };
+  }
+  close();
+  const language = layout.language ? { "fo:language": layout.language, "fo:hyphenate": layout.hyphenated ? "true" : "false" } : {};
+  const standard = xml("style:style", { "style:name": "Standard", "style:family": "paragraph" }, xml("style:text-properties", { ...fontProperties(body, body.size), ...language }));
+  const headings = [...titles].map(([level, title]) => xml("style:style", { "style:name": `Heading_20_${level}`, "style:display-name": `Heading ${level}`, "style:family": "paragraph", "style:parent-style-name": "Standard", "style:default-outline-level": level }, xml("style:paragraph-properties", { "fo:keep-with-next": "always" }) + xml("style:text-properties", fontProperties(title, title.size))));
+  return file.zip("text", written.join(""), { styles: standard + headings.join(""), automatic: kinds.map((kind) => kind.layout).join(""), master: kinds.map((kind) => kind.master).join("") }, layout.title, [...writer.definitions.values()].join(""));
+});
+
+function columnsOf({ columns }: Columns): string {
+  return xml("style:columns", { "fo:column-count": columns.length, "fo:column-gap": pt(columns[1]!.box[0] - columns[0]!.box[2]) }, columns.map(({ box }, index) => {
+    const before = index ? (box[0] - columns[index - 1]!.box[2]) / 2 : 0, after = index < columns.length - 1 ? (columns[index + 1]!.box[0] - box[2]) / 2 : 0;
+    return xml("style:column", { "style:rel-width": `${Math.round((width(box) + before + after) * 20)}*`, "fo:start-indent": pt(before), "fo:end-indent": pt(after) });
+  }).join(""));
+}

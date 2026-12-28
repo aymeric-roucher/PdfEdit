@@ -1,0 +1,87 @@
+import { paragraphsOf, plain, tablesOf, type Align, type Block, type Cell, type DocumentLayout } from "../../engine/layout";
+import type { Options } from "../../types";
+import { cellText, flowOf } from "./shared";
+import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
+
+export interface SheetCell {
+  text: string;
+  value?: Value;
+  date?: DateValue;
+  column: number; // from 0
+  rowSpan: number;
+  columnSpan: number;
+  bold: boolean;
+  italic: boolean;
+  size: number;
+  color: string;
+  font: string;
+  align: Align;
+  fill?: string;
+  borders: Cell["borders"];
+}
+
+export interface Sheet {
+  name: string;
+  widths: number[]; // in points
+  rows: { height: number; cells: SheetCell[] }[];
+}
+
+/** What a spreadsheet shows of a PDF: its tables, and each other text on a row of its own. */
+export function sheetsOf(layout: DocumentLayout, options: Options): Sheet[] {
+  const every = layout.pages.flatMap((page) => tablesOf(page.blocks).flatMap((table) => table.cells.map(cellText)));
+  const conventions = conventionsOf(every, layout.language);
+
+  const sheet = (name: string, blocks: Block[]): Sheet => {
+    const widths: number[] = [];
+    const rows: Sheet["rows"] = [];
+    const text = (block: Block, more: Partial<SheetCell>, content: string): SheetCell => {
+      const paragraph = paragraphsOf([block])[0];
+      const style = paragraph?.runs[0]!.style;
+      return { text: content, column: 0, rowSpan: 1, columnSpan: 1, bold: paragraph?.runs.every((run) => run.style.bold || !run.text.trim()) ?? false, italic: style?.italic ?? false, size: style?.size ?? layout.bodySize, color: style?.color ?? "#000000", font: style?.font ?? layout.bodyFont, align: "left", borders: {}, ...more };
+    };
+    const add = (all: Block[], fill?: string): void => {
+      for (const block of all) {
+        if (block.kind === "paragraph") {
+          const marker = block.list ? `${block.list.marker} ` : "";
+          for (const line of (marker + plain(block)).split("\n")) rows.push({ height: block.lines[0]!.size * 1.35, cells: line.split("\t").map((part, column) => text(block, { column, fill }, part.trim())) });
+        } else if (block.kind === "columns") {
+          for (const column of block.columns) add(column.blocks, fill);
+        } else if (block.kind === "table" && block.frame) {
+          add(block.cells[0]!.blocks, block.cells[0]!.fill);
+        } else if (block.kind === "table") {
+          if (rows.length) rows.push({ height: 12, cells: [] });
+          for (const [index, edge] of block.columns.slice(1).entries()) widths[index] = Math.max(widths[index] ?? 0, edge - block.columns[index]!);
+          for (const [row, bottom] of block.rows.slice(1).entries()) {
+            rows.push({
+              height: bottom - block.rows[row]!,
+              cells: block.cells.filter((cell) => cell.row === row).map((cell) => {
+                const content = cellText(cell);
+                const [first] = cell.blocks;
+                const shape = { column: cell.column, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, fill: cell.fill, borders: cell.borders };
+                return first ? { ...text(first, shape, content), align: first.kind === "paragraph" ? first.align : "left", value: readNumber(content, conventions), date: readDate(content, conventions) } : text(block.cells[0]!.blocks[0] ?? block, { ...shape, bold: false }, "");
+              }),
+            });
+          }
+          rows.push({ height: 12, cells: [] });
+        }
+      }
+    };
+    add(blocks);
+    // Long texts take the width of the tables, and as many lines as they need.
+    if (!widths.length) widths.push(480);
+    const wide = widths.reduce((sum, width) => sum + width, 0);
+    for (const row of rows) {
+      const [cell] = row.cells;
+      if (row.cells.length !== 1 || cell!.columnSpan > 1 || cell!.text.length * cell!.size * 0.5 < widths[0]!) continue;
+      cell!.columnSpan = widths.length;
+      row.height = Math.ceil((cell!.text.length * cell!.size * 0.47) / wide) * cell!.size * 1.3;
+    }
+    while (rows.length && !rows.at(-1)!.cells.length) rows.pop();
+    return { name, widths, rows };
+  };
+
+  return options.sheets === "one" ? [sheet("PDF", flowOf(layout.pages))] : layout.pages.map((page) => sheet(`Page ${page.number}`, flowOf([page])));
+}
+
+export const NO_TABLE = "No table was found, so each line of text is on a row of its own.";
+export const hasTables = (layout: DocumentLayout): boolean => layout.pages.some((page) => tablesOf(page.blocks).length > 0);

@@ -626,8 +626,9 @@ function alignCells(cells: Cell[]): Cell[] {
       const [before, after] = [block.box[0] - cell.box[0], cell.box[2] - block.box[2]];
       const alone: Align = near(before, after, Math.max(2, 0.06 * width(cell.box))) && before > 8 ? "center" : after < 0.5 * before && before > 12 ? "right" : "left";
       const best = Math.max(...votes);
-      const sure = votes[spots.indexOf(alone)]! >= 0.6 * best && !(alone === "center" && Math.max(votes[0]!, votes[1]!) === best);
-      block.align = best > 1 && !sure ? spots[votes.indexOf(best)]! : alone;
+      const title = cell.row === 0 && alone === "center" && near(before, after, 1);
+      const sure = title || votes[spots.indexOf(alone)]! >= 0.6 * best && !(alone === "center" && Math.max(votes[0]!, votes[1]!) === best);
+      block.align = best > Math.max(1, 0.2 * others.length) && !sure ? spots[votes.indexOf(best)]! : alone;
       if (block.align !== "left") block.indent = 0;
     }
   }
