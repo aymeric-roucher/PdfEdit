@@ -1420,16 +1420,25 @@ export interface ReadOptions {
   progress?: (fraction: number) => void;
 }
 
+/** What is done with a page. If it fails, the error says which page it was. */
+function named<T>(index: number, work: () => T): T {
+  try {
+    return work();
+  } catch (error) {
+    throw new Error(`Page ${index + 1} could not be read: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
+  }
+}
+
 export function readDocument(document: Pdf, { pages, pictures = true, progress }: ReadOptions = {}): DocumentLayout {
   const indexes = pages ?? Array.from({ length: document.countPages() }, (_, index) => index);
-  const sketches = indexes.map((index) => sketch(straighten(document, index)));
+  const sketches = indexes.map((index) => named(index, () => sketch(straighten(document, index))));
   const context = learn(document, sketches);
   const margins = findMargins(sketches);
   const fonts = new Map<string, number>();
   let previous: Table | undefined;
   const read = indexes.map((index, place) => {
     const page = document.loadPage(index);
-    const layout = readPage(page, index + 1, { ...context, previous }, margins(place), pictures);
+    const layout = named(index, () => readPage(page, index + 1, { ...context, previous }, margins(place), pictures));
     const last = layout.blocks.findLast((block) => block.kind !== "separator");
     previous = last?.kind === "table" && !last.frame ? last : undefined;
     page.destroy();

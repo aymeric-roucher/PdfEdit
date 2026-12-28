@@ -404,3 +404,9 @@ test("a slide keeps its drawings one over the other, its thin lines and its text
   expect(shapes.findIndex((shape) => shape.includes("E5E5E5"))).toBeLessThan(shapes.findLastIndex((shape) => shape.startsWith("<p:pic>")));
   expect(Number(/cy="(\d+)"/.exec(shapes.find((shape) => shape.includes("0000FF"))!)![1])).toBeLessThan(3 * 12700);
 });
+
+test("an unexpected failure names its page and keeps its cause", () => {
+  const pdf = openPdf(fixture("report")), load = pdf.loadPage.bind(pdf), cause = new TypeError("odd");
+  pdf.loadPage = (index) => { if (index === 1) throw cause; return load(index); };
+  expect(() => readDocument(pdf)).toThrow(expect.objectContaining({ message: "Page 2 could not be read: odd", cause }));
+});
