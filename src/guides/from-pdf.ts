@@ -28,7 +28,7 @@ export const FROM_PDF: Record<string, Guide> = {
       "The texts around the tables are kept, each on a row of its own.",
     ],
     questions: [
-      ["How do I convert a bank statement to Excel?", "Choose All in one, so that the pages follow each other in one sheet. Check the totals against the PDF."],
+      ["How do I convert a bank statement to Excel?", "Choose the PDF and press Convert to Excel. A table that goes on over several pages, with the same columns, comes in one sheet. Check the totals against the PDF."],
       ["Why are there no tables in my file?", "The PDF may be a scan. Use OCR PDF first, then convert the result."],
       ["Can I get a CSV instead?", "Yes, PDF to CSV makes one file for each table."],
     ],

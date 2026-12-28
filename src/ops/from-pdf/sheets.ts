@@ -1,6 +1,6 @@
 import { paragraphsOf, plain, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
 import type { InputFile, Options } from "../../types";
-import { cellText, flowOf, isRtl } from "./shared";
+import { cellText, flowOf, isRtl, sameTable } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
 
 export interface SheetCell {
@@ -25,6 +25,17 @@ export interface Sheet {
   widths: number[]; // in points
   rows: { height: number; cells: SheetCell[] }[];
   rtl: boolean; // whether its first column is on the right
+}
+
+/** The pages, together when the last table of one has the same columns as the first table of the next, as in a bank statement. */
+function goingOn(pages: PageLayout[]): PageLayout[][] {
+  const groups: PageLayout[][] = [];
+  for (const page of pages) {
+    const before = groups.at(-1);
+    if (before && sameTable(tablesOf(before.at(-1)!.blocks).at(-1), tablesOf(page.blocks)[0])) before.push(page);
+    else groups.push([page]);
+  }
+  return groups;
 }
 
 /** What a spreadsheet shows of a PDF: its tables, and each other text on a row of its own. */
@@ -84,5 +95,7 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
     return { name, widths, rows, rtl: isRtl(blocks) };
   };
 
-  return options.sheets === "one" ? [sheet("PDF", layout.pages)] : layout.pages.map((page) => sheet(`Page ${page.number}`, [page]));
+  if (options.sheets === "one") return [sheet("PDF", layout.pages)];
+  if (options.sheets === "page") return layout.pages.map((page) => sheet(`Page ${page.number}`, [page]));
+  return goingOn(layout.pages).map((pages) => sheet(pages.length > 1 ? `Pages ${pages[0]!.number} to ${pages.at(-1)!.number}` : `Page ${pages[0]!.number}`, pages));
 }

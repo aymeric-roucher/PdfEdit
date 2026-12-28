@@ -5,9 +5,10 @@ export const IMAGES = [".jpg", ".jpeg", ".jfif", ".png", ".webp", ".heic", ".hei
 
 const pages: Field = { id: "pages", label: "Pages", kind: "pages", default: "", help: "Leave empty for all pages" };
 const position = (value: string): Field => ({ id: "position", label: "Position", kind: "position", default: value });
-const size: Field = { id: "size", label: "Text size", kind: "number", default: 11, min: 4, max: 200, unit: "pt" };
+const size: Field = { id: "size", label: "Text size", kind: "number", default: 11, min: 4, max: 200 };
 const color = (value: string): Field => ({ id: "color", label: "Color", kind: "color", default: value });
-const margin: Field = { id: "margin", label: "Distance from the edge", kind: "number", default: 28, min: 0, max: 300, unit: "pt" };
+const mm = (length: number): number => (length * 72) / 25.4;
+const margin: Field = { id: "margin", label: "Distance from the edge", kind: "length", default: mm(10), max: 300 };
 const dpi = (value: string): Field => ({
   id: "dpi", label: "Quality", kind: "choice", default: value,
   choices: [["96", "Screen (96 dpi)"], ["150", "Good (150 dpi)"], ["300", "Print (300 dpi)"]],
@@ -61,7 +62,7 @@ export const TOOLS: Tool[] = [
   { id: "rotate-pdf", name: "Rotate PDF", group: "Organize", accept: PDF, action: "Save PDF", screen: "organize", mode: "rotate", blurb: "Turn one page or all of them, for good." },
   { id: "remove-blank-pages", name: "Remove blank pages", group: "Organize", accept: PDF, action: "Remove blank pages", blurb: "Take out the empty pages, like the backs of a scan.",
     fields: [{ id: "blank", label: "Blank means", kind: "choice", default: "clean", choices: [["clean", "Nothing at all on the page"], ["scan", "Nothing but the specks of a scan"]] }] },
-  { id: "mix-pdf", name: "Alternate and mix", group: "Organize", accept: PDF, min: 2, action: "Mix", blurb: "Take pages from each file in turn, for pages scanned one side at a time.",
+  { id: "mix-pdf", name: "Alternate and mix", short: "Mix two scans, page by page", group: "Organize", accept: PDF, min: 2, action: "Mix", blurb: "You scanned the fronts, then the backs? Get one PDF with all the pages in order.",
     fields: [{ id: "reverse", label: "Take the second file from its end", kind: "toggle", default: false }, { id: "every", label: "Pages taken each time", kind: "number", default: 1, min: 1 }] },
   { id: "halve-pages", name: "Split pages in half", group: "Organize", accept: PDF, action: "Split pages", blurb: "Turn double-page scans into single pages.",
     fields: [{ id: "cut", label: "Cut", kind: "choice", default: "auto", choices: [["auto", "Across the long side"], ["vertical", "Left and right"], ["horizontal", "Top and bottom"]] }, { id: "rightFirst", label: "Right half first", kind: "toggle", default: false }] },
@@ -69,8 +70,8 @@ export const TOOLS: Tool[] = [
     fields: [{ id: "count", label: "Pages on each sheet", kind: "choice", default: "2", choices: [["2", "2"], ["4", "4"], ["6", "6"], ["9", "9"], ["16", "16"]] }, paper, { id: "border", label: "Draw a border", kind: "toggle", default: false }] },
   { id: "booklet", name: "Create booklet", group: "Organize", accept: PDF, action: "Create booklet", blurb: "Reorder pages so that the printed sheets fold into a booklet.", fields: [paper] },
   { id: "poster", name: "Print as poster", group: "Organize", accept: PDF, action: "Create poster", blurb: "Spread each page over several sheets to assemble.",
-    fields: [{ id: "columns", label: "Sheets across", kind: "number", default: 2, min: 1, max: 10 }, { id: "rows", label: "Sheets down", kind: "number", default: 2, min: 1, max: 10 }, paper, { id: "overlap", label: "Overlap", kind: "number", default: 15, min: 0, max: 100, unit: "pt" }] },
-  { id: "overlay-pdf", name: "Overlay PDFs", group: "Organize", accept: PDF, max: 1, action: "Overlay", blurb: "Put one PDF over or under another, like a letterhead.",
+    fields: [{ id: "columns", label: "Sheets across", kind: "number", default: 2, min: 1, max: 10 }, { id: "rows", label: "Sheets down", kind: "number", default: 2, min: 1, max: 10 }, paper, { id: "overlap", label: "Overlap, to glue them", kind: "length", default: mm(5), max: 100 }] },
+  { id: "overlay-pdf", name: "Overlay PDFs", short: "Put one PDF over another", group: "Organize", accept: PDF, max: 1, action: "Overlay", blurb: "Put one PDF over or under another, like a letterhead.",
     fields: [{ id: "overlay", label: "The other PDF", kind: "file", accept: PDF, default: null }, { id: "place", label: "Place it", kind: "choice", default: "over", choices: [["over", "On top"], ["under", "Behind"]] }, { id: "repeat", label: "Repeat it on every page", kind: "toggle", default: true }] },
   { id: "attach-files", name: "Attach files", group: "Organize", accept: [], min: 2, action: "Attach", blurb: "Put files of any kind inside a PDF. The first PDF receives all the others." },
   { id: "resize-pages", name: "Resize pages", group: "Organize", accept: PDF, action: "Resize", blurb: "Change the paper size or add margins.", fields: [paper, orientation, { ...margin, label: "Margin", default: 0 }, pages] },
@@ -117,7 +118,7 @@ export const TOOLS: Tool[] = [
 
   // Convert from PDF
   fromPdf("pdf-to-word", "Word", "Get a Word document that you can edit.", [], true),
-  fromPdf("pdf-to-excel", "Excel", "Get the tables of a PDF in a spreadsheet.", [{ id: "sheets", label: "Sheets", kind: "choice", default: "page", choices: [["page", "One per page"], ["one", "All in one"]] }], true),
+  fromPdf("pdf-to-excel", "Excel", "Get the tables of a PDF in a spreadsheet.", [{ id: "sheets", label: "Sheets", kind: "choice", default: "auto", choices: [["auto", "One per page, and one for a table that goes on over several"], ["page", "One per page"], ["one", "All in one"]] }], true),
   fromPdf("pdf-to-powerpoint", "PowerPoint", "Get slides that you can edit.", [], true),
   fromPdf("pdf-to-jpg", "JPG", "Save each page as a picture.", [dpi("150"), { id: "quality", label: "Compression", kind: "slider", default: 90, min: 30, max: 100, step: 5, unit: "%" }, pages], true),
   fromPdf("pdf-to-png", "PNG", "Save each page as a sharp picture.", [dpi("150"), { id: "transparent", label: "Transparent background", kind: "toggle", default: false }, pages]),
@@ -153,10 +154,10 @@ export const TOOLS: Tool[] = [
     fields: [{ id: "paper", label: "Page size", kind: "choice", default: "fit", choices: [["fit", "Same as the picture"], ["a4", "A4"], ["letter", "US Letter"]] }, orientation, { ...margin, label: "Margin", default: 0 }, together] },
   toPdf("png-to-pdf", "PNG", [".png"]), toPdf("heic-to-pdf", "HEIC", [".heic", ".heif"]), toPdf("webp-to-pdf", "WebP", [".webp"]),
   toPdf("tiff-to-pdf", "TIFF", [".tif", ".tiff"]), toPdf("svg-to-pdf", "SVG", [".svg"]), toPdf("gif-to-pdf", "GIF", [".gif"]), toPdf("bmp-to-pdf", "BMP", [".bmp"]), toPdf("psd-to-pdf", "Photoshop", [".psd"]),
-  { ...toPdf("html-to-pdf", "HTML", [".html", ".htm", ".xhtml", ".mhtml", ".zip"]), blurb: "Turn HTML files into PDF, with text you can select.", fields: [{ ...paper, default: "auto", choices: [["auto", "As the page says"], ...paper.choices!] }, { ...orientation, choices: [["auto", "As the page says"], ["portrait", "Portrait"], ["landscape", "Landscape"]] }, { ...margin, label: "Margin", default: 50 }] },
+  { ...toPdf("html-to-pdf", "HTML", [".html", ".htm", ".xhtml", ".mhtml", ".zip"]), blurb: "Turn HTML files into PDF, with text you can select.", fields: [{ ...paper, default: "auto", choices: [["auto", "As the page says"], ...paper.choices!] }, { ...orientation, choices: [["auto", "As the page says"], ["portrait", "Portrait"], ["landscape", "Landscape"]] }, { ...margin, label: "Margin", default: mm(18) }] },
   { id: "webpage-to-pdf", name: "Web page to PDF", group: "Convert to PDF", accept: [], max: 0, action: "Convert to PDF", blurb: "Paste an address and get the page as a PDF.", fields: [{ id: "url", label: "Address", kind: "text", default: "", placeholder: "https://example.com" }, paper] },
   onPaper(toPdf("text-to-pdf", "Text", [".txt", ".log", ".text", ".json"])), onPaper(toPdf("markdown-to-pdf", "Markdown", [".md", ".markdown"])), toPdf("rtf-to-pdf", "RTF", [".rtf"]), onPaper(toPdf("csv-to-pdf", "CSV", [".csv", ".tsv"])),
-  { ...toPdf("epub-to-pdf", "EPUB", [".epub", ".mobi", ".azw3", ".azw", ".fb2", ".prc"]), blurb: "Turn EPUB, MOBI and FB2 books into PDF.", fields: [{ id: "paper", label: "Page size", kind: "choice", default: "a5", choices: [["a5", "A5"], ["a4", "A4"], ["letter", "US Letter"]] }, { id: "size", label: "Text size", kind: "number", default: 11, min: 6, max: 30, unit: "pt" }] },
+  { ...toPdf("epub-to-pdf", "EPUB", [".epub", ".mobi", ".azw3", ".azw", ".fb2", ".prc"]), blurb: "Turn EPUB, MOBI and FB2 books into PDF.", fields: [{ id: "paper", label: "Page size", kind: "choice", default: "a5", choices: [["a5", "A5"], ["a4", "A4"], ["letter", "US Letter"]] }, { id: "size", label: "Text size", kind: "number", default: 11, min: 6, max: 30 }] },
   toPdf("comic-to-pdf", "Comic book", [".cbz", ".cbr", ".cb7", ".cbt"]),
   toPdf("odt-to-pdf", "ODT", [".odt", ".ott", ".fodt"]), toPdf("ods-to-pdf", "ODS", [".ods", ".ots", ".fods"]), toPdf("odp-to-pdf", "ODP", [".odp", ".otp", ".fodp"]), toPdf("odg-to-pdf", "ODG", [".odg", ".fodg"]),
   toPdf("numbers-to-pdf", "Apple Numbers", [".numbers"]),
@@ -166,7 +167,7 @@ export const TOOLS: Tool[] = [
 
   // Optimize
   { id: "compress-pdf", name: "Compress PDF", group: "Optimize", popular: true, accept: PDF, action: "Compress", blurb: "Make a PDF lighter while keeping it sharp.",
-    fields: [{ id: "level", label: "Compression", kind: "choice", default: "medium", choices: [["light", "Light, best quality"], ["medium", "Balanced"], ["strong", "Strong, smallest file"], ["target", "Reach a size"]] }, { id: "megabytes", label: "Size to reach", kind: "number", default: 1, min: 0.05, step: 0.05, unit: "MB", when: ["level", "target"] }] },
+    fields: [{ id: "level", label: "Compression", kind: "choice", default: "medium", choices: [["light", "Light, best quality"], ["medium", "Balanced"], ["strong", "Strong, smallest file"], ["target", "Under a size I choose"]] }, { id: "megabytes", label: "No larger than", kind: "number", default: 1, min: 0.05, step: 0.05, unit: "MB", when: ["level", "target"] }] },
   { id: "ocr-pdf", name: "OCR PDF", group: "Optimize", popular: true, accept: [...PDF, ...IMAGES], action: "Recognize text", blurb: "Make scans searchable, so that you can select and copy their text.",
     fields: [language, { id: "output", label: "Result", kind: "choice", default: "pdf", choices: [["pdf", "Searchable PDF"], ["text", "Text file"]] }, { id: "skip", label: "Skip pages that already have text", kind: "toggle", default: true }] },
   { id: "repair-pdf", name: "Repair PDF", group: "Optimize", accept: PDF, action: "Repair", blurb: "Recover a damaged PDF that no longer opens." },
@@ -179,7 +180,7 @@ export const TOOLS: Tool[] = [
   { id: "scanned-look", name: "Make it look scanned", group: "Optimize", accept: PDF, action: "Convert", blurb: "Give a PDF the look of a paper scan.", fields: [{ id: "gray", label: "Grayscale", kind: "toggle", default: true }, { id: "tilt", label: "Slight tilt", kind: "toggle", default: true }] },
   { id: "text-to-outlines", name: "Text to outlines", group: "Optimize", accept: PDF, action: "Convert", blurb: "Turn letters into shapes, so that no font is needed." },
   { id: "pdf-to-cmyk", name: "Print-ready PDF", group: "Optimize", accept: PDF, action: "Convert to CMYK", blurb: "Convert the colors to CMYK for a print shop." },
-  { id: "web-optimize", name: "Optimize for web", group: "Optimize", accept: PDF, action: "Optimize", blurb: "Let the first page show before the whole file is loaded." },
+  { id: "web-optimize", name: "Optimize for web", short: "Open faster on a website", group: "Optimize", accept: PDF, action: "Optimize", blurb: "On your website, the first page shows at once, while the rest is still loading." },
   { id: "rasterize-pdf", name: "Rasterize PDF", group: "Optimize", accept: PDF, action: "Rasterize", blurb: "Turn every page into a picture, so that nothing can be selected.", fields: [dpi("150")] },
   { id: "flatten-pdf", name: "Flatten PDF", group: "Optimize", accept: PDF, action: "Flatten", blurb: "Make form fields and annotations part of the page.", fields: [{ id: "what", label: "Flatten", kind: "choice", default: "all", choices: [["all", "Fields and annotations"], ["fields", "Only fields"], ["annotations", "Only annotations"]] }] },
 
@@ -208,7 +209,7 @@ export const TOOLS: Tool[] = [
   // Create
   { id: "create-pdf", name: "Create PDF", group: "Create", accept: [], max: 0, action: "Create PDF", screen: "write", blurb: "Write a document and save it as a PDF." },
   { id: "scan-to-pdf", name: "Scan to PDF", group: "Create", popular: true, accept: IMAGES, action: "Create PDF", screen: "scan", blurb: "Use your camera as a scanner, with the edges straightened." },
-  { id: "photo-collage", name: "Photo collage", group: "Create", accept: IMAGES, min: 2, action: "Create collage", blurb: "Put several pictures on each page.", fields: [{ id: "columns", label: "Pictures across", kind: "number", default: 2, min: 1, max: 8 }, { id: "rows", label: "Pictures down", kind: "number", default: 3, min: 1, max: 8 }, paper, { id: "gap", label: "Space between", kind: "number", default: 10, min: 0, max: 100, unit: "pt" }, { id: "crop", label: "Fill each frame", kind: "toggle", default: true }] },
+  { id: "photo-collage", name: "Photo collage", group: "Create", accept: IMAGES, min: 2, action: "Create collage", blurb: "Put several pictures on each page.", fields: [{ id: "columns", label: "Pictures across", kind: "number", default: 2, min: 1, max: 8 }, { id: "rows", label: "Pictures down", kind: "number", default: 3, min: 1, max: 8 }, paper, { id: "gap", label: "Space between", kind: "length", default: mm(4), max: 100 }, { id: "crop", label: "Fill each frame", kind: "toggle", default: true }] },
   { id: "create-invoice", name: "Create invoice", group: "Create", accept: [], max: 0, action: "Create invoice", screen: "invoice", blurb: "Fill in a simple invoice, with a Factur-X electronic version if needed." },
   { id: "read-einvoice", name: "Read e-invoice", group: "Create", accept: [".xml", ".pdf"], action: "Read", blurb: "Turn an electronic invoice into a readable PDF, and check its totals." },
   { id: "qr-code", name: "QR code", group: "Create", accept: [], max: 0, action: "Create QR code", blurb: "Make a QR code that never expires.", fields: [{ id: "text", label: "Address or text", kind: "text", default: "", placeholder: "https://example.com" }, { id: "format", label: "Format", kind: "choice", default: "png", choices: [["png", "PNG"], ["svg", "SVG"], ["pdf", "PDF"]] }, color("#000000")] },

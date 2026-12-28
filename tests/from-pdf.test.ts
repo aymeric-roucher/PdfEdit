@@ -257,7 +257,7 @@ test.each(["chrome", "columns", "invoice", "latex", "report", "slides", "a state
   const expected = Map.groupBy(wordsIn(pages.join("\n").replace(/\p{L}+[-\u00ad\u2010]\s*\n\s*\p{L}+/gu, " ")), (word) => word);
   for (const tool of ["pdf-to-text", "pdf-to-csv", "pdf-to-excel", "pdf-to-word"]) {
     if (tool === "pdf-to-csv" && ["columns", "latex", "Arabic"].includes(name)) continue; // they have no table
-    const { files, notes } = await convert(tool, "file", bytes, { sheets: "pages" });
+    const { files, notes } = await convert(tool, "file", bytes, { sheets: "page" });
     const said = notes!.join("\n"), found = Map.groupBy(wordsIn(files.map((file) => shown(tool, file)).join("\n")), (word) => word);
     if (said.includes("only the tables are in the result")) continue;
     // Word numbers its lists and its pages by itself, and the note about page numbers shows only the first one.
@@ -265,6 +265,11 @@ test.each(["chrome", "columns", "invoice", "latex", "report", "slides", "a state
     const missing = [...expected].filter(([word, all]) => (found.get(word)?.length ?? 0) < all.length && !excused(word));
     expect(missing.map(([word, all]) => `${tool}: ${word} ${found.get(word)?.length ?? 0}/${all.length}`)).toEqual([]);
   }
+});
+
+test.each<[string, string[]]>([["auto", ["Pages 1 to 3"]], ["page", ["Page 1", "Page 2", "Page 3"]], ["one", ["PDF"]]])("the sheets of a bank statement: %s", async (sheets, names) => {
+  const { files } = await convert("pdf-to-excel", "statement", statement(true), { sheets });
+  expect([...inside(files[0]!).matchAll(/<sheet [^>]*?name="([^"]+)"/g)].map(([, name]) => name)).toEqual(names);
 });
 
 test.each([false, true])("a table without lines keeps its rows and its columns from page to page, with titles on each: %s", async (isTitled) => {

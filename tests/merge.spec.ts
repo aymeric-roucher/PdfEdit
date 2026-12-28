@@ -72,6 +72,7 @@ test("a tool that could not be downloaded says so, and opens the file on the nex
   await expect(page.locator(".download-notice")).toHaveCount(0);
   await expect(page.locator("#said")).toContainText("The tool is ready");
   await expect(page.locator(".files")).toBeFocused();
+  await expect(page.locator(".files")).toHaveCSS("outline-style", "none"); // no frame around the whole list
 });
 
 test("the engine loads before a file is chosen, and a slow download is explained", async ({ page }) => {
@@ -126,7 +127,7 @@ test("protect asks for one password, and an empty one says what to do", async ({
   await page.locator("summary").click();
   await page.getByRole("switch", { name: "Readers may print" }).click();
   await page.getByRole("button", { name: "Protect", exact: true }).click();
-  await expect(page.locator(".note")).toContainText("Your own password was made for you");
+  await expect(page.locator(".result")).toContainText("Your own password was made for you");
 });
 
 for (const [button, path, name] of [["Turn it into a PDF", "convert-to-pdf", "photo.png"], ["Make it lighter", "compress-images", "photo.png"]] as const) test(`a wrong file goes on with a tool that takes it: ${button}`, async ({ page }) => {

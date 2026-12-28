@@ -7,6 +7,8 @@ import { Unlock } from "./FileList";
 
 export const defaults = (fields: Field[] = []): Options => Object.fromEntries(fields.map((field) => [field.id, field.default]));
 
+const IN_INCHES = /-(US|LR|MM)$/.test(globalThis.navigator?.language ?? ""); // the page is also prepared where there is no browser
+
 const POSITIONS = ["top", "middle", "bottom"].flatMap((row) => ["left", "center", "right"].map((column) => `${row}-${column}`));
 
 function Password({ id, value, onChange }: { id: string; value: string; onChange: (value: string) => void }) {
@@ -60,6 +62,10 @@ function Control({ field, id, value, onChange }: { field: Field; id: string; val
       return <select id={id} value={value as string} onChange={(event) => onChange(event.target.value)}>{field.choices.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>;
     case "number":
       return <span className="with-unit"><input id={id} type="number" inputMode="decimal" min={field.min} max={field.max} step={field.step ?? 1} value={Number.isNaN(value) ? "" : (value as number)} onChange={(event) => onChange(event.target.valueAsNumber)} />{field.unit}</span>;
+    case "length": {
+      const [unit, points, digits] = IN_INCHES ? ["inches", 72, 2] as const : ["mm", 72 / 25.4, 1] as const;
+      return <span className="with-unit"><input id={id} type="number" inputMode="decimal" min={0} max={+(field.max / points).toFixed(digits)} step="any" value={Number.isNaN(value) ? "" : +((value as number) / points).toFixed(digits)} onChange={(event) => onChange(event.target.valueAsNumber * points)} />{unit}</span>;
+    }
     case "slider":
       return <span className="with-unit"><input id={id} type="range" min={field.min} max={field.max} step={field.step} value={value as number} onChange={(event) => onChange(event.target.valueAsNumber)} /><output>{value as number}{field.unit}</output></span>;
     case "text":

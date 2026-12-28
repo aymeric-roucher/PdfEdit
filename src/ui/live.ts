@@ -59,7 +59,7 @@ export function keepFocus(): () => void {
     const next = (files && files.isConnected && !within(added, ".drop button") ? files : undefined)
       ?? (held ? NEXT : EXPECTED).map((selector) => within(added, selector)).find((element) => element)
       ?? within(beside, CONTROL)
-      ?? (removal ? NEXT.map((selector) => within([document.getElementById("root")!], selector)).find((element) => element) : undefined);
+      ?? (removal ? EXPECTED.map((selector) => within([document.getElementById("root")!], selector)).find((element) => element) : undefined);
     if (next) focusOn(next);
   });
   observer.observe(document.getElementById("root")!, { childList: true, subtree: true, attributeFilter: ["disabled", "hidden"] });
