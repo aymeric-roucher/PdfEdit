@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TOOLS } from "../tools";
 import type { OutputFile, Result } from "../types";
 import { extension, formatSize, save, zip } from "./files";
-import { say } from "./live";
+import { say, useSaid } from "./live";
 import { go } from "./router";
 import { PdfImage } from "./Thumbnail";
 
@@ -21,6 +21,8 @@ function Preview({ file }: { file: OutputFile }) {
   return url ? <img src={url} alt={file.name} /> : null;
 }
 
+const TOO_LARGE = "These files are too large for one ZIP. Save them one by one below.";
+
 /** The results that went to the downloads: coming back to one does not send it again. */
 const sent = new WeakSet<Result>();
 
@@ -35,7 +37,6 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
   const [packing, setPacking] = useState(false), [failed, setFailed] = useState(false), [waited, setWaited] = useState(false);
   useEffect(() => { const later = setTimeout(() => setWaited(true), 6000); return () => clearTimeout(later); }, []);
   const name = files.length > 1 ? `${files[0]!.name.replace(/\.[^.]+$/, "")} and ${files.length - 1} more.zip` : files[0]?.name;
-  useEffect(() => { if (!sent.has(result)) say(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". ")); }, [result]);
   async function download(): Promise<void> {
     if (files.length === 1) return save(files[0]!);
     if (packing) return;
@@ -43,11 +44,14 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
     setFailed(false);
     save(await zip(name!, files).catch((error: Error) => { setFailed(true); throw error; }).finally(() => setPacking(false)));
   }
+  const tell = () => say(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...(notes ?? [])].join(". "));
   // It follows a press on the main button. A browser can still refuse it or ask first, without telling the page.
   useEffect(() => {
-    if (files.length && !sent.has(result)) void download();
+    if (sent.has(result)) return;
     sent.add(result);
+    if (files.length) void download().then(tell); else tell();
   }, [result]);
+  useSaid(failed && TOO_LARGE);
   return (
     <section className="result">
       {files.length > 0 && (
@@ -56,7 +60,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
           {files.length === 1 && shows(files[0]!) && <Preview file={files[0]!} />}
           <h2><Check aria-hidden /> Your {files.length > 1 ? `${files.length} files are` : "file is"} ready</h2>
           {failed
-            ? <p className="error">These files are too large for one ZIP. Save them one by one below.</p>
+            ? <p className="error">{TOO_LARGE}</p>
             : <p className="sent">{packing ? "Preparing" : "Sent to your downloads as"} <b>{name}</b> <span className="muted">({size})</span></p>}
           {waited && !packing && !failed && <small className="muted">Not there? Press Download again.</small>}
           <div className="row center">

@@ -66,6 +66,7 @@ function Home() {
   }
   return (
     <main className="home" hidden={hidden}>
+      {searching && <h1 className="said">Search all the tools</h1>}
       {!searching && <div className="hero">
         <div>
           <h1>Every PDF tool. Free.</h1>

@@ -1,10 +1,10 @@
 import { Search } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { entryOf } from "../catalog";
 import type { search } from "../search";
 import type { InputFile, Tool } from "../types";
 import { Links } from "./Links";
-import { useSaid } from "./live";
+import { say } from "./live";
 import { go } from "./router";
 
 interface Props {
@@ -23,7 +23,11 @@ export function ToolSearch({ id, title, query, onQuery, files, fits, children }:
   const load = async () => (await import("../search")).search;
   const found = query.trim() ? find?.(query, fits) : undefined;
   const heading = !query.trim() ? title : !found ? "Searching" : found.isGuess ? "No tool has these words" : found.tools.length === 1 ? "1 tool found" : `${found.tools.length} tools found`;
-  useSaid(found && heading);
+  useEffect(() => {
+    if (!found) return;
+    const settled = setTimeout(() => say(heading), 500); // once, when the person stops typing
+    return () => clearTimeout(settled);
+  }, [query, heading]);
 
   async function open(): Promise<void> {
     if (!query.trim()) return;
