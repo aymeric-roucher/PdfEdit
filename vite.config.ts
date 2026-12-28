@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defaultClientConditions, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -5,6 +6,8 @@ import { relay } from "./functions/relay";
 
 // The engine of the smart tools works on several threads, which browsers only allow on isolated pages.
 const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
+/** The preview answers with the headers of the published site. */
+const published = Object.fromEntries(readFileSync("public/_headers", "utf8").split("\n").slice(1).filter(Boolean).map((line) => line.trim().split(/: (.*)/s, 2) as [string, string]));
 
 /** Cloudflare runs functions/relay.ts for the site. Here, the development server does. */
 const relayPlugin: Plugin = {
@@ -20,7 +23,7 @@ export default defineConfig({
   plugins: [react(), relayPlugin],
   resolve: { conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions] }, // its engine is in public/, packed
   server: { port: 5199, strictPort: true, headers },
-  preview: { port: 5198, strictPort: true, headers },
+  preview: { port: 5198, strictPort: true, headers: published },
   worker: { format: "es" },
   build: { target: "es2024" },
   optimizeDeps: { exclude: ["mupdf", "harfbuzzjs"] },
