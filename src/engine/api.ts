@@ -72,7 +72,7 @@ const api = {
     return text;
   },
   /** Turn a file into PDF. The ones that the browser lays out come as scenes instead. */
-  toPdf: async (file: InputFile, options: Options): Promise<{ bytes: Uint8Array; notes: string[] }> => (await import("../ops/to-pdf/files")).fileToPdf(file, options),
+  toPdf: async (file: InputFile, options: Options): Promise<Uint8Array> => (await import("../ops/to-pdf/files")).fileToPdf(file, options),
   drawScenes: async (scenes: Scene[]): Promise<Uint8Array> => (await import("../ops/draw")).drawScenes(scenes),
   unpack: async (file: InputFile): Promise<InputFile[]> => (await import("./unpack")).unpack(file),
   async run(tool: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void): Promise<Result> {
