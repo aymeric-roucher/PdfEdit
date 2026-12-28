@@ -1,6 +1,7 @@
 import * as Comlink from "comlink";
 import type { Changes, Hidden, PageContent } from "./edit-types";
 import { EditDocument } from "./edit-document";
+import type { Trace } from "./edit-traces";
 import type { BrowserFont, FontInfo } from "./edit-fonts";
 
 const opened = new Map<string, EditDocument>();
@@ -37,5 +38,6 @@ export const editApi = {
   editFont: (key: string, id: string, letters: string): Promise<BrowserFont> => get(key).fonts.forBrowser(id, letters),
   editFontInfo: (key: string, id: string): FontInfo => get(key).fonts.info(id),
   editVariant: (key: string, id: string, bold: boolean, italic: boolean): string => get(key).fonts.variant(id, bold, italic),
-  editSave: (key: string, changes: Changes, images: Record<string, Uint8Array>): Promise<{ bytes: Uint8Array; notes: string[] }> => get(key).save(changes, images),
+  editSave: (key: string, changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[] }> => get(key).save(changes, images, chosen),
+  editTraces: (key: string, changes: Changes, images: Record<string, Uint8Array>): Promise<Trace[]> => get(key).traces(changes, images),
 };

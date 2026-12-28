@@ -267,6 +267,23 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
   expect(questions).toHaveLength(2);
 });
 
+test("redacted words that are elsewhere are listed before saving", async ({ page }) => {
+  const document = openPdf(new Uint8Array(sample("macos")));
+  document.setMetaData("info:Title", "Réunion d’équipe");
+  document.loadPage(0).createLink([80, 500, 200, 520], "https://example.com/Réunion/1");
+  const sheet = await open(page, "/redact-pdf", Buffer.from(savePdf(document))), { left, baseline } = starting(pdfOf(sample("macos")), "Réunion");
+  await drag(page, sheet, [left - 4, baseline - 16], [left + 220, baseline + 2]);
+  await page.getByRole("button", { name: /^Save/ }).first().click();
+  const review = page.getByRole("dialog");
+  await expect(review.getByRole("checkbox", { name: "The title of the document" })).toBeChecked();
+  await expect(review.getByRole("checkbox", { name: "The address of a link" })).not.toBeChecked();
+  await page.screenshot({ path: `tmp/editor/review-${test.info().project.name}.png` });
+  const [download] = await Promise.all([page.waitForEvent("download"), review.getByRole("button", { name: /^Clean/ }).click()]), after = openPdf(new Uint8Array(readFileSync(await download.path())));
+  expect(after.getMetaData("info:Title") ?? "").not.toContain("quipe");
+  await expect(page.getByText("Still there: the address of a link")).toBeVisible();
+  await page.screenshot({ path: `tmp/editor/result-${test.info().project.name}.png` });
+});
+
 for (const rotation of [90, 180]) test(`a page turned by ${rotation}, with a shifted crop box`, async ({ page }) => {
   const document = openPdf(new Uint8Array(sample("chrome"))), leaf = document.findPage(0);
   leaf.put("Rotate", rotation);

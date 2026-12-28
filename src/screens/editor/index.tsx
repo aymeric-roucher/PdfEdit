@@ -2,6 +2,7 @@ import { FilePen, Minus, Plus, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { engine } from "../../engine/client";
 import type { Box } from "../../engine/edit-types";
+import type { Trace } from "../../engine/edit-traces";
 import type { Result, Tool } from "../../types";
 import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
@@ -14,6 +15,7 @@ import "./editor.css";
 import { FindPanel } from "./FindPanel";
 import { frameOf } from "./objects";
 import { PageView } from "./PageView";
+import { RedactReview } from "./RedactReview";
 import { SignDialog } from "./SignDialog";
 import { Editor, hasCopied } from "./store";
 
@@ -52,15 +54,18 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
 function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; file: OpenFile; away: boolean; onClose: () => void; onSaved: (result: Result) => void }) {
   const version = useSyncExternalStore(editor.subscribe, () => editor.version);
   const shell = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), anchor = useRef<{ x: number; y: number; from: number } | null>(null);
-  const [near, setNear] = useState<Set<number>>(new Set([0])), [saving, setSaving] = useState(false), [problem, setProblem] = useState("");
+  const [near, setNear] = useState<Set<number>>(new Set([0])), [saving, setSaving] = useState(false), [problem, setProblem] = useState(""), [traces, setTraces] = useState<Trace[] | null>(null);
   const { sizes, zoom, count, message } = editor, open = editor.object(editor.selected ?? editor.typing);
 
-  async function save(): Promise<void> {
+  async function save(chosen?: string[]): Promise<void> {
     if (saving) return;
     (document.activeElement as HTMLElement | null)?.blur();
     setSaving(true);
     setProblem("");
-    await editor.save().then(({ bytes, notes }) => {
+    setTraces(null);
+    await (chosen ? Promise.resolve([]) : editor.traces()).then(async (found) => {
+      if (found.length) { setTraces(found); return; }
+      const { bytes, notes } = await editor.save(chosen);
       const saved = { name: file.name.replace(/(\.pdf)?$/i, "-edited.pdf"), bytes, type: "application/pdf" };
       download(saved);
       onSaved({ files: [saved], notes });
@@ -275,6 +280,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       </div>
       {sizes.length > 1 && <label className="page-number">Page <input key={editor.page} type="number" min={1} max={sizes.length} defaultValue={editor.page + 1} aria-label="Go to page" onChange={(event) => { const page = Number(event.target.value) - 1; if (sizes[page]) goTo(page); }} /> of {sizes.length}</label>}
       {(message || problem) && <p className={`editor-message ${problem ? "error" : ""}`} role="status"><span>{problem || message}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.set({ message: "" }); }}><X aria-hidden /></button></p>}
+      {traces && <RedactReview traces={traces} onClose={() => setTraces(null)} onSave={(chosen) => void save(chosen)} />}
       {editor.panel === "sign" && <SignDialog editor={editor} />}
     </div>
   );

@@ -1,6 +1,7 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
 import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock } from "../../engine/edit-types";
+import type { Trace } from "../../engine/edit-traces";
 import { frameOf, lettersOf, move, reframe } from "./objects";
 import { FontShelf, layOut, mainStyle, naturalWidth, restyle, spansOf, type TextBoxElement } from "./text";
 
@@ -373,10 +374,19 @@ export class Editor {
     return lettersOf(this.texts(page).filter(([, block]) => touches(extentOf(block), box) || block.angle)).filter((letter) => touches(letter.box, box)).map(({ text }) => text).join("");
   }
 
-  async save(): Promise<{ bytes: Uint8Array; notes: string[] }> {
-    const { changes } = this, used = new Set(Object.values(changes.pages).flatMap((page) => Object.values(page)).flatMap((object) => (object?.kind === "picture" && object.image ? [object.image] : [])));
-    const images = Object.fromEntries([...used].map((name) => [name, this.pictures[name]!.bytes]));
-    const saved = await this.engine.editSave(this.key, changes, images);
+  private images(): Record<string, Uint8Array> {
+    const used = new Set(Object.values(this.changes.pages).flatMap((page) => Object.values(page)).flatMap((object) => (object?.kind === "picture" && object.image ? [object.image] : [])));
+    return Object.fromEntries([...used].map((name) => [name, this.pictures[name]!.bytes]));
+  }
+
+  /** The other places of the file with the words that are redacted, for the person to decide. */
+  async traces(): Promise<Trace[]> {
+    return Object.values(this.changes.pages).some((page) => Object.values(page).some((object) => object?.kind === "redact")) ? this.engine.editTraces(this.key, this.changes, this.images()) : [];
+  }
+
+  /** `chosen` are the places where the redacted words go away too. */
+  async save(chosen: string[] = []): Promise<{ bytes: Uint8Array; notes: string[] }> {
+    const { changes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
     this.notify();
     return saved;

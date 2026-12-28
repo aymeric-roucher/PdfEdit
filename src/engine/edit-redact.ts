@@ -1,90 +1,194 @@
 import type { RedactObject } from "./edit-types";
-import { mupdf, type Pdf } from "./pdf";
-import { transformRect, type Rect } from "./edit-content";
+import { mupdf, openPdf, type Pdf } from "./pdf";
+import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
+import { named, removeField } from "./edit-fields";
+import { gut, lettersOf, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
+import { prune, remember } from "./structure";
 
-interface Zone {
+/** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
+
+export interface Zone {
   page: number;
   object: RedactObject;
 }
 
-const plain = (text: string): string => text.replace(/\s+/g, " ").trim().toLowerCase();
+export interface Redaction {
+  words: Words;
+  traces: Trace[]; // the same words, in other places
+  notes: string[];
+  zones: { page: number; areas: Rect[] }[];
+}
+
 const overlap = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+const numberOf = (object: mupdf.PDFObject): number => object.asIndirect();
 
-/** The letters whose middle is in one of these zones. */
-function lettersUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
+/** The lines of text whose middle is in one of these zones. */
+function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
   const found = areas.map(() => "");
-  page.toStructuredText("preserve-whitespace,ignore-actualtext").walk({
-    onChar(letter, _origin, _font, _size, quad) {
-      const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
-      areas.forEach(([x0, y0, x1, y1], index) => { if (x > x0 && x < x1 && y > y0 && y < y1) found[index] += letter; });
-    },
-    endLine() { found.forEach((text, index) => { if (text && !text.endsWith("\n")) found[index] += "\n"; }); },
-  });
-  return found;
+  for (const { text, quad } of lettersOf(page)) {
+    const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
+    areas.forEach(([x0, y0, x1, y1], index) => { if (x > x0 && x < x1 && y > y0 && y < y1) found[index] += text; });
+  }
+  return found.flatMap((text) => text.split("\n")).filter((line) => line.trim());
 }
 
-/** Really remove the zones from the file: letters, pixels, drawings, and the same words where a PDF hides copies of them. */
-export function redact(document: Pdf, zones: Zone[]): string[] {
-  if (!zones.length) return [];
-  const terms = new Set<string>();
-  for (const [number, group] of Map.groupBy(zones, ({ page }) => page)) {
-    const areas = group.flatMap(({ object }) => object.areas.map(toRect)), page = document.loadPage(number), dictionary = page.getObject(), transform = page.getTransform();
-    for (const { object } of group) if (object.term) terms.add(plain(object.term));
-    for (const line of lettersUnder(page, areas).flatMap((text) => text.split("\n"))) if (plain(line).length > 3) terms.add(plain(line));
+/** Whether a pattern draws words or pictures: they would be under the zone again and again. */
+function hasContent(pattern: mupdf.PDFObject): boolean {
+  return pattern.isStream() && parse(pattern.readStream().asUint8Array().slice()).some(({ name }) => /^(Tj|TJ|'|"|Do|BI)$/.test(name));
+}
+
+/** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */
+function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): { lines: string[]; notes: string[] } {
+  const dead = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>();
+  const pages = zones.map(({ page: number, areas }) => {
+    const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform();
+    lines.push(...linesUnder(page, areas));
+    covered.push(...takeCovered(document, object, areas, transform));
+    const content = readContent(document, page), isUnder = ({ box }: { box: Rect }) => areas.some((area) => overlap(area, box));
     page.destroy();
-    removeCovered(document, dictionary, areas, transform);
-    const cleaned = document.loadPage(number);
-    for (const area of areas) cleaned.createAnnotation("Redact").setRect(area);
-    cleaned.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_REMOVE);
-    cleaned.update();
-    cleaned.destroy();
-    for (const key of ["Thumb", "PieceInfo"]) dictionary.delete(key);
-    const after = document.loadPage(number), left = lettersUnder(after, areas).join("").trim();
-    after.destroy();
-    if (left) throw new Error(`Some text is still under a zone of page ${number + 1}: ${left}`);
-  }
-  const hidden = scrub(document, [...terms]), count = zones.reduce((sum, { object }) => sum + object.areas.length, 0);
-  return [
-    `Checked: nothing is left in the file under the ${count === 1 ? "zone" : `${count} zones`} you removed.`,
-    ...(hidden ? [`The same words were also removed from ${hidden} hidden place${hidden > 1 ? "s" : ""}, like comments, form values or the title.`] : []),
-  ];
-}
-
-/** Delete the comments, links and fields that a zone touches, with their values. */
-function removeCovered(document: Pdf, page: mupdf.PDFObject, areas: Rect[], transform: mupdf.Matrix): void {
-  const list = page.get("Annots");
-  if (!list.isArray()) return;
-  const kept = document.newArray();
-  list.forEach((annotation) => {
-    const rect = transformRect(transform, [0, 1, 2, 3].map((index) => annotation.get("Rect", index).asNumber()) as Rect);
-    const covered = areas.some((area) => overlap(area, rect));
-    if (!covered) { kept.push(annotation); return; }
-    for (let object = annotation; object.isDictionary(); object = object.get("Parent")) for (const key of ["V", "DV", "RV", "Contents", "RC", "AP"]) object.delete(key);
+    const paints = content.paints.filter(isUnder), patterns = paints.filter(({ pattern }) => pattern && hasContent(pattern));
+    if (patterns.length) notes.add("A repeated pattern with words or pictures went under a zone: it was removed as a whole.");
+    for (const { pattern } of patterns) dead.add(numberOf(pattern!));
+    const changed = [...paints, ...content.pictures.filter(isUnder)];
+    // MuPDF removes the letters. What only changes a little is not seen as different later, so its marks are noted now.
+    for (const [stream, ops] of Map.groupBy(changed, ({ stream }) => stream)) if (!stream.form) touched.set(numberOf(object), new Set(groupsAround(stream, new Set(ops.map(({ op }) => op))).flatMap(({ number: mark }) => (mark === null ? [] : [mark]))));
+    erase(document, object, content, { glyphs: new Set(), pictures: new Set(), strokes: new Set(), paints: patterns, touched: changed });
+    return object;
   });
-  page.put("Annots", kept);
+  for (const annotation of covered) for (const key of ["V", "Contents"]) for (let holder = annotation; holder.isDictionary(); holder = holder.get("Parent")) if (holder.get(key).isString()) lines.push(...holder.get(key).asString().split(/[\r\n]+/).filter((line) => line.trim()));
+  for (const annotation of covered) if (annotation.get("A", "URI").isString()) lines.push(annotation.get("A", "URI").asString().replace(/^(mailto|tel|https?):(\/\/)?/i, ""));
+
+  const memory = remember(pages);
+  for (const [page, marks] of touched) for (const mark of marks) memory.numbered.get(page)!.set(mark, "\u0001changed");
+  for (const { page: number, areas } of zones) {
+    const page = document.loadPage(number);
+    for (const area of areas) page.createAnnotation("Redact").setRect(area);
+    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_REMOVE);
+    page.update();
+    page.destroy();
+  }
+  for (const page of pages) for (const key of ["Thumb", "PieceInfo"]) page.delete(key);
+  for (const { page: number } of zones) keepUsed(document, number, dead);
+  prune(document, undefined, memory);
+  removeAnnotations(document, covered, notes);
+  return { lines, notes: [...notes] };
 }
 
-/** Remove words from all the texts of the file that are not drawn on a page. Gives the number of texts changed. */
-function scrub(document: Pdf, terms: string[]): number {
-  if (!terms.length) return 0;
-  const pattern = new RegExp(terms.sort((a, b) => b.length - a.length).map((term) => term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(" ", "\\s+")).join("|"), "giu");
-  let changed = 0;
-  const clean = (value: mupdf.PDFObject, put: (text: mupdf.PDFObject) => void): void => {
-    if (value.isIndirect()) return;
-    if (value.isString()) {
-      const text = value.asString(), after = text.replace(pattern, "");
-      if (after !== text) { put(document.newString(after)); changed++; }
-    } else if (value.isArray() || value.isDictionary()) value.forEach((inner, key) => clean(inner, (text) => value.put(key, text)));
-  };
-  for (let number = 1; number < document.countObjects(); number++) {
-    const object = document.newIndirect(number);
-    if (object.isStream() && object.get("Type").isName() && object.get("Type").asName() === "Metadata") {
-      const text = object.readStream().asString(), after = text.replace(pattern, "");
-      if (after !== text) { object.writeStream(after); changed++; }
+/** Take the comments, links and fields that a zone touches out of the page, with the ones that answer them. */
+function takeCovered(document: Pdf, page: mupdf.PDFObject, areas: Rect[], transform: mupdf.Matrix): mupdf.PDFObject[] {
+  const list = page.get("Annots"), all: mupdf.PDFObject[] = [];
+  if (!list.isArray()) return [];
+  list.forEach((annotation) => { if (annotation.isDictionary()) all.push(annotation); });
+  const gone = new Set(all.filter((annotation) => {
+    const rect = annotation.get("Rect");
+    return rect.isArray() && areas.some((area) => overlap(area, transformRect(transform, [0, 1, 2, 3].map((index) => rect.get(index).asNumber()) as Rect)));
+  }));
+  for (let size = -1; size !== gone.size; ) {
+    size = gone.size;
+    const numbers = new Set([...gone].map(numberOf).filter(Boolean));
+    for (const annotation of all) {
+      const isWindow = annotation.get("Subtype").toString() === "/Popup";
+      if (numbers.has(numberOf(annotation.get("IRT"))) || (isWindow && numbers.has(numberOf(annotation.get("Parent"))))) gone.add(annotation);
+      if (isWindow && gone.has(annotation) && annotation.get("Parent").isDictionary()) for (const other of all) if (numberOf(other) === numberOf(annotation.get("Parent"))) gone.add(other);
     }
-    if (object.isString()) clean(object, (text) => document.newIndirect(number).writeObject(text));
-    else if (object.isArray() || object.isDictionary()) object.forEach((inner, key) => clean(inner, (text) => object.put(key, text)));
   }
-  return changed;
+  const kept = document.newArray();
+  for (const annotation of all) if (!gone.has(annotation)) kept.push(annotation);
+  page.put("Annots", kept);
+  return [...gone];
+}
+
+function removeAnnotations(document: Pdf, covered: mupdf.PDFObject[], notes: Set<string>): void {
+  const form = document.getTrailer().get("Root", "AcroForm"), others = new Set<number>(), empty: mupdf.PDFObject[] = [];
+  for (const annotation of covered) {
+    if (annotation.get("FS").isDictionary()) removeFiles(document, [annotation.get("FS")]);
+    if (annotation.get("Subtype").toString() !== "/Widget") { empty.push(annotation); continue; }
+    const field = named(annotation), isAlone = numberOf(field) === numberOf(annotation);
+    removeField(document, annotation);
+    empty.push(annotation);
+    if (isAlone) continue;
+    if (field.get("Kids").length) { // the same field is shown elsewhere: it stays, empty
+      for (const key of ["V", "DV", "RV"]) field.delete(key);
+      field.get("Kids").forEach((kid) => { if (kid.get("AS").isName()) kid.put("AS", document.newName("Off")); });
+      others.add(numberOf(field));
+    } else empty.push(field);
+  }
+  const order = form.get("CO"), numbers = new Set(empty.map(numberOf));
+  if (order.isArray()) for (let at = order.length - 1; at >= 0; at--) if (numbers.has(numberOf(order.get(at)))) order.delete(at);
+  if (covered.some((annotation) => annotation.get("Subtype").toString() === "/Widget") && !form.get("XFA").isNull()) {
+    form.delete("XFA");
+    notes.add("This form had a second copy of its fields, in a format called XFA. It was removed, since it held the values under the zones.");
+  }
+  gut(empty);
+  if (others.size) redraw(document, others);
+}
+
+/** Forget the drawings, patterns and marks that a page no longer uses: they could still be read. A pattern that was removed can still be named without being drawn: an empty one takes its place. */
+function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
+  const page = document.loadPage(number), { streams, paints } = readContent(document, page), kinds: Record<string, string> = { Do: "XObject", scn: "Pattern", SCN: "Pattern", BDC: "Properties", DP: "Properties" };
+  const holderOf = (stream: Stream): Stream => (stream.form && !stream.form.get("Resources").isDictionary() ? holderOf(stream.parent!.stream) : stream);
+  const drawn = new Set(paints.flatMap(({ pattern }) => (pattern ? [numberOf(pattern)] : [])));
+  for (const [holder, group] of Map.groupBy(streams, holderOf)) {
+    const used = new Set(group.flatMap(({ ops }) => ops.flatMap(({ name, args }) => { const last = args.at(-1); return kinds[name] && last instanceof Name ? [`${kinds[name]} ${last.value}`] : []; })));
+    const resources = copyDictionary(document, holder.resources);
+    for (const kind of ["XObject", "Pattern", "Properties"]) {
+      if (!resources.get(kind).isDictionary()) continue;
+      const kept = document.newDictionary();
+      resources.get(kind).forEach((value, name) => {
+        if (!used.has(`${kind} ${name}`)) return;
+        if (!dead.has(numberOf(value)) || drawn.has(numberOf(value))) { kept.put(name, value); return; }
+        const empty = copyDictionary(document, value);
+        for (const key of ["Length", "Filter", "DecodeParms"]) empty.delete(key);
+        empty.put("Resources", document.newDictionary());
+        kept.put(name, document.addStream(" ", empty));
+      });
+      resources.put(kind, kept);
+    }
+    (holder.form ?? page.getObject()).put("Resources", resources);
+  }
+  page.destroy();
+}
+
+/** Remove the zones, then the same words in the places that are chosen: by default, the hidden copies that nothing needs. */
+export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redaction | null {
+  if (!zones.length) return null;
+  const first = [...Map.groupBy(zones, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ object }) => object.areas.map(toRect)) }));
+  const { lines, notes } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])));
+  const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
+  const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
+  if (second.length) notes.push(...removeZones(document, second).notes);
+  return { words, traces, notes, zones: [...first, ...second] };
+}
+
+const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
+
+/** Read the saved file again, everywhere a word could be left, and say what was looked at and what remains. */
+export function check(bytes: Uint8Array, { words, zones, notes }: Redaction, count: number): string[] {
+  const document = openPdf(bytes), crossing = new Set<Paint>();
+  for (const { page: number, areas } of zones) {
+    const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
+    if (left.length) throw new Error(`Some text is still under a zone of page ${number + 1}: ${left.join(" ")}`);
+    const annotations = page.getObject().get("Annots");
+    if (annotations.isArray()) annotations.forEach((annotation) => {
+      const rect = transformRect(transform, [0, 1, 2, 3].map((index) => annotation.get("Rect", index).asNumber()) as Rect);
+      if (areas.some((area) => overlap(area, rect))) throw new Error(`A comment, link or field is still under a zone of page ${number + 1}.`);
+    });
+    for (const paint of readContent(document, page).paints) if (paint.points.length > 5 && paint.points.some(([x, y]) => areas.some(([x0, y0, x1, y1]) => x > x0 + 0.5 && x < x1 - 0.5 && y > y0 + 0.5 && y < y1 - 0.5))) crossing.add(paint);
+    page.destroy();
+  }
+  const { traces, unread, common } = search(document, words, () => false, true), looked = [...words.sure, ...words.maybe].map((word) => `“${word}”`);
+  document.destroy();
+  return [
+    `Removed for good: the text, the parts of pictures and the drawings inside the ${count === 1 ? "zone" : `${count} zones`}, with the comments, links, fields and descriptions attached to them.`,
+    ...(crossing.size ? [`${crossing.size === 1 ? "A drawing crosses" : `${crossing.size} drawings cross`} the edge of a zone and ${crossing.size === 1 ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${crossing.size === 1 ? "it" : "them"}.`] : []),
+    ...notes,
+    looked.length ? `We then searched the saved file for ${list(looked, 4)}: the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information. ${traces.length ? "Some are still there:" : common.size ? "Only common words are still there:" : "They are nowhere else."}`
+      : "There was no text under the zone, so nothing else was searched in the file.",
+    ...traces.slice(0, 12).map(({ where, text }) => `Still there: ${where.charAt(0).toLowerCase()}${where.slice(1)} (${text})`),
+    ...(traces.length > 12 ? [`Still there: ${traces.length - 12} other places.`] : []),
+    ...(common.size ? [`Left on the pages, since they may be ordinary words: ${list([...common].map(([word, pages]) => `“${word}” (page${pages.length > 1 ? "s" : ""} ${list(pages.map(String), 5)})`), 6)}. Use “Find words” to remove them.`] : []),
+    ...(unread.length ? [`${unread.length === 1 ? "An attached file stays" : `${unread.length} attached files stay`} in this PDF: ${list(unread, 5)}. Open ${unread.length === 1 ? "it" : "them"} to check, since documents inside a PDF cannot all be read from here.`] : []),
+    ...(looked.length ? ["Not searched: single letters, words inside pictures or drawn as shapes, and text out of sight whose font uses its own codes."] : []),
+  ];
 }

@@ -1,4 +1,4 @@
-import { mupdf, type Pdf } from "./pdf";
+import { mupdf, unshared, type Pdf } from "./pdf";
 
 /** What a page draws, read from its content streams, so that a letter or a picture is removed exactly, and nothing else. */
 
@@ -8,7 +8,7 @@ export type Rect = mupdf.Rect;
 export class Name {
   constructor(readonly value: string) {}
 }
-type Arg = number | string | Name | Uint8Array | Arg[] | Map<string, Arg>;
+export type Arg = number | string | Name | Uint8Array | Arg[] | Map<string, Arg>;
 
 export interface Op {
   name: string;
@@ -63,7 +63,17 @@ export interface Stroke {
   color: string;
 }
 
+/** A painted path or shade. */
+export interface Paint {
+  stream: Stream;
+  op: number;
+  box: Rect;
+  points: [number, number][]; // on the page, none when it is made of plain rectangles
+  pattern: mupdf.PDFObject | null;
+}
+
 export interface Content {
+  paints: Paint[];
   streams: Stream[];
   glyphs: Glyph[];
   pictures: Picture[];
@@ -291,6 +301,8 @@ interface State {
   stroke: string;
   opacity: number;
   lineWidth: number;
+  fillPattern: mupdf.PDFObject | null;
+  strokePattern: mupdf.PDFObject | null;
 }
 
 export function contentsOf(page: mupdf.PDFObject): Uint8Array {
@@ -338,7 +350,7 @@ export function* nearby<T extends { x: number; y: number }>(places: Map<string, 
 }
 
 export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
-  const found: Content = { streams: [], glyphs: [], pictures: [], strokes: [] };
+  const found: Content = { paints: [], streams: [], glyphs: [], pictures: [], strokes: [] };
   const metrics = new Map<number, Metrics>();
   const places = trace(page);
 
@@ -359,6 +371,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
     let path: { from: number; to: number; points: [number, number][] }[] = [];
     let clipping = false;
 
+    const patternOf = (args: Arg[]) => { const name = args.at(-1); return name instanceof Name ? resources.get("Pattern", name.value) : null; };
     const move = (x: number, y: number) => { line = multiply([1, 0, 0, 1, x, y], line); text = line; };
     const advance = (thousandths: number) => { text = multiply([1, 0, 0, 1, (thousandths / 1000) * state.size * state.stretch, 0], text); };
 
@@ -382,7 +395,12 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
       }
     }
 
-    function paint(fills: boolean, strokes: boolean): void {
+    function paint(op: number, fills: boolean, strokes: boolean): void {
+      if ((fills || strokes) && path.length) {
+        const points = path.flatMap((part) => part.points.map(([x, y]) => apply(state.matrix, x, y))), half = strokes ? (state.lineWidth * Math.hypot(state.matrix[0], state.matrix[1])) / 2 : 0, [x0, y0, x1, y1] = around(points);
+        const plain = path.every(({ from }) => stream.ops[from]!.name === "re");
+        found.paints.push({ stream, op, box: intersect([x0 - half, y0 - half, x1 + half, y1 + half], state.clip), points: plain ? [] : points, pattern: (fills ? state.fillPattern : null) ?? (strokes ? state.strokePattern : null) });
+      }
       if ((fills || strokes) && !clipping) {
         for (const { from, to, points } of path) {
           const box = around(points.map(([x, y]) => apply(state.matrix, x, y)));
@@ -405,8 +423,8 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
         case "Q": state = saved.pop() ?? state; break;
         case "cm": state.matrix = multiply(values as Matrix, state.matrix); break;
         case "w": state.lineWidth = values[0]!; break;
-        case "g": case "rg": case "k": case "sc": case "scn": state.fill = colorOf(args); break;
-        case "G": case "RG": case "K": case "SC": case "SCN": state.stroke = colorOf(args); break;
+        case "g": case "rg": case "k": case "sc": case "scn": state.fill = colorOf(args); state.fillPattern = patternOf(args); break;
+        case "G": case "RG": case "K": case "SC": case "SCN": state.stroke = colorOf(args); state.strokePattern = patternOf(args); break;
         case "gs": {
           const settings = resources.get("ExtGState", (args[0] as Name).value);
           if (!settings.isDictionary()) break;
@@ -448,10 +466,11 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
           break;
         }
         case "W": case "W*": clipping = true; break;
-        case "n": paint(false, false); break;
-        case "f": case "F": case "f*": paint(true, false); break;
-        case "S": case "s": paint(false, true); break;
-        case "B": case "B*": case "b": case "b*": paint(true, true); break;
+        case "n": paint(index, false, false); break;
+        case "f": case "F": case "f*": paint(index, true, false); break;
+        case "S": case "s": paint(index, false, true); break;
+        case "B": case "B*": case "b": case "b*": paint(index, true, true); break;
+        case "sh": found.paints.push({ stream, op: index, box: state.clip ?? page.getBounds(), points: [], pattern: null }); break;
         case "BI": picture(index); break;
         case "Do": {
           const object = resources.get("XObject", (args[0] as Name).value), kind = object.isStream() ? object.get("Subtype").asName() : "";
@@ -476,14 +495,14 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
   const resources = page.getObject().getInheritable("Resources");
   run({ bytes, ops: parse(bytes), resources: resources.isDictionary() ? resources : document.newDictionary(), form: null, parent: null }, {
     matrix: page.getTransform(), clip: null, font: 0, metrics: null, size: 0, letterSpacing: 0, wordSpacing: 0, stretch: 1, leading: 0, rise: 0,
-    mode: 0, fill: "#000000", stroke: "#000000", opacity: 1, lineWidth: 1,
+    mode: 0, fill: "#000000", stroke: "#000000", opacity: 1, lineWidth: 1, fillPattern: null, strokePattern: null,
   }, 0);
   return found;
 }
 
 export const hexString = (bytes: Uint8Array): string => `<${Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("")}>`;
 
-function writeArg(arg: Arg): string {
+export function writeArg(arg: Arg): string {
   if (typeof arg === "number") return String(+arg.toFixed(5));
   if (typeof arg === "string") return arg;
   if (arg instanceof Name) return `/${arg.value.replace(/[^!-~]|[#()<>[\]{}/%]/g, (character) => `#${character.charCodeAt(0).toString(16).padStart(2, "0")}`)}`;
@@ -516,6 +535,9 @@ export interface Erased {
   glyphs: Set<Glyph>;
   pictures: Set<Picture>;
   strokes: Set<Stroke>;
+  paints?: Paint[];
+  /** What changes without going away, so that what is said of it in words goes. */
+  touched?: { stream: Stream; op: number }[];
 }
 
 /** Rewrite a page without some of what it draws. Only the operators concerned change. */
@@ -527,10 +549,14 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
   };
   for (const { stream, op } of erased.pictures) change(stream, op, "");
   for (const { stream, from, to } of erased.strokes) for (let op = from; op <= to; op++) change(stream, op, "");
+  for (const { stream, op } of erased.paints ?? []) change(stream, op, stream.ops[op]!.name === "sh" ? "" : "n");
   const byOp = Map.groupBy(erased.glyphs, ({ stream }) => stream);
   for (const [stream, glyphs] of byOp) {
     for (const [op, gone] of Map.groupBy(glyphs, (glyph) => glyph.op)) change(stream, op, withoutLetters(stream.ops[op]!, gone.sort((a, b) => a.part - b.part || a.start - b.start)));
-    dropDescriptions(stream, content.glyphs.filter((glyph) => glyph.stream === stream), erased.glyphs, change);
+  }
+  for (const [stream, ops] of Map.groupBy([...erased.glyphs, ...(erased.paints ?? []), ...(erased.touched ?? [])], ({ stream }) => stream)) {
+    // Some PDFs also say in words what a part of the page means. It goes away with any piece of it.
+    for (const { op, number, says } of groupsAround(stream, new Set(ops.map(({ op }) => op)))) if (says) change(stream, op, `${writeArg(stream.ops[op]!.args[0]!)} ${number === null ? "<<>>" : `<</MCID ${number}>>`} BDC`);
   }
   const renamed = new Map<Stream, [name: string, form: mupdf.PDFObject][]>();
   // From the innermost: a form is written after the forms it draws, since it is found before them.
@@ -568,24 +594,23 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
   }
 }
 
-/** Some PDFs also say in words what a group of letters means. It goes away with any of these letters. */
-function dropDescriptions(stream: Stream, glyphs: Glyph[], gone: Set<Glyph>, change: (stream: Stream, op: number, text: string) => void): void {
-  const touched = new Set(glyphs.filter((glyph) => gone.has(glyph)).map(({ op }) => op));
-  const open: { op: number; touched: boolean }[] = [];
+/** The marked groups that hold any of these operators: their number in the structure of the document, and whether they say something in words. */
+export function groupsAround(stream: Stream, wanted: Set<number>): { op: number; number: number | null; says: boolean }[] {
+  const open: { op: number; wanted: boolean }[] = [], closed: typeof open = [];
   for (const [index, { name }] of stream.ops.entries()) {
-    if (name === "BDC" || name === "BMC") open.push({ op: index, touched: false });
-    if (touched.has(index)) for (const group of open) group.touched = true;
-    if (name !== "EMC") continue;
-    const group = open.pop(), properties = group && stream.ops[group.op]!.args[1];
-    if (group?.touched && properties instanceof Map && (properties.has("ActualText") || properties.has("Alt"))) {
-      const kept = new Map([...properties].filter(([key]) => key !== "ActualText" && key !== "Alt" && key !== "E"));
-      change(stream, group.op, `${writeArg(stream.ops[group.op]!.args[0]!)} ${writeArg(kept)} BDC`);
-    }
+    if (name === "BDC" || name === "BMC") open.push({ op: index, wanted: false });
+    if (wanted.has(index)) for (const group of open) group.wanted = true;
+    if (name === "EMC" && open.length) closed.push(open.pop()!);
   }
+  return [...closed, ...open].filter((group) => group.wanted && stream.ops[group.op]!.name === "BDC").map(({ op }) => {
+    const given = stream.ops[op]!.args[1], listed = given instanceof Name ? stream.resources.get("Properties", given.value) : null;
+    const number = given instanceof Map ? given.get("MCID") : listed?.isDictionary() && listed.get("MCID").isNumber() ? listed.get("MCID").asNumber() : undefined;
+    return { op, number: typeof number === "number" ? number : null, says: ["ActualText", "Alt", "E"].some((key) => (given instanceof Map ? given.has(key) : listed?.isDictionary() && !listed.get(key).isNull())) };
+  });
 }
 
 export function copyDictionary(document: Pdf, source: mupdf.PDFObject): mupdf.PDFObject {
   const copy = document.newDictionary();
-  if (source.isDictionary() || source.isStream()) source.forEach((value, key) => copy.put(key, value));
+  if (source.isDictionary() || source.isStream()) source.forEach((value, key) => copy.put(key, unshared(document, value)));
   return copy;
 }

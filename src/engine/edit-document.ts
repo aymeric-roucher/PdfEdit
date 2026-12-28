@@ -2,7 +2,8 @@ import { copyDictionary, erase, readContent, transformRect, type Content, type M
 import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
-import { redact } from "./edit-redact";
+import { check, redact } from "./edit-redact";
+import type { Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
 import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock } from "./edit-types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
@@ -128,7 +129,22 @@ export class EditDocument {
   }
 
   /** The PDF with its changes, and what the person should know about it. */
-  async save(changes: Changes, images: Record<string, Uint8Array>): Promise<{ bytes: Uint8Array; notes: string[] }> {
+  async save(changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[] }> {
+    const { document, redaction, count } = await this.make(changes, images, chosen);
+    const bytes = savePdf(document, "garbage=3,compress=yes");
+    document.destroy();
+    return { bytes, notes: redaction ? check(bytes, redaction, count) : [] };
+  }
+
+  /** The other places of the file with the words that the changes redact. */
+  async traces(changes: Changes, images: Record<string, Uint8Array>): Promise<Trace[]> {
+    const { document, redaction } = await this.make(changes, images, []);
+    document.destroy();
+    return redaction?.traces ?? [];
+  }
+
+  /** A copy with its changes. `chosen` are the places where the words that are redacted go away too. */
+  private async make(changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]) {
     const document = openPdf(this.bytes), saved = new SavedFonts(document);
     const pages = Object.entries(changes.pages).map(([number, objects]) => ({ number: Number(number), objects })).filter(({ objects }) => Object.keys(objects).length);
     const models = new Map(pages.map(({ number }) => [number, readPage(document, this.fonts, number)]));
@@ -136,10 +152,8 @@ export class EditDocument {
     await saved.add(this.fonts, drawn);
     for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images);
     fillFields(document, changes.values);
-    const notes = redact(document, pages.flatMap(({ number, objects }) => Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object }] : []))));
-    const bytes = savePdf(document, "garbage=3,compress=yes");
-    document.destroy();
-    return { bytes, notes };
+    const zones = pages.flatMap(({ number, objects }) => Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object }] : [])));
+    return { document, redaction: redact(document, zones, chosen), count: zones.reduce((sum, { object }) => sum + object.areas.length, 0) };
   }
 
   private apply(document: Pdf, saved: SavedFonts, model: PageModel, number: number, objects: PageChanges, images: Record<string, Uint8Array>): void {

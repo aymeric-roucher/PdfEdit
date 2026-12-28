@@ -124,7 +124,7 @@ export function createField(document: Pdf, page: mupdf.PDFObject, field: FieldOb
 }
 
 /** The dictionary that holds the name of a field, which can be above its widgets. */
-function named(widget: mupdf.PDFObject): mupdf.PDFObject {
+export function named(widget: mupdf.PDFObject): mupdf.PDFObject {
   let object = widget;
   while (object.get("T").isNull() && object.get("Parent").isDictionary()) object = object.get("Parent");
   return object;
