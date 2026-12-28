@@ -7,4 +7,5 @@ export const screenOps: Record<string, () => Promise<Op>> = {
   "crop-pdf": async () => (await import("./crop")).crop,
   "edit-metadata": async () => (await import("./metadata")).editMetadata,
   "scan-to-pdf": async () => (await import("./scan")).scan,
+  "create-invoice": async () => (await import("./invoice")).createInvoice,
 };

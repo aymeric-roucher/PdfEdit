@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { diff } from "../src/engine/diff";
+import { openPdf } from "../src/engine/pdf";
+import { archiveChecks, claimedLevel } from "../src/ops/archive";
+import { readEinvoice } from "../src/ops/einvoice";
+import { createInvoice } from "../src/ops/invoice";
+import { totals, type Invoice } from "../src/ops/invoice-model";
 import { findPaper, straighten, type Corners } from "../src/engine/scan-image";
 
 // Node has no ImageData.
@@ -40,4 +45,48 @@ describe("a scanned sheet", () => {
     const flat = straighten(photo, corners, 200, 280, "gray");
     expect(Math.min(...[20, 100, 180].map((x) => flat.data[(140 * 200 + x) * 4]!))).toBeGreaterThan(240);
   });
+});
+
+const context = { progress: () => {} };
+const party = { address: "1 rue de la Paix\nBâtiment B", postcode: "75002", city: "Paris", country: "FR", registration: "", email: "" };
+const invoice: Invoice = {
+  number: "2026-007", date: "2026-12-28", due: "2027-01-27", currency: "EUR", language: "fr", reference: "PO 12", iban: "FR76 3000 6000 0112 3456 7890 189", notes: "Merci & à bientôt",
+  seller: { ...party, name: "Atelier Dupont", taxId: "FR 32 123456789" }, buyer: { ...party, name: "Łukasz <Client>", taxId: "" },
+  lines: [{ description: "Conseil", quantity: 3, unit: "HUR", price: 33.335, tax: 20 }, { description: "Livre", quantity: 1, unit: "C62", price: 1.005, tax: 5.5 }, { description: "Formation", quantity: 1.5, unit: "DAY", price: 400, tax: 0 }],
+  discount: 10, discountKind: "percent", noTax: "E", noTaxReason: "Exonération, article 261",
+};
+
+test("counts an invoice to the cent", () => {
+  expect(totals(invoice)).toEqual({
+    lines: [10001, 101, 60000], subtotal: 70102, discount: 7010, base: 63092, tax: 1805, total: 64897,
+    taxes: [{ rate: 20, lines: 10001, discount: 1000, base: 9001, tax: 1800 }, { rate: 5.5, lines: 101, discount: 10, base: 91, tax: 5 }, { rate: 0, lines: 60000, discount: 6000, base: 54000, tax: 0 }],
+  });
+});
+
+test("makes a Factur-X invoice that can be read again, with the right sums", async () => {
+  const { files: [made] } = await createInvoice([], { invoice: JSON.stringify(invoice), logo: null, paper: "a4", electronic: true }, context);
+  const document = openPdf(made!.bytes);
+  const text = document.loadPage(0).toStructuredText("").asText();
+  for (const part of ["Facture", "2026-007", "Łukasz <Client>", "Échéance", "648,97 €"]) expect(text).toContain(part);
+  expect(claimedLevel(document)).toBe("3b");
+  expect(archiveChecks(document, 3).filter(([, problem]) => problem)).toEqual([]);
+  expect(document.getTrailer().get("Root", "AF", 0, "AFRelationship").asName()).toBe("Alternative");
+
+  const { files, report, notes } = await readEinvoice([{ name: "invoice.pdf", bytes: made!.bytes }], {}, context);
+  expect(notes).toEqual([]);
+  expect(report![1]!.title).toBe("Sums: all match");
+  expect(Object.fromEntries(report![0]!.rows)).toMatchObject({ Number: "2026-007", Date: "2026-12-28", From: "Atelier Dupont", To: "Łukasz <Client>", Total: "€648.97" });
+  expect(openPdf(files[0]!.bytes).loadPage(0).toStructuredText("").asText()).toContain("Formation");
+});
+
+test("finds the wrong sum of a UBL invoice", async () => {
+  const xml = `<?xml version="1.0"?><Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="a" xmlns:cbc="b"><cbc:CustomizationID>urn:cen.eu:en16931:2017#compliant#urn:xeinkauf.de:kosit:xrechnung_3.0</cbc:CustomizationID><cbc:ID>R-1</cbc:ID><cbc:IssueDate>2026-01-02</cbc:IssueDate><cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode>
+<cac:AccountingSupplierParty><cac:Party><cac:PartyLegalEntity><cbc:RegistrationName>M&amp;S GmbH</cbc:RegistrationName></cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty><cac:AccountingCustomerParty><cac:Party><cac:PartyName><cbc:Name>Kunde</cbc:Name></cac:PartyName></cac:Party></cac:AccountingCustomerParty>
+<cac:TaxTotal><cbc:TaxAmount currencyID="EUR">19.00</cbc:TaxAmount><cac:TaxSubtotal><cbc:TaxableAmount currencyID="EUR">100.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="EUR">19.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>19</cbc:Percent></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>
+<cac:LegalMonetaryTotal><cbc:LineExtensionAmount>100.00</cbc:LineExtensionAmount><cbc:TaxExclusiveAmount>100.00</cbc:TaxExclusiveAmount><cbc:TaxInclusiveAmount>129.00</cbc:TaxInclusiveAmount><cbc:PayableAmount>129.00</cbc:PayableAmount></cac:LegalMonetaryTotal>
+<cac:InvoiceLine><cbc:ID>1</cbc:ID><cbc:InvoicedQuantity unitCode="H87">4</cbc:InvoicedQuantity><cbc:LineExtensionAmount>100.00</cbc:LineExtensionAmount><cac:Item><cbc:Name>Stuhl</cbc:Name><cac:ClassifiedTaxCategory><cbc:Percent>19</cbc:Percent></cac:ClassifiedTaxCategory></cac:Item><cac:Price><cbc:PriceAmount>25</cbc:PriceAmount></cac:Price></cac:InvoiceLine></Invoice>`;
+  const { report, notes } = await readEinvoice([{ name: "r.xml", bytes: new TextEncoder().encode(xml) }], {}, context);
+  expect(notes).toEqual(["r.xml: 1 amount does not match the sums."]);
+  expect(report![1]!.rows).toContainEqual(["Total with tax", "€129.00 is written, but it should be €119.00"]);
+  expect(Object.fromEntries(report![0]!.rows)).toMatchObject({ Format: "UBL, XRechnung", From: "M&S GmbH", To: "Kunde" });
 });

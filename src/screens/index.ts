@@ -15,4 +15,5 @@ export const SCREENS: Record<string, LazyExoticComponent<Screen>> = {
   scan: lazy(() => import("./Scan")),
   crop: lazy(() => import("./Crop")),
   organize: lazy(() => import("./Organize")),
+  chat: lazy(() => import("./Ask")),
 };
