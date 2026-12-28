@@ -243,6 +243,8 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 .home > section:first-child { margin-top: 0; }
 @media (min-width: 620px) and (max-width: 860px) { .hero { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 28px; } .picture-hero { height: 400px; } }
 .problem p { margin: 0; text-align: left; }
+.bottom { align-items: center; }
 .bottom a { display: inline-block; padding: 10px 0; }
+.drop + .problem { margin-top: 14px; }
 .field .icon { min-width: 44px; min-height: 44px; }
 .home > .row.back { margin-top: 24px; }
