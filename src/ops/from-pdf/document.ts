@@ -27,7 +27,7 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
   const spaces = [away || (align === "center" && !wraps) ? 0 : notable(start - Math.min(0, indent)), away || wraps ? notable(end) : 0] as const;
   return {
     before, left: spaces[rtl ? 1 : 0], right: spaces[rtl ? 0 : 1],
-    first: paragraph.list ? 0 : notable(indent),
+    first: paragraph.list || Math.abs(indent) < 1.5 ? 0 : indent, // before the other lines when it is negative
     // A hair less than on the page, so that a text cut in other places does not need one more page.
     line: single ? 0 : wraps && lines.length > 2 ? 0.985 * leading : leading,
     exact: leading < 1.22 * size,

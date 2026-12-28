@@ -290,6 +290,10 @@ function justified(x: number, y: number): Placed[] {
 }
 
 const PRICES = (x: number, y: number): Placed[] => ["Tea", "Coffee", "Fresh juice", "Water"].flatMap((name, row): Placed[] => [[x, y + 16 * row, name], [x + 200, y + 16 * row, `${row + 2}.50`, "right"]]);
+const CLAUSES: Placed[] = [
+  [40, 100, "1.1"], [76, 100, "The supplier carries out the services described in the first schedule with"], [76, 114, "all the care of a professional."], [76, 134, "(a)"], [104, 134, "one report for each month;"],
+  [76, 154, "(b)"], [104, 154, "one final report, with:"], [104, 174, "(i)"], [132, 174, "one summary of two pages;"], [104, 194, "(ii)"], [132, 194, "the figures."],
+];
 test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: Placed[]]>([
   ["an address above a table", [
     [40, 50, "Mr John Example"], [390, 50, "Account 00012345"], [40, 62, "12 Lilac Street"], [390, 62, "March 2026"], [40, 95, "Date"], [90, 95, "Label"], [410, 95, "Debit"], [490, 95, "Credit"], [90, 111, "Opening balance"], [555, 111, "1204.55", "right"],
@@ -322,8 +326,15 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: 
   ["dates close to descriptions of nearly the same length", ["751.37", "1,482.74", "45.48", "776.85"].flatMap((amount, row): Placed[] => [[45, 100 + 15 * row, `11/0${row + 2}`], [76, 100 + 15 * row, `Debit card purchase - TRADER #1${row} SAN FRANCISCO CA`], [500, 100 + 15 * row, amount, "right"]]), "11/02\tDebit card purchase - TRADER #10 SAN FRANCISCO CA\t751.37\n11/03\t"],
   ["texts drawn twice at one place", [...PRICES(40, 100), ...PRICES(40.4, 100.4)], "Tea\t2.50\nCoffee\t3.50\nFresh juice\t4.50\nWater\t5.50\n"],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
+  ["clauses with a number and lists", CLAUSES, "1.1\tThe supplier carries out the services described in the first schedule with all the care of a professional.\n\n(a) one report for each month;\n(b) one final report, with:\n  (i) one summary of two pages;\n  (ii) the figures.\n"],
 ])("the columns of %s are kept apart", async (_, texts, expected, grid, next) => {
   expect(inside((await convert("pdf-to-text", "file", place(next ? [texts, next] : [texts], grid))).files[0]!)).toContain(expected);
+});
+
+test("the number of a clause hangs before its lines in Word", async () => {
+  const document = strFromU8(unzipSync((await convert("pdf-to-word", "contract", place([CLAUSES]))).files[0]!.bytes)["word/document.xml"]!);
+  expect(document).toMatch(/w:hanging="720".*?>1\.1<.*?<w:tab\/>.*?>The supplier/s);
+  expect(document).not.toContain("<w:tbl>");
 });
 
 test("Arabic is read from right to left, with its numbers, its brackets and its direction in Word", async () => {

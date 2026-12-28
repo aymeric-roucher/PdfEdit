@@ -484,7 +484,7 @@ const isPiece = (item: Item): item is Item & { piece: Piece } => item.piece !== 
 
 function flow(items: Item[], area: Box, context: FlowContext): Block[] {
   if (!items.length && !context.rules.length) return [];
-  const { left, tables } = openTables(joinJustified(items), context);
+  const { left, tables } = openTables(joinLists(joinJustified(items)), context);
   let rest: Item[] = joinMarkers(left).concat(tables.map((block) => ({ box: block.box, block })));
   const separators = context.rules.filter((rule) => rule.to - rule.from > 30 && holds(area, [(rule.from + rule.to) / 2, rule.at]) && !tables.some((table) => holds(grow(table.box, 5), [(rule.from + rule.to) / 2, rule.at])));
   rest = rest.concat(separators.map((rule) => {
@@ -641,16 +641,38 @@ const VALUE = /^[-+(]?\s*(?:[€$£¥]|EUR|USD|GBP|CHF)?\s*[-+]?\d[\d\s.,:/\u00a
 
 const AMOUNT = /(^|\s)[-(]?[€$£¥]?\d[\d.,\s'\u2019]*[.,]\d{2}\)?\s*[€$£¥]?$/;
 
-/** Tables without lines: rows whose texts are above each other. Columns of the page that each hold a table are kept as columns. */
-function openTables(items: Item[], context: FlowContext): { left: Item[]; tables: Block[] } {
-  const texts = items.filter(isPiece).toSorted((a, b) => a.piece.baseline - b.piece.baseline || a.box[0] - b.box[0]);
-  const others = items.filter((item) => !isPiece(item));
+/** The number at the start of a clause ("1.2") goes with its text, and so do the marks of a list, before tables are looked for: they are no column. In a row of a table there are other texts. */
+function joinLists(items: Item[]): Item[] {
+  const rows = rowsOf(items);
+  const isListed = (row: Item[]): boolean => row.slice(0, -1).every((item, index) => {
+    const mark = textOf(item.piece!);
+    return (BULLET.test(mark) || (NUMBERED.test(mark) && !/^\d+$/.test(mark))) && row[index + 1]!.box[0] - item.box[2] < 5 * item.piece!.size;
+  }) && !VALUE.test(textOf(row.at(-1)!.piece!));
+  const joined = new Map<Item, Item | undefined>();
+  for (const [index, row] of rows.entries()) {
+    const beside = [rows[index - 1], rows[index + 1]].filter((other) => other && Math.abs(other[0]!.piece!.baseline - row[0]!.piece!.baseline) < 2.5 * row[0]!.piece!.size);
+    if (row.length < 2 || !isListed(row) || !beside.every((other) => isListed(other!))) continue;
+    const piece = joinRow(row.map((item) => item.piece!));
+    for (const item of row) joined.set(item, item === row[0] ? { box: piece.box, piece } : undefined);
+  }
+  return items.flatMap((item) => (joined.has(item) ? joined.get(item) ?? [] : [item]));
+}
+
+/** The texts, line by line, from left to right. */
+function rowsOf(items: Item[]): Item[][] {
   const rows: Item[][] = [];
-  for (const item of texts) {
+  for (const item of items.filter(isPiece).toSorted((a, b) => a.piece.baseline - b.piece.baseline || a.box[0] - b.box[0])) {
     const last = rows.at(-1)?.[0]?.piece;
-    if (last && near(last.baseline, item.piece!.baseline, 0.3 * item.piece!.size)) rows.at(-1)!.push(item);
+    if (last && near(last.baseline, item.piece.baseline, 0.3 * item.piece.size)) rows.at(-1)!.push(item);
     else rows.push([item]);
   }
+  return rows.map((row) => row.toSorted((a, b) => a.box[0] - b.box[0]));
+}
+
+/** Tables without lines: rows whose texts are above each other. Columns of the page that each hold a table are kept as columns. */
+function openTables(items: Item[], context: FlowContext): { left: Item[]; tables: Block[] } {
+  const others = items.filter((item) => !isPiece(item));
+  const rows = rowsOf(items);
   const tables: Block[] = [];
   const taken = new Set<Item>();
   const between = (row: Item[]): [number, number][] => gaps(row.map((item) => item.box), 0);
@@ -1003,6 +1025,9 @@ function markerOf(piece: Piece): { text: string; length: number } | undefined {
   return NUMBERED.test(marker) && /[.)]$/.test(marker) && !/^\d+\.\d/.test(marker) ? { text: marker, length: [...match[0]].length - 1 } : undefined;
 }
 
+/** Where the text starts after a number that is not the one of a list, like "1.2", with a space as wide as a tab. */
+const afterNumber = (piece: Piece): number | undefined => (piece.tabs.length === 1 && !markerOf(piece) && NUMBERED.test(textOf(piece).split("\t")[0]!) ? piece.tabs[0]!.at : undefined);
+
 const isBold = (piece: Piece): boolean => piece.glyphs.every((glyph) => glyph.style.bold || !glyph.text.trim());
 
 /** Whether a line goes on with the lines above it. */
@@ -1011,15 +1036,16 @@ function continues(group: Piece[], line: Piece, below: Piece | undefined): boole
   const gap = line.baseline - last.baseline;
   const text = textOf(line);
   const widest = group.length > 1 || /^\p{Ll}/u.test(text) ? 2.5 : 1.9;
-  if (line.tabs.length || (last.tabs.length && !markerOf(last)) || markerOf(line)) return false;
+  if (line.tabs.length || (last.tabs.length && !markerOf(last) && afterNumber(last) === undefined) || markerOf(line)) return false;
   if (gap < 0.5 * line.size || gap > widest * line.size || !near(line.size, last.size, 0.1 * line.size)) return false;
   const center = (piece: Piece): number => middle(piece.box)[0];
   const beside = near(line.box[2], last.box[2], slack) || near(center(line), center(last), slack);
-  const marker = markerOf(group[0]!);
-  const start = marker ? group[0]!.glyphs[marker.length]!.left : group[0]!.box[0];
+  const marker = markerOf(group[0]!), number = afterNumber(group[0]!);
+  const start = marker ? group[0]!.glyphs[marker.length]!.left : number ?? group[0]!.box[0];
   if (group.length === 1) {
     if (isBold(last) !== isBold(line) && last.box[2] < line.box[2] - 2 * line.size) return false;
     const closerBelow = below && !isRaised(line) && !isRaised(below) && near(below.size, line.size, 0.1 * line.size) && 1.15 * (below.baseline - line.baseline) < gap;
+    if (number !== undefined) return !closerBelow && near(line.box[0], start, 0.6 * line.size);
     if (marker) return !closerBelow && (near(line.box[0], start, 0.6 * line.size) || near(line.box[0], last.box[0], slack));
     return !closerBelow && (beside || near(line.box[0], last.box[0], 3 * line.size));
   }
@@ -1040,7 +1066,7 @@ const startOf = (group: Piece[]): number => Math.min(...(group.length > 1 ? grou
 /** The paragraphs of a group, and whether their lines break where they are full. */
 function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][] {
   if (group.length === 1) return [[group, false]];
-  const flush = flushLeft(group) || markerOf(group[0]!) !== undefined;
+  const flush = flushLeft(group) || (markerOf(group[0]!) ?? afterNumber(group[0]!)) !== undefined;
   const lengths = group.map((line) => line.box[2] - (flush ? startOf(group) : line.box[0]));
   const longest = Math.max(...lengths);
   const titled = group[0]!.size > 1.13 * context.bodySize;
@@ -1062,9 +1088,10 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
 
 function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): Align {
   const slack = 0.2 * group[0]!.size;
-  if (group[0]!.tabs.length) return "left";
+  const number = afterNumber(group[0]!);
+  if (group[0]!.tabs.length && (group.length === 1 || number === undefined)) return "left";
   if (group.length > 1) {
-    if (flushLeft(group) || markerOf(group[0]!)) {
+    if (flushLeft(group) || markerOf(group[0]!) || number !== undefined) {
       const rights = group.slice(0, -1).map((line) => line.box[2]);
       const even = group.length > 2 ? spread(rights) < (group.length > 3 ? slack * 1.5 : 0.5) : near(rights[0]!, group[1]!.box[2], 0.5);
       return wraps && even ? "justify" : "left";

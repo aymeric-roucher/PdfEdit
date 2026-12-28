@@ -83,7 +83,7 @@ class Writer {
       bidirectional: rtl,
       numbering: item && { reference: `list-${item.list}`, level: item.level },
       spacing: { before: twips(before), after: 0, ...(line ? { line: twips(line), lineRule: exact ? LineRuleType.EXACT : LineRuleType.AT_LEAST } : {}) },
-      indent: { ...(left && !item ? { left: twips(left) } : {}), ...(right ? { right: twips(right) } : {}), ...(first ? { firstLine: twips(first) } : {}) },
+      indent: { ...(left && !item ? { left: twips(left) } : {}), ...(right ? { right: twips(right) } : {}), ...(first ? { [first > 0 ? "firstLine" : "hanging"]: twips(Math.abs(first)) } : {}) },
       tabStops: tabs.map((tab) => ({ type: tab.align === "right" ? TabStopType.RIGHT : TabStopType.LEFT, position: twips(tabPlace(paragraph, tab.at, place)) })),
       children: [...(more.before ?? []), ...this.children(paragraph, more.page)],
     });
