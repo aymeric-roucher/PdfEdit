@@ -314,6 +314,7 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: 
   ["numbers close to the texts on their right, under titles on two lines", [[50, 100, "District"], [180, 94, "Saving", "right"], [180, 106, "per home", "right"], [186, 100, "Remark"], ...[["North", "312", "Long distances"], ["Centre", "1,188", "Mostly flats"], ["South", "254", ""]].flatMap(([name, saving, remark], row): Placed[] => [[50, 126 + 18 * row, name!], [180, 126 + 18 * row, saving!, "right"], [186, 126 + 18 * row, remark!]])], "District\tSaving per home\tRemark\nNorth\t312\tLong distances\nCentre\t1,188\tMostly flats\nSouth\t254\t\n"],
   ["prices and discounts that are not in each row", [[40, 100, "Item"], [200, 100, "Price", "right"], [246, 100, "Discount", "right"], [330, 100, "Total", "right"], ...[["Chair", "32.50", "", "32.50"], ["Guide", "12.00", "", "12.00"], ["Desk", "89.90", "10 %", "80.91"], ["Lamp", "250.00", "100 %", "0.00"]].flatMap(([name, price, discount, total], row): Placed[] => [[40, 120 + 18 * row, name!], [200, 120 + 18 * row, price!, "right"], [246, 120 + 18 * row, discount!, "right"], [330, 120 + 18 * row, total!, "right"]])], "Item\tPrice\tDiscount\tTotal\nChair\t32.50\t\t32.50\nGuide\t12.00\t\t12.00\nDesk\t89.90\t10 %\t80.91\nLamp\t250.00\t100 %\t0.00\n"],
   ["dates close to descriptions of nearly the same length", ["751.37", "1,482.74", "45.48", "776.85"].flatMap((amount, row): Placed[] => [[45, 100 + 15 * row, `11/0${row + 2}`], [76, 100 + 15 * row, `Debit card purchase - TRADER #1${row} SAN FRANCISCO CA`], [500, 100 + 15 * row, amount, "right"]]), "11/02\tDebit card purchase - TRADER #10 SAN FRANCISCO CA\t751.37\n11/03\t"],
+  ["texts drawn twice at one place", [...PRICES(40, 100), ...PRICES(40.4, 100.4)], "Tea\t2.50\nCoffee\t3.50\nFresh juice\t4.50\nWater\t5.50\n"],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
 ])("the columns of %s are kept apart", async (_, texts, expected, grid, next) => {
   expect(inside((await convert("pdf-to-text", "file", place(next ? [texts, next] : [texts], grid))).files[0]!)).toContain(expected);
@@ -412,4 +413,15 @@ test("an unexpected failure names its page and keeps its cause", () => {
   const pdf = openPdf(fixture("report")), load = pdf.loadPage.bind(pdf), cause = new TypeError("odd");
   pdf.loadPage = (index) => { if (index === 1) throw cause; return load(index); };
   expect(() => readDocument(pdf)).toThrow(expect.objectContaining({ message: "Page 2 could not be read: odd", cause }));
+});
+
+test("a chart with lines behind its bars is a drawing, not a table", async () => {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const lines = [0, 100, 200, 300].map((value) => `100 ${400 + value} m 500 ${400 + value} l S BT /F 10 Tf 80 ${397 + value} Td (${value}) Tj ET`);
+  const bars = [120, 250, 180].map((value, index) => `${130 + 120 * index} 400 60 ${value} re f BT /F 10 Tf ${150 + 120 * index} ${404 + value} Td (${value}) Tj ET`);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, `100 400 m 100 700 l S ${lines.join(" ")} 0 0 1 rg ${bars.join(" ")} BT /F 10 Tf 80 300 Td (The visits of each month of the last quarter of the year.) Tj ET`));
+  const layout = readDocument(pdf);
+  expect(tablesOf(layout.pages[0]!.blocks)).toEqual([]);
+  expect(layout.pages[0]!.blocks.flatMap((block) => (block.kind === "picture" ? [block.words] : []))).toEqual(["0 100 200 300 120 250 180"]);
 });

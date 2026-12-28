@@ -197,6 +197,8 @@ interface RawPage {
   letters: number;
 }
 
+const textIn = (glyphs: Glyph[]): string => glyphs.map((glyph) => glyph.text).join("");
+
 /** The letters of a page, line by line. `beyond` gives the characters that MuPDF cuts in half, like emoji, by their place. */
 function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, string>): RawPage & { used: Set<Rule> } {
   const links = page.getLinks().filter((link) => link.isExternal()).map((link) => ({ box: link.getBounds() as Box, uri: safeAddress(link.getURI()) })).filter(({ uri }) => uri);
@@ -264,6 +266,10 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
         used.add(rule);
         for (const glyph of glyphs) if ((glyph.left + glyph.right) / 2 > rule.from && (glyph.left + glyph.right) / 2 < rule.to) glyph.style = { ...glyph.style, [mark]: true };
       }
+      // A text drawn twice at one place, for its outline or its shadow, is one text: the last one, on top.
+      const text = textIn(glyphs);
+      const double = drafts.findIndex((draft) => near(draft.baseline, baseline, 0.15 * size) && near(draft.size, size, 0.1 * size) && near(draft.glyphs[0]!.left, glyphs[0]!.left, 0.15 * size) && textIn(draft.glyphs) === text);
+      if (double >= 0) drafts.splice(double, 1);
       drafts.push({ glyphs, baseline, size });
     },
   });
@@ -1347,9 +1353,13 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
 
   // Drawings and pictures that touch each other are one picture, with the short texts on it.
   const hasText = (box: Box): boolean => pieces.some((piece) => holds(box, middle(piece.box)));
-  const inTable = (box: Box): boolean => gridOf(rules).some((grid) => grid.cells.length > 1 && holds(grid.box, middle(box)) && hasText(grid.box));
+  const grids = gridOf(rules).filter((grid) => grid.cells.length > 1);
+  // Lines that start from one side only, with short texts, are those of a chart.
+  const charts = grids.filter(({ box, columns, rows, cells }) => columns.length === 2 && rows.length > 3 && cells.some(({ borders }) => !borders.left !== !borders.right)
+    && pieces.every((piece) => !holds(box, middle(piece.box)) || textOf(piece).split(" ").length < 5));
+  const inTable = (box: Box): boolean => grids.some((grid) => !charts.includes(grid) && holds(grid.box, middle(box)) && hasText(grid.box));
   const plainPanels = panels.filter((panel) => panel.fill && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
-  const seeds = [...drawings.arts.filter((art) => !bullets.has(art)).map((art) => art.box), ...drawings.images, ...plainPanels.map((panel) => panel.box)];
+  const seeds = [...drawings.arts.filter((art) => !bullets.has(art)).map((art) => art.box), ...drawings.images, ...charts.map((chart) => chart.box), ...plainPanels.map((panel) => panel.box)];
   const drawn = cluster(seeds.filter((box) => width(box) > 0.5 && height(box) > 0.5), 3).filter((box) => width(box) > 4 && height(box) > 4);
   // Dozens of drawings and no letters: the words are drawn as shapes.
   const outlined = raw.pieces.length === 0 && drawn.length > 40;
@@ -1361,7 +1371,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (ocr && wholePage(box)) continue;
     const imaged = drawings.images.some((image) => meet(image, box));
     const labels = imaged ? [] : pieces.filter((piece) => {
-      const near = width(box) > 100 && height(box) > 60 ? grow(box, piece.size, 1.5 * piece.size) : box;
+      const near = width(box) > 100 && height(box) > 60 ? grow(box, 2 * piece.size, 1.5 * piece.size) : box;
       return holds(near, middle(piece.box)) && textOf(piece).split(" ").length < 5 && piece.size <= 1.15 * context.bodySize && width(piece.box) < 0.5 * width(box);
     });
     const within = pieces.filter((piece) => holds(box, middle(piece.box)));
@@ -1374,7 +1384,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (width(clipped) < 2 || height(clipped) < 2) continue;
     const panel = plainPanels.find((other) => other.box.every((edge, index) => near(edge, box[index]!, 0.5)));
     const shape = panel && { fill: panel.fill!, radius: panel.radius };
-    const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape, order: Math.max(...seeds.filter((seed) => holds(box, middle(seed))).map((seed) => drawings.order.get(seed)!)), words: drawn && labels.length ? labels.map(textOf).join(" ") : undefined };
+    const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape, order: Math.max(...seeds.filter((seed) => holds(box, middle(seed))).flatMap((seed) => drawings.order.get(seed) ?? [])), words: drawn && labels.length ? labels.map(textOf).join(" ") : undefined };
     (drawn ? pictures : backdrop).push(picture);
   }
   function pictureOf(box: Box, text: boolean): Picture {
