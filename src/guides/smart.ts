@@ -97,7 +97,7 @@ export const SMART: Record<string, Guide> = {
     title: "PDF workflow: chain tools on many files",
     description: "Run several PDF tools one after the other on a batch of files: for example clean, number and compress. Save the chain for next time. Free, no account.",
     steps: ["Choose a ready chain, or add the steps you need.", "Set the options of each step.", "Add the files and press Run."],
-    facts: ["Four chains are ready to use.", "Your chains are kept on this device, without the passwords that you typed. A file chosen as an option, such as a logo or a certificate, is kept with them."],
+    facts: ["Four chains are ready to use.", "Your chains are kept on this device, without your passwords and certificates: you give them again each time. Another file chosen as an option, such as a logo, is kept with them."],
     questions: [
       ["Can I process a whole folder?", "Yes. Select all its files and drop them on the page. The results come in a ZIP."],
       ["Can I share a workflow with a colleague?", "Not yet: it is kept in your browser only."],

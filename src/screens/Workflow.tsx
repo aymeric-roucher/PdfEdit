@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { CATALOG } from "../catalog";
 import { isUserError, runTool } from "../engine/client";
 import { toolById } from "../tools";
-import { UserError, type InputFile, type Options, type OutputFile, type Tool } from "../types";
+import { UserError, type Field, type InputFile, type Options, type OutputFile, type Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
 import { defaults, Fields } from "../ui/Fields";
 import { FileList } from "../ui/FileList";
@@ -28,6 +28,11 @@ const READY: Chain[] = [
   { name: "Draft to share", steps: [{ tool: "watermark-pdf", options: { text: "DRAFT" } }, { tool: "flatten-pdf", options: {} }] },
 ];
 
+/** A password, or a file that holds a private key: never kept, and asked again each time. */
+const isSecret = (field: Field): boolean => field.kind === "password" || (field.kind === "file" && field.accept.includes(".p12"));
+const secretsOf = (id: string): Field[] => (toolById.get(id)!.fields ?? []).filter(isSecret);
+const withoutSecrets = <T extends Chain["steps"][number]>(step: T): T => ({ ...step, options: { ...step.options, ...defaults(secretsOf(step.tool)) } });
+
 const stepOf = ({ tool, options }: Chain["steps"][number]): Step => ({ id: crypto.randomUUID(), tool, options: { ...defaults(toolById.get(tool)!.fields), ...options } });
 
 export default function Workflow({ tool }: { tool: Tool }) {
@@ -36,18 +41,15 @@ export default function Workflow({ tool }: { tool: Tool }) {
   const [saved, setSaved] = useState<Chain[]>([]);
   const [name, setName] = useState("");
   const run = useRun();
-  useEffect(() => { void load<Chain[]>("workflows").then((found) => setSaved(found ?? [])); }, []);
+  useEffect(() => { void load<Chain[]>("workflows").then((found) => { if (found) return store(found); }); }, []);
 
   async function store(chains: Chain[]): Promise<void> {
-    await keep("workflows", chains);
-    setSaved(chains);
+    const clean = chains.map((chain) => ({ ...chain, steps: chain.steps.map(withoutSecrets) }));
+    await keep("workflows", clean);
+    setSaved(clean);
   }
   function save(): void {
-    const clean = steps.map(({ tool: id, options }) => {
-      const passwords = (toolById.get(id)!.fields ?? []).filter(({ kind }) => kind === "password").map((field) => [field.id, ""]);
-      return { tool: id, options: { ...options, ...Object.fromEntries(passwords) } };
-    });
-    void store([...saved.filter((chain) => chain.name !== name.trim()), { name: name.trim(), steps: clean }]);
+    void store([...saved.filter((chain) => chain.name !== name.trim()), { name: name.trim(), steps: steps.map(({ tool: id, options }) => ({ tool: id, options })) }]);
   }
   const open = (chain: Chain, title: string) => { setSteps(chain.steps.map(stepOf)); setName(title); };
   const move = (from: number, to: number) => setSteps(steps.toSpliced(from, 1).toSpliced(to, 0, steps[from]!));
@@ -75,7 +77,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
     return { files: made, notes: [...new Set(notes)] };
   });
 
-  if (run.result) return <Done run={run} onAgain={() => setFiles([])} />;
+  if (run.result) return <Done run={run} onAgain={() => { setFiles([]); setSteps(steps.map(withoutSecrets)); }} />;
   const last = steps.at(-1);
   const ended = last !== undefined && !givesPdf(toolById.get(last.tool)!, last.options);
   const broken = steps.findIndex((step, index) => index < steps.length - 1 && !givesPdf(toolById.get(step.tool)!, step.options));
@@ -106,7 +108,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
                   <button type="button" className="icon" aria-label={`Delete ${each.name}`} onClick={() => setSteps(steps.toSpliced(index, 1))}><Trash2 /></button>
                 </div>
                 {broken === index && <p role="alert" className="error">This step does not give a PDF, so it must be the last one.</p>}
-                {each.fields?.length ? <details><summary>Options</summary><Fields fields={each.fields} options={step.options} onChange={(options) => setSteps(steps.map((old) => (old.id === step.id ? { ...old, options } : old)))} /></details> : null}
+                {each.fields?.length ? <details open={secretsOf(each.id).length > 0}><summary>Options</summary><Fields fields={each.fields} options={step.options} onChange={(options) => setSteps(steps.map((old) => (old.id === step.id ? { ...old, options } : old)))} /></details> : null}
               </li>
             );
           })}
@@ -122,7 +124,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
             <input type="text" aria-label="Name of this workflow" placeholder="Name it" value={name} onChange={(event) => setName(event.target.value)} />
             <button className="button" disabled={!name.trim()}><Save aria-hidden /> Save</button>
             <button type="button" className="button quiet" onClick={() => { setSteps([]); setName(""); }}>Clear</button>
-            {saved.some((chain) => chain.name === name.trim()) && <small role="status">Saved on this device, without passwords.</small>}
+            {saved.some((chain) => chain.name === name.trim()) && <small role="status">Saved on this device, without passwords or certificates.</small>}
           </form>
         )}
       </section>

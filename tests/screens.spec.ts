@@ -16,6 +16,14 @@ async function result(page: Page): Promise<mupdf.PDFDocument> {
 const text = (document: mupdf.PDFDocument, page: number) => document.loadPage(page).toStructuredText("").asText();
 const titles = (document: mupdf.PDFDocument) => Array.from({ length: document.countPages() }, (_, page) => text(document, page).trim().split("\n")[0]);
 
+/** What the site keeps in this browser, as text. */
+const keptIn = (page: Page, change?: [key: string, value: unknown]) => page.evaluate(async (change) => {
+  const done = <T,>(request: IDBRequest<T>) => new Promise<T>((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
+  const store = (await done(indexedDB.open("everypdf", 1))).transaction("kept", "readwrite").objectStore("kept");
+  if (change) await done(store.put(change[1], change[0]));
+  return JSON.stringify(await done(store.getAll()), (_, value: unknown) => (value instanceof Uint8Array ? new TextDecoder().decode(value) : value));
+}, change);
+
 test("organize: drag, delete, turn, and keep links, fields and bookmarks", async ({ page, isMobile }) => {
   await page.goto("/organize-pdf");
   await give(page, pdf("a.pdf", makePdf(4)), pdf("b.pdf", makePdf(1, "Other")));
@@ -201,6 +209,12 @@ test("invoice: right sums, and the next one has the next number", async ({ page 
   expect(attached.join()).toContain("<ram:GrandTotalAmount>120.01</ram:GrandTotalAmount>");
   await press(page, "Start over");
   await expect(page.getByLabel("Invoice number")).toHaveValue("F-010");
+  await expect.poll(() => keptIn(page)).toMatch(/Dupont.*Martin/);
+  await page.getByText("More", { exact: true }).last().click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await press(page, "Forget my details");
+  await expect(page.getByRole("group", { name: "You" }).getByLabel("Name", { exact: true })).toHaveValue("");
+  await expect.poll(() => keptIn(page)).not.toMatch(/Dupont|Martin|FR32123456789|F-0/);
 });
 
 test("workflow: two tools in a row, kept for next time", async ({ page }) => {
@@ -218,6 +232,26 @@ test("workflow: two tools in a row, kept for next time", async ({ page }) => {
   const made = await result(page);
   expect(text(made, 1)).toContain("COPY");
   expect(made.loadPage(1).getWidgets()).toHaveLength(0);
+});
+
+test("workflow: the certificate and the password are never kept, even by a workflow saved before", async ({ page }) => {
+  await page.goto("/workflow");
+  await expect(page.getByRole("button", { name: /^Draft to share/ })).toBeVisible();
+  await keptIn(page, ["workflows", [{ name: "Old", steps: [{ tool: "certify-pdf", options: { certificate: { name: "old.p12", bytes: [1] }, password: "old-secret", reason: "Agreed", place: "" } }] }]]);
+  await page.reload();
+  await expect(page.getByRole("button", { name: /^Old/ })).toBeVisible();
+  await expect.poll(() => keptIn(page)).not.toMatch(/old\.p12|old-secret/);
+  await page.getByRole("button", { name: /^Old/ }).click();
+  await expect(page.getByLabel("Reason")).toHaveValue("Agreed");
+  const certificate = page.getByLabel("Certificate", { exact: true });
+  await expect(certificate).toHaveValue("");
+  await certificate.setInputFiles({ name: "new.p12", mimeType: "application/x-pkcs12", buffer: Buffer.from("key") });
+  await page.getByLabel("Password of the certificate").fill("new-secret");
+  await press(page, "Save");
+  await expect(page.getByText("Saved on this device, without passwords or certificates.")).toBeVisible();
+  const kept = await keptIn(page);
+  expect(kept).toContain("Agreed");
+  expect(kept).not.toMatch(/new\.p12|new-secret/);
 });
 
 test("write: the draft is still there after closing the page, and becomes a PDF", async ({ page, isMobile }) => {

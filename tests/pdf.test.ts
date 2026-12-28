@@ -215,8 +215,8 @@ describe("organize", () => {
     expect(textOf(files[0]!.bytes, 0)).toContain("Public");
   });
 
-  test("cropping says that the rest is only hidden", async () => {
-    const { notes } = await run("crop-pdf", [file(makePdf(1))], { frames: JSON.stringify([[0, 0, 100, 100]]), remove: false });
+  test.each([["crop-pdf", { frames: JSON.stringify([[0, 0, 100, 100]]), remove: false }], ["halve-pages", { cut: "auto" }]])("%s says that the rest is only hidden", async (tool, options) => {
+    const { notes } = await run(tool, [file(makePdf(1))], options);
     expect(notes!.join()).toMatch(/only hidden/);
   });
 

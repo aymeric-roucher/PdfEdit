@@ -39,7 +39,7 @@ export const CREATE: Record<string, Guide> = {
     title: "Free invoice generator with PDF and Factur-X",
     description: "Fill in an invoice and download it as a PDF, with taxes and totals computed. Can add the Factur-X or ZUGFeRD electronic version. Free, no account.",
     steps: ["Write your details and those of your customer.", "Add the lines with their price and tax.", "Turn on Electronic invoice if you need it, and press Create invoice."],
-    facts: ["The electronic version is a file inside the PDF, which accounting programs read by themselves.", "The invoice can be written in 5 languages.", "Your details, your customers and your last invoice are kept on this device for next time. They are not sent."],
+    facts: ["The electronic version is a file inside the PDF, which accounting programs read by themselves.", "The invoice can be written in 5 languages.", "Your details, your customers and your last invoice are kept on this device for next time. They are not sent, and Forget my details, under More, erases them."],
     questions: [
       ["What is Factur-X?", "A normal PDF invoice that also carries its data in XML. It is the same standard as ZUGFeRD in Germany."],
       ["Does it send the invoice to a tax platform?", "No. It makes the file, and you send it."],

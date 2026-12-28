@@ -113,7 +113,7 @@ export const ORGANIZE: Record<string, Guide> = {
     title: "Split PDF pages in half, for scanned books",
     description: "Cut double-page scans into single pages. Cut across the long side, or choose left and right or top and bottom. For books read from the right too. Free.",
     steps: ["Choose the PDF with double pages.", "Keep the automatic cut, or choose its direction.", "Press Split pages."],
-    facts: ["Each half becomes a page of its own, in the order of reading.", "The other half is hidden, not deleted: it is still in the file, and another program can show it.", "Right half first is for books in Arabic, Hebrew or Japanese, which start on the right."],
+    facts: ["Each half becomes a page of its own, in the order of reading.", "The other half is hidden, not deleted: it is still in the file, and another program can show it. To delete it, use Rasterize PDF on the result.", "Right half first is for books in Arabic, Hebrew or Japanese, which start on the right."],
     questions: [
       ["Is the cut always in the middle?", "Yes. If the fold is not in the middle of the scan, crop the pages first with Crop PDF."],
       ["Can I put the halves back together?", "Pages per sheet with 2 pages puts two pages side by side again."],

@@ -16,4 +16,5 @@ async function ask<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) =>
 }
 
 export const load = <T>(key: string): Promise<T | undefined> => ask("readonly", (store) => store.get(key));
+export const forget = (key: string): Promise<unknown> => ask("readwrite", (store) => store.delete(key));
 export const keep = (key: string, value: unknown): Promise<unknown> => ask("readwrite", (store) => store.put(value, key));

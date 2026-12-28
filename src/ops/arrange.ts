@@ -388,6 +388,7 @@ export const halve = eachPdf("-halves", (pdf, options) => {
     pdf.insertPage(index + 1, second);
   }
   rootOf(pdf).delete("PageLabels");
+  return "On each page, the other half is only hidden. It is still in the file, and another program can show it again. To delete it, turn the pages into pictures with Rasterize PDF.";
 });
 
 export const overlay: Op = (files, options, context) => {

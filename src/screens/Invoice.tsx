@@ -5,7 +5,7 @@ import { totals, UNITS, type Invoice, type Line, type NoTax, type Party } from "
 import type { InputFile, Tool } from "../types";
 import { readFiles } from "../ui/files";
 import { ActionBar, Done, useRun } from "./shared";
-import { keep, load } from "./storage";
+import { forget, keep, load } from "./storage";
 import "./Invoice.css";
 
 const COUNTRIES = "AD AE AF AG AI AL AM AO AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GT GU GW GY HK HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW".split(" ");
@@ -79,6 +79,11 @@ export default function InvoiceScreen({ tool }: { tool: Tool }) {
   const next = () => set({ number: nextNumber(invoice.number), date: localDay(), due: localDay(30), buyer: { ...EMPTY, country: invoice.seller.country }, lines: [newLine(invoice.lines.at(-1)!.tax)], discount: 0, reference: "" });
   if (run.result) return <Done run={run} onAgain={next} />;
 
+  const erase = () => {
+    if (!confirm("Erase your details, your customers and this invoice from this device?")) return;
+    setKept(start());
+    void forget("invoice");
+  };
   const create = () => run.run(async (report, signal) => {
     const result = await runTool(tool.id, [], { invoice: JSON.stringify(invoice), logo: kept.logo, electronic: kept.electronic, paper: kept.paper }, report, signal);
     if (invoice.buyer.name) setKept({ ...kept, clients: [invoice.buyer, ...kept.clients.filter(({ name }) => name !== invoice.buyer.name)].slice(0, 200) });
@@ -150,7 +155,7 @@ export default function InvoiceScreen({ tool }: { tool: Tool }) {
           <label>Language<select value={invoice.language} onChange={(event) => set({ language: event.target.value })}>{LANGUAGES.map(([code, name]) => <option key={code} value={code}>{name}</option>)}</select></label>
         </div>
         <div className="field toggle"><label htmlFor="electronic">Electronic invoice</label><input id="electronic" type="checkbox" role="switch" checked={kept.electronic} onChange={(event) => setKept({ ...kept, electronic: event.target.checked })} /><small>Adds the Factur-X data, also called ZUGFeRD, inside the PDF.</small></div>
-        <details><summary>More</summary><div className="field"><label htmlFor="invoice-paper">Paper</label><select id="invoice-paper" value={kept.paper} onChange={(event) => setKept({ ...kept, paper: event.target.value })}><option value="a4">A4</option><option value="letter">US Letter</option></select></div></details>
+        <details><summary>More</summary><div className="field"><label htmlFor="invoice-paper">Paper</label><select id="invoice-paper" value={kept.paper} onChange={(event) => setKept({ ...kept, paper: event.target.value })}><option value="a4">A4</option><option value="letter">US Letter</option></select></div><button type="button" className="button" onClick={erase}><Trash2 aria-hidden /> Forget my details</button></details>
         <ActionBar run={run} label={tool.action} disabled={!right} onAction={create} />
         <small>Your details, clients and last number stay on this device.</small>
       </div>
