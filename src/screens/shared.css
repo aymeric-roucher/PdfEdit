@@ -1,0 +1,20 @@
+.live-page { position: relative; background: white; box-shadow: 0 1px 4px #0003; flex: none; }
+.live-page > canvas { display: block; width: 100%; height: 100%; }
+
+.tool-bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; position: sticky; top: 0; z-index: 5; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; margin-bottom: 14px; }
+.tool-bar .gap { width: 1px; align-self: stretch; margin: 6px 4px; background: var(--line); }
+.tool-button { display: grid; justify-items: center; align-content: center; gap: 2px; min-width: 60px; min-height: 52px; padding: 4px 8px; border: 1px solid transparent; border-radius: 10px; background: none; cursor: pointer; }
+.tool-button span { font-size: 0.78rem; line-height: 1.15; white-space: nowrap; }
+.tool-button:hover:not(:disabled) { background: var(--soft); }
+.tool-button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
+
+.action-bar { position: sticky; bottom: 0; z-index: 5; margin-top: 16px; padding: 12px 12px max(12px, env(safe-area-inset-bottom)); background: var(--card); border: 1px solid var(--line); border-radius: 14px; text-align: center; box-shadow: 0 -4px 20px #0001; }
+.action-bar .error { margin-bottom: 8px; }
+.action-bar .progress { max-width: 420px; margin: 0 auto; }
+.back { margin-bottom: 16px; }
+.center-text { text-align: center; }
+
+@media (max-width: 860px) {
+  .action-bar { margin: 16px -8px 0; }
+  .action-bar .button.primary { flex: 1; }
+}

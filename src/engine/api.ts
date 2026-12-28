@@ -2,6 +2,7 @@ import * as Comlink from "comlink";
 import { OPS } from "../ops";
 import type { InputFile, Options, Result } from "../types";
 import { mupdf, openPdf, savePdf } from "./pdf";
+import { viewsApi } from "./views";
 
 export interface PdfSummary {
   pages: { width: number; height: number }[];
@@ -17,6 +18,7 @@ function get(key: string): mupdf.PDFDocument {
 }
 
 const api = {
+  ...viewsApi(get),
   /** Open a PDF to show its pages. The key is chosen by the caller, who closes it. */
   open(key: string, bytes: Uint8Array): PdfSummary {
     const document = openPdf(bytes);
@@ -54,6 +56,13 @@ const api = {
   },
   text(key: string, page: number): string {
     return get(key).loadPage(page).toStructuredText("preserve-whitespace").asText();
+  },
+  /** The text of a whole PDF. */
+  allText(bytes: Uint8Array): string {
+    const document = openPdf(bytes);
+    const text = Array.from({ length: document.countPages() }, (_, index) => document.loadPage(index).toStructuredText("preserve-whitespace").asText()).join("\n");
+    document.destroy();
+    return text;
   },
   async run(tool: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void): Promise<Result> {
     const load = OPS[tool];
