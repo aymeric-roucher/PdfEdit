@@ -1,0 +1,584 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import * as mupdf from "mupdf";
+import { beforeAll, describe, expect, test } from "vitest";
+import { pdfOps } from "../src/ops/pdf";
+import { toolById } from "../src/tools";
+import type { InputFile, Options, Result } from "../src/types";
+import { makePdf } from "./make-pdf";
+
+const FOLDER = "tmp/pdfops/tests";
+beforeAll(() => { mkdirSync(FOLDER, { recursive: true }); });
+
+const fixture = (name: string): InputFile => ({ name: `${name}.pdf`, bytes: new Uint8Array(readFileSync(`tests/fixtures/${name}.pdf`)) });
+const file = (bytes: Uint8Array, name = "sample.pdf"): InputFile => ({ name, bytes });
+
+async function run(tool: string, files: InputFile[], options: Options = {}): Promise<Result> {
+  const defaults = Object.fromEntries((toolById.get(tool)!.fields ?? []).map((field) => [field.id, field.default]));
+  return (await pdfOps[tool]!())(files, { ...defaults, ...options }, { progress: () => {} });
+}
+
+const open = (bytes: Uint8Array) => new mupdf.PDFDocument(bytes);
+const textOf = (bytes: Uint8Array, page: number) => open(bytes).loadPage(page).toStructuredText("preserve-whitespace").asText();
+const texts = (bytes: Uint8Array) => Array.from({ length: open(bytes).countPages() }, (_, page) => textOf(bytes, page).trim().split("\n")[0]);
+
+/** qpdf reads the result without a complaint. */
+let written = 0;
+function checked(bytes: Uint8Array, ...args: string[]): Uint8Array {
+  const path = `${FOLDER}/${process.pid}-${written++}.pdf`;
+  writeFileSync(path, bytes);
+  const { status, stdout, stderr } = spawnSync("qpdf", [...args, "--check", path], { encoding: "utf8" });
+  expect(status, `${stdout}${stderr}`).toBe(0);
+  return bytes;
+}
+const only = (result: Result, ...args: string[]): Uint8Array => {
+  expect(result.files).toHaveLength(1);
+  return checked(result.files[0]!.bytes, ...args);
+};
+
+/** The color of a page, from its top left corner, at a place given in points. */
+function look(bytes: Uint8Array, page = 0, scale = 1) {
+  const pixmap = open(bytes).loadPage(page).toPixmap([scale, 0, 0, scale, 0, 0], mupdf.ColorSpace.DeviceRGB, false);
+  const [data, width, height, stride] = [pixmap.getPixels().slice(), pixmap.getWidth(), pixmap.getHeight(), pixmap.getStride()];
+  return { data, width, height, at: (x: number, y: number) => [...data.subarray(Math.round(y * scale) * stride + Math.round(x * scale) * 3).subarray(0, 3)] };
+}
+function difference(one: Uint8Array, other: Uint8Array, page = 0): number {
+  const [a, b] = [look(one, page), look(other, page)];
+  expect([b.width, b.height]).toEqual([a.width, a.height]);
+  return a.data.reduce((sum, value, index) => sum + Math.abs(value - b.data[index]!), 0) / a.data.length;
+}
+const near = (value: number[], expected: number[], margin = 12) => value.forEach((part, index) => expect(Math.abs(part - expected[index]!), `${value} is not ${expected}`).toBeLessThanOrEqual(margin));
+
+/** A page 400 x 600 as it is seen, with a red square at its top left and "Top left" beside it, however it is turned and cropped in the file. */
+function turned(rotate: 0 | 90 | 180 | 270, [left, bottom]: [number, number] = [0, 0], count = 1): Uint8Array {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const [w, h] = rotate % 180 ? [600, 400] : [400, 600];
+  const matrix = { 0: [1, 0, 0, 1, left, bottom], 90: [0, 1, -1, 0, left + w, bottom], 180: [-1, 0, 0, -1, left + w, bottom + h], 270: [0, -1, 1, 0, left, bottom + h] }[rotate];
+  for (let page = 0; page < count; page++) {
+    const object = pdf.addPage([left - 100, bottom - 100, left + w + 100, bottom + h + 100], rotate, { Font: { F: font } }, `${matrix.join(" ")} cm 1 0 0 rg 0 580 20 20 re f 0 g BT /F 20 Tf 30 580 Td (Top left ${page + 1}) Tj ET BT /F 20 Tf 100 -50 Td (Cropped out) Tj ET`);
+    object.put("CropBox", [left, bottom, left + w, bottom + h]);
+    pdf.insertPage(-1, object);
+    pdf.loadPage(page).createLink([30, 0, 130, 20], "https://example.com/");
+  }
+  return pdf.saveToBuffer("compress=yes").asUint8Array().slice();
+}
+
+/** Something like a photo: soft shapes with a little noise. */
+function photo(width: number, height: number, colors: number): Uint8Array {
+  let seed = 7;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const data = new Uint8Array(width * height * colors);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) for (let color = 0; color < colors; color++) {
+    data[(y * width + x) * colors + color] = Math.max(0, Math.min(255, 120 + 70 * Math.sin(x / (90 + 40 * color)) * Math.cos(y / 130) + (color === 0 && (x - width / 2) ** 2 + (y - height / 2) ** 2 < (width / 5) ** 2 ? 60 : 0) + (random() - 0.5) * 12));
+  }
+  return data;
+}
+
+function pixmapOf(data: Uint8Array, width: number, height: number, colors: number): mupdf.Pixmap {
+  const pixmap = new mupdf.Pixmap({ 1: mupdf.ColorSpace.DeviceGray, 3: mupdf.ColorSpace.DeviceRGB, 4: mupdf.ColorSpace.DeviceCMYK }[colors]!, [0, 0, width, height], false);
+  pixmap.getPixels().set(data);
+  return pixmap;
+}
+
+type Picture = "photo" | "cmyk" | "masked" | "black" | "stencil" | "screenshot" | "indexed";
+
+/** One page with one picture of a kind, much finer than needed. */
+function pictured(kind: Picture): Uint8Array {
+  const pdf = new mupdf.PDFDocument();
+  const [width, height] = [1600, 1200];
+  const name = (value: string) => pdf.newName(value);
+  const base = { Type: name("XObject"), Subtype: name("Image"), Width: width, Height: height, BitsPerComponent: 8 };
+  let image: mupdf.PDFObject;
+  if (kind === "photo" || kind === "masked") {
+    image = pdf.addRawStream(pixmapOf(photo(width, height, 3), width, height, 3).asJPEG(95, false), { ...base, ColorSpace: name("DeviceRGB"), Filter: name("DCTDecode") });
+    if (kind === "masked") image.put("SMask", pdf.addStream(Uint8Array.from({ length: width * height }, (_, at) => (at % width < width / 2 ? 0 : 255)), { ...base, ColorSpace: name("DeviceGray") }));
+  } else if (kind === "cmyk") {
+    image = pdf.addStream(photo(width, height, 4), { ...base, ColorSpace: name("DeviceCMYK") });
+  } else if (kind === "screenshot" || kind === "indexed") {
+    const picture = (at: number) => { const [x, y] = [at % width, Math.floor(at / width)]; return y < 120 ? 2 : x % 200 < 40 && y % 60 < 12 ? 1 : 0; };
+    const palette = [[250, 250, 250], [20, 40, 90], [40, 120, 220]];
+    const indexes = Uint8Array.from({ length: width * height }, (_, at) => picture(at));
+    image = kind === "indexed"
+      ? pdf.addStream(indexes, { ...base, ColorSpace: [name("Indexed"), name("DeviceRGB"), 2, pdf.newByteString(palette.flat())] })
+      : pdf.addStream(Uint8Array.from([...indexes].flatMap((index) => palette[index]!)), { ...base, ColorSpace: name("DeviceRGB") });
+  } else {
+    const row = width / 8;
+    const bits = new Uint8Array(row * height).fill(255);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if ((x - 800) ** 2 + (y - 600) ** 2 < 400 ** 2 && (x + y) % 90 < 60) bits[y * row + (x >> 3)]! &= ~(128 >> (x & 7));
+    image = pdf.addStream(bits, kind === "black" ? { ...base, BitsPerComponent: 1, ColorSpace: name("DeviceGray") } : { ...base, BitsPerComponent: 1, ImageMask: true });
+  }
+  pdf.insertPage(-1, pdf.addPage([0, 0, 240, 200], 0, { XObject: { Im: image } }, "0.9 1 0.9 rg 0 0 240 200 re f 0.7 0 0 rg q 200 0 0 150 20 25 cm /Im Do Q"));
+  return pdf.saveToBuffer("compress=yes").asUint8Array().slice();
+}
+
+describe("organize", () => {
+  test("merge keeps links, fields, layers and bookmarks", async () => {
+    const latex = fixture("latex");
+    const { files, notes } = await run("merge-pdf", [file(makePdf(3, "First"), "one.pdf"), file(makePdf(300, "Second"), "two.pdf"), latex]);
+    const bytes = checked(files[0]!.bytes);
+    const pdf = open(bytes);
+    expect(pdf.countPages()).toBe(304);
+    expect([textOf(bytes, 0), textOf(bytes, 3), textOf(bytes, 302)].map((text) => text.split("\n")[0])).toEqual(["First 1", "Second 1", "Second 300"]);
+    expect(textOf(bytes, 303)).toBe(textOf(latex.bytes, 0));
+    const outline = pdf.loadOutline()!;
+    expect(outline.map(({ title, page, down }) => [title, page, down?.length ?? 0])).toEqual([["one", 0, 3], ["two", 3, 300], ["latex", 303, (open(latex.bytes).loadOutline() ?? []).length]]);
+    expect(outline[1]!.down![299]!.page).toBe(302);
+    expect(pdf.resolveLink(pdf.loadPage(3).getLinks()[0]!)).toBe(302);
+    const names = Array.from({ length: 4 }, (_, page) => pdf.loadPage(page).getWidgets()[0]!.getName());
+    expect(names).toEqual(["field1", "field2", "field3", "field1_2"]);
+    expect(notes!.join()).toContain("3 form fields of two.pdf");
+  });
+
+  test.each([
+    ["ranges", { by: "ranges", ranges: "1-3, 5, 7-6" }, [["Page 1", "Page 2", "Page 3"], ["Page 5"], ["Page 7", "Page 6"]]],
+    ["each page", { by: "ranges" }, Array.from({ length: 7 }, (_, page) => [`Page ${page + 1}`])],
+    ["every 3", { by: "every", every: 3 }, [["Page 1", "Page 2", "Page 3"], ["Page 4", "Page 5", "Page 6"], ["Page 7"]]],
+    ["text", { by: "text", text: "page 4" }, [["Page 1", "Page 2", "Page 3"], ["Page 4", "Page 5", "Page 6", "Page 7"]]],
+    ["bookmarks", { by: "bookmarks" }, Array.from({ length: 7 }, (_, page) => [`Page ${page + 1}`])],
+  ])("split by %s", async (_, options, expected) => {
+    const { files } = await run("split-pdf", [file(makePdf(7))], options);
+    expect(files.map(({ bytes }) => texts(checked(bytes)))).toEqual(expected);
+    expect(new Set(files.map(({ name }) => name)).size).toBe(files.length);
+  });
+
+  test("split by size stays under the size, and leaves out what other pages use", async () => {
+    const pdf = new mupdf.PDFDocument();
+    const images = Object.fromEntries(Array.from({ length: 6 }, (_, index) => [`Im${index}`, pdf.addImage(new mupdf.Image(pixmapOf(photo(500 + index, 400, 3), 500 + index, 400, 3).asJPEG(95, false)))]));
+    const shared = pdf.addObject({ XObject: images });
+    for (let page = 0; page < 6; page++) pdf.insertPage(-1, pdf.addPage([0, 0, 300, 300], 0, shared, `200 0 0 200 0 0 cm /Im${page} Do`));
+    const bytes = pdf.saveToBuffer("compress=yes").asUint8Array().slice();
+    const limit = (bytes.length / 6) * 2.5;
+    const { files } = await run("split-pdf", [file(bytes)], { by: "size", megabytes: limit / 1e6 });
+    expect(files.map((part) => open(checked(part.bytes)).countPages())).toEqual([2, 2, 2]);
+    for (const part of files) expect(part.bytes.length).toBeLessThanOrEqual(limit);
+  });
+
+  test("mix takes pages in turn", async () => {
+    const files = [file(makePdf(3, "Odd"), "a.pdf"), file(makePdf(3, "Even"), "b.pdf")];
+    expect(texts(only(await run("mix-pdf", files, { reverse: true })))).toEqual(["Odd 1", "Even 3", "Odd 2", "Even 2", "Odd 3", "Even 1"]);
+  });
+
+  test.each([0, 90, 180, 270] as const)("halve a page turned by %i", async (rotate) => {
+    const pdf = open(only(await run("halve-pages", [file(turned(rotate, [50, 70]))])));
+    expect(pdf.countPages()).toBe(2);
+    const bytes = pdf.saveToBuffer("").asUint8Array().slice();
+    const top = look(bytes, 0);
+    expect([top.width, top.height]).toEqual([400, 300]);
+    near(top.at(10, 10), [255, 0, 0]);
+    expect(textOf(bytes, 0)).toContain("Top left");
+    expect(textOf(bytes, 1)).not.toContain("Top left");
+    expect([pdf.loadPage(0).getLinks().length, pdf.loadPage(1).getLinks().length]).toEqual([1, 0]);
+  });
+
+  test.each([["2", 5], ["4", 3], ["6", 2], ["9", 1], ["16", 1]])("%s pages on each sheet", async (count, sheets) => {
+    const bytes = only(await run("pages-per-sheet", [file(makePdf(9))], { count, border: true }));
+    const pdf = open(bytes);
+    expect(pdf.countPages()).toBe(sheets);
+    expect(Array.from({ length: sheets }, (_, page) => textOf(bytes, page)).join().match(/Page \d/g)).toEqual(Array.from({ length: 9 }, (_, page) => `Page ${page + 1}`));
+    expect(pdf.loadOutline()![8]!.page).toBe(sheets - 1);
+    expect(pdf.resolveLink(pdf.loadPage(0).getLinks()[0]!)).toBe(sheets - 1);
+  });
+
+  test("booklet folds in the right order", async () => {
+    const bytes = only(await run("booklet", [file(makePdf(6))]));
+    expect(Array.from({ length: 4 }, (_, page) => textOf(bytes, page).match(/Page \d/g))).toEqual([["Page 1"], ["Page 2"], ["Page 6", "Page 3"], ["Page 4", "Page 5"]]);
+    const sheet = open(bytes).loadPage(0);
+    expect((sheet.search("Page 1", {})[0]![0]!)[0]).toBeGreaterThan(841 / 2);
+  });
+
+  test("poster shows each part once, with the overlap", async () => {
+    const bytes = only(await run("poster", [file(turned(90, [30, 40]))], { columns: 2, rows: 2 }));
+    expect(open(bytes).countPages()).toBe(4);
+    const first = look(bytes, 0);
+    const red = first.data.reduce((sum, _, at) => sum + (at % 3 === 0 && first.data[at]! > 200 && first.data[at + 1]! < 50 ? 1 : 0), 0);
+    expect(red).toBeGreaterThan(40 * 40);
+    expect(textOf(bytes, 0)).toContain("Top left");
+  });
+
+  test.each([["over", [0, 0, 255]], ["under", [255, 0, 0]]])("overlay %s", async (place, color) => {
+    const letterhead = new mupdf.PDFDocument();
+    letterhead.insertPage(-1, letterhead.addPage([0, 0, 200, 300], 0, {}, "0 0 1 rg 0 290 100 10 re f"));
+    const other = file(letterhead.saveToBuffer("").asUint8Array().slice(), "letterhead.pdf");
+    const bytes = only(await run("overlay-pdf", [file(turned(270, [20, 10], 2))], { overlay: other, place }));
+    for (const page of [0, 1]) {
+      near(look(bytes, page).at(5, 5), color as number[]);
+      near(look(bytes, page).at(190, 5), [0, 0, 255]);
+    }
+  });
+
+  test.each([0, 90, 180, 270] as const)("resize a page turned by %i", async (rotate) => {
+    const bytes = only(await run("resize-pages", [file(turned(rotate, [-50, 70]))], { paper: "a4", margin: 50 }));
+    const page = look(bytes);
+    expect([page.width, page.height]).toEqual([596, 842]);
+    const scale = Math.min(495.28 / 400, 741.89 / 600);
+    const [left, top] = [(595.28 - 400 * scale) / 2, (841.89 - 600 * scale) / 2];
+    near(page.at(left + 8, top + 8), [255, 0, 0]);
+    near(page.at(left - 4, top + 8), [255, 255, 255]);
+    expect(textOf(bytes, 0)).not.toContain("Cropped");
+    near(open(bytes).loadPage(0).getLinks()[0]!.getBounds(), [left + 30 * scale, top, left + 130 * scale, top + 20 * scale], 2);
+  });
+
+  test.each([["heading", {}, "Sales report 2024"], ["title", {}, "The/title"], ["first", {}, "ACME Ltd"], ["after", { word: "invoice number" }, "INV-0042"]])("rename by %s", async (by, options, expected) => {
+    const pdf = new mupdf.PDFDocument();
+    const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+    pdf.insertPage(-1, pdf.addPage([0, 0, 400, 400], 0, { Font: { F: font } }, "BT /F 10 Tf 20 380 Td (ACME Ltd) Tj ET BT /F 30 Tf 20 300 Td (Sales report) Tj 0 -34 Td (2024) Tj ET BT /F 10 Tf 20 200 Td (Invoice number: INV-0042) Tj ET"));
+    pdf.setMetaData("info:Title", "The/title");
+    const sample = file(pdf.saveToBuffer("").asUint8Array().slice());
+    const { files } = await run("rename-pdf", [sample, sample], { by, ...options });
+    expect(files.map(({ name }) => name)).toEqual([`${expected.replace("/", " ")}.pdf`, `${expected.replace("/", " ")} (2).pdf`]);
+  });
+});
+
+describe("stamps", () => {
+  const TURNS = ([0, 90, 180, 270] as const).flatMap((rotate) => [[rotate, [0, 0]], [rotate, [-30, 45]]] as [0 | 90 | 180 | 270, [number, number]][]);
+
+  test.each(TURNS)("page numbers are upright on a page turned by %i and cropped at %j", async (rotate, origin) => {
+    const bytes = only(await run("page-numbers", [file(turned(rotate, origin, 3))], { format: "Page {n} of {total}", position: "bottom-right", size: 12, margin: 20 }));
+    const page = open(bytes).loadPage(1);
+    const [quad] = page.search("Page 2 of 3", {})[0]!;
+    const [left, top, right, , , bottom] = quad!;
+    expect(right).toBeGreaterThan(left); // written from left to right
+    expect(bottom).toBeGreaterThan(top);
+    near([right!, bottom!], [380, 580], 4);
+  });
+
+  test.each([
+    ["accents", "Café Łódź ğüş ñ €"], ["Cyrillic", "Черновик їжак"], ["Greek", "Αντίγραφο Ώρα"], ["Chinese", "草稿 機密"], ["Japanese and Korean", "ひらがな 한국어"],
+  ])("header with %s", async (_, header) => {
+    const bytes = only(await run("header-footer", [file(turned(0))], { header, footer: "{file} {n}/{total}" }));
+    expect(textOf(bytes, 0).normalize("NFC")).toContain(header);
+    expect(textOf(bytes, 0)).toContain("sample 1/1");
+    expect(bytes.length).toBeLessThan(60_000); // only the letters used
+  });
+
+  test("letters that cannot be written are refused", async () => {
+    await expect(run("header-footer", [file(turned(0))], { header: "سري" })).rejects.toThrow(/cannot be written/);
+  });
+
+  test("Bates numbers go on across files", async () => {
+    const { files, notes } = await run("bates-numbering", [file(makePdf(2), "a.pdf"), file(makePdf(2), "b.pdf")], { prefix: "ABC-", start: 9 });
+    expect(files.flatMap(({ bytes }) => [0, 1].map((page) => /ABC-\d+/.exec(textOf(checked(bytes), page))?.[0]))).toEqual(["ABC-000009", "ABC-000010", "ABC-000011", "ABC-000012"]);
+    expect(notes).toContain("b.pdf: ABC-000011 to ABC-000012");
+  });
+
+  test.each([["over", {}], ["under", { place: "under" }], ["tiled", { tile: true }], ["huge", { size: 200 }]])("watermark %s, then removed", async (_, options) => {
+    for (const rotate of [0, 90] as const) {
+      const before = turned(rotate, [10, 20], 3);
+      const marked = only(await run("watermark-pdf", [file(before)], { text: "SECRET", ...options }));
+      expect(textOf(marked, 1)).toMatch(/SECRET/);
+      expect(difference(before, marked, 1)).toBeGreaterThan(0.2);
+      const clean = only(await run("remove-watermark", [file(marked)]));
+      expect(difference(before, clean, 1)).toBe(0);
+      expect(textOf(clean, 1)).toBe(textOf(before, 1));
+    }
+  });
+
+  test("watermark with a picture", async () => {
+    const image: InputFile = { name: "logo.png", bytes: pixmapOf(new Uint8Array(100 * 50 * 3).fill(0).map((_, at) => (at % 3 === 2 ? 255 : 0)), 100, 50, 3).asPNG().slice() };
+    const bytes = only(await run("watermark-pdf", [file(turned(180, [5, 5]))], { source: "image", image, scale: 50, angle: 0, opacity: 100 }));
+    near(look(bytes).at(200, 300), [0, 0, 255]);
+    near(look(bytes).at(110, 260), [0, 0, 255]);
+    near(look(bytes).at(110, 240), [255, 255, 255]);
+  });
+
+  test.each([
+    ["repeated and slanted", (font: string) => `q /Gs gs 0.7 0.7 -0.7 0.7 100 100 cm BT /${font} 50 Tf (DRAFT) Tj ET Q`, ""],
+    ["by its text", (font: string) => `BT /${font} 50 Tf 100 100 Td (DRAFT) Tj ET`, "Draft"],
+    ["inside other text", (font: string) => `BT /${font} 20 Tf 100 100 Td (Kept line) Tj 0 40 Td (DRAFT) Tj 0 40 Td (Also kept) Tj ET`, "draft"],
+  ])("remove a watermark %s", async (_, mark, text) => {
+    const pdf = new mupdf.PDFDocument();
+    const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+    for (let page = 0; page < 3; page++) pdf.insertPage(-1, pdf.addPage([0, 0, 400, 400], 0, { Font: { F: font }, ExtGState: { Gs: { ca: 0.4 } } }, `BT /F 12 Tf 20 380 Td (Company header) Tj ET BT /F 12 Tf 20 350 Td (A draft of page ${page + 1}) Tj ET ${mark("F")}`));
+    const bytes = only(await run("remove-watermark", [file(pdf.saveToBuffer("").asUint8Array().slice())], { text }));
+    for (const page of [0, 1, 2]) {
+      expect(textOf(bytes, page)).toContain("Company header");
+      expect(textOf(bytes, page)).toContain(`A draft of page ${page + 1}`);
+      expect(textOf(bytes, page)).not.toContain("DRAFT");
+      if (mark("F").includes("Kept")) expect(textOf(bytes, page)).toMatch(/Kept line[^]*Also kept|Also kept[^]*Kept line/);
+    }
+  });
+
+  test("nothing to remove is said", async () => {
+    await expect(run("remove-watermark", [fixture("latex")])).rejects.toThrow(/No watermark/);
+  });
+
+  test.each([["horizontal", 390, 10], ["vertical", 10, 590]])("flip %s", async (direction, x, y) => {
+    for (const rotate of [0, 90, 180, 270] as const) near(look(only(await run("flip-pdf", [file(turned(rotate, [12, 34]))], { direction }))).at(x, y), [255, 0, 0]);
+  });
+
+  test("opening view", async () => {
+    const root = open(only(await run("viewer-preferences", [file(makePdf(2))], { layout: "TwoPageRight", mode: "UseOutlines" }))).getTrailer().get("Root");
+    expect([root.get("PageLayout"), root.get("PageMode"), root.get("ViewerPreferences", "DisplayDocTitle")].map(String)).toEqual(["/TwoPageRight", "/UseOutlines", "true"]);
+  });
+});
+
+describe("colors", () => {
+  /** A red band, a gray band, a blue picture and black text. */
+  function colored(): Uint8Array {
+    const pdf = new mupdf.PDFDocument();
+    const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+    const image = pdf.addImage(new mupdf.Image(pixmapOf(Uint8Array.from({ length: 30000 }, (_, at) => [30, 60, 200][at % 3]!), 100, 100, 3)));
+    pdf.insertPage(-1, pdf.addPage([0, 0, 300, 300], 0, { Font: { F: font }, XObject: { Im: image } }, "1 0 0 rg 0 200 300 100 re f 0.6 g 0 150 300 50 re f q 100 0 0 100 0 0 cm /Im Do Q 0 0 0 rg BT /F 40 Tf 120 50 Td (Words) Tj ET 200 100 60 30 re f"));
+    return pdf.saveToBuffer("compress=yes").asUint8Array().slice();
+  }
+  const places = { red: [150, 50], gray: [150, 125], blue: [50, 250], white: [290, 290], black: [230, 185] } as const;
+
+  test.each([
+    ["grayscale-pdf", {}, { red: [129, 129, 129], gray: [153, 153, 153], blue: [85, 85, 85], white: [255, 255, 255], black: [0, 0, 0] }, 25],
+    ["invert-pdf", {}, { red: [0, 255, 255], gray: [102, 102, 102], blue: [225, 195, 55], white: [0, 0, 0], black: [255, 255, 255] }, 3],
+    ["adjust-colors", { contrast: 50 }, { red: [255, 0, 0], gray: [178, 178, 178], blue: [0, 0, 255], white: [255, 255, 255], black: [0, 0, 0] }, 6],
+    ["adjust-colors", { contrast: -50 }, { red: [204, 51, 51], gray: [143, 143, 143], white: [204, 204, 204], black: [51, 51, 51] }, 3],
+    ["adjust-colors", { brightness: 50 }, { red: [255, 0, 0], gray: [204, 204, 204], white: [255, 255, 255], black: [0, 0, 0] }, 3],
+    ["adjust-colors", { brightness: -50 }, { gray: [96, 96, 96], white: [159, 159, 159] }, 3],
+    ["adjust-colors", { saturation: -100 }, { red: [77, 77, 77], gray: [153, 153, 153], white: [255, 255, 255] }, 3],
+    ["pdf-to-cmyk", {}, { red: [237, 28, 36], gray: [153, 153, 153], white: [255, 255, 255], black: [30, 30, 30] }, 35],
+  ])("%s %j", async (tool, options, expected, margin) => {
+    const bytes = only(await run(tool, [file(colored())], options));
+    const page = look(bytes);
+    for (const [name, color] of Object.entries(expected)) near(page.at(...(places[name as keyof typeof places] as unknown as [number, number])), color, margin);
+    expect(textOf(bytes, 0)).toContain("Words");
+  });
+
+  test("print-ready pages have no other color than CMYK, and black text uses only black ink", async () => {
+    const pdf = open(only(await run("pdf-to-cmyk", [file(colored())])));
+    const content = pdf.findPage(0).get("Contents").readStream().asString();
+    expect(content).not.toMatch(/\brg\b|\bRG\b/);
+    expect(content).toMatch(/(^|\s)0 g\b|0 0 0 1 k\b/);
+    const image = pdf.findPage(0).getInheritable("Resources").get("XObject").asJS() as object;
+    expect(JSON.stringify(image)).not.toContain("DeviceRGB");
+  });
+
+  test.each([["rasterize-pdf", 3], ["scanned-look", 40]])("%s leaves pictures only", async (tool, margin) => {
+    for (const sample of [file(turned(90, [20, 30], 2)), fixture("chrome")]) {
+      const bytes = only(await run(tool, [sample]));
+      expect(texts(bytes).join("")).toBe("");
+      expect(difference(sample.bytes, bytes)).toBeLessThan(margin);
+    }
+  });
+
+  test("outlines keep the look without fonts", async () => {
+    const sample = fixture("latex");
+    const bytes = only(await run("text-to-outlines", [sample]));
+    expect(textOf(bytes, 0).trim()).toBe("");
+    expect(execFileSync("pdffonts", ["-"], { input: bytes, encoding: "utf8" }).trim().split("\n")).toHaveLength(2);
+    expect(difference(sample.bytes, bytes)).toBeLessThan(2);
+  });
+
+  test.each([["all", 0, 0], ["fields", 0, 1], ["annotations", 1, 0]])("flatten %s", async (what, fields, annotations) => {
+    const pdf = open(makePdf(1));
+    pdf.loadPage(0).createAnnotation("Square").setRect([100, 300, 200, 400]);
+    const bytes = only(await run("flatten-pdf", [file(pdf.saveToBuffer("").asUint8Array().slice())], { what }));
+    const page = open(bytes).loadPage(0);
+    expect([page.getWidgets().length, page.getAnnotations().length, page.getLinks().length]).toEqual([fields, annotations, 1]);
+    if (!fields) expect(textOf(bytes, 0)).toContain("value 1");
+  });
+});
+
+describe("compress", () => {
+  test.each<[Picture, number, number]>([["photo", 0.12, 4], ["cmyk", 0.05, 5], ["masked", 0.12, 4], ["black", 0.9, 5], ["stencil", 0.9, 5], ["screenshot", 1, 4], ["indexed", 1, 4]])("a %s gets smaller and looks the same", async (kind, share, margin) => {
+    const before = pictured(kind);
+    const bytes = only(await run("compress-pdf", [file(before)]));
+    expect(bytes.length).toBeLessThan(before.length * share);
+    expect(difference(before, bytes)).toBeLessThan(margin);
+  });
+
+  test.each(["chrome", "latex", "libreoffice", "macos"])("%s looks the same, and is never larger", async (name) => {
+    const sample = fixture(name);
+    const bytes = only(await run("compress-pdf", [sample], { level: "light" }));
+    expect(bytes.length).toBeLessThanOrEqual(sample.bytes.length);
+    expect(textOf(bytes, 0)).toBe(textOf(sample.bytes, 0));
+    expect(difference(sample.bytes, bytes)).toBeLessThan(0.5);
+    const again = await run("compress-pdf", [file(bytes)], { level: "light" });
+    expect(again.files[0]!.bytes.length).toBeLessThanOrEqual(bytes.length);
+  });
+
+  test("reaches a size, or says how close it came", async () => {
+    const before = pictured("photo");
+    const reached = await run("compress-pdf", [file(before)], { level: "target", megabytes: 0.05 });
+    expect(only(reached).length).toBeLessThanOrEqual(50_000);
+    expect(only(reached).length).toBeGreaterThan(10_000);
+    const impossible = await run("compress-pdf", [file(before)], { level: "target", megabytes: 0.0005 });
+    expect(impossible.notes!.join()).toMatch(/cannot go down/);
+  });
+});
+
+describe("files", () => {
+  test("repair a file cut in the middle and one without its index", async () => {
+    const whole = makePdf(5);
+    const noIndex = new Uint8Array(Buffer.from(Buffer.from(whole).toString("latin1").replace(/startxref\s+\d+/, "startxref\n999999"), "latin1"));
+    expect(texts(only(await run("repair-pdf", [file(noIndex)])))).toEqual(["Page 1", "Page 2", "Page 3", "Page 4", "Page 5"]);
+    const cut = await run("repair-pdf", [file(whole.slice(0, whole.length * 0.97))]);
+    expect(open(only(cut)).countPages()).toBeGreaterThan(0);
+    await expect(run("repair-pdf", [file(new TextEncoder().encode("%PDF-1.4 nothing here"))])).rejects.toThrow(/cannot be recovered/);
+  });
+
+  test("optimize for web", async () => {
+    const bytes = only(await run("web-optimize", [file(makePdf(20))]));
+    writeFileSync(`${FOLDER}/web.pdf`, bytes);
+    expect(execFileSync("qpdf", ["--check-linearization", `${FOLDER}/web.pdf`], { encoding: "utf8" })).toContain("no linearization errors");
+  });
+
+  test.each(["1", "2", "3"])("PDF/A-%s", async (level) => {
+    for (const sample of [fixture("latex"), fixture("chrome"), file(makePdf(2))]) {
+      const { files, notes } = await run("pdf-to-pdfa", [sample], { level });
+      const bytes = checked(files[0]!.bytes);
+      expect(notes!.join()).toContain("has none");
+      const pdf = open(bytes);
+      const root = pdf.getTrailer().get("Root");
+      expect(root.get("Metadata").readStream().asString()).toMatch(new RegExp(`pdfaid:part(>|=['"])${level}`));
+      expect(root.get("OutputIntents", 0, "S").toString()).toBe("/GTS_PDFA1");
+      expect(root.get("OutputIntents", 0, "DestOutputProfile").readStream().getLength()).toBeGreaterThan(1000);
+      const fonts = execFileSync("pdffonts", ["-"], { input: bytes, encoding: "utf8" }).trim().split("\n").slice(2);
+      expect(fonts.length).toBeGreaterThan(0);
+      for (const font of fonts) expect(font).toMatch(/ yes (yes|no ) (yes|no )\s+\d+\s+\d+$/);
+      expect(textOf(bytes, 0).replace(/\s/g, "")).toContain(textOf(sample.bytes, 0).replace(/\s/g, ""));
+      const { report } = await run("check-pdfa", [file(bytes)]);
+      expect(report![0]!.rows[0]![1]).toContain(`PDF/A-${level}b, and no common problem`);
+    }
+  });
+
+  test("check-pdfa finds the problems", async () => {
+    const pdf = open(makePdf(1));
+    pdf.getTrailer().get("Root").put("OpenAction", { S: pdf.newName("JavaScript"), JS: pdf.newString("app.alert(1)") });
+    const { report, notes } = await run("check-pdfa", [file(pdf.saveToBuffer("").asUint8Array().slice())]);
+    const rows = Object.fromEntries(report![0]!.rows);
+    expect(rows).toMatchObject({ Result: "Not PDF/A", Metadata: "Missing", "No scripts or forbidden actions": "JavaScript", Form: "Relies on the reader to draw its fields" });
+    expect(notes!.join()).toContain("not a full validation");
+  });
+
+  test("extract images as they were, with their transparency", async () => {
+    const [jpeg, png] = await Promise.all((["photo", "masked"] as const).map((kind) => run("extract-images", [file(pictured(kind))])));
+    expect(jpeg!.files.map(({ name }) => name)).toEqual(["sample-page-1.jpg"]);
+    expect(jpeg!.files[0]!.bytes).toEqual(pixmapOf(photo(1600, 1200, 3), 1600, 1200, 3).asJPEG(95, false).slice());
+    const pixmap = new mupdf.Image(png!.files[0]!.bytes);
+    expect([pixmap.getWidth(), pixmap.getHeight()]).toEqual([1600, 1200]);
+    const page = new mupdf.PDFDocument();
+    page.insertPage(-1, page.addPage([0, 0, 160, 120], 0, { XObject: { Im: page.addImage(pixmap) } }, "0 1 0 rg 0 0 160 120 re f 160 0 0 120 0 0 cm /Im Do"));
+    const seen = look(page.saveToBuffer("").asUint8Array().slice());
+    near(seen.at(20, 60), [0, 255, 0]);
+    expect(seen.at(120, 60)[1]).toBeLessThan(220);
+    await expect(run("extract-images", [file(makePdf(1))])).rejects.toThrow(/no pictures/);
+  });
+
+  test("extract attachments", async () => {
+    const pdf = open(makePdf(1));
+    const now = new Date();
+    pdf.insertEmbeddedFile("données.csv", pdf.addEmbeddedFile("données.csv", "text/csv", "a,b", now, now));
+    const { files } = await run("extract-attachments", [file(pdf.saveToBuffer("").asUint8Array().slice())]);
+    expect(files.map(({ name, type, bytes }) => [name, type, new TextDecoder().decode(bytes)])).toEqual([["données.csv", "text/csv", "a,b"]]);
+    await expect(run("extract-attachments", [file(makePdf(1))])).rejects.toThrow(/No file/);
+  });
+
+  test("search ignores accents, capitals and line ends", async () => {
+    const { report } = await run("search-pdfs", [file(makePdf(3)), fixture("latex")], { text: "PÂGE 2" });
+    expect(report).toHaveLength(1);
+    expect(report![0]!.rows).toHaveLength(1);
+    expect(report![0]!.rows[0]).toEqual(["Page 2", expect.stringContaining("Page 2")]);
+  });
+
+  test("information", async () => {
+    const rows = Object.fromEntries((await run("pdf-info", [file(makePdf(3))])).report![0]!.rows);
+    expect(rows).toMatchObject({ Pages: "3", "Page size": "210 × 297 mm (A4)", Bookmarks: "3", Links: "1", "Form fields": "3", Security: "None. Anyone can open, print and change it" });
+  });
+
+  test.each(["png", "svg", "pdf"])("QR code as %s", async (format) => {
+    const { files } = await run("qr-code", [], { text: "https://example.com/é", format, color: "#103050" });
+    writeFileSync(`${FOLDER}/qr.${format}`, files[0]!.bytes);
+    expect(files[0]!.name).toBe(`qr-code.${format}`);
+    if (format === "svg") {
+      // The first row of the corner is seven dark squares, after four of border.
+      expect(new TextDecoder().decode(files[0]!.bytes)).toMatch(/fill="#103050" d="M4 4h7v1h-7z/);
+      return;
+    }
+    const document = mupdf.Document.openDocument(files[0]!.bytes, files[0]!.type);
+    const [left, top, right] = document.loadPage(0).getBounds();
+    const side = 300;
+    const scale = side / (right - left);
+    const pixmap = document.loadPage(0).toPixmap([scale, 0, 0, scale, -left * scale, -top * scale], mupdf.ColorSpace.DeviceRGB, false);
+    const at = (x: number, y: number) => [...pixmap.getPixels().subarray(y * pixmap.getStride() + x * 3, y * pixmap.getStride() + x * 3 + 3)];
+    near(at(2, 2), [255, 255, 255], 2);
+    // The corner of a code is a dark square, after four squares of border, in 25 + 8 or 29 + 8 squares.
+    near(at(Math.round((4.5 / 33) * side), Math.round((4.5 / 33) * side)), [16, 48, 80], 2);
+  });
+});
+
+describe("security", () => {
+  test.each<[string, Options, string[], string[]]>([
+    ["a password", { password: "a,b é" }, ["--password=a,b é"], []],
+    ["restrictions only", { print: false, copy: false }, [], ["print low resolution: not allowed", "extract for any purpose: not allowed", "modify anything: allowed"]],
+    ["no changes", { password: "x", owner: "y", modify: false }, ["--password=x"], ["modify anything: not allowed", "print high resolution: allowed"]],
+  ])("protect with %s, then unlock", async (_, options, args, rights) => {
+    const { files, notes } = await run("protect-pdf", [file(makePdf(2))], options);
+    writeFileSync(`${FOLDER}/protected.pdf`, files[0]!.bytes);
+    const facts = execFileSync("qpdf", ["--show-encryption", ...args, `${FOLDER}/protected.pdf`], { encoding: "utf8" });
+    for (const right of ["file encryption method: AESv3", ...rights]) expect(facts).toContain(right);
+    const locked = open(files[0]!.bytes);
+    expect(locked.needsPassword()).toBe(Boolean(options.password));
+    if (options.password) {
+      await expect(run("unlock-pdf", files)).rejects.toThrow(/password/);
+      return;
+    }
+    expect(notes!.join()).toMatch(/chosen for you: \S{24} /);
+    const free = only(await run("unlock-pdf", files));
+    expect(open(free).getTrailer().get("Encrypt").isNull()).toBe(true);
+  });
+
+  test("remove metadata", async () => {
+    const pdf = open(makePdf(1));
+    pdf.setMetaData("info:Author", "Jane Secret");
+    const root = pdf.getTrailer().get("Root");
+    root.put("Metadata", pdf.addStream("<x>Jane Secret</x>", { Type: pdf.newName("Metadata"), Subtype: pdf.newName("XML") }));
+    root.put("OpenAction", { S: pdf.newName("JavaScript"), JS: pdf.newString("Secret()") });
+    const now = new Date();
+    pdf.insertEmbeddedFile("Secret.txt", pdf.addEmbeddedFile("Secret.txt", "text/plain", "Secret", now, now));
+    const jpeg = pixmapOf(photo(64, 64, 3), 64, 64, 3).asJPEG(90, false).slice();
+    const exif = new TextEncoder().encode("Exif\0\0Secret place");
+    const tagged = Uint8Array.from([...jpeg.subarray(0, 2), 0xff, 0xe1, 0, exif.length + 2, ...exif, ...jpeg.subarray(2)]);
+    const image = pdf.addRawStream(tagged, { Type: pdf.newName("XObject"), Subtype: pdf.newName("Image"), Width: 64, Height: 64, BitsPerComponent: 8, ColorSpace: pdf.newName("DeviceRGB"), Filter: pdf.newName("DCTDecode") });
+    pdf.findPage(0).get("Resources").put("XObject", { Im: image });
+    const before = pdf.saveToBuffer("").asUint8Array().slice();
+    expect(Buffer.from(before).toString("latin1")).toContain("Secret");
+    const result = await run("remove-metadata", [file(before)]);
+    const bytes = only(result);
+    const plain = execFileSync("mutool", ["clean", "-d", "-a", `${FOLDER}/${process.pid}-${written - 1}.pdf`, "-"], { maxBuffer: 1e8 }).toString("latin1");
+    expect(plain).not.toMatch(/Secret|CreationDate|Producer/);
+    expect(textOf(bytes, 0)).toContain("Page 1");
+    expect(result.notes!.join()).toContain("1 script or action, 1 attached file, camera data in 1 picture");
+  });
+
+  test.each([[false, 1], [true, 0]])("remove annotations, links too: %s", async (links, left) => {
+    const pdf = open(makePdf(1));
+    pdf.loadPage(0).createAnnotation("Highlight").setQuadPoints([[60, 60, 200, 60, 60, 100, 200, 100]]);
+    const page = open(only(await run("remove-annotations", [file(pdf.saveToBuffer("").asUint8Array().slice())], { links }))).loadPage(0);
+    expect([page.getAnnotations().length, page.getLinks().length, page.getWidgets().length]).toEqual([0, left, 1]);
+  });
+
+  /** A certificate file as OpenSSL makes it. */
+  function certificate(name: string): InputFile {
+    const path = `${FOLDER}/${name}`;
+    execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${path}.key`, "-out", `${path}.crt`, "-days", "30", "-subj", `/CN=${name}/O=Acme`], { stdio: "pipe" });
+    execFileSync("openssl", ["pkcs12", "-export", "-inkey", `${path}.key`, "-in", `${path}.crt`, "-out", `${path}.p12`, "-passout", "pass:open"], { stdio: "pipe" });
+    return { name: `${name}.p12`, bytes: new Uint8Array(readFileSync(`${path}.p12`)) };
+  }
+
+  test("sign twice, check, and notice a change", async () => {
+    const [jane, joe] = [certificate("Jane"), certificate("Joe")];
+    const once = only(await run("certify-pdf", [file(makePdf(2))], { certificate: jane, password: "open", reason: "I agree", place: "Orléans" }));
+    writeFileSync(`${FOLDER}/signed.pdf`, once);
+    expect(execFileSync("pdfsig", ["-nocert", `${FOLDER}/signed.pdf`], { encoding: "utf8" })).toMatch(/Signature Validation: Signature is Valid\.[^]*|Total document signed/);
+    const first = Object.fromEntries((await run("verify-signatures", [file(once)])).report![0]!.rows);
+    expect(first).toMatchObject({ Result: "Valid. The part that was signed has not changed.", "Signed by": "Jane, Acme", Reason: "I agree", Place: "Orléans", "Added since": "Nothing", Certificate: expect.stringContaining("Self-signed") });
+
+    const twice = only(await run("certify-pdf", [file(once)], { certificate: joe, password: "open" }));
+    const both = (await run("verify-signatures", [file(twice)])).report!.map(({ title, rows }) => [title, rows[0]![1].slice(0, 5), rows.find(([name]) => name === "Added since")![1].slice(0, 9)]);
+    expect(both).toEqual([["Signature 1, Jane, Acme", "Valid", "Something"], ["Signature 2, Joe, Acme", "Valid", "Nothing"]]);
+
+    const changed = once.slice();
+    const at = Buffer.from(once).indexOf("(value 1)");
+    expect(at).toBeGreaterThan(0);
+    changed[at + 1] = 86;
+    expect((await run("verify-signatures", [file(changed)])).report![0]!.rows[0]![1]).toMatch(/^NOT VALID. The document was changed/);
+    await expect(run("certify-pdf", [file(once)], { certificate: jane, password: "wrong" })).rejects.toThrow(/not the password/);
+  });
+});
