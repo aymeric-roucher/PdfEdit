@@ -217,8 +217,8 @@ export const TOOLS: Tool[] = [
   { id: "xls-to-xlsx", name: "XLS to XLSX", group: "Create", accept: [".xls"], action: "Convert", blurb: "Bring the values and formulas of old Excel files into the new format." },
 
   // Smart
-  { id: "chat-pdf", name: "Chat with PDF", group: "Smart", accept: PDF, max: 1, action: "Ask", screen: "chat", mode: "chat", also: ["ai", "ask", "assistant", "question"], blurb: "Ask questions about a PDF. The model runs on your device." },
-  { id: "summarize-pdf", name: "Summarize PDF", group: "Smart", accept: PDF, max: 1, action: "Summarize", screen: "chat", mode: "summary", also: ["ai", "summary", "tldr"], blurb: "Get the main points. The model runs on your device." },
+  { id: "chat-pdf", name: "Chat with PDF", group: "Smart", accept: PDF, max: 1, action: "Ask", screen: "chat", mode: "chat", also: ["ai", "ask", "assistant", "question"], blurb: "Ask questions and see the passages that answer them." },
+  { id: "summarize-pdf", name: "Summarize PDF", group: "Smart", accept: PDF, max: 1, action: "Summarize", screen: "chat", mode: "summary", also: ["ai", "summary", "tldr"], blurb: "Get the main sentences of each part, with their page." },
   { id: "quiz-pdf", name: "Quiz and flashcards", group: "Smart", accept: PDF, max: 1, action: "Create", screen: "chat", mode: "quiz", also: ["ai", "study", "question generator"], blurb: "Turn a PDF into questions to study with." },
   { id: "mind-map", name: "Mind map", group: "Smart", accept: PDF, max: 1, action: "Create", screen: "chat", mode: "map", also: ["ai", "diagram"], blurb: "See the ideas of a PDF as a map." },
   { id: "translate-pdf", name: "Translate PDF", group: "Smart", accept: PDF, max: 1, action: "Translate", screen: "translate", also: ["language", "ai"], blurb: "Translate a PDF and keep its layout. The model runs on your device." },

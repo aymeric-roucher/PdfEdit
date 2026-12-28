@@ -3,7 +3,7 @@
 .side-page > .row { justify-content: center; }
 .side-page .close { display: none; }
 .side-stage { max-height: calc(100dvh - 110px); overflow: auto; border-radius: 6px; }
-.side-page .mark { position: absolute; border-radius: 3px; background: #ffcf3f66; outline: 2px solid #d99a00; scroll-margin: 80px; }
+.side-page .mark { position: absolute; border-radius: 3px; background: color-mix(in srgb, var(--marker) 40%, transparent); outline: 2px solid var(--marker); scroll-margin: 80px; }
 
 @media (max-width: 860px) {
   .beside { grid-template-columns: minmax(0, 1fr); }

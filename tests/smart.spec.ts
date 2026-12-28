@@ -127,13 +127,37 @@ test("reads aloud one sentence after the other, and shows it on the page", async
   expect(await page.evaluate(() => (window as unknown as { said: string[] }).said)).toEqual(["Local: The first sentence is here.", "Local: The second one is not far."]);
 });
 
+test("answers with the document's own words, without any download", async ({ page }) => {
+  await page.context().route(/huggingface\.co/, (route) => { throw new Error(`Asked for ${route.request().url()}`); });
+  const facts = ["The Suez Canal opened on 17 November 1869 after ten years of work by many people.", "In 2021, the Suez Canal was blocked for six days by the ship Ever Given, from Panama.", "Ferdinand de Lesseps obtained the right to dig the Suez Canal from Said Pasha in 1854."];
+  const buffer = await printed(page, `<h1>The Suez Canal</h1><h2>Opening</h2><p>${facts[0]}</p><h2>Incidents</h2><p>${facts[1]}</p><h2 style="break-before: page">Origins</h2><p>${facts[2]}</p>`);
+  await page.goto("/chat-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "canal.pdf", mimeType: "application/pdf", buffer });
+  await page.getByLabel("Your question").fill("When did the canal open?");
+  await page.getByRole("button", { name: "Send" }).click();
+  const best = page.getByRole("tabpanel", { name: "Ask" }).locator("blockquote").first();
+  await expect(best.locator("mark")).toHaveText(facts[0]!);
+  await best.getByRole("button", { name: "page 1" }).click();
+  await expect(page.locator(".side-page .mark").first()).toBeVisible();
+  if (page.viewportSize()!.width < 860) await page.getByRole("button", { name: "Close the page" }).click();
+
+  await page.getByRole("tab", { name: "Summary" }).click();
+  await expect(page.getByRole("tabpanel", { name: "Summary" }).getByRole("listitem")).toHaveText(facts.map((fact) => new RegExp(fact)));
+  await page.getByRole("tab", { name: "Quiz" }).click();
+  await page.getByRole("button", { name: "Create the quiz" }).click();
+  await expect(page.locator(".questions legend").first()).toContainText("_____");
+  await page.getByRole("tab", { name: "Mind map" }).click();
+  for (const title of ["The Suez Canal", "Opening", "Incidents", "Origins"]) await expect(page.locator(".map-view").getByRole("button", { name: title, exact: true })).toBeVisible();
+});
+
 test.describe("before a model is there", () => {
-  const cases: [address: string, name: string, mimeType: string][] = [["chat-pdf", "note.pdf", "application/pdf"], ["speech-to-text", "note.wav", "audio/wav"]];
+  const cases: [address: string, name: string, mimeType: string][] = [["translate-pdf", "note.pdf", "application/pdf"], ["speech-to-text", "note.wav", "audio/wav"]];
   for (const [address, name, mimeType] of cases) test(`${address} says how large it is, and asks`, async ({ page }) => {
     const asked: string[] = [];
     await page.context().route(/huggingface\.co/, (route) => { asked.push(route.request().url()); return route.abort(); });
     await page.goto(`/${address}`);
     await page.getByTestId("file-input").setInputFiles({ name, mimeType, buffer: name.endsWith("pdf") ? readFileSync("tests/fixtures/latex.pdf") : Buffer.from("RIFF") });
+    if (address === "translate-pdf") await page.getByRole("button", { name: "Translate", exact: true }).click();
     await expect(page.getByRole("button", { name: /^Download \([\d.]+ [MG]B\)$/ })).toBeVisible({ timeout: 20_000 });
     expect(asked).toEqual([]);
   });

@@ -15,8 +15,8 @@ const wasm = env.backends.onnx.wasm!;
 wasm.wasmBinary = await new Response(packed.body!.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
 wasm.wasmPaths = { mjs: new URL(`/engines/smart/${runtime}.mjs`, self.location.origin).href };
 
-const options = ({ revision, parts, webgpu, file }: Model, report: Report) => ({
-  revision, ...(file && { model_file_name: file }), dtype: parts as "q4", device: webgpu ? ("webgpu" as const) : ("wasm" as const),
+const options = ({ revision, parts, webgpu }: Model, report: Report) => ({
+  revision, dtype: parts as "q4", device: webgpu ? ("webgpu" as const) : ("wasm" as const),
   progress_callback: (info: ProgressInfo) => { if (info.status === "progress_total") report(info.loaded, info.total); },
 });
 

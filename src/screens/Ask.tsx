@@ -1,13 +1,16 @@
 import * as Comlink from "comlink";
 import { Copy, Download, RotateCcw, Send, Square } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { Box } from "../engine/edit-types";
 import { engine, runTool } from "../engine/client";
 import { stopFlag } from "../smart/client";
+import { checked, finished, type Checked } from "../smart/facts";
 import { languageName, languageOf } from "../smart/language";
-import { alone, WRITERS } from "../smart/models";
-import { partsOf, passagesOf, relevant, searcher, type Passage } from "../smart/passages";
-import { askMessages, finished, mapMessages, pointsMessages, readMap, wholeMessages, type Idea } from "../smart/study";
-import { agrees, blanksOf, checkMessages, worded, wordingMessages, type Question } from "../smart/quiz";
+import { sizeForDevice, WRITER } from "../smart/models";
+import { passagesOf, relevant, sentencesOf, type Passage, type Sentence } from "../smart/passages";
+import { blanksOf, type Question } from "../smart/quiz";
+import { keySentences, keyTerms, mapOf, quoteOf, quotesFor, type Idea, type Quote } from "../smart/quotes";
+import { askMessages, summaryMessages } from "../smart/study";
 import type { Message } from "../smart/worker";
 import type { OutputFile, Tool } from "../types";
 import { save } from "../ui/files";
@@ -21,45 +24,41 @@ import "./Ask.css";
 
 const MODES = [["chat", "Ask"], ["summary", "Summary"], ["quiz", "Quiz"], ["map", "Mind map"]] as const;
 type Mode = (typeof MODES)[number][0];
+const ROOM = 9000; // letters that the model reads well at once
 
-/** What the four ways of working share: the document, and one model that does one thing at a time. */
+/** What the four ways of working share. */
 interface Desk {
+  file: OpenFile;
   name: string;
   passages: Passage[];
+  sentences: Sentence[];
   language: string; // of the document
-  room: number; // letters that the model reads well at once
-  busy: Mode | null;
-  write: (messages: Message[], longest: number, onText?: (soFar: string) => void) => Promise<string>;
-  work: (mode: Mode, job: () => Promise<void>) => void;
-  stopped: () => boolean;
-  onPage: (page: number) => void; // from 1
+  busy: boolean;
+  /** Runs the model, and gives what it wrote each time a sentence is done. Without the model, only the document is quoted. */
+  write?: (messages: Message[], longest: number, onText?: (soFar: string) => unknown) => Promise<string>;
+  work: (job: () => Promise<void>) => void;
+  onPage: (page: number, text?: string) => void; // from 1, with the words to mark there
 }
 
 export const toPdf = async (name: string, markdown: string): Promise<OutputFile> =>
   (await runTool("markdown-to-pdf", [{ name: `${name}.md`, bytes: new TextEncoder().encode(markdown) }], {}, () => {}, new AbortController().signal)).files[0]!;
 
-function PageLink({ page, onPage }: { page: number; onPage: (page: number) => void }) {
-  return <button type="button" className="page-link" onClick={() => onPage(page)}>page {page}</button>;
+function PageLink({ page, text, onPage }: { page: number; text?: string; onPage: Desk["onPage"] }) {
+  return <button type="button" className="page-link" onClick={() => onPage(page, text)}>page {page}</button>;
 }
 
-const CITATION = /\[\s*(?:pages?|pp?|S|стр)\.?\s*(\d+(?:\s*[,;-]\s*(?:pp?\.\s*)?\d+)*)\s*\]/gi;
+/** Sentences of the document, word for word, with the ones around them. */
+const Quotes = ({ quotes, onPage }: { quotes: Quote[]; onPage: Desk["onPage"] }) => quotes.map(({ page, before, text, after }) => <blockquote key={text}><p>{before} <mark>{text}</mark> {after}</p><PageLink page={page} text={text} onPage={onPage} /></blockquote>);
 
-/** Text written by a model: paragraphs, points, bold, and pages that open. */
-function Written({ text, pages, onPage }: { text: string; pages?: Set<number>; onPage: (page: number) => void }) {
-  const inline = (line: string): ReactNode[] => line.split(/(\*\*[^*]+\*\*|\[[^\]]{1,30}\])/).map((piece, index) => {
-    if (piece.startsWith("**")) return <b key={index}>{piece.slice(2, -2)}</b>;
-    const cited = [...piece.matchAll(CITATION)][0];
-    if (!cited) return piece;
-    // A page that the model was not given is not a source.
-    return cited[1]!.match(/\d+/g)!.map(Number).filter((page) => pages?.has(page)).map((page) => <PageLink key={`${index}-${page}`} page={page} onPage={onPage} />);
-  });
-  const groups: { points: boolean; lines: string[] }[] = [];
-  for (const line of text.split("\n").filter((one) => one.trim())) {
-    const points = /^\s*([-*•]|\d+[.)])\s/.test(line);
-    if (groups.at(-1)?.points !== points) groups.push({ points, lines: [] });
-    groups.at(-1)!.lines.push(line.replace(/^\s*([-*•]|\d+[.)]|#+)\s*/, ""));
-  }
-  return <div className="written">{groups.map(({ points, lines }, index) => (points ? <ul key={index}>{lines.map((line, at) => <li key={at}>{inline(line)}</li>)}</ul> : lines.map((line, at) => <p key={`${index}-${at}`}>{inline(line)}</p>)))}</div>;
+/** What the model wrote and the document confirms. */
+function Written({ written: { lines, dropped }, onPage }: { written: Checked; onPage: Desk["onPage"] }) {
+  const line = ({ sentences }: Checked["lines"][number]) => sentences.map(({ text, source }, index) => <span key={index}>{text} {source && <PageLink page={source.page} text={source.text} onPage={onPage} />} </span>);
+  return (
+    <div className="written">
+      {lines.map((one, index) => <p key={index} className={one.point ? "point" : undefined}>{line(one)}</p>)}
+      {dropped > 0 && <small>{dropped === 1 ? "1 sentence was" : `${dropped} sentences were`} left out: the document does not have {dropped === 1 ? "its" : "their"} figures as written.</small>}
+    </div>
+  );
 }
 
 export function CopyButton({ text }: { text: string }) {
@@ -67,115 +66,94 @@ export function CopyButton({ text }: { text: string }) {
   return <button type="button" className="button" onClick={async () => { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); }}><Copy aria-hidden /> {copied ? "Copied" : "Copy"}</button>;
 }
 
-interface Exchange { question: string; answer: string; done: boolean; sources: number[]; read: Set<number> }
+interface Exchange { question: string; written?: Checked; quotes: Quote[]; done: boolean }
+
+/** Has the model write, and stops it once enough sentences are confirmed by the document. */
+async function writeChecked(write: NonNullable<Desk["write"]>, messages: Message[], sentences: Sentence[], language: string, most: number, show: (written: Checked) => void): Promise<Checked> {
+  const check = (text: string): Checked => {
+    const written = checked(finished(text), sentences, language, most);
+    if (written.lines.flatMap((line) => line.sentences).length === most) Atomics.store(stopFlag, 0, 1);
+    show(written);
+    return written;
+  };
+  return check(await write(messages, 500, check));
+}
+
+const plain = ({ lines }: Checked): string => lines.map(({ point, sentences }) => (point ? "- " : "") + sentences.map(({ text }) => text).join(" ")).join("\n");
 
 function Chat({ desk }: { desk: Desk }) {
+  const { sentences, language: own, write } = desk;
   const [exchanges, setExchanges] = useState<Exchange[]>([]);
   const [question, setQuestion] = useState("");
   const end = useRef<HTMLDivElement>(null);
+  const terms = useMemo(() => keyTerms(sentences, 4), [sentences]);
   const change = (values: Partial<Exchange>) => setExchanges((all) => all.with(-1, { ...all.at(-1)!, ...values }));
   useEffect(() => { if (exchanges.length) end.current!.scrollIntoView({ block: "nearest" }); }, [exchanges]);
 
-  const ask = (asked: string) => desk.work("chat", async () => {
-    setQuestion("");
-    setExchanges((all) => [...all, { question: asked, answer: "", done: false, sources: [], read: new Set() }]);
-    const language = languageOf(asked, desk.language);
+  async function answer(asked: string, writer: NonNullable<Desk["write"]>): Promise<void> {
+    const language = languageOf(asked, own);
     // A question in another language than the document finds nothing there, so it is translated first.
-    const sought = language === desk.language ? asked : `${asked} ${await desk.write([{ role: "user", content: `Translate this question into ${languageName(desk.language)}. Write only the translation.\n\n${asked}` }], 80)}`;
-    const history = exchanges.filter(({ done, answer }) => done && answer).slice(-2);
-    const passages = relevant(desk.passages, [history.at(-1)?.question, sought].filter(Boolean).join(" "), desk.room);
-    const read = new Set(passages.map(({ page }) => page));
-    change({ read });
-    const said = await desk.write(askMessages(passages, history, asked, languageName(language)), 500, (soFar) => change({ answer: soFar }));
-    const answer = said.replace(/\s*\[[^\]\d]+\]$/, ""); // "[N/A]" where a page would be
-    const cited = [...answer.matchAll(CITATION)].flatMap((match) => match[1]!.match(/\d+/g)!.map(Number)).filter((page) => read.has(page));
-    // An answer without a page gets the ones that say the same.
-    const closest = searcher(passages)(answer).slice(0, 2).map(({ passage }) => passage.page);
-    change({ answer, done: true, sources: cited.length ? [] : [...new Set(closest)] });
-  });
+    const sought = language === own ? asked : `${asked} ${await writer([{ role: "user", content: `Translate this question into ${languageName(own)}. Write only the translation.\n\n${asked}` }], 80)}`;
+    const history = exchanges.filter(({ written }) => written?.lines.length).slice(-2).map((one) => ({ question: one.question, answer: plain(one.written!) }));
+    const passages = relevant(desk.passages, [history.at(-1)?.question, sought].filter(Boolean).join(" "), ROOM), given = sentencesOf(passages);
+    const written = await writeChecked(writer, askMessages(passages, history, language === own ? asked : `${asked}\n\n(Answer in ${languageName(language)}.)`, languageName(language)), given, own, 2, (soFar) => change({ written: soFar })), sources = new Set(written.lines.flatMap((line) => line.sentences.flatMap(({ source }) => source ?? [])));
+    change({ written, quotes: sources.size ? [...sources].map((source) => quoteOf(given, source)) : quotesFor(sentences, sought), done: true });
+  }
+  function ask(asked: string): void {
+    setQuestion("");
+    setExchanges((all) => [...all, { question: asked, quotes: write ? [] : quotesFor(sentences, asked), done: !write }]);
+    if (write) desk.work(() => answer(asked, write));
+  }
 
   return (
     <section className="chat-list">
-      {!exchanges.length && <div className="starters">{["What is this document about?", "What are the important dates and figures?", "What does it ask me to do?"].map((one) => <button key={one} type="button" className="button" disabled={desk.busy !== null} onClick={() => ask(one)}>{one}</button>)}</div>}
-      {exchanges.map(({ question: asked, answer, done, sources, read }, index) => (
+      {!exchanges.length && <div className="starters">{(write ? ["What is this document about?", "What are the important dates and figures?"] : terms).map((one) => <button key={one} type="button" className="button" disabled={desk.busy} onClick={() => ask(one)}>{one}</button>)}</div>}
+      {exchanges.map(({ question: asked, written, quotes, done }, index) => (
         <article key={index}>
           <p className="asked">{asked}</p>
-          {answer ? <Written text={answer} pages={read} onPage={desk.onPage} /> : <p role="status" className="muted">Reading the document</p>}
-          {done && sources.length > 0 && <p className="muted">Closest passages: {sources.map((page) => <PageLink key={page} page={page} onPage={desk.onPage} />)}</p>}
+          {written && <Written written={written} onPage={desk.onPage} />}
+          {!done && !written && <p role="status" className="muted">Reading the document</p>}
+          {done && <small>{quotes.length ? "In the document:" : `The document does not have these words. Try others, in ${languageName(own)}.`}</small>}
+          <Quotes quotes={quotes} onPage={desk.onPage} />
         </article>
       ))}
       <div ref={end} />
-      <form className="ask-bar" onSubmit={(event) => { event.preventDefault(); if (question.trim()) ask(question.trim()); }}>
+      <form className="ask-bar" onSubmit={(event: FormEvent) => { event.preventDefault(); if (question.trim()) ask(question.trim()); }}>
         <input type="text" aria-label="Your question" placeholder="Ask about this PDF" value={question} onChange={(event) => setQuestion(event.target.value)} />
-        <button className="button primary" aria-label="Send" disabled={desk.busy !== null || !question.trim()}><Send aria-hidden /></button>
+        <button className="button primary" aria-label="Send" disabled={desk.busy || !question.trim()}><Send aria-hidden /></button>
       </form>
     </section>
   );
 }
 
-interface Notes { from: number; to: number; text: string }
+const pagesOf = (part: Sentence[]): string => (part[0]!.page === part.at(-1)!.page ? `Page ${part[0]!.page}` : `Pages ${part[0]!.page} to ${part.at(-1)!.page}`);
 
-/** What a long document says, part by part. A short one is read at once. */
-async function takeNotes(desk: Desk, onNotes: (notes: Notes[], count: number) => void): Promise<string> {
-  const parts = partsOf(desk.passages, desk.room);
-  if (parts.length === 1) return parts[0]!.map(({ text }) => text).join("\n");
-  const notes: Notes[] = [];
-  onNotes(notes, parts.length);
-  for (const part of parts) {
-    const text = finished(await desk.write(pointsMessages(part, languageName(desk.language), "4"), 300));
-    if (desk.stopped()) return "";
-    notes.push({ from: part[0]!.page, to: part.at(-1)!.page, text });
-    onNotes([...notes], parts.length);
-  }
-  // The notes of a very long document are themselves too long, so they are shortened until they can be read at once.
-  let texts = notes.map(({ text }) => text);
-  while (texts.join("\n").length > desk.room && !desk.stopped()) {
-    const groups = partsOf(texts.map((text, page) => ({ page, text })), desk.room);
-    if (groups.length === texts.length) break;
-    const shorter: string[] = [];
-    for (const group of groups) shorter.push(await desk.write(pointsMessages(group, languageName(desk.language), "5"), 350));
-    texts = shorter;
-  }
-  return texts.join("\n").slice(0, desk.room * 1.5);
-}
-
-function NotesProgress({ notes, count }: { notes: Notes[]; count: number }) {
-  const times = useRef<number[]>([]);
-  if (times.current.length <= notes.length) times.current.push(performance.now());
-  const [first, last] = [times.current[0]!, times.current.at(-1)!];
-  const minutes = Math.ceil((((last - first) / (notes.length || 1)) * (count - notes.length)) / 60_000);
-  return <div className="progress" role="status"><progress value={notes.length / count} max={1} /><span>{notes.length} of {count} parts read{notes.length > 0 && notes.length < count && `, about ${minutes} minute${minutes > 1 ? "s" : ""} left`}</span></div>;
-}
-
-function Summary({ desk }: { desk: Desk }) {
-  const [notes, setNotes] = useState<Notes[]>([]);
-  const [count, setCount] = useState(0);
-  const [text, setText] = useState("");
-  const [done, setDone] = useState(false);
-  const mine = desk.busy === "summary";
-  const start = () => desk.work("summary", async () => {
-    setNotes([]); setCount(0); setText(""); setDone(false);
-    const source = await takeNotes(desk, (all, total) => { setNotes(all); setCount(total); });
-    if (desk.stopped()) return;
-    setText(finished(await desk.write(wholeMessages(source, languageName(desk.language)), 500, setText)));
-    setDone(true);
+function Summary({ desk: { sentences, passages, language, name, file, write, busy, work, onPage } }: { desk: Desk }) {
+  const [written, setWritten] = useState<Checked | null>(null);
+  const parts = useMemo(() => keySentences(sentences, Math.min(8, Math.ceil(file.pages.length / 2)), 4), [sentences]);
+  const start = (writer: NonNullable<Desk["write"]>) => work(async () => {
+    setWritten({ lines: [], dropped: 0 });
+    // The model reads a short document whole, and the main sentences of a long one.
+    const whole = passages.map(({ text }) => text).join("\n"), read = whole.length <= ROOM ? sentences : keySentences(sentences, 8, 6).flat();
+    await writeChecked(writer, summaryMessages(whole.length <= ROOM ? whole : read.map(({ text }) => text).join("\n"), languageName(language)), read, language, 7, setWritten);
   });
-  const written = [text, ...notes.map((note) => `## ${note.from === note.to ? `Page ${note.from}` : `Pages ${note.from} to ${note.to}`}\n\n${note.text}`)].filter(Boolean).join("\n\n");
-  if (!mine && !text && !notes.length) return <Start label="Summarize" busy={desk.busy !== null} onStart={start}>The main points, then the detail of each part when the document is long.</Start>;
+  if (!parts.length) return <p className="muted">This document has no whole sentences to quote.</p>;
+  const text = [written && plain(written), ...parts.map((part) => `## ${pagesOf(part)}\n\n${part.map((one) => `- ${one.text}`).join("\n")}`)].filter(Boolean).join("\n\n");
   return (
     <section className="study">
-      {mine && !text && (count ? <NotesProgress notes={notes} count={count} /> : <p role="status" className="muted">Reading the document</p>)}
-      {text && <Written text={text} onPage={desk.onPage} />}
-      {done && <div className="row"><CopyButton text={written} /><button type="button" className="button" onClick={async () => save(await toPdf(`${desk.name}-summary`, `# ${desk.name}\n\n${written}`))}><Download aria-hidden /> PDF</button><Again busy={desk.busy !== null} onClick={start} /></div>}
-      {notes.map((note) => <article key={note.from + note.text}><h3><button type="button" className="page-link" onClick={() => desk.onPage(note.from)}>{note.from === note.to ? `Page ${note.from}` : `Pages ${note.from} to ${note.to}`}</button></h3><Written text={note.text} onPage={desk.onPage} /></article>)}
+      {write && !busy && <div className="row"><button type="button" className="button primary" onClick={() => start(write)}>{written ? "Write it again" : "Write a summary"}</button></div>}
+      {written && (written.lines.length || !busy ? <Written written={written} onPage={onPage} /> : <p role="status" className="muted">Reading the document</p>)}
+      <small>The main sentences of the document, word for word:</small>
+      {parts.map((part) => <article key={part[0]!.text}><h3>{pagesOf(part)}</h3><ul>{part.map((one) => <li key={one.text}>{one.text} <PageLink page={one.page} text={one.text} onPage={onPage} /></li>)}</ul></article>)}
+      <div className="row"><CopyButton text={text} /><button type="button" className="button" onClick={async () => save(await toPdf(`${name}-summary`, `# ${name}\n\n${text}`))}><Download aria-hidden /> PDF</button></div>
     </section>
   );
 }
 
-const Again = ({ busy, onClick }: { busy: boolean; onClick: () => void }) => <button type="button" className="button quiet" disabled={busy} onClick={onClick}><RotateCcw aria-hidden /> Again</button>;
+const Again = ({ onClick }: { onClick: () => void }) => <button type="button" className="button quiet" onClick={onClick}><RotateCcw aria-hidden /> Again</button>;
 
-function Start({ label, busy, onStart, children }: { label: string; busy: boolean; onStart: () => void; children: ReactNode }) {
-  return <section className="start"><p className="muted">{children}</p><button type="button" className="button primary large" disabled={busy} onClick={onStart}>{label}</button></section>;
+function Start({ label, onStart, children }: { label: string; onStart: () => void; children: ReactNode }) {
+  return <section className="start"><p className="muted">{children}</p><button type="button" className="button primary large" onClick={onStart}>{label}</button></section>;
 }
 
 function quizText(name: string, questions: Question[]): string {
@@ -192,24 +170,11 @@ function Quiz({ desk }: { desk: Desk }) {
   const [given, setGiven] = useState<Record<number, number>>({});
   const [cards, setCards] = useState(false);
   const [short, setShort] = useState(false);
-  const mine = desk.busy === "quiz";
-  const start = () => desk.work("quiz", async () => {
-    setQuestions([]); setGiven({}); setShort(false);
-    const kept: Question[] = [];
-    for (const blank of blanksOf(desk.passages, desk.language, wanted)) {
-      if (desk.stopped()) break;
-      const question = worded(await desk.write(wordingMessages(blank, languageName(desk.language)), 80), blank, desk.language);
-      // The model must find the answer of its own question. Otherwise the sentence is shown with a blank.
-      const good = question && agrees(await desk.write(checkMessages(question, blank.quote), 40), blank);
-      kept.push(good ? { ...blank, question } : blank);
-      setQuestions([...kept]);
-    }
-    setShort(kept.length < wanted && !desk.stopped());
-  });
-  if (!mine && !questions.length) {
+  const start = () => { const made = blanksOf(desk.sentences, wanted); setQuestions(made); setGiven({}); setShort(made.length < wanted); };
+  if (!questions.length) {
     return (
-      <Start label="Create the quiz" busy={desk.busy !== null} onStart={start}>
-        {short ? "This text has too few facts for a quiz. " : "Questions on the figures, names and words of the document, also as flashcards. "}
+      <Start label="Create the quiz" onStart={start}>
+        {short ? "This text has too few facts for a quiz. " : "Sentences of the document with a missing name, figure or word, also as flashcards. "}
         <label className="wanted">Questions <select value={wanted} onChange={(event) => setWanted(Number(event.target.value))}>{[5, 8, 12, 20].map((count) => <option key={count}>{count}</option>)}</select></label>
       </Start>
     );
@@ -217,10 +182,9 @@ function Quiz({ desk }: { desk: Desk }) {
   const right = questions.filter(({ answer }, index) => given[index] === answer).length;
   return (
     <section className="study">
-      {mine && <div className="progress" role="status"><progress value={questions.length / wanted} max={1} /><span>{questions.length} of {wanted} questions ready</span></div>}
       {short && <p className="muted">The text only gave {questions.length} question{questions.length > 1 ? "s" : ""}.</p>}
       <div className="row"><nav className="segments" aria-label="Show as"><button type="button" aria-pressed={!cards} onClick={() => setCards(false)}>Quiz</button><button type="button" aria-pressed={cards} onClick={() => setCards(true)}>Flashcards</button></nav>
-        {!mine && <><button type="button" className="button" onClick={async () => save(await toPdf(`${desk.name}-quiz`, quizText(desk.name, questions)))}><Download aria-hidden /> PDF</button><Again busy={desk.busy !== null} onClick={start} /></>}</div>
+        <button type="button" className="button" onClick={async () => save(await toPdf(`${desk.name}-quiz`, quizText(desk.name, questions)))}><Download aria-hidden /> PDF</button><Again onClick={() => setQuestions([])} /></div>
       {cards ? <Cards questions={questions} onPage={desk.onPage} /> : (
         <ol className="questions">
           {questions.map(({ question, choices, answer, quote, page }, index) => (
@@ -253,59 +217,64 @@ function Cards({ questions, onPage }: { questions: Question[]; onPage: (page: nu
   );
 }
 
-function Ideas({ desk }: { desk: Desk }) {
+function Ideas({ desk: { file, sentences, name, onPage } }: { desk: Desk }) {
   const [map, setMap] = useState<Idea | null>(null);
-  const [notes, setNotes] = useState<{ all: Notes[]; count: number }>({ all: [], count: 0 });
-  const find = useMemo(() => searcher(desk.passages), [desk.passages]);
-  const start = () => desk.work("map", async () => {
-    setMap(null); setNotes({ all: [], count: 0 });
-    const source = await takeNotes(desk, (all, count) => setNotes({ all, count }));
-    if (desk.stopped()) return;
-    const drawn = (text: string) => { const read = readMap(text, desk.name); if (read.children.length) setMap(read); };
-    drawn(await desk.write(mapMessages(source, languageName(desk.language)), 600, (soFar) => drawn(soFar.slice(0, soFar.lastIndexOf("\n") + 1))));
-  });
-  if (desk.busy !== "map" && !map) return <Start label="Draw the map" busy={desk.busy !== null} onStart={start}>The ideas of the document and how they hold together. Click one to see its page.</Start>;
-  return (
-    <section className="study">
-      {!map && (notes.count ? <NotesProgress notes={notes.all} count={notes.count} /> : <p role="status" className="muted">Reading the document</p>)}
-      {map && <MindMap map={map} name={desk.name} onIdea={(idea) => { const best = find(idea.text)[0]; if (best) desk.onPage(best.passage.page); }} />}
-      {desk.busy !== "map" && <div className="row"><Again busy={desk.busy !== null} onClick={start} /></div>}
-    </section>
-  );
+  useEffect(() => { void engine().headings(file.key).then((headings) => setMap(mapOf(headings, sentences, name))); }, [sentences]);
+  if (!map) return <p role="status" className="muted">Reading the document</p>;
+  if (!map.children.length) return <p className="muted">This document is too short for a map.</p>;
+  return <section className="study"><small>The titles and key terms of the document. Click one to see its page.</small><MindMap map={map} name={name} onIdea={({ page, text }) => onPage(page, text)} /></section>;
 }
 
-function Work({ file, passages, language, loaded: { api, size }, start }: { file: OpenFile; passages: Passage[]; language: string; loaded: Loaded; start: Mode }) {
+/** Tells its parent when the model is there. */
+function Ready({ loaded, onChange }: { loaded: Loaded; onChange: (loaded: Loaded | null) => void }) {
+  useEffect(() => { onChange(loaded); return () => onChange(null); }, []);
+  return null;
+}
+
+function Work({ file, pages, start }: { file: OpenFile; pages: string[]; start: Mode }) {
   const [mode, setMode] = useState(start);
-  const [busy, setBusy] = useState<Mode | null>(null);
+  const [busy, setBusy] = useState(false);
   const [page, setPage] = useState<number | null>(null);
+  const [marks, setMarks] = useState<Box[]>([]);
   const [problem, setProblem] = useState("");
-  const stop = useRef(false);
+  const [able, setAble] = useState(false); // to run the model
+  const [writing, setWriting] = useState(false);
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  const passages = useMemo(() => passagesOf(pages), [pages]), sentences = useMemo(() => sentencesOf(passages), [passages]), language = useMemo(() => languageOf(pages.join("\n")), [pages]);
+  useEffect(() => { void sizeForDevice().then((size) => setAble(size === "large")); }, []);
+  if (!passages.length) return <NoText file={file} />;
+
   const desk: Desk = {
-    name: file.name.replace(/\.[^.]+$/, ""), passages, language, room: size === "large" ? 9000 : 5000, busy,
-    write: (messages, longest, onText) => {
+    file, name: file.name.replace(/\.[^.]+$/, ""), passages, sentences, language, busy,
+    write: loaded ? (messages, longest, onText) => {
       let soFar = "";
-      return api.write(messages, longest, Comlink.proxy((text: string) => { soFar += text; onText?.(soFar); }));
-    },
-    work: (which, job) => {
-      setBusy(which);
+      // Only when a new sentence starts: before that, the last one cannot be compared with the document.
+      return loaded.api.write(messages, longest, Comlink.proxy((text: string) => { soFar += text; if (/([.!?。]["”»)*]*\s+\S*|\n)$/.test(soFar)) onText?.(soFar); }));
+    } : undefined,
+    work: (job) => {
+      setBusy(true);
       setProblem("");
-      stop.current = false;
-      void job().catch((error: Error) => { setProblem(`The model stopped: ${error.message}`); throw error; }).finally(() => setBusy(null));
+      void job().catch((error: Error) => { setProblem(`The model stopped: ${error.message}`); throw error; }).finally(() => setBusy(false));
     },
-    stopped: () => stop.current,
-    onPage: (next) => setPage(next - 1),
+    onPage: async (number, text) => {
+      setPage(number - 1);
+      const [boxes = []] = text ? await engine().find(file.key, number - 1, text) : [];
+      setMarks(boxes.map(([left, top, right, bottom]) => ({ x: left, y: top, w: right - left, h: bottom - top })));
+    },
   };
   const views: Record<Mode, ReactNode> = { chat: <Chat desk={desk} />, summary: <Summary desk={desk} />, quiz: <Quiz desk={desk} />, map: <Ideas desk={desk} /> };
   return (
     <div className="beside">
       <div className="ask">
         <nav className="segments" role="tablist" aria-label="What to do">{MODES.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)}>{label}</button>)}</nav>
+        {able && (mode === "chat" || mode === "summary") && <label className="wanted">Answers <select value={writing ? "write" : "quote"} disabled={busy} onChange={(event) => setWriting(event.target.value === "write")}><option value="quote">Quote the document</option><option value="write">Written by a model (1.1 GB)</option></select></label>}
+        {writing && <WithModel models={WRITER} load={(api, model, report) => api.loadWriter(model, Comlink.proxy(report), stopFlag)}>{(ready) => <Ready loaded={ready} onChange={setLoaded} />}</WithModel>}
         {MODES.map(([id, label]) => <div key={id} role="tabpanel" aria-label={label} hidden={mode !== id}>{views[id]}</div>)}
         {problem && <p role="alert" className="error">{problem}</p>}
-        {busy && <div className="row center"><button type="button" className="button" onClick={() => { stop.current = true; Atomics.store(stopFlag, 0, 1); }}><Square aria-hidden /> Stop</button></div>}
-        <small className="warning">{size === "large" ? "Answers can be wrong. Check what matters on the page." : "This small model makes things up when it does not know. Check every answer on the page."}</small>
+        {busy && <div className="row center"><button type="button" className="button" onClick={() => Atomics.store(stopFlag, 0, 1)}><Square aria-hidden /> Stop</button></div>}
+        <small className="reminder">{loaded ? "The model can misread the document. Check what matters in the passages." : "These are the document's own words."}</small>
       </div>
-      <SidePage file={file} page={page} onPage={setPage} onClose={() => setPage(null)} />
+      <SidePage file={file} page={page} marks={marks} onPage={(next) => { setMarks([]); setPage(next); }} onClose={() => setPage(null)} />
     </div>
   );
 }
@@ -323,14 +292,7 @@ export function NoText({ file }: { file: OpenFile }) {
 
 function Reading({ file, start }: { file: OpenFile; start: Mode }) {
   const pages = usePages(file);
-  const [passages, language] = useMemo(() => (pages ? [passagesOf(pages), languageOf(pages.join("\n"))] : [[], "en"]), [pages]);
-  if (!pages) return <p role="status" className="muted center-text">Reading {file.name}</p>;
-  if (!passages.length) return <NoText file={file} />;
-  return (
-    <WithModel models={alone(WRITERS)} load={(api, model, report) => api.loadWriter(model, Comlink.proxy(report), stopFlag)}>
-      {(loaded) => <Work file={file} passages={passages} language={language} loaded={loaded} start={start} />}
-    </WithModel>
-  );
+  return pages ? <Work file={file} pages={pages} start={start} /> : <p role="status" className="muted center-text">Reading {file.name}</p>;
 }
 
 export default function Ask({ tool }: { tool: Tool }) {

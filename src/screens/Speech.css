@@ -2,5 +2,5 @@
 .player .icon { width: 48px; height: 48px; }
 .said { display: grid; grid-auto-rows: max-content; max-height: 55dvh; overflow: auto; }
 .said button { min-height: 44px; padding: 8px 12px; border: 0; border-radius: 9px; background: none; text-align: left; line-height: 1.5; cursor: pointer; overflow-wrap: anywhere; }
-.said button:hover { background: var(--card); }
+.said button:hover { background: var(--wash); }
 .said button[aria-current] { background: var(--soft); }

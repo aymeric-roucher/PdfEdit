@@ -5,33 +5,25 @@ export interface Model {
   files: string[]; // the large ones
   bytes: number; // to download, once
   webgpu: boolean; // runs on the graphics card
-  file?: string; // when the library has no name for this packing
   prefix?: string; // what tells a translator which language to write
 }
 
-const writer = (repository: string, revision: string, parts: string, bytes: number, webgpu = true): Model => ({ repository, revision, parts, files: [`onnx/model_${parts}.onnx_data`], bytes, webgpu });
 /** A model in two parts, one that reads and one that writes. The library calls "q8" the files named "quantized". */
 const pair = (repository: string, revision: string, parts: "q8" | "q4f16", bytes: number): Model => {
   const name = parts === "q8" ? "quantized" : parts;
   return { repository, revision, parts: { encoder_model: parts, decoder_model_merged: parts }, files: [`onnx/encoder_model_${name}.onnx`, `onnx/decoder_model_merged_${name}.onnx`], bytes, webgpu: parts !== "q8" };
 };
 
-/** For computers, for phones, and the one for phones packed for browsers that cannot use the graphics card. */
-export type Size = "large" | "small" | "plain";
-export const WRITERS: Record<Size, Model> = {
-  large: writer("onnx-community/LFM3-1.7B-ONNX", "65693412fd6c53fe9bddcebf5e0a99fa08f2a870", "q4f16", 1.1e9),
-  small: writer("onnx-community/LFM2.5-350M-ONNX", "7dd4999565b0342c381ba90a3d8fc467d6df19c4", "q4", 298e6),
-  plain: { ...writer("LiquidAI/LFM2.5-350M-ONNX", "d11593fd9eb408e322667926656598896c2d5ff9", "q4f32", 486e6, false), parts: "fp32", file: "model_q4f32" }, // the others need an operation that the processor engine lacks
-};
-const lightListener = pair("onnx-community/whisper-base", "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c", "q8", 80e6);
-export const LISTENERS: Record<Size, Model> = {
-  large: pair("onnx-community/whisper-large-v3-turbo", "20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0", "q4f16", 565e6),
-  small: lightListener,
-  plain: lightListener,
-};
+/** It only runs on the graphics card of a computer. Smaller ones make things up, so other devices quote the document instead. */
+const writer: Model[] = [{ repository: "onnx-community/LFM3-1.7B-ONNX", revision: "65693412fd6c53fe9bddcebf5e0a99fa08f2a870", parts: "q4f16", files: ["onnx/model_q4f16.onnx_data"], bytes: 1.1e9, webgpu: true }];
 
-/** For the tools that need a single model. */
-export const alone = (models: Record<Size, Model>): Record<Size, Model[]> => ({ large: [models.large], small: [models.small], plain: [models.plain] });
+/** For computers with a good graphics card, and for the rest. */
+export type Size = "large" | "small";
+export const WRITER: Record<Size, Model[]> = { large: writer, small: writer };
+export const LISTENERS: Record<Size, Model[]> = {
+  large: [pair("onnx-community/whisper-large-v3-turbo", "20ccdf3fb3c2a33b7f66a4da0ce50b4b1c2db0c0", "q4f16", 565e6)],
+  small: [pair("onnx-community/whisper-base", "27a07b4b52b3a4c5886134bb4320e93e1a4bbc7c", "q8", 80e6)],
+};
 
 // The Opus translators, of the University of Helsinki: one for each pair of languages, free for any use.
 const ROMANCE = "ROMANCE";
@@ -73,7 +65,6 @@ export async function isHere({ repository, revision, files }: Model): Promise<bo
 /** The largest models that this device can run. The large ones need a graphics card that works with half precision, and memory that phones do not give. */
 export async function sizeForDevice(): Promise<Size> {
   const card = await (navigator as { gpu?: { requestAdapter(): Promise<{ features: Set<string> } | null> } }).gpu?.requestAdapter();
-  if (!card) return "plain";
   const phone = matchMedia("(pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px)").matches;
-  return card.features.has("shader-f16") && !phone ? "large" : "small";
+  return card?.features.has("shader-f16") && !phone ? "large" : "small";
 }

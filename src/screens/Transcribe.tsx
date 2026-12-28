@@ -2,7 +2,7 @@ import * as Comlink from "comlink";
 import { Download, Mic, RotateCcw, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { languageName } from "../smart/language";
-import { alone, LISTENERS } from "../smart/models";
+import { LISTENERS } from "../smart/models";
 import { cutSound, paragraphsFrom, RATE, shortClock, soundOf, subtitles } from "../smart/sound";
 import type { Heard } from "../smart/worker";
 import type { InputFile, Tool } from "../types";
@@ -102,7 +102,7 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
         </div>
       )}
       <div className="heard" aria-live="polite">{paragraphs.map(({ from, text: words }) => <p key={from}><button type="button" className="page-link" aria-label={`Listen from ${shortClock(from)}`} onClick={() => { player.current!.currentTime = from; void player.current!.play(); }}>{shortClock(from)}</button> {words}</p>)}</div>
-      {heard.length > 0 && <small className="warning">Names and figures can be misheard. Check them.</small>}
+      {heard.length > 0 && <small className="reminder">Names and figures can be misheard. Check them.</small>}
     </section>
   );
 }
@@ -112,7 +112,7 @@ export default function Transcribe({ tool }: { tool: Tool }) {
   return (
     <>
       {!file && <><DropZone accept={tool.accept} multiple={false} onFiles={([first]) => setFile(first!)} /><Recorder onRecorded={setFile} /></>}
-      {file && <WithModel models={alone(LISTENERS)} load={(api, model, report) => api.loadListener(model, Comlink.proxy(report))}>{(loaded) => <Hearing file={file} loaded={loaded} onAgain={() => setFile(null)} />}</WithModel>}
+      {file && <WithModel models={LISTENERS} load={(api, model, report) => api.loadListener(model, Comlink.proxy(report))}>{(loaded) => <Hearing file={file} loaded={loaded} onAgain={() => setFile(null)} />}</WithModel>}
     </>
   );
 }

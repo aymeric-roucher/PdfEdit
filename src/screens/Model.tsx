@@ -7,7 +7,7 @@ import type { SmartApi } from "../smart/worker";
 import { formatSize } from "../ui/files";
 import "./Model.css";
 
-export interface Loaded { api: Comlink.Remote<SmartApi>; size: Size }
+export interface Loaded { api: Comlink.Remote<SmartApi> }
 type Load = (api: Comlink.Remote<SmartApi>, model: Model, report: (loaded: number, total: number) => void) => Promise<void>;
 
 const sizeOf = (models: Model[]): number => models.reduce((sum, { bytes }) => sum + bytes, 0);
@@ -30,7 +30,7 @@ export function WithModel({ models, load, children }: { models: Record<Size, Mod
       await load(api, model, (loaded) => { if (alive.current) setState((now) => (now.step === "loading" ? { ...now, loaded: before + loaded } : now)); });
       before += model.bytes;
     }
-    if (alive.current) setState({ step: "ready", loaded: { api, size } });
+    if (alive.current) setState({ step: "ready", loaded: { api } });
   }
 
   async function ask(): Promise<void> {

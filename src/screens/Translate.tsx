@@ -99,7 +99,7 @@ function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor
   const [original, setOriginal] = useState(false);
   const stopped = useRef(false);
   useEffect(() => { if (step === "work" && page !== null) setPage(editor.page); }, [editor.page]);
-  const models = useMemo(() => { const all = from === to ? [] : translatorsFor(from, to); return { large: all, small: all, plain: all }; }, [from, to]);
+  const models = useMemo(() => { const all = from === to ? [] : translatorsFor(from, to); return { large: all, small: all }; }, [from, to]);
 
   async function finish(): Promise<void> {
     setStep("saving");

@@ -1,10 +1,10 @@
 import { Download, ZoomIn, ZoomOut } from "lucide-react";
 import { useRef, useState, type KeyboardEvent } from "react";
 import { runTool } from "../engine/client";
-import type { Idea } from "../smart/study";
+import type { Idea } from "../smart/quotes";
 import { save } from "../ui/files";
 
-const COLORS = ["#1a56ff", "#a65a1f", "#2b6390", "#8c6d1f", "#9c3b35", "#3b7a80"];
+const COLORS = ["#1a56ff", "#7a3df0", "#0b7285", "#c2255c", "#3b5bdb", "#c8281e"], INK = "#0f1420";
 const LINE = 19, GAP = 14, ACROSS = 64, WIDEST = 210, PAD = 11, FONT = "Liberation Sans, Helvetica, Arial, sans-serif";
 
 interface Node { idea: Idea; key: string; depth: number; color: string; lines: string[]; width: number; height: number; x: number; y: number; children: Node[]; hidden: number }
@@ -27,7 +27,7 @@ function place(map: Idea, closed: Set<string>): { nodes: Node[]; width: number; 
     nodes.push(node);
     return node;
   };
-  const root = build(map, "0", 0, "#2b2925");
+  const root = build(map, "0", 0, INK);
   /** Gives heights from a line on, and says where the next ones can go. */
   const settle = (node: Node, top: number): number => {
     node.x = 20 + columns.slice(0, node.depth).reduce((sum, width) => sum + width + ACROSS, 0);
@@ -44,7 +44,7 @@ function place(map: Idea, closed: Set<string>): { nodes: Node[]; width: number; 
 const press = (action: () => void) => ({ role: "button", tabIndex: 0, onClick: action, onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); action(); } } });
 
 export function MindMap({ map, name, onIdea }: { map: Idea; name: string; onIdea: (idea: Idea) => void }) {
-  const [closed, setClosed] = useState(new Set<string>());
+  const [closed, setClosed] = useState(() => new Set(map.children.length > 8 ? map.children.map((_, index) => `0.${index}`) : []));
   const [zoom, setZoom] = useState(() => (innerWidth < 860 ? 0.8 : 1));
   const drawing = useRef<SVGSVGElement>(null);
   const { nodes, width, height } = place(map, closed);
@@ -70,8 +70,8 @@ export function MindMap({ map, name, onIdea }: { map: Idea; name: string; onIdea
             return (
               <g key={node.key}>
                 <g {...press(() => onIdea(node.idea))} aria-label={node.idea.text}>
-                  <rect x={node.x} y={node.y - node.height / 2} width={node.width} height={node.height} rx={9} fill={node.depth ? (strong ? node.color : "#ffffff") : "#2b2925"} stroke={node.color} strokeWidth={1.2} />
-                  {node.lines.map((line, index) => <text key={index} x={node.x + PAD} y={node.y - ((node.lines.length - 1) * LINE) / 2 + index * LINE + 5} fill={strong ? "#ffffff" : "#1f1d1a"} fontWeight={strong ? 600 : 400}>{line}</text>)}
+                  <rect x={node.x} y={node.y - node.height / 2} width={node.width} height={node.height} rx={9} fill={node.depth ? (strong ? node.color : "#ffffff") : INK} stroke={node.color} strokeWidth={1.2} />
+                  {node.lines.map((line, index) => <text key={index} x={node.x + PAD} y={node.y - ((node.lines.length - 1) * LINE) / 2 + index * LINE + 5} fill={strong ? "#ffffff" : INK} fontWeight={strong ? 600 : 400}>{line}</text>)}
                 </g>
                 {node.depth > 0 && node.idea.children.length > 0 && (
                   <g {...press(() => toggle(node.key))} aria-label={node.hidden ? `Show ${node.hidden} details` : "Hide the details"}>

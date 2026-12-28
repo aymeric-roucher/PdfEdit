@@ -4,11 +4,12 @@ import { describe, expect, test } from "vitest";
 import type { Style } from "../src/engine/edit-types";
 import { languageOf } from "../src/smart/language";
 import { translatorsFor } from "../src/smart/models";
-import { partsOf, passagesOf, relevant } from "../src/smart/passages";
+import { checked, factsOf, finished } from "../src/smart/facts";
+import { passagesOf, relevant, sentencesOf } from "../src/smart/passages";
+import { keySentences, mapOf, quotesFor } from "../src/smart/quotes";
 import { cutSound, paragraphsFrom, RATE, subtitles } from "../src/smart/sound";
 import { mistakesIn } from "../src/smart/spelling";
-import { agrees, blanksOf, worded } from "../src/smart/quiz";
-import { finished, readMap } from "../src/smart/study";
+import { blanksOf } from "../src/smart/quiz";
 import { hasWords, keepCodes, piecesOf, spansFrom, uncut } from "../src/smart/translate";
 
 test.each([
@@ -29,16 +30,11 @@ describe("passages", () => {
     const read = relevant(passagesOf([...pages, "He did it when he did. The canal opened on 17 November.", "Le premier pont fut dessiné par Eiffel.", ...pages]), question, 4000);
     expect(read.some(({ text }) => text.includes(expected))).toBe(true);
   });
-  test("cuts the document without losing a word", () => {
-    const parts = partsOf(passages, 5000);
-    expect(parts.flat()).toEqual(passages);
-    for (const part of parts) expect(part.reduce((sum, { text }) => sum + text.length, 0)).toBeLessThanOrEqual(5000);
-  });
 });
 
 describe("quiz", () => {
   const facts = ["The canal was opened on 17 November 1869 after ten years of work.", "Every year it carries about 12 500 ships between the two seas.", "The first plans were drawn by the engineer Alois Negrelli in Vienna.", "It was paid for by Ferdinand de Lesseps, Said Pasha and by Louis Linant together with Edmond About.", "In that year, 78.5% of the ships came from one country only."];
-  const questions = blanksOf([{ page: 4, text: facts.join(" ") }], "en", 5);
+  const questions = blanksOf(sentencesOf([{ page: 4, text: facts.join(" ") }]), 5);
   test.each([["17 November 1869"], ["12 500 ships"], ["Alois Negrelli"], ["78.5%"]])("asks for %s", (answer) => {
     const question = questions.find(({ choices, answer: place }) => choices[place] === answer)!;
     expect(new Set(question.choices).size).toBe(4);
@@ -46,19 +42,59 @@ describe("quiz", () => {
     for (const choice of question.choices) expect(question.quote.includes(choice)).toBe(choice === answer);
     if (/\d/.test(answer)) for (const choice of question.choices) expect(choice.replace(/\d+/g, "0")).toBe(answer.replace(/\d+/g, "0"));
   });
-  test.each([
-    ["When was the canal opened?", "It opened on 17 November 1869.", true], ["When was the canal opened?", "In 1859.", false],
-    ["What happened on 17 November 1869?", "", false], ["Quand est-ce que le canal est ouvert ?", "17 November 1869", false], ["The canal was opened.", "17 November 1869", false],
-  ])("wording: %s %s", (written, reply, kept) => {
-    const question = questions.find(({ quote }) => quote === facts[0])!;
-    expect(worded(written, question, "en") !== null && agrees(reply, question)).toBe(kept);
+  test("asks for the word that a sentence defines", () => {
+    const [question] = blanksOf(sentencesOf([{ page: 1, text: "The Suez Canal is a waterway between two seas, open to ships of all countries. Its ships come from the Red Sea, the Nile and the Great Bitter Lake. This is a long way for the company." }]), 1);
+    expect([question!.question, question!.choices[question!.answer]]).toEqual(["_____ is a waterway between two seas, open to ships of all countries.", "The Suez Canal"]);
   });
 });
 
-test("reads a mind map, with or without its subject", () => {
-  const children = [{ text: "Light", children: [{ text: "Blue", children: [] }, { text: "Red", children: [] }] }, { text: "Water", children: [] }];
-  expect(readMap("Plants\n- **Light**:\n  - Blue\n  - Red\n- Water", "file")).toEqual({ text: "Plants", children });
-  expect(readMap("- Light\n    - Blue\n    - Red\n- Water", "file")).toEqual({ text: "file", children });
+const CANAL = ["Incidents\n\nIn 2004, the canal was closed for three days when a tanker became stuck. On 18 October 2017, the OOCL Japan ran aground, which blocked the canal for a few hours.\n\n2021 obstruction\n\nOn 23 March 2021, the Suez Canal was blocked in both directions by the Ever Given. The ship was on its way to the Netherlands. The Ever Given was floated again on 29 March. Within a few hours, traffic resumed for the 450 ships that waited.",
+  "Construction\n\nThe canal opened on 17 November 1869 after ten years of work. In 1875, Isma'il Pasha sold his share for £4,000,000 to the United Kingdom. More than 20,600 vessels crossed it in 2021, an average of 56 per day."];
+const canal = sentencesOf(passagesOf(CANAL));
+
+test.each([
+  ["When did the canal open?", "The canal opened on 17 November 1869", 2], ["How many vessels per day?", "More than 20,600 vessels", 2], ["Who sold his share?", "In 1875, Isma'il Pasha", 2],
+  ["Why was the Suez Canal blocked in 2021?", "On 23 March 2021", 1], ["What about bicycles?", undefined, undefined],
+])("quotes what answers %s", (question, start, page) => {
+  const [best] = quotesFor(canal, question);
+  expect(best?.page).toBe(page);
+  expect(best?.text.startsWith(start!)).toBe(start && true);
+  if (best) expect(CANAL[best.page - 1]).toContain(best.text);
+});
+
+test.each([
+  ["plus de 20 600 navires, 4 millions de livres, le 17 novembre, trois jours", "fr", ["20600", "4000000", "17", "month 11", "3", "day"]],
+  ["£4,000,000 on May 5th, for a few hours. It may take one day.", "en", ["£", "4000000", "month 5", "5", "hour"]],
+])("reads the figures of %s", (text, language, expected) => expect([...factsOf(text, language, true)].toSorted()).toEqual(expected.toSorted()));
+
+test.each([
+  ["The canal opened on 17 November 1869.", 2, 0], ["Isma'il Pasha sold his share for £4 million in 1875.", 2, 0], ["En 2021, plus de 20 600 navires sont passés, soit 56 par jour.", 2, 0],
+  ["On 23 March 2021, the canal was blocked for a few hours by the Ever Given.", undefined, 1], ["The canal was blocked for a few hours by the Ever Given.", undefined, 1],
+  ["The exact duration is not stated beyond \"a few hours.\"", undefined, 1], ["The Suez Canal opened on 17 November 1869.", 2, 0],
+  ["About 20,600 ships pass per day, or 57.", undefined, 1], ["The canal opened on 15 November 1869.", undefined, 1], ["The document does not say it.", undefined, 0],
+])("keeps what a sentence of the document says: %s", (written, page, left) => {
+  const { lines, dropped } = checked(written, canal, "en");
+  expect([lines[0]?.sentences[0]?.source?.page, dropped]).toEqual([page, left]);
+});
+
+test.each([
+  ["It opened in 1869. It cost 20", "It opened in 1869. "], ["It opened in 1869. It cost 20.6 million.", "It opened in 1869. It cost 20.6 million."],
+  ["It is \"open.\" The", "It is \"open.\" "], ["- In 1869\n- For 20", "- In 1869\n"], ["1869", "1869"],
+])("leaves out a sentence that was cut: %s", (text, kept) => expect(finished(text)).toBe(kept));
+
+test("keeps the first sentences that are confirmed", () => {
+  const { lines, dropped } = checked("It opened in 1868. The canal opened in 1869. A tanker became stuck. In sum, the canal opened.", canal, "en", 2);
+  expect([lines.flatMap(({ sentences }) => sentences.map(({ text }) => text)), dropped]).toEqual([["The canal opened in 1869.", "A tanker became stuck."], 1]);
+});
+
+test("sums up with sentences of the document, and draws its headings", () => {
+  const parts = keySentences(canal, 2, 2);
+  expect(parts.map((part) => part.length)).toEqual([2, 2]);
+  for (const { page, text } of parts.flat()) expect(CANAL[page - 1]).toContain(text);
+  const heading = (title: string, page: number) => ({ title, page, uri: "", children: [] });
+  const map = mapOf([heading("Incidents", 0), heading("2021 obstruction", 0), heading("Construction", 1)], canal, "canal");
+  expect(map.children.map(({ text, page }) => [text, page])).toEqual([["Incidents", 1], ["2021 obstruction", 1], ["Construction", 2]]);
+  expect(map.children[1]!.children.map(({ text }) => text)).toContain("Ever Given");
 });
 
 test("translates sentences apart, and keeps labels and names in their style", () => {
@@ -70,9 +106,6 @@ test("translates sentences apart, and keeps labels and names in their style", ()
   expect(spans.map(({ text }) => text).join("")).toBe("• Date: the contract starts on Monday. Then Marie Curie signs it at our place.");
   expect(spans.filter(({ style }) => style === bold).map(({ text }) => text)).toContain("Marie Curie");
 });
-
-test.each([["- One.\n- Two.\n\nIn short, more.", "- One.\n- Two."], ["What it is.\n- One.\n- Two and", "What it is.\n- One."], ["- One\n- Two", "- One\n- Two"], ["No point", "No point"]])(
-  "ends a summary with its last whole point", (text, expected) => expect(finished(text)).toBe(expected));
 
 test("puts the words cut by a line end together, and keeps the other hyphens", () => {
   const spans = [{ text: "a well-known nine-teen", style: {} as Style, stretch: 0 }];
