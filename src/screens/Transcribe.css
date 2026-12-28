@@ -1,4 +1,6 @@
-.recorder { display: grid; justify-items: center; gap: 10px; margin-top: 16px; }
-.transcript { max-width: 760px; margin: 0 auto; }
-.transcript audio { width: 100%; }
-.heard { display: grid; gap: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+.screen-transcribe {
+  .recorder { display: grid; justify-items: center; gap: 10px; margin-top: 16px; }
+  .transcript { max-width: 760px; margin: 0 auto; }
+  .transcript audio { width: 100%; }
+  .heard { display: grid; gap: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+}

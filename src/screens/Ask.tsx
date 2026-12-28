@@ -1,11 +1,11 @@
 import * as Comlink from "comlink";
-import { Copy, Download, RotateCcw, Send, Square } from "lucide-react";
+import { Check, Copy, Download, RotateCcw, Send, Square, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { Box } from "../engine/edit-types";
 import { engine, runTool } from "../engine/client";
 import { stopFlag } from "../smart/client";
 import { checked, finished, type Checked } from "../smart/facts";
-import { languageName, languageOf } from "../smart/language";
+import { languageName, languageOf, mainLanguage } from "../smart/language";
 import { sizeForDevice, WRITER } from "../smart/models";
 import { passagesOf, relevant, sentencesOf, type Passage, type Sentence } from "../smart/passages";
 import { blanksOf, type Question } from "../smart/quiz";
@@ -24,6 +24,7 @@ import "./Ask.css";
 
 const MODES = [["chat", "Ask"], ["summary", "Summary"], ["quiz", "Quiz"], ["map", "Mind map"]] as const;
 type Mode = (typeof MODES)[number][0];
+const PRESS = matchMedia("(pointer: coarse)").matches ? "Tap" : "Click";
 const ROOM = 9000; // letters that the model reads well at once
 
 /** What the four ways of working share. */
@@ -44,7 +45,7 @@ export const toPdf = async (name: string, markdown: string): Promise<OutputFile>
   (await runTool("markdown-to-pdf", [{ name: `${name}.md`, bytes: new TextEncoder().encode(markdown) }], {}, () => {}, new AbortController().signal)).files[0]!;
 
 function PageLink({ page, text, onPage }: { page: number; text?: string; onPage: Desk["onPage"] }) {
-  return <button type="button" className="page-link" onClick={() => onPage(page, text)}>page {page}</button>;
+  return <button type="button" className="to-page" onClick={() => onPage(page, text)}>page {page}</button>;
 }
 
 /** Sentences of the document, word for word, with the ones around them. */
@@ -54,7 +55,7 @@ const Quotes = ({ quotes, onPage }: { quotes: Quote[]; onPage: Desk["onPage"] })
 function Written({ written: { lines, dropped }, onPage }: { written: Checked; onPage: Desk["onPage"] }) {
   const line = ({ sentences }: Checked["lines"][number]) => sentences.map(({ text, source }, index) => <span key={index}>{text} {source && <PageLink page={source.page} text={source.text} onPage={onPage} />} </span>);
   return (
-    <div className="written">
+    <div className="answer">
       {lines.map((one, index) => <p key={index} className={one.point ? "point" : undefined}>{line(one)}</p>)}
       {dropped > 0 && <small>{dropped === 1 ? "1 sentence was" : `${dropped} sentences were`} left out: the document does not have {dropped === 1 ? "its" : "their"} figures as written.</small>}
     </div>
@@ -190,8 +191,8 @@ function Quiz({ desk }: { desk: Desk }) {
           {questions.map(({ question, choices, answer, quote, page }, index) => (
             <li key={index}><fieldset><legend>{index + 1}. {question}</legend>
               {choices.map((choice, at) => {
-                const chosen = given[index], state = chosen === undefined ? "" : at === answer ? "right" : at === chosen ? "wrong" : "";
-                return <button key={at} type="button" className={`choice ${state}`} disabled={chosen !== undefined} onClick={() => setGiven({ ...given, [index]: at })}><span>{choice}</span>{state === "right" && <small>Right answer</small>}{state === "wrong" && <small>Your answer</small>}</button>;
+                const chosen = given[index], state = chosen === undefined ? "" : at === answer ? "is-right" : at === chosen ? "is-wrong" : "";
+                return <button key={at} type="button" className={`choice ${state}`} disabled={chosen !== undefined} onClick={() => setGiven({ ...given, [index]: at })}><span>{choice}</span>{state === "is-right" && <small><Check aria-hidden /> Right answer</small>}{state === "is-wrong" && <small><X aria-hidden /> Your answer</small>}</button>;
               })}
               {given[index] !== undefined && <p className="muted">"{quote}" <PageLink page={page} onPage={desk.onPage} /></p>}
             </fieldset></li>
@@ -211,7 +212,7 @@ function Cards({ questions, onPage }: { questions: Question[]; onPage: (page: nu
   if (!card) return null;
   return (
     <div className="cards">
-      <button type="button" className="card" aria-live="polite" onClick={() => setTurned(!turned)}><span>{turned ? card.choices[card.answer] : card.question}</span><small>{turned ? "Answer" : "Click to see the answer"}</small></button>
+      <button type="button" className="flashcard" aria-live="polite" onClick={() => setTurned(!turned)}><span>{turned ? card.choices[card.answer] : card.question}</span><small>{turned ? "Answer" : `${PRESS} to see the answer`}</small></button>
       <div className="row center"><button type="button" className="button" onClick={() => move(at - 1)}>Previous</button><span className="muted">{at + 1} of {questions.length}</span><button type="button" className="button" onClick={() => move(at + 1)}>Next</button><PageLink page={card.page} onPage={onPage} /></div>
     </div>
   );
@@ -222,7 +223,7 @@ function Ideas({ desk: { file, sentences, name, onPage } }: { desk: Desk }) {
   useEffect(() => { void engine().headings(file.key).then((headings) => setMap(mapOf(headings, sentences, name))); }, [sentences]);
   if (!map) return <p role="status" className="muted">Reading the document</p>;
   if (!map.children.length) return <p className="muted">This document is too short for a map.</p>;
-  return <section className="study"><small>The titles and key terms of the document. Click one to see its page.</small><MindMap map={map} name={name} onIdea={({ page, text }) => onPage(page, text)} /></section>;
+  return <section className="study"><small>The titles and key terms of the document. {PRESS} one to see its page.</small><MindMap map={map} name={name} onIdea={({ page, text }) => onPage(page, text)} /></section>;
 }
 
 /** Tells its parent when the model is there. */
@@ -240,7 +241,7 @@ function Work({ file, pages, start }: { file: OpenFile; pages: string[]; start: 
   const [able, setAble] = useState(false); // to run the model
   const [writing, setWriting] = useState(false);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const passages = useMemo(() => passagesOf(pages), [pages]), sentences = useMemo(() => sentencesOf(passages), [passages]), language = useMemo(() => languageOf(pages.join("\n")), [pages]);
+  const passages = useMemo(() => passagesOf(pages), [pages]), sentences = useMemo(() => sentencesOf(passages), [passages]), language = useMemo(() => mainLanguage(pages.flatMap((text) => text.split(/\n[ \t]*\n/))), [pages]);
   useEffect(() => { void sizeForDevice().then((size) => setAble(size === "large")); }, []);
   if (!passages.length) return <NoText file={file} />;
 

@@ -2,13 +2,16 @@ import { createHunspellFromStrings } from "hunspell-wasm";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { Style } from "../src/engine/edit-types";
-import { languageOf } from "../src/smart/language";
-import { translatorsFor } from "../src/smart/models";
+import { isForeign, languageOf, mainLanguage } from "../src/smart/language";
+import { READ, translatorsFor } from "../src/smart/models";
 import { checked, factsOf, finished } from "../src/smart/facts";
 import { passagesOf, relevant, sentencesOf } from "../src/smart/passages";
 import { keySentences, mapOf, quotesFor } from "../src/smart/quotes";
 import { cutSound, paragraphsFrom, RATE, subtitles } from "../src/smart/sound";
-import { mistakesIn } from "../src/smart/spelling";
+import { openPdf } from "../src/engine/pdf";
+import { paragraphs } from "../src/engine/spoken";
+import { around, DICTIONARIES, mistakesIn } from "../src/smart/spelling";
+import { sentencesToSay } from "../src/smart/speech";
 import { blanksOf } from "../src/smart/quiz";
 import { hasWords, keepCodes, piecesOf, spansFrom, uncut } from "../src/smart/translate";
 
@@ -17,6 +20,50 @@ test.each([
   ["El contrato es válido para los dos años.", "en", "es"], ["Договір набирає чинності першого січня, і його підписано.", "en", "uk"], ["契約は一月一日に始まります。", "en", "ja"], ["12 000", "fr", "fr"],
   ["Combien de navires passent chaque jour ?", "en", "fr"],
 ])("finds the language of %s", (text, otherwise, expected) => expect(languageOf(text, otherwise)).toBe(expected));
+
+const SAID: Record<string, string> = {
+  en: "The contract is signed by the two parties.", fr: "Le contrat est signé par les deux parties.", es: "El contrato es firmado por las dos partes.", de: "Der Vertrag ist von den Parteien unterschrieben.",
+  it: "Il contratto è firmato dalle parti e non si può cambiare.", pt: "O contrato é assinado pelas partes e não pode mudar.", nl: "Het contract is door de partijen getekend en kan niet veranderen.", sv: "Avtalet är undertecknat av parterna och kan inte ändras.",
+  pl: "Umowa jest podpisana i nie może się zmienić.", cs: "Smlouva je podepsaná a nemůže se změnit.", ru: "Договор подписан обеими сторонами.", uk: "Договір підписано, і його не можна змінити.", tr: "Sözleşme bir yıl için imzalandı ve çok önemli.",
+  ar: "تم توقيع العقد من الطرفين.", hi: "अनुबंध पर हस्ताक्षर किए गए हैं।", zh: "合同由双方签署。", ja: "契約は両者によって署名されました。", ko: "계약은 양측이 서명했습니다.",
+};
+test("finds every language that the tools offer, in one sentence", () => {
+  const codes = [...new Set([...READ, ...DICTIONARIES.map((code) => code.slice(0, 2))])];
+  expect(codes.map((code) => languageOf(SAID[code]!, "xx"))).toEqual(codes);
+  expect(codes.filter((code) => isForeign(SAID[code]!, code))).toEqual([]);
+});
+
+test("takes the language in which a document begins, and tells the paragraphs in another one", () => {
+  const { en, fr, de } = SAID as { en: string; fr: string; de: string };
+  expect(mainLanguage(["Annexe 12", fr, fr, en, en, en])).toBe("fr");
+  expect(mainLanguage([en, ...Array(9).fill(fr)])).toBe("fr"); // a summary in English
+  expect([en, de, "12 500 €", "Total", "Prestation numéro 3", "FAC-2026"].map((text) => isForeign(text, "fr"))).toEqual([true, true, false, false, false, false]);
+});
+
+test("reads whole sentences aloud, without headers and page numbers", () => {
+  const said = (name: string) => sentencesToSay(paragraphs(openPdf(readFileSync(`tests/fixtures/${name}.pdf`))));
+  const report = said("report");
+  expect(report.slice(0, 6).map(({ text }) => text)).toEqual([
+    "Rapport annuel 2026", "Ce rapport présente les résultats de l'année et les objectifs de la suivante.",
+    "Il a été adopté par le conseil le 14 octobre 2026, après deux séances de travail et une consultation des équipes de chaque région.", // without the number of the footnote
+    "1. Résultats", "Les ventes progressent dans toutes les régions, avec une hausse marquée dans le sud et un léger recul des charges fixes.", "Le détail figure dans le tableau suivant, qui sépare les deux semestres.",
+  ]);
+  expect(report.map(({ text }) => text)).toEqual(expect.arrayContaining(["Nord, 12 500,00 €, 13 750,50 €, 10 %", "nouvelle recherche"]));
+  const columns = said("columns"), across = columns.find(({ text }) => text.startsWith("It is not a festival"))!;
+  expect(across.parts.map(({ page }) => page)).toEqual([0, 1]);
+  expect(columns.filter(({ text }) => /Coastal Review|Page \d/.test(text) || /^\p{Ll}/u.test(text))).toEqual([]);
+});
+
+test.each(["Ask", "SidePage", "Model", "Speech", "Spellcheck", "Transcribe"])("keeps the styles of %s in its screens, because a sheet stays when the person goes to another tool", (name) => {
+  const outside = readFileSync(`src/screens/${name}.css`, "utf8").replace(/\/\*[\s\S]*?\*\//g, "").split("\n").filter((line) => /^[^\s}]/.test(line));
+  expect(outside).toEqual([expect.stringMatching(/^(?::is\()?\.screen-/)]);
+});
+
+test("cuts an excerpt between words", () => {
+  const text = "Notre rapport présente en détail les résultats de l'année et les objectifs importants de la suivante.", start = text.indexOf("année");
+  expect(around(text, start, start + 5)).toEqual(["… présente en détail les résultats de l'", " et les objectifs importants de la …"]);
+  expect(around("Un mot", 3, 6)).toEqual(["Un ", ""]);
+});
 
 describe("passages", () => {
   const pages = Array.from({ length: 40 }, (_, page) => `Page about topic number ${page}.\nIt has many ordinary words that every page repeats. `.repeat(8) + (page === 27 ? "The bicycles cost 340 euros each." : ""));
@@ -60,6 +107,12 @@ test.each([
   expect(best?.page).toBe(page);
   expect(best?.text.startsWith(start!)).toBe(start && true);
   if (best) expect(CANAL[best.page - 1]).toContain(best.text);
+});
+
+test("quotes each passage once, and no bare title", () => {
+  const twice = "They talk about the forecast at noon and at six. The rest is left to visitors, who arrive in summer at the harbour.";
+  const sentences = sentencesOf(passagesOf([`The Quiet Harbour\n\n${twice}\n\nSomething else happens in between, far from there.\n\n${twice}`]));
+  expect(quotesFor(sentences, "Who arrives at the harbour in summer, and who talks about the forecast?").map(({ text }) => text)).toEqual(["The rest is left to visitors, who arrive in summer at the harbour."]);
 });
 
 test.each([

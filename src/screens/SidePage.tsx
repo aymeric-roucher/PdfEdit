@@ -30,7 +30,7 @@ export function SidePage({ file, page, onPage, onClose, marks = [], editor }: Si
     addEventListener("keydown", escape);
     return () => removeEventListener("keydown", escape);
   }, [page === null]);
-  const drawn = marks.map(({ x, y, w, h }, index) => <span key={index} ref={index ? undefined : mark} className="mark" style={{ left: x * scale, top: y * scale, width: w * scale, height: h * scale }} />);
+  const drawn = marks.map(({ x, y, w, h }, index) => <span key={index} ref={index ? undefined : mark} className="found" style={{ left: x * scale, top: y * scale, width: w * scale, height: h * scale }} />);
   return (
     <aside className={`side-page ${page === null ? "" : "open"}`} aria-label="Page of the document">
       <div className="row"><Pager page={shown} count={file.pages.length} onPage={onPage} /><button type="button" className="icon close" aria-label="Close the page" onClick={onClose}><X /></button></div>

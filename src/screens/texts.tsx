@@ -28,4 +28,4 @@ export function useTexts(file: OpenFile): Editor | null {
 export const useVersion = (editor: Editor): number => useSyncExternalStore(editor.subscribe, () => editor.version);
 
 export const hasText = (editor: Editor): boolean => editor.sizes.some((_, page) => editor.texts(page).some(([, block]) => /\p{L}/u.test(textOf(block))));
-export const wholeText = (editor: Editor): string => editor.sizes.map((_, page) => editor.texts(page).map(([, block]) => textOf(block)).join("\n")).join("\n");
+export const allTexts = (editor: Editor): string[] => editor.sizes.flatMap((_, page) => editor.texts(page).map(([, block]) => textOf(block)));

@@ -37,3 +37,9 @@ export function mistakesIn(text: string, dictionary: Pick<Hunspell, "testSpellin
     return parts.map(({ 0: part, index: at }) => ({ start: index + at, end: index + at + part.length, word: part, name: !(starts && !at) && /\p{Lu}/u.test(part) }));
   });
 }
+
+/** The words around a place, never cut. */
+export function around(text: string, start: number, end: number): [before: string, after: string] {
+  const before = text.slice(0, start), after = text.slice(end);
+  return [before.length > 40 ? `… ${before.slice(-40).replace(/^\S*\s+/, "")}` : before, after.length > 40 ? `${after.slice(0, 40).replace(/\s+\S*$/, "")} …` : after];
+}

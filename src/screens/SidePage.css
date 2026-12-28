@@ -1,17 +1,19 @@
-.beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 24px; align-items: start; }
-.side-page { position: sticky; top: 16px; display: grid; gap: 8px; }
-.side-page > .row { justify-content: center; }
-.side-page .close { display: none; }
-.side-stage { max-height: calc(100dvh - 110px); overflow: auto; border-radius: 6px; }
-.side-page .mark { position: absolute; border-radius: 3px; background: color-mix(in srgb, var(--marker) 40%, transparent); outline: 2px solid var(--marker); scroll-margin: 80px; }
+:is(.screen-chat, .screen-translate, .screen-spellcheck, .screen-speech, .screen-transcribe) {
+  .beside { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px); gap: 24px; align-items: start; }
+  .side-page { position: sticky; top: 16px; display: grid; gap: 8px; }
+  .side-page > .row { justify-content: center; }
+  .side-page .close { display: none; }
+  .side-stage { max-height: calc(100dvh - 110px); overflow: auto; border-radius: 6px; }
+  .side-page .found { position: absolute; border-radius: 3px; background: color-mix(in srgb, var(--marker) 40%, transparent); outline: 2px solid var(--marker); scroll-margin: 80px; }
 
-@media (max-width: 860px) {
-  .beside { grid-template-columns: minmax(0, 1fr); }
-  .side-page { display: none; }
-  .side-page.open { display: grid; align-content: start; position: fixed; inset: 0; z-index: 20; padding: 8px; background: var(--paper); }
-  .side-page > .row { justify-content: space-between; }
-  .side-page .close { display: inline-grid; }
+  @media (max-width: 860px) {
+    .beside { grid-template-columns: minmax(0, 1fr); }
+    .side-page { display: none; }
+    .side-page.open { display: grid; align-content: start; position: fixed; inset: 0; z-index: 20; padding: 8px; background: var(--paper); }
+    .side-page > .row { justify-content: space-between; }
+    .side-page .close { display: inline-grid; }
+  }
+  .side-page .edited { position: relative; }
+  .see-page { display: none; }
+  @media (max-width: 860px) { .see-page { display: inline-flex; } }
 }
-.side-page .edited { position: relative; }
-.see-page { display: none; }
-@media (max-width: 860px) { .see-page { display: inline-flex; } }

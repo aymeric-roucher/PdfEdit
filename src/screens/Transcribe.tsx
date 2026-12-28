@@ -101,7 +101,7 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
           <button type="button" className="button" onClick={() => save({ name: `${name}.srt`, bytes: encoded(subtitles(heard)), type: "application/x-subrip" })}><Download aria-hidden /> Subtitles</button>
         </div>
       )}
-      <div className="heard" aria-live="polite">{paragraphs.map(({ from, text: words }) => <p key={from}><button type="button" className="page-link" aria-label={`Listen from ${shortClock(from)}`} onClick={() => { player.current!.currentTime = from; void player.current!.play(); }}>{shortClock(from)}</button> {words}</p>)}</div>
+      <div className="heard" aria-live="polite">{paragraphs.map(({ from, text: words }) => <p key={from}><button type="button" className="to-page" aria-label={`Listen from ${shortClock(from)}`} onClick={() => { player.current!.currentTime = from; void player.current!.play(); }}>{shortClock(from)}</button> {words}</p>)}</div>
       {heard.length > 0 && <small className="reminder">Names and figures can be misheard. Check them.</small>}
     </section>
   );

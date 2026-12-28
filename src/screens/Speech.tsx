@@ -1,27 +1,19 @@
 import { Pause, Play, SkipBack, SkipForward } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { textOf, type TextBlock } from "../engine/edit-types";
-import { languageOf } from "../smart/language";
+import { engine } from "../engine/client";
+import type { Box } from "../engine/edit-types";
+import { isForeign, languageName, languageOf, mainLanguage } from "../smart/language";
+import { READ } from "../smart/models";
+import { sentencesToSay, type Sentence } from "../smart/speech";
 import type { Tool } from "../types";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
-import { areasOf } from "./editor/FindPanel";
-import type { Editor } from "./editor/store";
 import { OnePdf } from "./shared";
 import { SidePage } from "./SidePage";
-import { hasText, useTexts, wholeText } from "./texts";
 import "./Speech.css";
 
-interface Sentence { page: number; id: string; start: number; end: number; text: string }
-
-function sentencesOf(editor: Editor, language: string): Sentence[] {
-  const cutter = new Intl.Segmenter(language, { granularity: "sentence" });
-  return [...editor.sizes.keys()].flatMap((page) => editor.texts(page).flatMap(([id, block]) => [...cutter.segment(textOf(block))]
-    .map(({ segment, index }) => ({ page, id, start: index, end: index + segment.trimEnd().length, text: segment.trim() })).filter(({ text }) => /[\p{L}\d]/u.test(text))));
-}
-
 /** The voices of the device. The others send the text to a company, so they are left out. */
-function useVoices(language: string): SpeechSynthesisVoice[] | null {
+function useVoices(): SpeechSynthesisVoice[] | null {
   const [all, setAll] = useState<SpeechSynthesisVoice[]>(() => speechSynthesis.getVoices());
   const [waited, setWaited] = useState(false);
   useEffect(() => {
@@ -30,27 +22,34 @@ function useVoices(language: string): SpeechSynthesisVoice[] | null {
     const timer = setTimeout(() => setWaited(true), 2000);
     return () => { speechSynthesis.removeEventListener("voiceschanged", read); clearTimeout(timer); };
   }, []);
-  const voices = all.filter(({ lang, localService }) => localService && lang.toLowerCase().startsWith(language));
-  // First the voices of the person's country, or of the one that gave its name to the language, then the plain ones: the names in brackets are for fun.
+  return all.length || waited ? all.filter(({ localService }) => localService) : null;
+}
+
+/** The voices of a language: first those of the person's country, or of the one that gave its name to the language, then the plain ones, because the names in brackets are for fun. */
+function voicesFor(voices: SpeechSynthesisVoice[], language: string): SpeechSynthesisVoice[] {
   const rank = ({ lang, name }: SpeechSynthesisVoice) => (lang === navigator.language ? 4 : 0) + (lang.toLowerCase() === `${language}-${language}` ? 2 : 0) + (name.includes("(") ? 0 : 1);
-  return voices.length || waited ? voices.sort((a, b) => rank(b) - rank(a)) : null;
+  return voices.filter(({ lang }) => lang.toLowerCase().startsWith(language)).sort((a, b) => rank(b) - rank(a));
 }
 
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 
-function Player({ file, editor }: { file: OpenFile; editor: Editor }) {
-  const language = useMemo(() => languageOf(wholeText(editor)), [editor]);
-  const sentences = useMemo(() => sentencesOf(editor, language), [editor]);
-  const voices = useVoices(language);
+function Player({ file, sentences }: { file: OpenFile; sentences: Sentence[] }) {
+  const found = useMemo(() => mainLanguage([...new Set(sentences.map(({ paragraph }) => paragraph))]), [sentences]);
+  const [language, setLanguage] = useState(found);
+  const all = useVoices();
   const [chosen, setChosen] = useState("");
   const [speed, setSpeed] = useState(1);
   const [at, setAt] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [page, setPage] = useState<number | null>(null);
+  const [marks, setMarks] = useState<Box[]>([]);
   const [problem, setProblem] = useState("");
   const list = useRef<HTMLDivElement>(null);
-  const voice = voices?.find(({ voiceURI }) => voiceURI === chosen) ?? voices?.[0];
   const now = sentences[at]!;
+  const voices = all && voicesFor(all, language), main = voices?.find(({ voiceURI }) => voiceURI === chosen) ?? voices?.[0];
+  // A paragraph in another language gets a voice of its own.
+  const voice = (all && isForeign(now.paragraph, language) && voicesFor(all, languageOf(now.paragraph, language))[0]) || main;
+  const languages = READ.filter((code) => code === found || code === language || (all && voicesFor(all, code).length));
 
   // Each sentence is said apart, so that a change of voice, speed or place is heard at once.
   useEffect(() => {
@@ -64,11 +63,19 @@ function Player({ file, editor }: { file: OpenFile; editor: Editor }) {
   }, [playing, at, speed, voice]);
 
   useEffect(() => {
-    if (page !== null || matchMedia("(min-width: 861px)").matches) setPage(now.page);
+    if (page !== null || matchMedia("(min-width: 861px)").matches) setPage(now.parts[0]!.page);
     list.current!.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
   }, [at]);
 
-  const marks = useMemo(() => areasOf(editor.object(now) as TextBlock, now.start, now.end), [now]);
+  // The same words can be at several places of a page: those of this paragraph are marked, or all of it when a line cuts a word in a way that the search does not know.
+  useEffect(() => {
+    let alive = true;
+    void Promise.all(now.parts.filter((part) => part.page === page).map(async ({ page: on, box: [left, top, right, bottom], text }) => {
+      const places = await engine().find(file.key, on, text);
+      return places.find(([[x0, y0, x1, y1]]) => { const x = (x0 + x1) / 2, y = (y0 + y1) / 2; return x > left - 2 && x < right + 2 && y > top - 2 && y < bottom + 2; }) ?? [[left, top, right, bottom] as const];
+    })).then((boxes) => { if (alive) setMarks(boxes.flat().map(([left, top, right, bottom]) => ({ x: left, y: top, w: right - left, h: bottom - top }))); });
+    return () => { alive = false; };
+  }, [now, page]);
   const go = (to: number) => setAt(Math.max(0, Math.min(sentences.length - 1, to)));
   return (
     <div className="beside">
@@ -79,24 +86,26 @@ function Player({ file, editor }: { file: OpenFile; editor: Editor }) {
           <button type="button" className="icon" aria-label="Next sentence" onClick={() => go(at + 1)}><SkipForward /></button>
         </div>
         <div className="row center">
+          <label className="wanted">Language <select value={language} onChange={(event) => { setChosen(""); setLanguage(event.target.value); }}>{languages.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
           <label className="wanted">Speed <select value={speed} onChange={(event) => setSpeed(Number(event.target.value))}>{SPEEDS.map((one) => <option key={one} value={one}>{one}×</option>)}</select></label>
-          {voices && voices.length > 1 && <label className="wanted">Voice <select value={voice?.voiceURI} onChange={(event) => setChosen(event.target.value)}>{voices.map(({ voiceURI, name }) => <option key={voiceURI} value={voiceURI}>{name}</option>)}</select></label>}
+          {voices && voices.length > 1 && <label className="wanted">Voice <select value={main?.voiceURI} onChange={(event) => setChosen(event.target.value)}>{voices.map(({ voiceURI, name }) => <option key={voiceURI} value={voiceURI}>{name}</option>)}</select></label>}
         </div>
-        {voices?.length === 0 && <p role="alert" className="note">This device has no voice for the language of this PDF. You can add one in its settings, under accessibility or speech.</p>}
+        {voices?.length === 0 && <p role="alert" className="note">This device has no voice for this language. You can add one in its settings, under accessibility or speech.</p>}
         {problem && <p role="alert" className="error">{problem}</p>}
         <div className="said" ref={list}>
-          {sentences.map((sentence, index) => sentence.page === now.page && <button key={index} type="button" aria-current={index === at || undefined} onClick={() => setAt(index)}>{sentence.text}</button>)}
+          {sentences.map((sentence, index) => sentence.parts[0]!.page === now.parts[0]!.page && <button key={index} type="button" aria-current={index === at || undefined} onClick={() => setAt(index)}>{sentence.text}</button>)}
         </div>
       </div>
-      <SidePage file={file} page={page} marks={page === now.page ? marks : []} onClose={() => setPage(null)} onPage={(next) => { const first = sentences.findIndex((sentence) => sentence.page >= next); setPage(next); if (first >= 0 && sentences[first]!.page === next) setAt(first); }} />
+      <SidePage file={file} page={page} marks={marks} onClose={() => setPage(null)} onPage={(next) => { const first = sentences.findIndex(({ parts }) => parts[0]!.page >= next); setPage(next); if (first >= 0 && sentences[first]!.parts[0]!.page === next) setAt(first); }} />
     </div>
   );
 }
 
 function Reading({ file }: { file: OpenFile }) {
-  const editor = useTexts(file);
-  if (!editor) return <p role="status" className="muted center-text">Reading {file.name}</p>;
-  return hasText(editor) ? <Player file={file} editor={editor} /> : <NoText file={file} />;
+  const [sentences, setSentences] = useState<Sentence[] | null>(null);
+  useEffect(() => { void engine().paragraphs(file.key).then((paragraphs) => setSentences(sentencesToSay(paragraphs))); }, [file.key]);
+  if (!sentences) return <p role="status" className="muted center-text">Reading {file.name}</p>;
+  return sentences.length ? <Player file={file} sentences={sentences} /> : <NoText file={file} />;
 }
 
 export default function Speech({ tool }: { tool: Tool }) {

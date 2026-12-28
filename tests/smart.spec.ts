@@ -138,7 +138,7 @@ test("answers with the document's own words, without any download", async ({ pag
   const best = page.getByRole("tabpanel", { name: "Ask" }).locator("blockquote").first();
   await expect(best.locator("mark")).toHaveText(facts[0]!);
   await best.getByRole("button", { name: "page 1" }).click();
-  await expect(page.locator(".side-page .mark").first()).toBeVisible();
+  await expect(page.locator(".side-page .found").first()).toBeVisible();
   if (page.viewportSize()!.width < 860) await page.getByRole("button", { name: "Close the page" }).click();
 
   await page.getByRole("tab", { name: "Summary" }).click();

@@ -14,9 +14,8 @@ const WORDS: Record<string, string> = {
 };
 const SETS = Object.entries(WORDS).map(([code, words]) => [code, new Set(words.split(" "))] as const);
 
-/** The language of a text, by its letters then by its small words. */
-export function languageOf(text: string, otherwise = "en"): string {
-  const sample = text.slice(0, 20_000);
+/** The language that only its letters tell. */
+function byLetters(sample: string): string | undefined {
   const count = (letters: RegExp) => sample.match(letters)?.length ?? 0;
   const letters = count(/\p{L}/gu);
   if (count(/[\p{Script=Hiragana}\p{Script=Katakana}]/gu) > 0.1 * letters) return "ja";
@@ -25,11 +24,43 @@ export function languageOf(text: string, otherwise = "en"): string {
   if (count(/\p{Script=Arabic}/gu) > 0.3 * letters) return "ar";
   if (count(/\p{Script=Devanagari}/gu) > 0.3 * letters) return "hi";
   if (count(/\p{Script=Cyrillic}/gu) > 0.3 * letters) return count(/[іїєґ]/giu) > 0.01 * letters ? "uk" : "ru";
+  return undefined;
+}
+
+/** How many small words of each language a text has. */
+function scoresOf(sample: string): Map<string, number> {
   const words = sample.toLowerCase().match(/\p{L}+/gu) ?? [];
-  const score = (known: Set<string>) => words.reduce((sum, word) => sum + Number(known.has(word)), 0);
-  let best = otherwise, most = score(new Map(SETS).get(otherwise) ?? new Set());
-  for (const [code, known] of SETS) if (score(known) > most) { most = score(known); best = code; }
-  return best;
+  return new Map(SETS.map(([code, known]) => [code, words.filter((word) => known.has(word)).length]));
+}
+
+/** The language of a text, by its letters then by its small words. */
+export function languageOf(text: string, otherwise = "en"): string {
+  const sample = text.slice(0, 20_000), scores = scoresOf(sample);
+  return byLetters(sample) ?? [...scores].reduce((best, [code, score]) => (score > (scores.get(best) ?? 0) ? code : best), otherwise);
+}
+
+/** The language of a document: the first one that fills a fifth of it, because a report can start with a summary in another language, or quote one at length. */
+export function mainLanguage(paragraphs: string[]): string {
+  const parts: { code: string; letters: number }[] = [];
+  let total = 0;
+  for (const text of paragraphs) {
+    const code = languageOf(text, ""), letters = text.match(/\p{L}/gu)?.length ?? 0;
+    if (code) parts.push({ code, letters });
+    if (code) total += letters;
+    if (total > 100_000) break;
+  }
+  return parts.find(({ code }) => parts.reduce((sum, one) => sum + (one.code === code ? one.letters : 0), 0) >= total / 5)?.code ?? "en";
+}
+
+// A short text does not always have the letters that tell these apart.
+const ALIKE: Record<string, string> = { uk: "ru", zh: "ja" };
+
+/** Whether a paragraph is clearly in another language. */
+export function isForeign(text: string, language: string): boolean {
+  const letters = byLetters(text), script = (code: string) => ALIKE[code] ?? code;
+  if (letters) return script(letters) !== script(language);
+  const scores = scoresOf(text), own = scores.get(language);
+  return Math.max(...scores.values()) >= 2 * (own ?? 0) + 2;
 }
 
 export const languageName = (code: string, inLanguage = "en"): string => new Intl.DisplayNames([inLanguage], { type: "language" }).of(code)!;

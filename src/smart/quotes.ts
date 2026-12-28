@@ -22,17 +22,21 @@ const EXPECTED: [asked: RegExp, answer: (text: string) => boolean][] = [
   [/^(?:who|qui|quién|wer|chi|quem|wie|vem|kdo|кто|хто)(?!\p{L})/iu, (text) => namesIn(text).length > 0],
 ];
 
+const isTitle = (text: string): boolean => !/[.!?:;。！？]["»”)]*$|\d/.test(text);
+
 /** The sentences closest to a question, best first. */
 export function quotesFor(sentences: Sentence[], question: string, count = 3): Quote[] {
   const alone = searcher(sentences.map(({ text }) => text))(question), around = searcher(sentences.map((one) => { const { before, text, after } = quoteOf(sentences, one); return [before, text, after].join(" "); }))(question);
   const answers = EXPECTED.find(([asked]) => asked.test(question.trim()))?.[1];
   const scores = sentences.map(({ text }, index) => (alone[index]! + around[index]! / 2) * (answers?.(text) ? 1.6 : 1) * (isWhole(text) ? 1 : 0.6));
-  const chosen: number[] = [];
-  for (const index of [...sentences.keys()].filter((one) => alone[one]).sort((a, b) => scores[b]! - scores[a]!)) {
-    if (chosen.length === count || scores[index]! < scores[chosen[0]!]! / 3) break;
-    if (!chosen.some((one) => Math.abs(one - index) < 2 || sentences[one]!.text === sentences[index]!.text)) chosen.push(index);
+  const all = [...sentences.keys()].filter((one) => alone[one]).sort((a, b) => scores[b]! - scores[a]!), full = all.filter((one) => !isTitle(sentences[one]!.text)), found = full.length ? full : all;
+  const quotes: Quote[] = [];
+  for (const index of found) {
+    if (quotes.length === count || scores[index]! < scores[found[0]!]! / 3) break;
+    // A document can have the same passage twice.
+    if (!quotes.some(({ before, text, after }) => [before, text, after].includes(sentences[index]!.text))) quotes.push(quoteOf(sentences, sentences[index]!));
   }
-  return chosen.map((index) => quoteOf(sentences, sentences[index]!));
+  return quotes;
 }
 
 /** The sentences of each part of the document that hold most of its frequent words. */

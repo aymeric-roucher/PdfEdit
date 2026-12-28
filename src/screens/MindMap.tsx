@@ -3,6 +3,7 @@ import { useRef, useState, type KeyboardEvent } from "react";
 import { runTool } from "../engine/client";
 import type { Idea } from "../smart/quotes";
 import { save } from "../ui/files";
+import { useWidth } from "./shared";
 
 const COLORS = ["#1a56ff", "#7a3df0", "#0b7285", "#c2255c", "#3b5bdb", "#c8281e"], INK = "#0f1420";
 const LINE = 19, GAP = 14, ACROSS = 64, WIDEST = 210, PAD = 11, FONT = "Liberation Sans, Helvetica, Arial, sans-serif";
@@ -44,10 +45,12 @@ function place(map: Idea, closed: Set<string>): { nodes: Node[]; width: number; 
 const press = (action: () => void) => ({ role: "button", tabIndex: 0, onClick: action, onKeyDown: (event: KeyboardEvent) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); action(); } } });
 
 export function MindMap({ map, name, onIdea }: { map: Idea; name: string; onIdea: (idea: Idea) => void }) {
-  const [closed, setClosed] = useState(() => new Set(map.children.length > 8 ? map.children.map((_, index) => `0.${index}`) : []));
-  const [zoom, setZoom] = useState(() => (innerWidth < 860 ? 0.8 : 1));
+  const [closed, setClosed] = useState(() => new Set(map.children.length > 8 || innerWidth < 860 ? map.children.map((_, index) => `0.${index}`) : []));
+  const [chosen, setZoom] = useState(0);
+  const [attach, room] = useWidth<HTMLDivElement>();
   const drawing = useRef<SVGSVGElement>(null);
   const { nodes, width, height } = place(map, closed);
+  const [first] = useState(width), zoom = chosen || Math.min(1, room / first); // all of its width is seen at first
   const toggle = (key: string) => setClosed((all) => (all.has(key) ? new Set([...all].filter((one) => one !== key)) : new Set([...all, key])));
   const svg = () => {
     const copy = drawing.current!.cloneNode(true) as SVGSVGElement;
@@ -58,7 +61,7 @@ export function MindMap({ map, name, onIdea }: { map: Idea; name: string; onIdea
   };
   return (
     <>
-      <div className="map-view">
+      <div className="map-view" ref={attach}>
         <svg ref={drawing} xmlns="http://www.w3.org/2000/svg" viewBox={`0 0 ${width} ${height}`} width={width * zoom} height={height * zoom} fontFamily={FONT} fontSize={15} aria-label={`Mind map of ${name}`}>
           <rect width={width} height={height} fill="#ffffff" />
           {nodes.flatMap((node) => node.children.map((child) => {
@@ -70,7 +73,7 @@ export function MindMap({ map, name, onIdea }: { map: Idea; name: string; onIdea
             return (
               <g key={node.key}>
                 <g {...press(() => onIdea(node.idea))} aria-label={node.idea.text}>
-                  <rect x={node.x} y={node.y - node.height / 2} width={node.width} height={node.height} rx={9} fill={node.depth ? (strong ? node.color : "#ffffff") : INK} stroke={node.color} strokeWidth={1.2} />
+                  <rect x={node.x} y={node.y - node.height / 2} width={node.width} height={node.height} rx={12} fill={node.depth ? (strong ? node.color : "#ffffff") : INK} stroke={node.color} strokeWidth={1.2} />
                   {node.lines.map((line, index) => <text key={index} x={node.x + PAD} y={node.y - ((node.lines.length - 1) * LINE) / 2 + index * LINE + 5} fill={strong ? "#ffffff" : INK} fontWeight={strong ? 600 : 400}>{line}</text>)}
                 </g>
                 {node.depth > 0 && node.idea.children.length > 0 && (

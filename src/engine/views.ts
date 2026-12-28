@@ -3,6 +3,7 @@ import type { InputFile } from "../types";
 import { diff } from "./diff";
 import { mupdf, type Pdf } from "./pdf";
 import { findPaper, straighten, type Corners, type Look } from "./scan-image";
+import type { Part } from "./spoken";
 
 export type Box = [left: number, top: number, right: number, bottom: number];
 
@@ -200,6 +201,7 @@ export const viewsApi = (get: (key: string) => Pdf) => ({
   /** The places of a text on one page, one list of boxes for each. */
   find: (key: string, page: number, text: string): Box[][] =>
     get(key).loadPage(page).search(text, "ignore-case,ignore-diacritics").map((quads) => quads.map((quad) => [Math.min(quad[0], quad[4]), Math.min(quad[1], quad[3]), Math.max(quad[2], quad[6]), Math.max(quad[5], quad[7])])),
+  paragraphs: async (key: string): Promise<Part[][]> => (await import("./spoken")).paragraphs(get(key)),
   bookmarks: (key: string): Bookmark[] => bookmarks(get(key)),
   headings: (key: string): Bookmark[] => headings(get(key)),
   inkBox: (key: string, page: number): Box | null => inkBox(get(key), page),

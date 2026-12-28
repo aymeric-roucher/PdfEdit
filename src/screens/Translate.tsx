@@ -2,7 +2,7 @@ import * as Comlink from "comlink";
 import { Eye, Languages, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { countLines, extentOf, textOf, type TextBlock } from "../engine/edit-types";
-import { languageName, languageOf } from "../smart/language";
+import { isForeign, languageName, mainLanguage } from "../smart/language";
 import { READ, translatorsFor, WRITTEN } from "../smart/models";
 import { hasWords, keepCodes, piecesOf, spansFrom, uncut } from "../smart/translate";
 import type { Result, Tool } from "../types";
@@ -14,7 +14,7 @@ import { layOut, restyle, spansOf } from "./editor/text";
 import { WithModel, type Loaded } from "./Model";
 import { OnePdf } from "./shared";
 import { SidePage } from "./SidePage";
-import { hasText, useTexts, useVersion, wholeText } from "./texts";
+import { hasText, useTexts, useVersion, allTexts } from "./texts";
 
 const SMALLEST = 0.6; // of the size of the original letters
 
@@ -51,12 +51,12 @@ async function fit(editor: Editor, block: TextBlock, others: TextBlock[]): Promi
 function Work({ editor, loaded: { api }, from, stopped, onDone }: { editor: Editor; loaded: Loaded; from: string; stopped: { current: boolean }; onDone: () => void }) {
   const [done, setDone] = useState(0);
   const started = useRef(performance.now());
-  const total = useMemo(() => wholeText(editor).length, []);
+  const total = useMemo(() => allTexts(editor).filter((text) => !isForeign(text, from)).join("").length, []);
 
   async function translatePage(page: number): Promise<void> {
     const originals = editor.texts(page).filter(([, block]) => !block.locked), blocks = originals.map(([, block]) => block);
     await editor.fonts.loadFor(blocks);
-    const work = originals.filter(([, block]) => hasWords(textOf(block))).map(([id, original]) => {
+    const work = originals.filter(([, block]) => hasWords(textOf(block)) && !isForeign(textOf(block), from)).map(([id, original]) => {
       const block = straight(original), spans = uncut(spansOf(editor.fonts, original), linesOf(original));
       return { id, block, pieces: piecesOf(block === original ? spans : spans.map((span) => ({ ...span, text: span.text.replaceAll("\n", " ") })), from) };
     });
@@ -89,10 +89,11 @@ function Work({ editor, loaded: { api }, from, stopped, onDone }: { editor: Edit
 
 function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor; onAgain: () => void }) {
   useVersion(editor);
-  const guessed = useMemo(() => languageOf(wholeText(editor)), [editor]);
+  const guessed = useMemo(() => mainLanguage(allTexts(editor)), [editor]);
   const mine = navigator.language.slice(0, 2);
   const [from, setFrom] = useState(READ.includes(guessed) ? guessed : "en");
   const [to, setTo] = useState([mine, "en", "fr"].find((code) => WRITTEN.includes(code) && code !== guessed)!);
+  const foreign = useMemo(() => allTexts(editor).filter((text) => isForeign(text, from)).length, [from]);
   const [step, setStep] = useState<"choose" | "work" | "saving" | "done">("choose");
   const [result, setResult] = useState<Result | null>(null);
   const [page, setPage] = useState<number | null>(null);
@@ -114,8 +115,9 @@ function Translation({ file, editor, onAgain }: { file: OpenFile; editor: Editor
       <div className="ask">
         {step === "choose" && (
           <form className="panel" onSubmit={(event) => { event.preventDefault(); setStep("work"); }}>
-            <label>From <select value={from} onChange={(event) => setFrom(event.target.value)}>{READ.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
+            <label>From <select value={from} onChange={(event) => { const next = event.target.value; setFrom(next); if (next === to) setTo(WRITTEN.includes(from) ? from : WRITTEN.find((code) => code !== next)!); }}>{READ.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
             <label>To <select value={to} onChange={(event) => setTo(event.target.value)}>{WRITTEN.filter((code) => code !== from).map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
+            {foreign > 0 && <p className="muted">{foreign === 1 ? "1 paragraph is" : `${foreign} paragraphs are`} in another language, and will stay as {foreign === 1 ? "it is" : "they are"}.</p>}
             {models.large.length > 1 && <p className="muted">This goes through English, so it is less exact.</p>}
             <button className="button primary large" disabled={from === to}><Languages aria-hidden /> Translate</button>
           </form>
