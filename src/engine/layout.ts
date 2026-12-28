@@ -839,9 +839,10 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
         const rows = [parts(start, (from + to) / 2), parts((from + to) / 2, edge)], [left, right] = rows.map((own) => own.flat()) as [Piece[], Piece[]];
         if (left.length < 2 || right.length < 2) return false;
         const beside = rows[0]!.some((row, index) => row.length && rows[1]![index]!.length);
+        const spaces = right.flatMap((piece) => gaps(words(piece).map((word) => word.box), 0)).map(([a, b]) => b - a);
         const numbers = left.map(textOf).filter((text) => AMOUNT.test(text) || (VALUE.test(text) && !NUMBERED.test(text))).length;
         const found = beside
-          ? to - from > 0.4 * left[0]!.size && numbers > 1 && numbers > 0.6 * left.length && (isAligned(left, 0) || isAligned(left, 2)) && (isAligned(right, 0) || isAligned(right, 2))
+          ? to - from > Math.min(0.4 * left[0]!.size, spaces.length ? 1.25 * median(spaces) : Infinity) && numbers > 1 && numbers > 0.6 * left.length && (isAligned(left, 0) || isAligned(left, 2)) && (isAligned(right, 0) || isAligned(right, 2))
           : [left, right].every((side) => side.every((piece) => VALUE.test(textOf(piece))) && spread(side.map((piece) => piece.box[2])) < 2);
         if (found) start = (from + to) / 2;
         return found;
