@@ -2,6 +2,7 @@ import * as Comlink from "comlink";
 import type { InputFile } from "../types";
 import { diff } from "./diff";
 import { mupdf, type Pdf } from "./pdf";
+import { findPaper, straighten, type Corners, type Look } from "./scan-image";
 
 export type Box = [left: number, top: number, right: number, bottom: number];
 
@@ -232,6 +233,11 @@ export const viewsApi = (get: (key: string) => Pdf) => ({
     canvas.getContext("2d")!.putImageData(image, 0, 0);
     const bitmap = canvas.transferToImageBitmap();
     return Comlink.transfer({ image: bitmap, changed: changed / (width * height) }, [bitmap]);
+  },
+  findPaper: (photo: ImageData): Corners => findPaper(photo),
+  straighten(photo: ImageData, corners: Corners, width: number, height: number, look: Look): ImageData {
+    const flat = straighten(photo, corners, width, height, look);
+    return Comlink.transfer(flat, [flat.data.buffer]);
   },
   /** A picture as a PDF of one page. */
   imageToPdf: async (file: InputFile): Promise<Uint8Array> => (await import("../ops/images")).imageToPdf(file),

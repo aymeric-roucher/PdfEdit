@@ -6,4 +6,5 @@ export const screenOps: Record<string, () => Promise<Op>> = {
   bookmarks: async () => (await import("./bookmarks")).editBookmarks,
   "crop-pdf": async () => (await import("./crop")).crop,
   "edit-metadata": async () => (await import("./metadata")).editMetadata,
+  "scan-to-pdf": async () => (await import("./scan")).scan,
 };
