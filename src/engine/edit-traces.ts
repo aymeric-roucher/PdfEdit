@@ -1,4 +1,5 @@
 import { mupdf, type Pdf } from "./pdf";
+import { kindsIn, type Kind } from "./edit-kinds";
 import { parse, readContent, spokenIn, writeArg, type Arg, type Rect } from "./edit-content";
 import { asDrawn, FORMS, inOrder as readFromRight, isRtl, RTL } from "./right-to-left";
 
@@ -288,7 +289,10 @@ function spaced(drawn: Letter[]): Letter[] {
 
 const boxOf = ({ quad }: Letter): Rect => { const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]]; return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
 
-/** Some words on a page, with their zones, slightly smaller than their letters so that the ones around stay. */
+/** The zone of a letter, slightly smaller than it is, so that the ones around stay. */
+const inside = (letter: Letter): Rect => { const [x0, y0, x1, y1] = boxOf(letter), w = 0.1 * (x1 - x0), h = 0.15 * (y1 - y0); return [x0 + w, y0 + h, x1 - w, y1 - h]; };
+
+/** Some words on a page, with their zones. */
 function onPage(letters: Letter[], ordered: Letter[], whole: RegExp | null, longer: RegExp | null): Hit[] {
   const hits = readIn(letters, whole, longer), known = new Set(hits.flatMap((hit) => hit.letters));
   return [...hits, ...readIn(ordered, whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
@@ -303,35 +307,36 @@ export function plainOf(page: mupdf.PDFPage): string | null {
   return hasInvisible ? null : page.toStructuredText("preserve-whitespace,ignore-actualtext").asText();
 }
 
-/** Whether a page shows large pictures with few letters over them, like a scan, or only drawings: their words are not text. */
-function isPictured(page: mupdf.PDFPage, letters: Letter[]): boolean {
+/** Whether a page shows large pictures with few letters over them, like a scan, or only drawings: their words are not text. And whether text recognition put its words over them. */
+function pictured(page: mupdf.PDFPage, letters: Letter[]): { isPicture: boolean; isRecognized: boolean } {
   const [left, top, right, bottom] = page.getBounds(), pictures: Rect[] = [];
-  let isDrawn = false;
+  let isDrawn = false, hasInvisible = false;
   const draw = (): void => { isDrawn = true; };
   const place = (_image: mupdf.Image, [a, b, c, d, e, f]: mupdf.Matrix): void => { pictures.push([Math.max(left, e + Math.min(0, a, c, a + c)), Math.max(top, f + Math.min(0, b, d, b + d)), Math.min(right, e + Math.max(0, a, c, a + c)), Math.min(bottom, f + Math.max(0, b, d, b + d))]); };
-  const device = new mupdf.Device({ fillImage: place, fillImageMask: place, fillPath: draw, strokePath: draw });
+  const device = new mupdf.Device({ fillImage: place, fillImageMask: place, fillPath: draw, strokePath: draw, ignoreText: () => { hasInvisible = true; } });
   page.run(device, mupdf.Matrix.identity);
   device.close();
   const shown = letters.filter(({ text }) => text.trim());
-  if (!shown.length && isDrawn) return true;
+  if (!shown.length && isDrawn) return { isPicture: true, isRecognized: false };
   const share = pictures.reduce((sum, [x0, y0, x1, y1]) => sum + Math.max(0, x1 - x0) * Math.max(0, y1 - y0), 0) / ((right - left) * (bottom - top));
   const over = shown.filter((letter) => { const [x0, y0, x1, y1] = boxOf(letter), x = (x0 + x1) / 2, y = (y0 + y1) / 2; return pictures.some((box) => x > box[0] && x < box[2] && y > box[1] && y < box[3]); });
-  return share > 0.2 && over.length < 300 * Math.min(1, share);
+  return { isPicture: share > 0.2 && over.length < 300 * Math.min(1, share), isRecognized: share > 0.2 && hasInvisible };
 }
 
 /** Where a page has some words, read as they are for a redaction, whether other words of the page may be read wrongly, and whether pictures may show some. One Latin letter is everywhere: the paragraphs are enough for it. */
-export function findOnPage(document: Pdf, index: number, words: string): { found: { word: string; text: string; areas: Rect[] }[]; isUnsure: boolean; isPicture: boolean } {
+export function findOnPage(document: Pdf, index: number, words: string, kinds: Kind[] = []): { found: { word: string; text: string; areas: Rect[]; isKind: boolean }[]; isUnsure: boolean; isPicture: boolean; isRecognized: boolean } {
   const page = document.loadPage(index), wanted = [clean(words)].filter((word) => word && !/^[a-z]$/i.test(word)), letters = lettersOf(page), text = letters.map((letter) => letter.text).join("");
   const ordered = inOrder(letters), hits = onPage(letters, ordered, patternOf(wanted), null), known = new Set(hits.flatMap((hit) => hit.letters));
   if (same(words).length > 1) hits.push(...onPage(letters, ordered, patternOf(wanted, false), null).filter((hit) => !hit.letters.some((letter) => known.has(letter)))); // the start of a word is enough
+  const own = new Set(hits.flatMap((hit) => hit.letters)), values = kindsIn(letters, ordered, kinds, plain).filter((hit) => !hit.letters.every(({ quad }) => own.has(quad.join())));
   let isUnsure = false;
   if (RTL.test(text) || FORMS.test(text) || JOINED.test(text) || UNKNOWN.test(text.replaceAll("\n", ""))) {
     const isDoubtful = doubtsOn(page), doubts = letters.map((letter) => letter.text.trim() !== "" && isDoubtful(letter));
     isUnsure = doubts.some((doubt, at) => doubt && (!UNKNOWN.test(letters[at]!.text) || doubts[at + 1])); // one sign alone is a bullet or an icon
   }
-  const isPicture = isPictured(page, letters);
+  const picture = pictured(page, letters);
   page.destroy();
-  return { found: hits.map(({ word, text: around, areas }) => ({ word, text: around, areas })), isUnsure, isPicture };
+  return { found: [...hits.map(({ word, text: around, areas }) => ({ word, text: around, areas, isKind: false })), ...values.map(({ word, around, letters }) => ({ word, text: around, areas: letters.map(inside), isKind: true }))], isUnsure, ...picture };
 }
 
 interface Hit { word: string; isLonger: boolean; text: string; areas: Rect[]; letters: string[] }
@@ -346,7 +351,7 @@ function readIn(letters: Letter[], whole: RegExp | null, longer: RegExp | null):
     word: text.slice(start, end),
     letters: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => letters[index]!.quad.join()),
     text: text.slice(Math.max(0, start - 30), end + 30).replace(/\s+/g, " ").trim(),
-    areas: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => { const [x0, y0, x1, y1] = boxOf(letters[index]!), w = 0.1 * (x1 - x0), h = 0.15 * (y1 - y0); return [x0 + w, y0 + h, x1 - w, y1 - h]; }),
+    areas: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => inside(letters[index]!)),
   }));
 }
 

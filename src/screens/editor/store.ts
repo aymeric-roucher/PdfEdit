@@ -1,6 +1,7 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
 import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
+import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
 import { FontShelf, layOut, mainStyle, naturalWidth, restyle, spansOf, type TextBoxElement } from "./text";
@@ -55,6 +56,7 @@ export class Editor {
   readonly contents = new Map<number, PageContent>();
   readonly boxes = new Map<string, TextBoxElement>(); // the texts on screen, by nameOfPlace
   readonly fonts: FontShelf;
+  unread: string[] = []; // what the last search could not read, told again once the file is saved
   readonly told = new Set<string>(); // the fonts whose missing letters the person knows about
   private readonly loading = new Map<number, Promise<PageContent>>();
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
@@ -442,8 +444,8 @@ export class Editor {
     if (plain === null || mayHave(plain)) await this.load(page);
   }
 
-  /** Where a page of the file has some words, as it was opened. */
-  find(page: number, words: string): Promise<Found> { return this.engine.editFind(this.key, page, words); }
+  /** Where a page of the file has some words, or values of some kinds, as it was opened. */
+  find(page: number, words: string, kinds: Kind[]): Promise<Found> { return this.engine.editFind(this.key, page, words, kinds); }
 
   /** Where the paragraphs that were changed since were. */
   changedOn(page: number): Box[] {
@@ -466,7 +468,7 @@ export class Editor {
     const { changes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
     this.notify();
-    return saved;
+    return { ...saved, warnings: [...saved.warnings, ...this.unread] };
   }
 
   close(): void {

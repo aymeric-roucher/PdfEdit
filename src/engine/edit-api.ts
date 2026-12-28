@@ -1,4 +1,5 @@
 import * as Comlink from "comlink";
+import type { Kind } from "./edit-kinds";
 import type { Changes, Found, Hidden, PageContent, Told } from "./edit-types";
 import { EditDocument } from "./edit-document";
 import type { Trace } from "./edit-traces";
@@ -40,6 +41,6 @@ export const editApi = {
   editVariant: (key: string, id: string, bold: boolean, italic: boolean): string => get(key).fonts.variant(id, bold, italic),
   editSave: (key: string, changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array } & Told> => get(key).save(changes, images, chosen),
   editPlain: (key: string, page: number): string | null => get(key).plain(page),
-  editFind: (key: string, page: number, words: string): Found => get(key).find(page, words),
+  editFind: (key: string, page: number, words: string, kinds: Kind[]): Found => get(key).find(page, words, kinds),
   editTraces: (key: string, changes: Changes, images: Record<string, Uint8Array>): Promise<Trace[]> => get(key).traces(changes, images),
 };

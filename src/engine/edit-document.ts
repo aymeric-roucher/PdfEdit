@@ -3,6 +3,7 @@ import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
 import { check, redact } from "./edit-redact";
+import type { Kind } from "./edit-kinds";
 import { findOnPage, plainOf, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
 import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock, type Told } from "./edit-types";
@@ -146,8 +147,8 @@ export class EditDocument {
   }
 
   /** Where a page has some words. */
-  find(page: number, words: string): Found {
-    const { found, ...doubts } = findOnPage(this.document, page, words);
+  find(page: number, words: string, kinds: Kind[] = []): Found {
+    const { found, ...doubts } = findOnPage(this.document, page, words, kinds);
     return { found: found.map((hit) => ({ ...hit, areas: hit.areas.map(toBox) })), ...doubts };
   }
 

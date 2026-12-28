@@ -6,6 +6,7 @@ import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
+import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold } from "../src/screens/editor/objects";
 
 const SAMPLES = ["chrome", "latex", "libreoffice", "macos"];
@@ -523,4 +524,35 @@ test.each(["chrome", "columns", "latex", "libreoffice", "macos", "report", "scri
       if (words) expect(mayHold(plain, words), words).toBe(true);
     }
   });
+});
+
+const ACCOUNT = "FR76 3000 6000 0112 3456 7890 189", PHONE = "06 12 34 56 78", CARD = "4539 1488 0343 6467", MAIL = "anna.martin@northwind-studio.example";
+const lines = (all: string[], x = 50, y = 700): string => all.map((text, index) => line(text, y - 24 * index, x)).join("");
+const spread = (text: string, by: number): string => `${by} Tc ${line(text)}0 Tc `;
+const boxes = (text: string, by = 20): string => [...text.replaceAll(" ", "")].map((letter, index) => line(letter, 700, 20 + by * index)).join("");
+/** A page with only a picture, with the words that text recognition finds in it. */
+async function recognized(all: string[]): Promise<Uint8Array> {
+  const picture: Part = ["/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8", "w"], pdf = { name: "scan.pdf", bytes: written("q 600 0 0 800 0 0 cm /X1 Do Q ", { 6: picture }, { resources: "/XObject<</X1 6 0 R>>" }) };
+  const words = all.flatMap((text, index) => { let x = 50; return text.split(" ").map((word) => { const placed = { text: word, x, y: 100 + 24 * index, angle: 0, width: 10 * word.length, size: 20 }; x += 10 * word.length + 6; return placed; }); });
+  const { files } = await ocrLayer([pdf, { name: "found.json", bytes: new TextEncoder().encode(JSON.stringify({ 0: words })) }], {}, { progress: () => {} });
+  return files[0]!.bytes;
+}
+test.each<[string, string | string[], string[]]>([
+  ["one line", lines([`IBAN ${ACCOUNT}`, `Tel. ${PHONE}`, `Card ${CARD}`, MAIL]), [ACCOUNT, PHONE, CARD, MAIL]],
+  ["side column", lines(["Dear customer, here is", "the invoice of the month", "that you asked for", "Kind regards", "Anna"]) + lines(["Bank account:", "FR76 3000 6000 0112", "3456 7890 189", "Call 06 12 34 56", "78 in the morning"], 360), [ACCOUNT, PHONE]],
+  ["columns drawn line by line", ["The invoice of the month", "that you asked for is", "here, with our regards"].map((text, index) => line(text, 700 - 24 * index) + line(["FR76 3000 6000 0112", "3456 7890 189 or", "4539 1488 0343 6467"][index]!, 700 - 24 * index, 360)).join(""), [ACCOUNT, CARD]],
+  ["narrow cell", lines(["IBAN FR76", "3000 6000", "0112 3456", "7890 189"]) + lines(["Tel. 06 12", "34 56 78"], 220) + lines(["4539 1488", "0343 6467"], 380), [ACCOUNT, PHONE, CARD]],
+  ["typed break", lines(["IBAN FR76 3000 6000 0112", "3456 7890 189", "", "Write to anna.martin@northwind-", "studio.example soon"]), [ACCOUNT, MAIL]],
+  ["list item", lines(["- Transfer to FR76 3000 6000", "  0112 3456 7890 189", "- Phone on 06 12 34", "  56 78 or 07 12 34 56 78"]), [ACCOUNT, PHONE, "07 12 34 56 78"]],
+  ["letters far apart", spread(PHONE, 5), [PHONE]],
+  ["account in letters far apart", spread(ACCOUNT, 3), [ACCOUNT]],
+  ["a box for each digit", boxes(ACCOUNT), [ACCOUNT]],
+  ["a wide box for each digit", boxes(PHONE, 55), [PHONE]],
+  ["text recognition", [`IBAN ${ACCOUNT}`, "Call 06 12 34", "56 78 please", `Card ${CARD}`, MAIL], [ACCOUNT, PHONE, CARD, MAIL]],
+  ["neighbours stay apart", lines([PHONE, "01 44 55 66 77"]) + lines(["07 98 76 54 32", "02 11 22 33 44"], 220) + lines(["thank you for the invoice.", "anna@north.com", "bob@south.org", "We remain"], 50, 600) + lines(["1 250,00", "2 400,00"], 400, 600), [PHONE, "01 44 55 66 77", "07 98 76 54 32", "02 11 22 33 44", "anna@north.com", "bob@south.org"]],
+])("numbers and addresses to hide: %s", async (_, page, values) => {
+  const { found, isRecognized } = new EditDocument(typeof page === "string" ? written(page) : await recognized(page)).find(0, "", ["email", "phone", "card", "iban"]);
+  expect(found.map(({ word }) => plain(word)).sort()).toEqual(values.map(plain).sort());
+  expect(found.every(({ areas, isKind }) => isKind && areas.length > 0)).toBe(true);
+  expect(isRecognized).toBe(typeof page !== "string");
 });

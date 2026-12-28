@@ -342,7 +342,6 @@ export function withLinks(objects: Objects, before: TextBlock | undefined, after
   return changes;
 }
 
-/** Where a page has some words. */
 /** What the person should know about a saved file. */
 export interface Told {
   warnings: string[]; // to look at first
@@ -350,8 +349,10 @@ export interface Told {
   details: string[]; // for those who want to know all of it
 }
 
+/** Where a page has some words, or some kinds of numbers and addresses. */
 export interface Found {
-  found: { word: string; text: string; areas: Box[] }[]; // with the text around them
+  found: { word: string; text: string; areas: Box[]; isKind: boolean }[]; // with the text around them
   isUnsure: boolean; // whether other words of the page may be read wrongly
   isPicture: boolean; // whether it may show words that are not text
+  isRecognized: boolean; // whether its words come from text recognition
 }

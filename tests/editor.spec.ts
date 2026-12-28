@@ -455,7 +455,8 @@ test("find words names the pages whose words are only pictures", async ({ page }
   const scan = document.addPage([0, 0, 595, 842], 0, { XObject: { Scan: document.addImage(picture) }, Font: { F: document.addSimpleFont(new mupdf.Font("Helvetica")) } }, "q 595 0 0 842 0 0 cm /Scan Do Q BT /F 12 Tf 40 800 Td (Received on 12 March 2027 by the office) Tj ET");
   document.insertPage(0, scan);
   document.insertPage(2, document.addPage([0, 0, 595, 842], 0, {}, "100 100 m 200 300 l 300 100 l f"));
-  while (document.countPages() > 3) document.deletePage(3);
+  document.insertPage(3, document.addPage([0, 0, 595, 842], 0, { Font: { F: document.addSimpleFont(new mupdf.Font("Helvetica")) } }, "BT /F 12 Tf 400 600 Td (Call 06 12 34 56) Tj 0 -14 Td (78 in the morning) Tj ET"));
+  while (document.countPages() > 4) document.deletePage(4);
   await page.goto("/redact-pdf");
   await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(savePdf(document)) });
   await page.getByRole("button", { name: "Find words" }).click();
@@ -467,6 +468,13 @@ test("find words names the pages whose words are only pictures", async ({ page }
   await page.getByText("Other things to find").click();
   await page.getByLabel("Email addresses").check();
   await expect(notice).toHaveText(said);
+  await page.getByLabel("Email addresses").uncheck();
+  await page.getByLabel("Phone numbers").check();
+  await expect(page.locator(".find-panel li", { hasText: "Page 4" })).toContainText("06 12 34 56 78"); // over the end of a line
+  await page.getByRole("button", { name: /^Redact \d/ }).click();
+  const after = await save(page);
+  expect(words(after, 3)).toMatch(/Call[^\d]*in the morning/);
+  await expect(page.locator(".result")).toContainText(said);
 });
 
 const focused = (page: Page): Promise<string> => page.evaluate(() => { const element = document.activeElement!; return `${element.localName} ${element.className} ${element.getAttribute("aria-label") ?? element.textContent}`; });
