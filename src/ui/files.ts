@@ -1,8 +1,19 @@
+import { IMAGES } from "../tools";
 import type { InputFile, OutputFile } from "../types";
 
 export const extension = (name: string): string => (/\.[^.]+$/.exec(name)?.[0] ?? "").toLowerCase();
 
 export const accepts = (accept: string[], name: string): boolean => !accept.length || accept.includes(extension(name));
+
+/** What a tool takes, in words: "PDF and pictures". */
+export function kinds(accept: string[]): string {
+  const others = accept.filter((kind) => !IMAGES.includes(kind)).map((kind) => (kind === ".pdf" ? "PDF" : kind));
+  const words = [...others.slice(0, 6), ...(accept.some((kind) => IMAGES.includes(kind)) ? ["pictures"] : []), ...(others.length > 6 ? ["other documents"] : [])];
+  return words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]!;
+}
+
+/** A long name without its middle. */
+export const shorten = (name: string): string => (name.length > 44 ? `${name.slice(0, 26).trim()}…${name.slice(-14).trim()}` : name);
 
 export const readFiles = (files: Iterable<File>): Promise<InputFile[]> =>
   Promise.all(Array.from(files, async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })));

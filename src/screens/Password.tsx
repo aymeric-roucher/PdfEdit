@@ -26,7 +26,7 @@ export default function Password(_: { tool: Tool }) {
   const renew = (next = options) => { setPassword(generate(next.length as number, next.symbols as boolean)); setCopied(false); };
   return (
     <div className="panel narrow">
-      <output className="password">{password}</output>
+      <output className="generated-password">{password}</output>
       <div className="row center">
         <button type="button" className="button primary" onClick={async () => { await navigator.clipboard.writeText(password); setCopied(true); }}><Copy aria-hidden /> {copied ? "Copied" : "Copy"}</button>
         <button type="button" className="button" onClick={() => renew()}><RefreshCw aria-hidden /> Another one</button>

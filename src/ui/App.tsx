@@ -2,11 +2,11 @@ import { Check, Search } from "lucide-react";
 import { Suspense, useEffect, useState, type CSSProperties } from "react";
 import { SCREENS } from "../screens";
 import { SITE } from "../site";
-import { CATALOG, entryOf, SECTIONS, type Entry } from "../catalog";
+import { CATALOG, search, entryOf, SECTIONS, type Entry } from "../catalog";
 import { toolById } from "../tools";
 import type { InputFile, Tool } from "../types";
 import { DropZone } from "./DropZone";
-import { accepts } from "./files";
+import { accepts, shorten } from "./files";
 import { GenericTool } from "./GenericTool";
 import { pageTitle } from "./head";
 import { HeroPicture } from "./HeroPicture";
@@ -15,18 +15,6 @@ import { PdfImage } from "./Thumbnail";
 
 const COMMON = ["Edit PDF", "Merge PDF", "Compress PDF", "Sign PDF", "Convert a PDF"];
 const address = (entry: Entry) => `/${entry.tools[0]!.id}`;
-const words = (text: string) => text.toLowerCase().split(/\s+/).filter(Boolean);
-const has = (text: string[], wanted: string[]) => wanted.every((word) => text.join(" ").toLowerCase().includes(word));
-
-/** The entries that match, each with the variant that matches best: "heic" finds "Convert to PDF" and opens HEIC to PDF. */
-function search(query: string): { entry: Entry; tool: Tool }[] {
-  const wanted = words(query);
-  return CATALOG.flatMap((entry) => {
-    const tool = has([entry.name, entry.blurb], wanted) ? entry.tools[0] : entry.tools.find((one) => has([one.name, ...(one.also ?? []), ...one.accept], wanted)) ?? entry.tools.find((one) => has([one.name, one.blurb], wanted));
-    return tool ? [{ entry, tool }] : [];
-  });
-}
-
 interface LinkItem { href: string; name: string; blurb: string; icon: Entry["icon"]; color: string }
 
 const tint = (color: string) => ({ "--tint": color }) as CSSProperties;
@@ -57,13 +45,15 @@ function Home() {
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<InputFile[]>([]);
   const found = search(query);
+  const searching = query.trim() !== "";
+  useEffect(() => { if (searching) scrollTo(0, 0); }, [searching]); // the picture above goes away, which would push the search out of sight
   if (files.length) {
     const fit = fitting(files);
     return (
       <main className="home chosen">
         {files.length === 1 && accepts([".pdf"], files[0]!.name) && <PdfImage file={files[0]!} width={200} />}
         <h1>What do you want to do?</h1>
-        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${files[0]!.name}`}. <button type="button" className="link" onClick={() => setFiles([])}>Choose another file</button></p>
+        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. <button type="button" className="link" onClick={() => setFiles([])}>Choose another file</button></p>
         <Links items={entryLinks(fit.slice(0, 8))} files={files} />
         {fit.length > 8 && <section><h2>Other tools</h2><Links items={entryLinks(fit.slice(8))} files={files} /></section>}
       </main>
@@ -129,7 +119,7 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
 }
 
 function NotFound() {
-  return <main className="home"><h1>This page does not exist</h1><p className="lead">The address may be misspelled, or the tool has moved.</p><p className="row"><a href="/#tools" className="button primary large">See all the tools</a></p></main>;
+  return <main className="home"><h1>This page does not exist</h1><p className="lead">The address may be misspelled, or the tool has moved.</p><p className="row back"><a href="/#tools" className="button primary large">See all the tools</a></p></main>;
 }
 
 export function App({ initialPath }: { initialPath?: string }) {

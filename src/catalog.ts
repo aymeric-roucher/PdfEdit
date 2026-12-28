@@ -18,7 +18,7 @@ export interface Entry {
 }
 
 /** All dark enough for white letters. */
-const COLORS = { blue: "#1a56ff", pink: "#d6246e", teal: "#00788a", orange: "#d14b00", green: "#07804f", gold: "#a16500", olive: "#5b7a00", slate: "#3d4c6b" };
+const COLORS = { blue: "#1a56ff", pink: "#ca2268", teal: "#00788a", orange: "#bd4400", green: "#077c4d", gold: "#996000", olive: "#587600", slate: "#3d4c6b" };
 const SECTION_COLORS = { Everyday: "blue", Pages: "orange", Finish: "green", Understand: "pink", More: "gold" } as const;
 
 const entry = (place: Entry["section"] | [Entry["section"], keyof typeof COLORS], icon: LucideIcon, name: string, blurb: string, ids: string[], choice?: string): Entry => {
@@ -58,12 +58,28 @@ export const CATALOG: Entry[] = [
   entry("Understand", Glasses, "Read", "Read, search and print, or listen.", ["pdf-reader", "pdf-to-speech", "search-pdfs"], "What to do"),
   entry("Understand", GitCompare, "Compare", "See what changed between two versions.", ["compare-pdf"]),
   entry("Understand", MessageCircle, "Ask a PDF", "Ask questions, get a summary, a quiz or a mind map.", ["chat-pdf", "summarize-pdf", "quiz-pdf", "mind-map"]),
-  entry("Understand", Languages, "Translate and proofread", "Translate a PDF, or find its spelling mistakes.", ["translate-pdf", "spellcheck-pdf"], "What to do"),
+  entry("Understand", Languages, "Translate and transcribe", "Translate a PDF, find its spelling mistakes, or turn a recording into text.", ["translate-pdf", "spellcheck-pdf", "speech-to-text"], "What to do"),
 
   entry("More", FilePlus, "Write a document", "Start from a blank page or an invoice.", ["create-pdf", "create-invoice"], "What to write"),
   entry("More", Image, "Convert pictures", "Change the format or the weight of pictures, or make a collage.", ["compress-images", "photo-collage", "png-to-jpg", "jpg-to-png", "png-to-webp", "webp-to-jpg", "webp-to-png", "heic-to-jpg", "heic-to-png", "svg-to-jpg", "svg-to-png"], "What to do"),
   entry("More", Workflow, "Workflow", "Chain several tools and run them on many files.", ["workflow"]),
-  entry("More", QrCode, "Small extras", "QR codes, passwords, recordings to text, spreadsheets.", ["qr-code", "generate-password", "speech-to-text", "csv-to-excel", "xls-to-xlsx"], "What to do"),
+  entry("More", QrCode, "QR codes and passwords", "Make a QR code or a strong password, or convert a spreadsheet.", ["qr-code", "generate-password", "csv-to-excel", "xls-to-xlsx"], "What to do"),
 ];
 
 export const entryOf = new Map(CATALOG.flatMap((entry) => entry.tools.map((tool) => [tool.id, entry])));
+
+/** The entries that match, each with its variant that matches best, and matches in names first: "heic" finds "Convert to PDF" and opens HEIC to PDF. */
+export function search(query: string): { entry: Entry; tool: Tool }[] {
+  const wanted = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const has = (...texts: string[]) => wanted.every((word) => ` ${texts.join(" ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")}`.includes(` ${word.replace(/^\./, "")}`)); // at the start of a word
+  return CATALOG.flatMap((entry) => {
+    const [main] = entry.tools;
+    const ways = [
+      has(entry.name) ? main : entry.tools.find((one) => has(one.name)),
+      entry.tools.find((one) => has(one.name, ...(one.also ?? []), ...one.accept)),
+      has(entry.name, entry.blurb) ? main : entry.tools.find((one) => has(one.name, one.blurb)),
+    ];
+    const rank = ways.findIndex(Boolean);
+    return rank < 0 ? [] : [{ entry, tool: ways[rank]!, rank }];
+  }).sort((one, other) => one.rank - other.rank);
+}

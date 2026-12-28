@@ -35,7 +35,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 svg.lucide { width: 1.2em; height: 1.2em; flex: none; }
 .muted, small { color: var(--muted); }
 .error { color: var(--danger); }
-.stage > .error { text-align: center; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .center { justify-content: center; }
 
@@ -81,6 +80,7 @@ main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; 
 .tool > header .badge { width: 60px; height: 60px; border-radius: 18px; margin: 0 auto 16px; }
 .tool > header .badge svg.lucide { width: 30px; height: 30px; }
 .related { margin-top: 88px; }
+@media (min-width: 861px) and (max-width: 1160px) { .related li:nth-child(4) { display: none; } } /* three in a row */
 .variants { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: -4px 0 28px; font-weight: 600; }
 .variants a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 18px; border-radius: 24px; background: var(--wash); text-decoration: none; }
 .variants a:hover { background: var(--soft); }
@@ -161,7 +161,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .outputs img { width: 44px; height: 44px; object-fit: contain; }
 .outputs .file-name { flex: 1; }
 .next { margin-top: 24px; display: grid; gap: 12px; }
-.password { font: 600 1.3rem ui-monospace, monospace; overflow-wrap: anywhere; text-align: center; padding: 16px; background: var(--paper); border-radius: 8px; }
+.generated-password { font: 600 1.3rem ui-monospace, monospace; overflow-wrap: anywhere; text-align: center; padding: 16px; background: var(--paper); border-radius: 8px; }
 
 @media (max-width: 860px) {
   .top nav { display: none; }
@@ -185,7 +185,7 @@ main.tool:not(:has(.drop:not(.compact))) > header .badge, main.tool:not(:has(.dr
 main.tool:not(:has(.drop:not(.compact))) > header h1 { font-size: 2rem; }
 main.tool:not(:has(.drop:not(.compact))) { padding-top: 28px; }
 input[type="file"] { width: 100%; padding: 8px; border: 1px solid var(--field); border-radius: 12px; color: var(--muted); }
-input[type="file"]::file-selector-button { min-height: 36px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 9px; background: var(--soft); color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; }
+input[type="file"]::file-selector-button { min-height: 36px; margin-right: 12px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--soft); color: var(--accent); font: inherit; font-weight: 650; cursor: pointer; }
 
 select { appearance: none; padding-right: 40px; background: var(--paper) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%235a6275' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 14px center; }
 .variants select { border-radius: 24px; border-color: transparent; background-color: var(--wash); }
@@ -218,9 +218,15 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
   :root:has(main.tool) .top { position: static; }
   .picture-hero { height: 280px; }
   .result h2 { flex-direction: column; font-size: 1.5rem; }
-  .panel > .button.large { position: sticky; bottom: 12px; }
+  .panel > .button.large { position: sticky; bottom: 12px; z-index: 2; box-shadow: 0 0 0 14px var(--card); }
+  .panel > .button.large:disabled { opacity: 1; border-color: transparent; background: color-mix(in srgb, var(--accent) 45%, white); }
+  :root { scroll-padding-bottom: 96px; }
 }
 @media (min-width: 500px) and (max-width: 860px) { .files:not(.single) { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
 @media (max-height: 560px) { :root { --header: 0px; } .top { position: static; } }
 .home > section:first-child { margin-top: 0; }
 @media (min-width: 620px) and (max-width: 860px) { .hero { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 28px; } .picture-hero { height: 400px; } }
+.problem p { margin: 0; text-align: left; }
+.bottom a { display: inline-block; padding: 10px 0; }
+.field .icon { min-width: 44px; min-height: 44px; }
+.home > .row.back { margin-top: 24px; }

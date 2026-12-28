@@ -56,7 +56,7 @@ Read on the sites' own pages on 28 December 2026. 105 features over 20 sites, mo
 | Whiteout, erase | 4 | Sejda, PDF Candy, LightPDF, DocHub | Whiteout |
 | Header and footer | 4 | Sejda, PDF24, PDF Candy, DeftPDF | Header and footer |
 | Several pages per sheet | 4 | Sejda, PDF24, PDF2Go, DeftPDF | Pages per sheet |
-| Edit metadata | 4 | Sejda, PDF24, PDF Candy, LightPDF | Edit metadata |
+| Edit metadata | 4 | Sejda, PDF24, PDF Candy, LightPDF | Edit title and author |
 | Straighten scans | 4 | Sejda, PDF24, LightPDF, DeftPDF | Straighten scans |
 | Grayscale | 4 | Sejda, PDF24, PDF Candy, DeftPDF | Grayscale PDF |
 | PDF to HTML, XML | 4 | PDF24, pdftool.io, Xodo, HiPDF | PDF to HTML, PDF to XML |

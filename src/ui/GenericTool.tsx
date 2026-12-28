@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { isUserError, runTool } from "../engine/client";
 import { maxFiles } from "../tools";
 import type { Result, Tool } from "../types";
-import { DropZone } from "./DropZone";
+import { DropZone, Refused } from "./DropZone";
 import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
 import { canPreview, LivePreview } from "./LivePreview";
@@ -54,7 +54,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
 
   if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onAgain={() => { setResult(null); setLeftOut(""); setFiles([]); }} />;
 
-  const said = leftOut && <p role="alert" className="error">{leftOut}</p>;
+  const said = leftOut && <Refused message={leftOut} />;
   if (max > 0 && !files.length) return <><DropZone accept={tool.accept} multiple={max > 1} room={max} onFiles={add} onLeftOut={setLeftOut} />{said}</>;
 
   return (

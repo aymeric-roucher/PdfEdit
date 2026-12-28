@@ -1,7 +1,7 @@
-import { FileUp } from "lucide-react";
+import { FileUp, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { InputFile } from "../types";
-import { accepts, readFiles } from "./files";
+import { accepts, kinds, readFiles } from "./files";
 
 interface Props {
   accept: string[];
@@ -13,6 +13,8 @@ interface Props {
 }
 
 const named = (files: File[]): string => files.map((file) => file.name).join(", ");
+
+export const Refused = ({ message }: { message: string }) => <div role="alert" className="problem"><TriangleAlert aria-hidden /><p>{message}</p></div>;
 
 /** Takes files from the picker, from a drop anywhere on the page, or pasted. */
 export function DropZone({ accept, multiple, compact = false, room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
@@ -27,7 +29,7 @@ export function DropZone({ accept, multiple, compact = false, room = multiple ? 
     const bad = all.filter((file) => !good.includes(file));
     const extra = good.slice(room);
     (onLeftOut ?? setRefused)([
-      bad.length ? `${named(bad)} cannot be used here. This tool takes ${accept.join(", ")}.` : "",
+      bad.length ? `${named(bad)} cannot be used here. This tool takes ${kinds(accept)}.` : "",
       extra.length ? `${named(extra)} left out: there is room for ${room === 1 ? "one file" : `${room} files`}.` : "",
     ].filter(Boolean).join(" "));
     if (good.length) onFiles(await readFiles(good.slice(0, room)));
@@ -69,7 +71,7 @@ export function DropZone({ accept, multiple, compact = false, room = multiple ? 
       {!compact && <p>or drop {multiple ? "them" : "it"} anywhere on this page</p>}
       <input ref={input} type="file" hidden multiple={multiple} accept={accept.join(",")} data-testid="file-input"
         onChange={(event) => { latest.current(Array.from(event.target.files!)); event.target.value = ""; }} />
-      {refused && <p role="alert" className="error">{refused}</p>}
+      {refused && <Refused message={refused} />}
     </div>
   );
 }
