@@ -145,9 +145,9 @@ export const TOOLS: Tool[] = [
 
   // Convert to PDF
   { id: "convert-to-pdf", name: "Anything to PDF", group: "Convert to PDF", accept: [], action: "Convert to PDF", also: ["converter", "file converter"], blurb: "Drop any file: documents, pictures, books, emails and more." },
-  toPdf("word-to-pdf", "Word", [".docx", ".docm", ".dotx", ".dotm", ".doc", ".dot"], ["docx"], true),
+  toPdf("word-to-pdf", "Word", [".docx", ".docm", ".dotx", ".dotm", ".doc", ".dot"], ["docx", "doc"], true),
   toPdf("powerpoint-to-pdf", "PowerPoint", [".pptx", ".ppsx", ".pptm", ".potx", ".ppsm", ".ppt", ".pps", ".pot"], ["pptx", "ppt", "slides"], true),
-  toPdf("excel-to-pdf", "Excel", [".xlsx", ".xlsm", ".xltx", ".xls", ".xlsb"], ["xlsx", "xls", "spreadsheet"], true),
+  toPdf("excel-to-pdf", "Excel", [".xlsx", ".xlsm", ".xltx", ".xltm", ".xls", ".xlsb"], ["xlsx", "xls", "spreadsheet"], true),
   { ...toPdf("jpg-to-pdf", "JPG", IMAGES, ["image to pdf", "photo", "picture", "screenshot", "jpeg"], true), blurb: "Put your pictures in one PDF, in the order you want.",
     fields: [{ id: "paper", label: "Page size", kind: "choice", default: "fit", choices: [["fit", "Same as the picture"], ["a4", "A4"], ["letter", "US Letter"]] }, orientation, { ...margin, label: "Margin", default: 0 }, { id: "together", label: "All in one PDF", kind: "toggle", default: true }] },
   toPdf("png-to-pdf", "PNG", [".png"]), toPdf("heic-to-pdf", "HEIC", [".heic", ".heif"], ["iphone photo"]), toPdf("webp-to-pdf", "WebP", [".webp"]),

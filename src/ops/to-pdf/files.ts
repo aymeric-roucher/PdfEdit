@@ -10,12 +10,13 @@ import { imageToPdf } from "../images";
 import { PAPERS } from "../objects";
 import { ghostscript } from "../wasm";
 
-type Convert = (file: InputFile, options: Options) => Uint8Array | Promise<Uint8Array>;
+type Convert = (file: InputFile, options: Options, notes: string[]) => Uint8Array | Promise<Uint8Array>;
 const PICTURE = /\.(jpe?g|jfif|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
 
 /** Turns into PDF the files that do not need the page to be laid out. */
-export function fileToPdf(file: InputFile, options: Options): Uint8Array | Promise<Uint8Array> {
-  return KINDS[extension(file.name)]!(file, options);
+export async function fileToPdf(file: InputFile, options: Options): Promise<{ bytes: Uint8Array; notes: string[] }> {
+  const notes: string[] = [];
+  return { bytes: await KINDS[extension(file.name)]!(file, options, notes), notes };
 }
 
 const image: Convert = async (file, options) => {
@@ -77,10 +78,12 @@ const postScript: Convert = async (file) => {
   return ghostscript(bytes, ["-sDEVICE=pdfwrite", "-dEPSCrop", "-dAutoRotatePages=/None", "/input"]).catch(() => { throw new UserError(`${file.name} could not be read: its PostScript has an error.`); });
 };
 
-const drawing: Convert = async (file) => {
+const drawing: Convert = async (file, _options, notes) => {
   const { cadToSvg } = await import("./cad");
   const { svgToPdf } = await import("../../engine/svg");
-  return placed(await svgToPdf(await cadToSvg(file)), onSheet(PAPERS.a3!, 28, "auto"));
+  const drawn = await cadToSvg(file);
+  notes.push(...drawn.notes);
+  return placed(await svgToPdf(drawn.svg), onSheet(PAPERS.a3!, 28, "auto"));
 };
 
 const scanned: Convert = async (file) => {

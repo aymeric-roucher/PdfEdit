@@ -6,6 +6,7 @@ import { drawnColor, themeOf, tinted, type Theme } from "./color";
 import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
 import { escape, type Flow, type Section } from "./flow";
 import { readOds } from "./odf";
+import { readBook } from "../../xls-to-xlsx";
 
 export interface Look { css: string; font: string; size: number; wrap: boolean; align?: string; turn: number }
 interface Drawn { html: string; row: number; column: number; x: number; y: number; width: number; height: number }
@@ -169,17 +170,9 @@ const INDEXED = "000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 
 
 /** Read a workbook as pages: a section for each sheet, with its values as the program shows them. */
 export async function sheets(file: InputFile): Promise<Flow> {
-  const { read, utils, set_cptable } = await import("xlsx");
-  set_cptable(await import("xlsx/dist/cpexcel.full.mjs")); // the letters of old files
+  const { utils } = await import("xlsx");
   const notes = new Set<string>();
-  let book;
-  try {
-    book = read(file.bytes, { cellStyles: true, cellNF: true, cellDates: false });
-  } catch (error) {
-    if (error instanceof Error && /password|encrypt/i.test(error.message)) throw new UserError(`${file.name} is protected with a password. Open it, take the password off, then save it again.`);
-    if (error instanceof Error && /Unsupported NUMBERS/.test(error.message)) throw new UserError(`${file.name} comes from a version of Numbers that is too old. Export it as .xlsx first.`);
-    throw error;
-  }
+  const book = await readBook(file, { cellStyles: true, cellNF: true, cellDates: false });
   /** The values that a chart takes from the sheets, such as 'My sales'!$B$2:$B$9. */
   const cells = (reference: string): (string | undefined)[] => {
     const [, name, area] = /^\(?'?(.*?)'?!([^,!]+)/.exec(reference) ?? [];
@@ -190,7 +183,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
   };
   const kind = extension(file.name);
   const looks = /^\.o[dt]s$/.test(kind) ? new Map(readOds(file, notes)) : /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? readLooks(file, notes, cells) : new Map<string, Looks>();
-  if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts and borders, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors and borders, save the file as .xlsx first.`);
+  if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts, borders, pictures and charts, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors, borders, pictures and charts, save the file as .xlsx first.`);
   const sections: Section[] = [];
   let uncounted = false;
   const context = document.createElement("canvas").getContext("2d")!;
@@ -325,6 +318,6 @@ export async function sheets(file: InputFile): Promise<Flow> {
   }
   if (uncounted) notes.add("Some formulas have no result in the file, and are left empty. Open it in your spreadsheet program and save it, then convert it again.");
   if (!sections.length) throw new UserError(`${file.name} has nothing to print: its sheets are empty or hidden.`);
-  if (kind === ".xlsm") notes.add("The macros are left out.");
+  if (/^\.xl[st]m$/.test(kind)) notes.add("The macros are left out.");
   return { sections, evenAndOdd: false, title: "", notes: [...notes] };
 }

@@ -29,11 +29,24 @@ const STYLE = `
 
 export const pageOf = (body: string, title = ""): string => `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
 
-/** The fields that change with the page are written as these marks, then filled. */
 /** The short line above the first footnote of a page. */
 export const RULE = `<div style="width:30%;border-top:0.5pt solid #000;margin-bottom:2pt"></div>`;
+/** The fields that change with the page are written as these marks, then filled. */
 export const PAGE = "\ue000";
 export const PAGES = "\ue001";
+
+/** The signs of Wingdings that lists use. */
+const SIGNS: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0fb": "✗", "\uf076": "❖", "\uf0a8": "◻", "\uf06f": "☐", "\uf0fe": "☑", "\uf0e0": "→", "\uf0e8": "➔", "\uf02d": "−", "\uf06e": "■", "\uf06c": "●", "\uf071": "❑", "\uf04a": "☺" };
+/** The signs of the Symbol font, from the space and from 160. */
+const SYMBOLS = [" !∀#∃%&∋()∗+,−./0123456789:;<=>?≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_‾αβχδεφγηιϕκλμνοπθρστυϖωξψζ{|}∼", "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓°±″≥×∝∂•÷≠≡≈…⏐⎯↵ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓◊〈®©™∑⎛⎜⎝⎡⎢⎣⎧⎨⎩⎪•〉∫⌠⎮⌡⎞⎟⎠⎤⎥⎦⎫⎬⎭"];
+/** Fonts of signs hold them where others hold letters, or in a place of their own from f000. */
+export function signs(text: string, font = ""): string {
+  const own = /^(symbol|wingdings|webdings)/i.test(font) ? text.replace(/[\x21-\xff]/g, (sign) => String.fromCharCode(0xf000 + sign.charCodeAt(0))) : text;
+  return own.replace(/[\uf000-\uf0ff]/g, (sign) => {
+    const at = sign.charCodeAt(0) & 255;
+    return (/^symbol/i.test(font) ? SYMBOLS[at < 128 ? 0 : 1]![at - (at < 128 ? 32 : 160)] : SIGNS[sign]) ?? "•";
+  });
+}
 
 export const letters = (number: number): string => (number > 0 ? String.fromCharCode(97 + ((number - 1) % 26)).repeat(Math.ceil(number / 26)) : "");
 export const roman = (number: number): string => {

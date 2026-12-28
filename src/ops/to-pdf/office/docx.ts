@@ -3,7 +3,7 @@ import type { InputFile } from "../../../types";
 import { chart } from "./chart";
 import { drawnColor, themeOf } from "./color";
 import { attr, attributes, inside, kid, kids, number, Package, pictureUrl } from "./dom";
-import { RULE, escape, lineHeight, numbered, PAGE, PAGES, type Flow, type Running, type Section } from "./flow";
+import { RULE, escape, lineHeight, numbered, PAGE, PAGES, signs, type Flow, type Running, type Section } from "./flow";
 
 type Attributes = Record<string, string>;
 /** Paragraph or run settings, the last word on each. */
@@ -16,10 +16,6 @@ const twips = (value: string | undefined): number => number(value) / 20;
 const emus = (value: string | undefined): number => number(value) / 12700;
 const isOn = (prop: { own: Attributes } | undefined): boolean => prop !== undefined && !/^(0|false|off|none)$/.test(prop.own.val ?? "1");
 const HIGHLIGHTS: Record<string, string> = { yellow: "#ff0", green: "#0f0", cyan: "#0ff", magenta: "#f0f", blue: "#00f", red: "#f00", darkBlue: "#000080", darkCyan: "#008080", darkGreen: "#008000", darkMagenta: "#800080", darkRed: "#800000", darkYellow: "#808000", darkGray: "#808080", lightGray: "#c0c0c0", black: "#000", white: "#fff" };
-/** The signs of Symbol and Wingdings that lists use. */
-const SIGNS: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0fb": "✗", "\uf076": "❖", "\uf0a8": "◻", "\uf06f": "☐", "\uf0fe": "☑", "\uf0e0": "→", "\uf0e8": "➔", "\uf02d": "−", "\uf06e": "■", "\uf06c": "●", "\uf071": "❑", "\uf04a": "☺", "\uf0b0": "°", "\uf0b1": "±", "\uf0a3": "≤", "\uf0b3": "≥", "\uf061": "α", "\uf062": "β", "\uf06d": "μ", "\uf070": "π" };
-const signs = (text: string): string => text.replace(/[\uf000-\uf0ff]/g, (sign) => SIGNS[sign] ?? "•");
-
 /** Read a Word document as pages for the browser to lay out. */
 export function docx(file: InputFile): Flow {
   const pack = new Package(file);
@@ -117,7 +113,7 @@ export function docx(file: InputFile): Flow {
     counts.set(list.key, count);
     count[depth] = (count[depth] ?? level.start - 1) + 1;
     count.length = depth + 1;
-    if (level.format === "bullet") return signs(/wingdings|symbol|webdings/i.test(attr(kid(level.element, "rPr", "rFonts"), "ascii") ?? "") ? level.text.replace(/[\x21-\xff]/g, (sign) => String.fromCharCode(0xf000 + sign.charCodeAt(0))) : level.text);
+    if (level.format === "bullet") return signs(level.text, attr(kid(level.element, "rPr", "rFonts"), "ascii"));
     return level.text.replace(/%(\d)/g, (_, digit: string) => {
       const at = Number(digit) - 1;
       const other = list.levels.get(at);
@@ -147,7 +143,7 @@ export function docx(file: InputFile): Flow {
     const props = merge(...line.base, ...chain(attr(kid(own, "rStyle"), "val")).map((style) => kid(style.element, "rPr")), own);
     if (isOn(props.get("vanish")) || props.has("del")) return "";
     const css = runCss(props);
-    const symbol = /^(symbol|wingdings|webdings)/i.test(fontOf(props));
+    const font = fontOf(props);
     let html = "";
     const put = (text: string): void => { html += text; if (text) line.css ??= css; };
     for (const child of element.children) {
@@ -169,7 +165,7 @@ export function docx(file: InputFile): Flow {
       if (child.localName === "instrText") { if (field) field.code += child.textContent; continue; }
       if (fields.some((one) => !one.shown || one.replaced)) continue;
       switch (child.localName) {
-        case "t": put(escape(symbol ? signs(child.textContent!.replace(/[\x21-\xff]/g, (sign) => String.fromCharCode(0xf000 + sign.charCodeAt(0)))) : signs(child.textContent!))); break;
+        case "t": put(escape(signs(child.textContent!, font))); break;
         case "tab": case "ptab": line.tabs = true; put(`<span class="pdf-tab"></span>`); break;
         case "br": {
           const kind = attr(child, "type");
@@ -179,7 +175,7 @@ export function docx(file: InputFile): Flow {
         case "cr": put("<br>"); break;
         case "noBreakHyphen": put("\u2011"); break;
         case "softHyphen": put("\u00ad"); break;
-        case "sym": put(escape(signs(String.fromCharCode(0xf000 | (Number.parseInt(attr(child, "char") ?? "0", 16) & 0xff))))); break;
+        case "sym": put(escape(signs(String.fromCharCode(0xf000 | (Number.parseInt(attr(child, "char") ?? "0", 16) & 0xff)), attr(child, "font")))); break;
         case "pgNum": put(PAGE); break;
         case "footnoteReference": case "endnoteReference": {
           const kind = child.localName === "footnoteReference" ? "footnote" : "endnote";
@@ -430,6 +426,7 @@ export function docx(file: InputFile): Flow {
       case "wsp": {
         const look = kid(element, "spPr");
         const kind = attr(kid(look, "prstGeom"), "prst") ?? "rect";
+        if (!/^(rect|roundRect|ellipse|line|.*connector.*|flowChartProcess|flowChartAlternateProcess|plaque|snip.*|round.*)$/i.test(kind)) notes.add("Some drawn shapes are shown as rectangles.");
         const style = kid(element, "style");
         const fill = kid(look, "noFill") ? undefined : drawnColor(kid(look, "solidFill") ?? kid(look, "gradFill", "gsLst", "gs") ?? (number(attr(kid(style, "fillRef"), "idx")) ? kid(style, "fillRef") : undefined), theme);
         const border = kid(look, "ln");
@@ -474,7 +471,7 @@ export function docx(file: InputFile): Flow {
     const target = story.links.get(id ?? "")?.target;
     const bytes = target ? pack.bytes(target) : undefined;
     const url = bytes && pictureUrl(target!, bytes);
-    if (!url) notes.add(/\.[ew]mf$/i.test(target ?? "") ? "A picture in an old Windows format (WMF or EMF) is not shown." : "A picture that is not inside the file is not shown.");
+    if (!url) notes.add(/\.[ew]mf$/i.test(target ?? "") ? "A picture in an old Windows format (WMF or EMF) is not shown." : /\.(pict?|tiff?)$/i.test(target ?? "") ? "A picture in an old format (PICT or TIFF) is not shown." : "A picture that is not inside the file is not shown.");
     return url;
   }
 

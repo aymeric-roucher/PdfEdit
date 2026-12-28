@@ -360,6 +360,7 @@ class Reader {
     const paint = fill.startsWith("#") ? fill : fill ? "url(#g)" : "none";
     const [w, h] = [width || 0.01, height || 0.01];
     const kind = attr(kid(element, "enhanced-geometry"), "type") ?? "";
+    if (kind && !/^(ooxml-)?(rect|rectangle|round-rectangle|roundRect|ellipse|circle|text-?box|mso-spt202)$/i.test(kind) && !SHAPES[kind.replace("ooxml-", "")]) this.notes.add("Some drawn shapes are shown as rectangles.");
     const polygon = (points: string): string => `<polygon points="${points.split(" ").map((point) => { const [px, py] = point.split(",").map(Number) as [number, number]; return `${(px * w) / 100},${(py * h) / 100}`; }).join(" ")}" fill="${paint}" ${pen}/>`;
     const path = attr(element, "d") ?? "";
     const [, , boxWidth, boxHeight] = (attr(element, "viewBox") ?? `0 0 ${w} ${h}`).split(" ").map(Number) as [number, number, number, number];

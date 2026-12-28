@@ -1,7 +1,7 @@
 import { parsePpt, renderSlideSvg } from "@file-viewer/ppt";
 import { layOut, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
-import { pageOf } from "./flow";
+import { pageOf, signs } from "./flow";
 
 /** Lay out an old PowerPoint presentation, .ppt or .pps, a page for each slide. */
 export async function ppt(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
@@ -31,6 +31,7 @@ export async function ppt(file: InputFile): Promise<{ scenes: Scene[]; notes: st
     if ([...drawing.querySelectorAll("feComponentTransfer > *")].some((part) => Number(part.getAttribute("slope") ?? 1) !== 1 || Number(part.getAttribute("intercept") ?? 0) !== 0)) notes.add("The brightness and contrast settings of pictures are not applied.");
     for (const filtered of drawing.querySelectorAll("[filter]")) filtered.removeAttribute("filter");
     for (const filter of drawing.querySelectorAll("filter")) filter.remove();
+    for (const text of stage.querySelectorAll<HTMLElement>('span[style*="dings"], span[style*="Symbol"]')) for (const node of text.childNodes) if (node.nodeType === Node.TEXT_NODE) node.textContent = signs(node.textContent!, text.style.fontFamily.replace(/^["']/, ""));
     const definitions = drawing.querySelector("defs")?.outerHTML ?? "";
     // The text of each shape is a piece of web page inside the drawing: it is taken out, and put over its shape.
     const layers = [...drawing.children].filter(({ localName }) => localName !== "defs").map((shape) => {

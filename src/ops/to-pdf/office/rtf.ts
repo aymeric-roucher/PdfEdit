@@ -1,7 +1,7 @@
 import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { pictureUrl } from "./dom";
-import { escape, lineHeight, PAGE, PAGES, RULE, type Flow, type Running, type Section } from "./flow";
+import { escape, lineHeight, PAGE, PAGES, RULE, signs, type Flow, type Running, type Section } from "./flow";
 
 type Settings = Record<string, number>;
 /** What a group changes, and gives back when it ends. */
@@ -70,9 +70,8 @@ export function rtf(file: InputFile): Flow {
     if (state.text.v || state.text.deleted) return;
     const target = current();
     const font = fonts.get(state.text.f!)?.name ?? "";
-    if (/^(symbol|wingdings)/i.test(font)) words = words.replace(/[\u0080-\uffff]/g, "•");
     if (words.includes("\t")) target.tabs = true;
-    const html = escape(words).replaceAll("\t", `<span class="pdf-tab"></span>`).replaceAll("\n", "<br>");
+    const html = escape(signs(words, font)).replaceAll("\t", `<span class="pdf-tab"></span>`).replaceAll("\n", "<br>");
     const styled = `<span style="${escape(textCss(state.text))}">${html}</span>`;
     target.line += state.link ? `<a href="${escape(state.link)}">${styled}</a>` : styled;
   }

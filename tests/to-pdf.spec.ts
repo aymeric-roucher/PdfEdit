@@ -1,8 +1,10 @@
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { strToU8, zipSync } from "fflate";
 import * as mupdf from "mupdf";
-import { utils, write } from "xlsx";
+import { CFB, utils, write } from "xlsx";
+import ZAHL from "xlsx/dist/xlsx.zahl.mjs";
 import { convertOps } from "../src/ops/convert";
 import { makePdf } from "./make-pdf";
 
@@ -15,13 +17,22 @@ async function download(page: Page): Promise<mupdf.PDFDocument> {
 }
 const textOf = (document: mupdf.PDFDocument, page: number) => document.loadPage(page).toStructuredText("").asText().replace(/\s+/g, " ");
 
-function sheet(bookType: "xls" | "ods"): Uint8Array {
+function sheet(bookType: "xls" | "xlsx" | "xlsm" | "ods" | "numbers"): Uint8Array {
   const book = utils.book_new();
   const prices = utils.aoa_to_sheet([["Name", "Price"], ["Été", 1234.5]]);
   prices.B2.z = "#,##0.00 €";
   utils.book_append_sheet(book, prices, "Prices");
   utils.book_append_sheet(book, utils.aoa_to_sheet([["Second"]]), "Other");
-  return new Uint8Array(write(book, { type: "array", bookType }) as ArrayBuffer);
+  return new Uint8Array(write(book, { type: "array", bookType, numbers: ZAHL }) as ArrayBuffer);
+}
+
+/** The first bytes of a Word document: its version, and whether it has a password. */
+function oldWord(version: number, flags: number): Uint8Array {
+  const box = CFB.utils.cfb_new();
+  const start = new Uint8Array(4096);
+  start.set([0xec, 0xa5, version, 0, 0, 0, 0, 0, 0, 0, flags & 255, flags >> 8]);
+  for (const name of ["WordDocument", "0Table"]) CFB.utils.cfb_add(box, `/${name}`, start);
+  return Uint8Array.from(CFB.write(box, { type: "array" }) as number[]);
 }
 
 interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp }
@@ -49,8 +60,19 @@ const cases: Case[] = [
     }),
   },
   { tool: "ps-to-pdf", name: "a.eps", content: "%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 200 100\n/Helvetica findfont 20 scalefont setfont 10 40 moveto (Hello) show showpage\n", pages: [/Hello/] },
-  { tool: "word-to-pdf", name: "old.doc", content: "\xd0\xcf\x11\xe0", pages: [], refused: /save it as \.docx/ },
-  { tool: "excel-to-pdf", name: "old.xls", content: sheet("xls"), pages: [/Name Price Été 1,234\.50 €/, /^Second/], outline: ["Prices", "Other"] },
+  {
+    tool: "word-to-pdf", name: "old.doc", content: readFileSync("tests/fixtures/word.doc"), links: ["http://tika.apache.org/"],
+    pages: [/^This is the header text\..*Footnote appears here1 .*• Bullet 1 .*2\) Number bullet 2 .*Row 1 Col 1 Row 1 Col 2 Row 1 Col 3 Row 2 Col 1 .*1 This is a footnote\./, /^This is the header text\..*Row 2 column 2/],
+  },
+  { tool: "word-to-pdf", name: "word-95.doc", content: oldWord(104, 0), pages: [], refused: /older than Word 97.*save it as \.docx/ },
+  { tool: "word-to-pdf", name: "locked.doc", content: oldWord(193, 0x100), pages: [], refused: /protected with a password/ },
+  ...([["excel-to-pdf", "xls", "xls", /pictures and charts/], ["excel-to-pdf", "xlsx", "xlsx"], ["excel-to-pdf", "xltm", "xlsm", /macros are left out/], ["ods-to-pdf", "ods", "ods"], ["convert-to-pdf", "numbers", "numbers"]] as const).map(([tool, kind, format, note]): Case =>
+    ({ tool, name: `old.${kind}`, content: sheet(format), pages: [/^xl/.test(kind) ? /Name Price Été 1,234\.50 ?€/ : /Name Price Été 1234\.5/, /^Second/], outline: ["Prices", "Other"], note })),
+  { tool: "powerpoint-to-pdf", name: "old.ppt", content: readFileSync("tests/fixtures/slides.ppt"), pages: [/^This is a test title/, /^This is the title on page 2/] },
+  {
+    tool: "odg-to-pdf", name: "a.fodg", pages: [/Inside/], note: /shapes are shown as rectangles/,
+    content: `<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><o:body><o:drawing><d:page><d:custom-shape s:x="2cm" s:y="2cm" s:width="5cm" s:height="3cm"><t:p>Inside</t:p><d:enhanced-geometry d:type="cloud"/></d:custom-shape></d:page></o:drawing></o:body></o:document>`,
+  },
   { tool: "zip-to-pdf", name: "a.zip", content: zipSync({ "10.pdf": makePdf(1, "Last"), "2.txt": strToU8("First"), "x.odd": strToU8("?") }), pages: [/^First/, /Last/], outline: ["2", "10"], note: /x\.odd/ },
 ];
 
