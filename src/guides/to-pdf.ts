@@ -281,7 +281,7 @@ export const TO_PDF: Record<string, Guide> = {
     steps: ["Choose your ODS files.", "Press Convert to PDF.", "Check the pages and download."],
     facts: ["Hidden sheets are left out.", "A sheet that is wider than the paper goes on over several pages."],
     questions: [
-      ["How do I choose the part to print?", "Set a print range in Calc and save. Without one, the empty rows and columns around the values are left out."],
+      ["How do I print only a part of the sheet?", "Convert it, then keep the pages you need with Extract pages. The print ranges set in Calc are not followed."],
       ["Can I convert it to Excel?", "Not directly. Open it in a spreadsheet program and save it as .xlsx."],
     ],
     related: ["excel-to-pdf", "pdf-to-ods", "odt-to-pdf", "csv-to-pdf"],

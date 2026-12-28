@@ -102,7 +102,7 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   if (tool.screen && !Screen) throw new Error(`The screen ${tool.screen} does not exist`);
   const [ready, setReady] = useState(false); // tools need a browser, so the page prepared in advance only has their text
   useEffect(() => setReady(true), []);
-  const waiting = <div className={maxFiles(tool) ? "drop" : "space"} role="status" />;
+  const waiting = <div className={maxFiles(tool) && tool.screen !== "workflow" ? "drop" : "space"} role="status" />; // a workflow asks for its steps before its files
   const guide = useMemo(() => <Suspense><GuideText tool={tool} /></Suspense>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
   return (
     <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)}>

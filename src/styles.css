@@ -79,9 +79,9 @@ main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; 
 .tool > header { text-align: center; margin-bottom: 28px; }
 .tool > header .badge { width: 60px; height: 60px; border-radius: 18px; margin: 0 auto 16px; }
 .tool > header .badge svg.lucide { width: 30px; height: 30px; }
-/* The place of a tool that starts without files, until it is there. */
-.space { min-height: 100vh; }
-.space ~ .guide { display: none; }
+/* The place of a tool, so that nothing jumps while it loads. */
+.tool, .space { min-height: 100vh; }
+.tool > :is(header, .variants, [role="status"]:not(.drop)) + .guide { display: none; }
 /* The text under a tool, or under the list of the tools. */
 .guide { --accent: var(--tint); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px 64px; margin-top: 88px; color: var(--muted); }
 .guide h2 { font-size: 1.2rem; color: var(--ink); }
@@ -226,7 +226,7 @@ input[role="switch"]::before { content: ""; position: absolute; inset: -9px 0; }
 
 .result > .page-image, .result > img { justify-self: center; max-width: 100%; max-height: 240px; border-radius: 6px; box-shadow: 0 2px 6px #0f14201f, 0 12px 32px #0f14201f; }
 .result .muted b { display: block; color: var(--ink); overflow-wrap: anywhere; }
-main.tool:has(.result) :is(.variants, .guide), main.takes-files:not(:has(.drop:not(.compact))) .guide { display: none; }
+main.tool:has(.result) :is(.variants, .guide), main.takes-files:not(.screen-scan):not(:has(.drop:not(.compact))) .guide, main.screen-scan:has(.work) .guide { display: none; }
 main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--muted); letter-spacing: -0.01em; }
 
 @media (max-width: 860px) {
