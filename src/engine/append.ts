@@ -91,10 +91,10 @@ function mergeFonts(into: PDFObject, from: PDFObject): void {
 export function duplicatePage(document: Pdf, index: number): PDFObject {
   const original = document.findPage(index);
   const copy = document.addObject({});
-  original.forEach((value, key) => { if (key !== "Parent") copy.put(key, value); });
+  original.forEach((value, key) => { if (key !== "Parent") copy.put(key, unshared(document, value)); });
   for (const key of ["Resources", "MediaBox", "CropBox", "Rotate"]) {
     const value = original.getInheritable(key);
-    if (!value.isNull()) copy.put(key, value);
+    if (!value.isNull()) copy.put(key, unshared(document, value));
   }
   const annotations = original.get("Annots");
   if (!annotations.isArray()) return copy;

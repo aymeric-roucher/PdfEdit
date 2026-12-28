@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Save, Trash2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { CATALOG } from "../catalog";
-import { runTool } from "../engine/client";
+import { isUserError, runTool } from "../engine/client";
 import { toolById } from "../tools";
 import { UserError, type InputFile, type Options, type OutputFile, type Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
@@ -62,7 +62,9 @@ export default function Workflow({ tool }: { tool: Tool }) {
       const batches = each.max === 1 ? present.map((file) => [file]) : [present];
       made = [];
       for (const [part, batch] of batches.entries()) {
-        const result = await runTool(each.id, batch, step.options, (fraction) => report((index + (part + fraction) / batches.length) / steps.length, `Step ${index + 1} of ${steps.length}: ${each.name}`), signal);
+        const result = await runTool(each.id, batch, step.options, (fraction) => report((index + (part + fraction) / batches.length) / steps.length, `Step ${index + 1} of ${steps.length}: ${each.name}`), signal).catch((problem: unknown) => {
+          throw isUserError(problem) ? new UserError(`${each.name}, ${batch.map((file) => file.name).join(", ")}: ${(problem as Error).message}`) : problem;
+        });
         signal.throwIfAborted();
         made.push(...result.files);
         notes.push(...(result.notes ?? []));
