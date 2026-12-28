@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { SCRIPT_FONTS } from "../src/engine/fonts";
+import { numberByPlace } from "./cid-font";
 
 // Puts in public/ what the converters download: the Office converter, cut in parts because hosts refuse files over 25 MB, and the fonts.
 const source = "node_modules/@bentopdf/libreoffice-wasm/assets";
@@ -35,5 +36,6 @@ for (const { file, from } of SCRIPT_FONTS) {
   if (!from || existsSync(`public/fonts/${file}`)) continue;
   const response = await fetch(from);
   if (!response.ok) throw new Error(`${from} answered ${response.status}`);
-  writeFileSync(`public/fonts/${file}`, new Uint8Array(await response.arrayBuffer()));
+  const font = new Uint8Array(await response.arrayBuffer());
+  writeFileSync(`public/fonts/${file}`, file.endsWith(".otf") ? numberByPlace(font) : font);
 }

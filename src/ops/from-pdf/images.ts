@@ -59,12 +59,15 @@ const eachPage = (extension: string, type: string, encode: (pixmap: mupdf.Pixmap
 export const jpg = eachPage("jpg", "image/jpeg", (pixmap, options) => pixmap.asJPEG(Number(options.quality), false).slice());
 export const png = eachPage("png", "image/png", (pixmap) => pixmap.asPNG().slice());
 export const bmp = eachPage("bmp", "image/bmp", (pixmap, options) => writeBmp(raster(pixmap), dpiOf(options)));
-export const webp = eachPage("webp", "image/webp", async (pixmap) => {
-  webpEncoder ??= loadWebp();
-  const encode = await webpEncoder;
+export const webp = eachPage("webp", "image/webp", (pixmap) => {
   const { data, width, height } = opaque(raster(pixmap));
-  return new Uint8Array(await encode({ data: new Uint8ClampedArray(data.buffer as ArrayBuffer), width, height, colorSpace: "srgb" } as ImageData, { quality: 88 }));
+  return encodeWebp({ data: new Uint8ClampedArray(data.buffer as ArrayBuffer), width, height, colorSpace: "srgb" } as ImageData, 88);
 });
+
+export async function encodeWebp(pixels: ImageData, quality: number): Promise<Uint8Array> {
+  webpEncoder ??= loadWebp();
+  return new Uint8Array(await (await webpEncoder)(pixels, { quality }));
+}
 
 /** Safari cannot write WebP by itself, so the site brings its own encoder. */
 async function loadWebp(): Promise<typeof import("@jsquash/webp/encode").default> {

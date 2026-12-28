@@ -1,15 +1,27 @@
 import react from "@vitejs/plugin-react";
+import { type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
+import { relay } from "./functions/relay";
 
 // LibreOffice needs shared memory, which browsers only allow on isolated pages.
 const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
 
+/** Cloudflare runs functions/relay.ts for the site. Here, the development server does. */
+const relayPlugin: Plugin = {
+  name: "relay",
+  configureServer: ({ middlewares }) => void middlewares.use("/relay", async (request, response) => {
+    const answer = await relay(new Request(`http://localhost/relay${request.url!.slice(1)}`, { headers: { "Sec-Fetch-Site": String(request.headers["sec-fetch-site"]) } }));
+    response.writeHead(answer.status, Object.fromEntries(answer.headers));
+    response.end(new Uint8Array(await answer.arrayBuffer()));
+  }),
+};
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), relayPlugin],
   server: { port: 5199, strictPort: true, headers },
   preview: { port: 5198, strictPort: true, headers },
   worker: { format: "es" },
   build: { target: "es2024" },
-  optimizeDeps: { exclude: ["mupdf"] },
+  optimizeDeps: { exclude: ["mupdf", "harfbuzzjs"] },
   test: { include: ["tests/**/*.test.ts"], testTimeout: 60000 },
 });

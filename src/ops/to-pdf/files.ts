@@ -1,0 +1,128 @@
+import { unzipSync } from "fflate";
+import { fontsFor, loadFont } from "../../engine/fonts";
+import { addTextLayer, invisibleFont } from "../../engine/text-layer";
+import { mupdf, openPdf, savePdf } from "../../engine/pdf";
+import { UserError, type InputFile, type Options } from "../../types";
+import { extension } from "../../ui/files";
+import { appendPages } from "../../engine/append";
+import { printDocument, type Place } from "../documents";
+import { imageToPdf } from "../images";
+import { PAPERS } from "../objects";
+import { ghostscript } from "../wasm";
+
+type Convert = (file: InputFile, options: Options) => Uint8Array | Promise<Uint8Array>;
+const PICTURE = /\.(jpe?g|jfif|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
+
+/** Turns into PDF the files that do not need the page to be laid out. */
+export function fileToPdf(file: InputFile, options: Options): Uint8Array | Promise<Uint8Array> {
+  return KINDS[extension(file.name)]!(file, options);
+}
+
+const image: Convert = async (file, options) => {
+  const pdf = await imageToPdf(file);
+  const margin = Number(options.margin ?? 0);
+  const paper = PAPERS[String(options.paper)];
+  if (!paper && !margin) return pdf;
+  return printDocument(openPdf(pdf), onSheet(paper, margin, String(options.orientation ?? "auto")));
+};
+
+/** In the middle of a sheet, or with a margin around when there is no sheet. */
+const onSheet = (paper: [number, number] | undefined, margin: number, orientation: string): Place => (width, height) => {
+  if (!paper) return { sheet: [width + 2 * margin, height + 2 * margin], scale: 1, x: margin, y: margin };
+  const wide = orientation === "auto" ? width > height : orientation === "landscape";
+  const sheet: [number, number] = wide ? [paper[1], paper[0]] : [paper[0], paper[1]];
+  const scale = Math.min(Math.max(1, sheet[0] - 2 * margin) / width, Math.max(1, sheet[1] - 2 * margin) / height);
+  return { sheet, scale, x: (sheet[0] - width * scale) / 2, y: (sheet[1] - height * scale) / 2 };
+};
+
+const book: Convert = async (file, options) => {
+  const pages = Object.values(unzipSync(file.bytes, { filter: ({ name }) => /\.x?html?$/i.test(name) }));
+  const fonts = new Map<string, mupdf.Font>();
+  for (const { family, file: name } of fontsFor(pages.map((page) => new TextDecoder().decode(page)).join(""))) {
+    if (!/(JP|KR|TC|SC)-/.test(name)) fonts.set(family, new mupdf.Font(family.replace(/ /g, ""), await loadFont(name))); // MuPDF has its own for those
+  }
+  mupdf.installLoadFontFunction((_name: string, script: string) => fonts.get(`Noto Sans ${script}`) ?? null);
+  const source = mupdf.Document.openDocument(file.bytes, "application/epub+zip");
+  const [width, height] = PAPERS[String(options.paper ?? "a5")]!;
+  source.layout(width, height, Number(options.size ?? 11));
+  const document = openPdf(printDocument(source));
+  document.subsetFonts();
+  return savePdf(document);
+};
+
+const comic: Convert = async (file) => {
+  const { unpack } = await import("../../engine/unpack");
+  const pictures = (await unpack(file)).filter(({ name }) => PICTURE.test(name) && !/(^|\/)(\.|__MACOSX)/.test(name));
+  if (!pictures.length) throw new UserError(`${file.name} has no picture inside.`);
+  const document = new mupdf.PDFDocument();
+  for (const picture of pictures) appendPages(document, openPdf(await imageToPdf(picture)));
+  return savePdf(document);
+};
+
+/** Ghostscript keeps the text and the shapes. Files made by Illustrator are most often PDFs already. */
+const postScript: Convert = async (file) => {
+  const start = new TextDecoder("latin1").decode(file.bytes.subarray(0, 1024));
+  if (start.includes("%PDF-")) return savePdf(openPdf(file.bytes));
+  // Some EPS files start with 30 bytes that say where the drawing is, since they also hold a preview.
+  const view = new DataView(file.bytes.buffer, file.bytes.byteOffset);
+  const preview = view.getUint32(0) === 0xc5d0d3c6;
+  const bytes = preview ? file.bytes.slice(view.getUint32(4, true), view.getUint32(4, true) + view.getUint32(8, true)) : file.bytes;
+  if (!preview && !start.includes("%!")) throw new UserError(`${file.name} is not a PostScript file.`);
+  return ghostscript(bytes, ["-sDEVICE=pdfwrite", "-dEPSCrop", "-dAutoRotatePages=/None", "/input"]).catch(() => { throw new UserError(`${file.name} could not be read: its PostScript has an error.`); });
+};
+
+const drawing: Convert = async (file) => {
+  const { cadToSvg } = await import("./cad");
+  const { svgToPdf } = await import("../../engine/svg");
+  return printDocument(openPdf(await svgToPdf(await cadToSvg(file))), onSheet(PAPERS.a3!, 28, "auto"));
+};
+
+const scanned: Convert = async (file) => {
+  // @ts-expect-error The package has no types.
+  const { default: DjVuDocument } = await import("djvujs-dist/library/src/DjVuDocument.js") as { default: new (bytes: ArrayBuffer) => DjVu };
+  const source = new DjVuDocument(file.bytes.slice().buffer as ArrayBuffer);
+  const document = new mupdf.PDFDocument();
+  const font = invisibleFont(document);
+  for (let number = 1; number <= source.getPagesQuantity(); number++) {
+    const page = await source.getPage(number);
+    const { data, width, height } = page.getImageData();
+    const scale = 72 / page.getDpi();
+    const picture = document.addImage(new mupdf.Image(encode(data, width, height)));
+    document.insertPage(-1, document.addPage([0, 0, width * scale, height * scale], 0, { XObject: { Page: picture } }, `q ${width * scale} 0 0 ${height * scale} 0 0 cm /Page Do Q`));
+    const words = page.getNormalizedTextZones() ?? [];
+    addTextLayer(document, document.loadPage(number - 1), words.filter(({ text }) => text.trim()).map(({ text, x, y, width: wide, height: high }) => ({ text: text.trim(), x: x * scale, y: (y + 0.8 * high) * scale, angle: 0, width: wide * scale, size: high * scale })), font);
+  }
+  return savePdf(document);
+};
+interface DjVu {
+  getPagesQuantity(): number;
+  getPage(number: number): Promise<{ getDpi(): number; getImageData(): ImageData; getNormalizedTextZones(): { x: number; y: number; width: number; height: number; text: string }[] | null }>;
+}
+
+/** Black and white pages stay sharp and light as PNG, the others become JPEG. */
+function encode(data: Uint8ClampedArray, width: number, height: number): Uint8Array {
+  const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, width, height], false);
+  const [pixels, stride] = [pixmap.getPixels(), pixmap.getStride()];
+  let plain = true;
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    const [from, to] = [4 * (y * width + x), y * stride + 3 * x];
+    for (let color = 0; color < 3; color++) {
+      const value = data[from + color]!;
+      pixels[to + color] = value;
+      plain &&= value === 0 || value === 255;
+    }
+  }
+  return (plain ? pixmap.asPNG() : pixmap.asJPEG(85, false)).slice();
+}
+
+const KINDS: Record<string, Convert> = {
+  ...Object.fromEntries([".jpg", ".jpeg", ".jfif", ".png", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".svg", ".psd"].map((kind) => [kind, image])),
+  ".pdf": (file) => file.bytes,
+  ".epub": book,
+  ".cbz": comic, ".cbr": comic, ".cb7": comic, ".cbt": comic,
+  ".ps": postScript, ".eps": postScript, ".ai": postScript,
+  ".dxf": drawing, ".dwg": drawing,
+  ".djvu": scanned, ".djv": scanned,
+  ".xps": async (file) => (await import("./xps")).xps(file), ".oxps": async (file) => (await import("./xps")).xps(file),
+  ".dcm": async (file) => (await import("./dicom")).dicom(file), ".dicom": async (file) => (await import("./dicom")).dicom(file),
+};

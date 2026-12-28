@@ -1,0 +1,402 @@
+import { fontsFor } from "./fonts";
+
+/** What to draw for a web page, in its own pixels, from the top of its first page to the bottom of its last one. */
+export interface Scene {
+  paper: Paper; // in points
+  scale: number; // points in a pixel
+  tops: number[]; // where each page starts, and where the last one ends
+  items: Item[];
+  links: { x: number; y: number; width: number; height: number; to: string | number }[]; // an address, or a height in the document
+  headings: { title: string; level: number; y: number }[];
+  scripts: string[]; // the font files for letters that the usual fonts do not have
+  title: string;
+}
+export type Color = [red: number, green: number, blue: number, opacity: number];
+export interface TextStyle { family: Family; bold: boolean; italic: boolean; size: number; color: Color }
+export type Item = { x: number; y: number; width: number; height: number; clip?: Box } & (
+  | { kind: "box"; fill: Color; radius: number }
+  | { kind: "text"; text: string; baseline: number; style: TextStyle }
+  | { kind: "image"; bytes: Uint8Array; svg: boolean }
+);
+export interface Box { x: number; y: number; width: number; height: number }
+export interface Paper { width: number; height: number; margin: number; turn?: boolean } // `turn` lets a wide page lie on its side
+
+export const PAPERS: Record<string, [number, number]> = { a4: [595.28, 841.89], letter: [612, 792], legal: [612, 1008], a3: [841.89, 1190.55], a5: [419.53, 595.28] };
+
+/** The fonts that every page can use. The first names are those of documents, whose letters have the same width. */
+export const FAMILIES = {
+  carlito: { names: /calibri|carlito/, file: "Carlito" },
+  caladea: { names: /cambria|caladea/, file: "Caladea" },
+  mono: { names: /mono|courier|consol|menlo|monaco|code/, file: "LiberationMono" },
+  serif: { names: /(?<!sans-)serif|times|georgia|garamond|palatino|roman|baskerville|\bcharter\b/, file: "LiberationSerif" },
+  sans: { names: /./, file: "LiberationSans" },
+};
+export type Family = keyof typeof FAMILIES;
+export const faceFile = (family: Family, bold: boolean, italic: boolean): string => `${FAMILIES[family].file}-${bold ? "Bold" : ""}${italic ? "Italic" : ""}${bold || italic ? "" : "Regular"}.ttf`;
+
+function familyOf(css: string): Family {
+  const names = css.toLowerCase().split(",").map((name) => name.trim());
+  for (const name of names) for (const family of ["carlito", "caladea", "mono", "serif"] as const) if (FAMILIES[family].names.test(name)) return family;
+  return "sans";
+}
+
+const RESET = `
+  html { background: none; }
+  *, ::before, ::after { animation: none !important; transition: none !important; }
+  body { margin: 0; overflow: visible !important; height: auto !important; min-height: 0 !important; -webkit-print-color-adjust: exact; }
+  img, svg { max-width: 100%; }
+  .pdf-plain::before, .pdf-plain::after { content: none !important; }`;
+
+/** Nothing of the page runs, and nothing is asked from the network: only what the file holds, and the fonts of the site. */
+const policy = () => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline' data: blob:; font-src ${location.origin} data: blob:">`;
+
+/** Lay out a web page on sheets of paper. */
+export async function layOut(html: string, paper: Paper): Promise<Scene> {
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-same-origin");
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  const across = (sheet: Paper): number => Math.round(((sheet.width - 2 * sheet.margin) * 96) / 72);
+  let width = across(paper);
+  frame.style.cssText = `position:fixed;left:-20000px;top:0;width:${width}px;height:1000px;border:0;visibility:visible`;
+  frame.srcdoc = policy() + html.replace(/\bloading\s*=\s*["']?lazy["']?/gi, ""); // nothing scrolls here, so lazy pictures would never come
+  const loaded = new Promise((resolve) => frame.addEventListener("load", resolve, { once: true }));
+  document.body.append(frame);
+  await loaded;
+  const page = frame.contentDocument!;
+  await prepare(page);
+  if (paper.turn && page.documentElement.scrollWidth > 1.1 * width) {
+    paper = { ...paper, width: paper.height, height: paper.width };
+    width = across(paper);
+    frame.style.width = `${width}px`;
+  }
+  // A page made for a wide screen is laid out at its own width, then made smaller.
+  const wide = Math.min(Math.max(width, page.documentElement.scrollWidth), 2.5 * width);
+  frame.style.width = `${wide}px`;
+  const scale = (paper.width - 2 * paper.margin) / wide;
+  const scene = await read(page, (paper.height - 2 * paper.margin) / scale);
+  frame.remove();
+  return { ...scene, paper, scale };
+}
+
+const BLOCK = /^(block|list-item|flex|grid|table|flow-root)$/;
+
+async function prepare(page: Document): Promise<void> {
+  const view = page.defaultView!;
+  const scripts = fontsFor(page.body.textContent + "•◦▪");
+  const face = (name: string, file: string, bold = false, italic = false) =>
+    `@font-face { font-family: "${name}"; src: url("${location.origin}/fonts/${file}"); font-weight: ${bold ? "600 900" : "100 500"}; font-style: ${italic ? "italic" : "normal"}; }`;
+  const style = page.createElement("style");
+  style.textContent = RESET + [
+    ...(Object.keys(FAMILIES) as Family[]).flatMap((family) => [false, true].flatMap((bold) => [false, true].map((italic) => face(`pdf-${family}`, faceFile(family, bold, italic), bold, italic)))),
+    ...scripts.map(({ file }) => `@font-face { font-family: "pdf-${file}"; src: url("${location.origin}/fonts/${file}"); }`),
+  ].join("\n");
+  page.head.prepend(style);
+  const others = scripts.map(({ file }) => `, "pdf-${file}"`).join("");
+
+  const elements = [...page.body.querySelectorAll<HTMLElement>("*"), page.body];
+  const changes: (() => void)[] = [];
+  for (const element of elements) {
+    if (!("style" in element) || element.closest("svg") !== null) continue;
+    const css = view.getComputedStyle(element);
+    const family = familyOf(css.fontFamily);
+    changes.push(() => element.style.setProperty("font-family", `"pdf-${family}"${others}`, "important"));
+    if (css.position === "fixed" || css.position === "sticky") changes.push(() => element.style.setProperty("position", css.position === "fixed" ? "absolute" : "static", "important"));
+    for (const place of ["::before", "::after"] as const) {
+      const pseudo = view.getComputedStyle(element, place);
+      const text = /^"(.*)"$/s.exec(pseudo.content)?.[1]?.replace(/\\(.)/g, "$1");
+      if (!text || pseudo.display === "none") continue;
+      const span = page.createElement("span");
+      span.textContent = text;
+      span.style.cssText = `color:${pseudo.color};font-size:${pseudo.fontSize};font-weight:${pseudo.fontWeight};font-style:${pseudo.fontStyle};display:${pseudo.display};position:${pseudo.position};margin:${pseudo.margin};font-family:"pdf-${familyOf(pseudo.fontFamily)}"${others}`;
+      changes.push(() => { element.classList.add("pdf-plain"); if (place === "::before") element.prepend(span); else element.append(span); });
+    }
+    if (css.display === "list-item" && css.listStyleType !== "none") {
+      const marker = markerOf(element, css.listStyleType);
+      changes.push(() => addMarker(element, marker, view));
+    }
+    if (element instanceof view.HTMLInputElement || element instanceof view.HTMLTextAreaElement || element instanceof view.HTMLSelectElement) changes.push(() => showValue(element, page));
+    if (element instanceof view.HTMLDetailsElement) changes.push(() => { element.open = true; });
+  }
+  for (const change of changes) change();
+  await page.fonts.ready;
+  // Fonts load when a text needs them, so this waits until the layout asks for no more.
+  while ([...page.fonts].some(({ status }) => status === "loading")) await page.fonts.ready;
+}
+
+function markerOf(item: HTMLElement, type: string): string {
+  if (type === "disc") return "•";
+  if (type === "circle") return "◦";
+  if (type === "square") return "▪";
+  const list = item.parentElement as HTMLOListElement;
+  const siblings = [...list.children].filter(({ tagName }) => tagName === "LI") as HTMLLIElement[];
+  let number = list.start || 1;
+  for (const sibling of siblings) {
+    if (sibling.hasAttribute("value")) number = sibling.value;
+    if (sibling === item) break;
+    number++;
+  }
+  if (/alpha|latin/.test(type)) return `${String.fromCharCode((type.startsWith("upper") ? 64 : 96) + ((number - 1) % 26) + 1)}.`;
+  if (type.endsWith("roman")) {
+    let rest = number;
+    const roman = ([["m", 1000], ["cm", 900], ["d", 500], ["cd", 400], ["c", 100], ["xc", 90], ["l", 50], ["xl", 40], ["x", 10], ["ix", 9], ["v", 5], ["iv", 4], ["i", 1]] as const)
+      .map(([letters, value]) => { const times = Math.floor(rest / value); rest -= times * value; return letters.repeat(times); }).join("");
+    return `${type.startsWith("upper") ? roman.toUpperCase() : roman}.`;
+  }
+  return `${number}.`;
+}
+
+function addMarker(item: HTMLElement, text: string, view: Window): void {
+  // When the item starts with a paragraph, its marker goes on the first line of this paragraph.
+  const firstOf = (element: Element): ChildNode | undefined => [...element.childNodes].find((node) => node.nodeType === 1 || node.textContent!.trim());
+  let host: Element = item;
+  for (let first = firstOf(host); first?.nodeType === 1 && /^(P|DIV|H[1-6])$/.test((first as Element).tagName) && BLOCK.test(view.getComputedStyle(first as Element).display); first = firstOf(host)) host = first as Element;
+  const holder = item.ownerDocument.createElement("span");
+  const right = view.getComputedStyle(item).direction === "rtl";
+  holder.style.cssText = "display:inline-block;width:0;position:relative";
+  holder.innerHTML = `<span style="position:absolute;bottom:0;${right ? "left" : "right"}:.45em;white-space:pre"></span>\u200b`;
+  holder.firstElementChild!.textContent = text;
+  item.style.listStyle = "none";
+  host.prepend(holder);
+}
+
+/** A field of a form is shown with what it holds. */
+function showValue(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, page: Document): void {
+  const css = page.defaultView!.getComputedStyle(field);
+  const span = page.createElement("span");
+  const type = field.type;
+  const checked = "checked" in field && field.checked;
+  span.textContent = type === "checkbox" || type === "radio" ? (checked ? "✓" : " ") : field.type === "hidden" || type === "file" ? "" : "selectedOptions" in field ? (field.selectedOptions[0]?.textContent ?? "") : field.value;
+  if (css.display === "none" || type === "hidden") span.style.display = "none";
+  else span.style.cssText = `display:inline-block;vertical-align:middle;box-sizing:border-box;width:${css.width};min-height:${css.height};padding:${css.padding};border:${css.border};background:${css.backgroundColor};color:${css.color};font-size:${css.fontSize};white-space:pre-wrap;font-family:${field.style.fontFamily}`;
+  field.replaceWith(span);
+}
+
+type Unscaled = Omit<Scene, "paper" | "scale">;
+
+/** Read where the browser has put everything. */
+async function read(page: Document, sheet: number): Promise<Unscaled> {
+  const view = page.defaultView!;
+  const items: Item[] = [];
+  const links: Scene["links"] = [];
+  const headings: Scene["headings"] = [];
+  const whole: [top: number, bottom: number][] = []; // better on one page
+  const lines: [top: number, bottom: number][] = []; // never cut
+  const forced: number[] = [];
+  const pictures: Promise<void>[] = [];
+  const range = page.createRange();
+  const metrics = new Map<string, number>();
+  const pen = new OffscreenCanvas(1, 1).getContext("2d", { willReadFrequently: true })!;
+  const colors = new Map<string, Color>();
+  const ruler = page.createElement("canvas").getContext("2d")!;
+
+  const color = (css: string): Color => {
+    let found = colors.get(css);
+    if (!found) {
+      pen.clearRect(0, 0, 1, 1);
+      pen.fillStyle = css;
+      pen.fillRect(0, 0, 1, 1);
+      const [red, green, blue, alpha] = pen.getImageData(0, 0, 1, 1).data;
+      found = [red! / 255, green! / 255, blue! / 255, alpha! / 255];
+      colors.set(css, found);
+    }
+    return found;
+  };
+  const fade = ([red, green, blue, alpha]: Color, opacity: number): Color => [red, green, blue, alpha * opacity];
+  const boxOf = ({ left, top, width, height }: DOMRect): Box => ({ x: left + view.scrollX, y: top + view.scrollY, width, height });
+  const meet = (one: Box, two: Box): Box => {
+    const x = Math.max(one.x, two.x);
+    const y = Math.max(one.y, two.y);
+    return { x, y, width: Math.max(0, Math.min(one.x + one.width, two.x + two.width) - x), height: Math.max(0, Math.min(one.y + one.height, two.y + two.height) - y) };
+  };
+
+  interface State { clip?: Box; opacity: number; lines: { line: string; color: Color }[] }
+
+  function readText(node: Text, state: State): void {
+    const css = view.getComputedStyle(node.parentElement!);
+    if (css.visibility !== "visible" || css.fontSize === "0px") return;
+    const style: TextStyle = {
+      family: /pdf-(\w+)/.exec(css.fontFamily)![1] as Family,
+      bold: Number(css.fontWeight) >= 600, italic: css.fontStyle !== "normal", size: Number.parseFloat(css.fontSize), color: fade(color(css.color), state.opacity),
+    };
+    const key = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
+    let ascent = metrics.get(key);
+    if (ascent === undefined) {
+      ruler.font = key;
+      ascent = ruler.measureText("x").fontBoundingBoxAscent;
+      metrics.set(key, ascent);
+    }
+    const change = { uppercase: (text: string) => text.toLocaleUpperCase(), lowercase: (text: string) => text.toLocaleLowerCase(), capitalize: (text: string) => text.replace(/^\P{L}*\p{L}/u, (start) => start.toLocaleUpperCase()) }[css.textTransform] ?? ((text: string) => text);
+    const put = (text: string, rect: DOMRect): void => {
+      const box = boxOf(rect);
+      if (box.width === 0 || (state.clip && (meet(box, state.clip).width === 0 || meet(box, state.clip).height < box.height / 3))) return;
+      if (state.clip) box.width = Math.max(box.width, 0);
+      const baseline = box.y + ascent;
+      const space = !text.trim();
+      if (!space && style.color[3] > 0) lines.push([box.y + 0.12 * box.height, box.y + 0.88 * box.height]);
+      items.push({ kind: "text", ...box, text: space ? " " : change(text), baseline, style });
+      for (const { line, color: ink } of state.lines) {
+        const thick = Math.max(0.7, style.size / 16);
+        const y = line === "underline" ? baseline + style.size * 0.1 : line === "overline" ? box.y : baseline - style.size * 0.28;
+        items.push({ kind: "box", x: box.x, y, width: box.width, height: thick, radius: 0, fill: ink });
+      }
+    };
+    for (const match of node.data.matchAll(/\s+|[^\s]+/g)) {
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const rects = [...range.getClientRects()].filter(({ width }) => width > 0);
+      if (rects.length === 1) put(match[0], rects[0]!);
+      else if (rects.length > 1 && match[0].trim()) {
+        // The word goes over several lines: it is cut where the browser cut it.
+        let start = match.index;
+        let line: DOMRect | undefined;
+        const end = match.index + match[0].length;
+        for (let at = start; at < end;) {
+          const next = at + (node.data.codePointAt(at)! > 0xffff ? 2 : 1);
+          range.setStart(node, at);
+          range.setEnd(node, next);
+          const rect = range.getBoundingClientRect();
+          if (rect.width > 0 && line && Math.abs(rect.top - line.top) > rect.height / 2) {
+            put(node.data.slice(start, at), line);
+            [start, line] = [at, undefined];
+          }
+          if (rect.width > 0) {
+            const left = Math.min(rect.left, line?.left ?? Infinity);
+            line = new DOMRect(left, rect.top, Math.max(rect.right, line?.right ?? -Infinity) - left, rect.height);
+          }
+          at = next;
+        }
+        if (line) put(node.data.slice(start, end), line);
+      }
+    }
+  }
+
+  function readBox(element: Element, css: CSSStyleDeclaration, state: State): void {
+    const rects = css.display === "inline" ? [...element.getClientRects()] : [element.getBoundingClientRect()];
+    // Where the background is a gradient, its first color stands for it.
+    const gradient = /gradient\(.*?((?:rgba?|color|oklch|oklab|hsla?|lab|lch)\([^)]*\))/.exec(css.backgroundImage)?.[1];
+    const fill = fade(color(gradient ?? css.backgroundColor), state.opacity);
+    const radius = Number.parseFloat(css.borderTopLeftRadius);
+    for (const [index, rect] of rects.entries()) {
+      const box = boxOf(rect);
+      if (!box.width || !box.height) continue;
+      const add = (part: Box, ink: Color, round = 0) => ink[3] > 0 && part.width > 0 && part.height > 0 && items.push({ kind: "box", ...part, fill: ink, radius: round, ...(state.clip && { clip: state.clip }) });
+      add(box, fill, radius);
+      const picture = /^url\("((?:data|blob):[^"]+)"\)/.exec(css.backgroundImage)?.[1];
+      if (picture) addPicture(picture, box, state);
+      const side = (name: "Top" | "Right" | "Bottom" | "Left"): number => (/none|hidden/.test(css[`border${name}Style`]) ? 0 : Number.parseFloat(css[`border${name}Width`]));
+      const ink = (name: "Top" | "Right" | "Bottom" | "Left") => fade(color(css[`border${name}Color`]), state.opacity);
+      const [top, right, bottom, left] = [side("Top"), side("Right"), side("Bottom"), side("Left")];
+      add({ ...box, height: top }, ink("Top"));
+      add({ ...box, y: box.y + box.height - bottom, height: bottom }, ink("Bottom"));
+      if (index === 0) add({ ...box, width: left }, ink("Left"));
+      if (index === rects.length - 1) add({ ...box, x: box.x + box.width - right, width: right }, ink("Right"));
+    }
+  }
+
+  function addPicture(address: string, box: Box, state: State, svg = false): void {
+    const item: Item = { kind: "image", ...box, bytes: new Uint8Array(), svg: svg || address.startsWith("data:image/svg"), ...(state.clip && { clip: state.clip }) };
+    items.push(item);
+    pictures.push(fetch(address).then(async (response) => {
+      const blob = await response.blob();
+      item.bytes = new Uint8Array(await blob.arrayBuffer());
+      if (item.svg) return;
+      // A sound JPEG goes in the PDF as it is. The rest is drawn anew: browsers turn photos as the camera says and forgive damaged files, a PDF does not.
+      const photo = item.bytes[0] === 0xff && item.bytes[1] === 0xd8;
+      const turned = new TextDecoder("latin1").decode(item.bytes.subarray(0, 40)).includes("Exif");
+      if (photo && !turned && item.bytes.at(-2) === 0xff && item.bytes.at(-1) === 0xd9) return;
+      const image = new Image();
+      await new Promise((resolve) => { image.onload = image.onerror = resolve; image.src = address; });
+      const canvas = new OffscreenCanvas(image.naturalWidth || 1, image.naturalHeight || 1);
+      const context = canvas.getContext("2d")!;
+      if (image.naturalWidth) context.drawImage(image, 0, 0);
+      item.bytes = new Uint8Array(await (await canvas.convertToBlob(photo ? { type: "image/jpeg", quality: 0.94 } : {})).arrayBuffer());
+    }));
+  }
+
+  function visit(element: Element, above: State): void {
+    const css = view.getComputedStyle(element);
+    if (css.display === "none" || css.opacity === "0") return;
+    const box = boxOf(element.getBoundingClientRect());
+    const state: State = { ...above, opacity: above.opacity * Number(css.opacity) };
+    const { top, bottom } = { top: box.y, bottom: box.y + box.height };
+    if (/page|always|left|right/.test(css.breakBefore) && top > 0) forced.push(top);
+    if (/page|always|left|right/.test(css.breakAfter)) forced.push(bottom);
+    if (css.breakInside !== "auto" || element.tagName === "TR") whole.push([top + 1, bottom - 1]);
+    const level = /^H([1-6])$/.exec(element.tagName)?.[1];
+    const title = level && element.textContent!.replace(/[\s\u200b]+/g, " ").trim();
+    if (title) {
+      headings.push({ title, level: Number(level), y: top });
+      whole.push([top, bottom + 2.5 * Number.parseFloat(css.fontSize)]);
+    }
+    if (css.visibility === "visible") readBox(element, css, state);
+    if (element instanceof view.HTMLAnchorElement && element.getAttribute("href")) {
+      const target = element.hash && element.getAttribute("href")!.startsWith("#") ? page.getElementById(decodeURIComponent(element.hash.slice(1))) : null;
+      const to = target ? boxOf(target.getBoundingClientRect()).y : element.getAttribute("href")!;
+      if (typeof to === "number" || /^(https?|mailto|tel):/i.test(to)) for (const rect of element.getClientRects()) links.push({ ...boxOf(rect), to });
+    }
+    const inside = Number.parseFloat(css.paddingLeft) + Number.parseFloat(css.borderLeftWidth);
+    if (element instanceof view.HTMLImageElement) {
+      if (!element.complete || !element.naturalWidth || !box.width || !box.height || css.visibility !== "visible") return;
+      const frame = { x: box.x + inside, y: box.y + Number.parseFloat(css.paddingTop) + Number.parseFloat(css.borderTopWidth), width: Number.parseFloat(css.width), height: Number.parseFloat(css.height) };
+      if (css.boxSizing === "border-box") { frame.width -= 2 * inside; frame.height -= 2 * (frame.y - box.y); }
+      if (css.objectFit === "contain" || css.objectFit === "scale-down") {
+        const fit = Math.min(frame.width / element.naturalWidth, frame.height / element.naturalHeight);
+        const [width, height] = [element.naturalWidth * fit, element.naturalHeight * fit];
+        Object.assign(frame, { x: frame.x + (frame.width - width) / 2, y: frame.y + (frame.height - height) / 2, width, height });
+      }
+      lines.push([top, bottom]);
+      addPicture(element.currentSrc, frame, state);
+      return;
+    }
+    if (element instanceof view.SVGSVGElement) {
+      if (!box.width || !box.height) return;
+      const copy = element.cloneNode(true) as SVGSVGElement;
+      copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      copy.setAttribute("width", String(box.width));
+      copy.setAttribute("height", String(box.height));
+      copy.style.color = css.color;
+      copy.style.fill = css.fill;
+      lines.push([top, bottom]);
+      addPicture(URL.createObjectURL(new Blob([copy.outerHTML], { type: "image/svg+xml" })), box, state, true);
+      return;
+    }
+    if (css.overflowX !== "visible" && element !== page.body) state.clip = state.clip ? meet(state.clip, box) : box;
+    if (css.textDecorationLine !== "none") state.lines = [...state.lines, ...css.textDecorationLine.split(" ").map((line) => ({ line, color: fade(color(css.textDecorationColor), state.opacity) }))];
+    for (const child of element.childNodes) {
+      if (child instanceof view.Text) readText(child, state);
+      else if (child instanceof view.Element) visit(child, state);
+    }
+  }
+  visit(page.body, { opacity: 1, lines: [] });
+  await Promise.all(pictures);
+
+  const end = Math.max(1, ...items.filter((item) => item.kind !== "text" || item.text.trim()).map(({ y, height }) => y + height));
+  const tops = breakPages(end, sheet, forced, whole.filter(([top, bottom]) => bottom - top < 0.6 * sheet), lines);
+  return { tops, items, links, headings, scripts: fontsFor(page.body.textContent!).map(({ file }) => file).concat("DejaVuSans.ttf"), title: page.title };
+}
+
+/** Choose where each page starts: at the lowest place that cuts nothing. */
+function breakPages(end: number, sheet: number, forced: number[], whole: [number, number][], lines: [number, number][]): number[] {
+  const tops = [0];
+  const clear = (top: number, bottom: number, spans: [number, number][]): number => {
+    let at = bottom;
+    for (;;) {
+      const cut = spans.filter(([start, stop]) => start < at && stop > at).map(([start]) => start);
+      if (!cut.length) return at;
+      at = Math.min(...cut);
+      if (at <= top + 1) return top;
+    }
+  };
+  for (let top = 0; top + sheet < end || forced.some((place) => place > top + 1 && place < end - 1);) {
+    const near = ([start, stop]: [number, number]) => stop > top && start < top + sheet;
+    const next = forced.filter((place) => place > top + 1 && place <= top + sheet && place < end - 1);
+    const bottom = top + sheet;
+    const nearLines = lines.filter(near);
+    const best = next.length ? Math.min(...next) : [clear(top, bottom, [...whole.filter(near), ...nearLines]), clear(top, bottom, nearLines)].find((place) => place > top + 1) ?? bottom;
+    tops.push(best);
+    top = best;
+  }
+  return [...tops, end];
+}
+

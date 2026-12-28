@@ -30,6 +30,7 @@ const toPdf = (id: string, name: string, accept: string[], also: string[] = [], 
   id, name: `${name} to PDF`, group: "Convert to PDF", accept, also, popular, action: "Convert to PDF",
   blurb: `Turn ${name} files into PDF.`,
 });
+const onPaper = (tool: Tool): Tool => ({ ...tool, fields: [paper] });
 
 const fromPdf = (id: string, name: string, blurb: string, fields: Field[] = [], also: string[] = [], popular = false): Tool => ({
   id, name: `PDF to ${name}`, group: "Convert from PDF", accept: PDF, blurb, fields, also, popular, action: `Convert to ${name}`,
@@ -143,16 +144,16 @@ export const TOOLS: Tool[] = [
     fields: [{ id: "paper", label: "Page size", kind: "choice", default: "fit", choices: [["fit", "Same as the picture"], ["a4", "A4"], ["letter", "US Letter"]] }, orientation, { ...margin, label: "Margin", default: 0 }, { id: "together", label: "All in one PDF", kind: "toggle", default: true }] },
   toPdf("png-to-pdf", "PNG", [".png"]), toPdf("heic-to-pdf", "HEIC", [".heic", ".heif"], ["iphone photo"]), toPdf("webp-to-pdf", "WebP", [".webp"]),
   toPdf("tiff-to-pdf", "TIFF", [".tif", ".tiff"]), toPdf("svg-to-pdf", "SVG", [".svg"]), toPdf("gif-to-pdf", "GIF", [".gif"]), toPdf("bmp-to-pdf", "BMP", [".bmp"]), toPdf("psd-to-pdf", "Photoshop", [".psd"], ["psd"]),
-  { ...toPdf("html-to-pdf", "HTML", [".html", ".htm", ".xhtml", ".mhtml", ".zip"], ["web page"]), blurb: "Turn HTML files into PDF, with text you can select." },
+  { ...toPdf("html-to-pdf", "HTML", [".html", ".htm", ".xhtml", ".mhtml", ".zip"], ["web page"]), blurb: "Turn HTML files into PDF, with text you can select.", fields: [paper, { ...orientation, default: "portrait", choices: [["portrait", "Portrait"], ["landscape", "Landscape"]] }, { ...margin, label: "Margin", default: 50 }] },
   { id: "webpage-to-pdf", name: "Web page to PDF", group: "Convert to PDF", accept: [], max: 0, action: "Convert to PDF", also: ["url", "website", "link"], blurb: "Paste an address and get the page as a PDF.", fields: [{ id: "url", label: "Address", kind: "text", default: "", placeholder: "https://example.com" }, paper] },
-  toPdf("text-to-pdf", "Text", [".txt", ".log", ".text"], ["txt"]), toPdf("markdown-to-pdf", "Markdown", [".md", ".markdown"]), toPdf("rtf-to-pdf", "RTF", [".rtf"]), toPdf("csv-to-pdf", "CSV", [".csv", ".tsv"]),
+  onPaper(toPdf("text-to-pdf", "Text", [".txt", ".log", ".text"], ["txt"])), onPaper(toPdf("markdown-to-pdf", "Markdown", [".md", ".markdown"])), toPdf("rtf-to-pdf", "RTF", [".rtf"]), onPaper(toPdf("csv-to-pdf", "CSV", [".csv", ".tsv"])),
   { ...toPdf("epub-to-pdf", "EPUB", [".epub", ".mobi", ".azw3", ".azw", ".fb2", ".prc"], ["ebook", "mobi", "fb2", "kindle"]), blurb: "Turn EPUB, MOBI and FB2 books into PDF.", fields: [{ id: "paper", label: "Page size", kind: "choice", default: "a5", choices: [["a5", "A5"], ["a4", "A4"], ["letter", "US Letter"]] }, { id: "size", label: "Text size", kind: "number", default: 11, min: 6, max: 30, unit: "pt" }] },
   toPdf("comic-to-pdf", "Comic book", [".cbz", ".cbr", ".cb7", ".cbt"], ["cbz", "cbr"]),
   toPdf("odt-to-pdf", "ODT", [".odt", ".ott", ".fodt"], ["openoffice"]), toPdf("ods-to-pdf", "ODS", [".ods", ".ots", ".fods"], ["openoffice"]), toPdf("odp-to-pdf", "ODP", [".odp", ".otp", ".fodp"], ["openoffice"]), toPdf("odg-to-pdf", "ODG", [".odg"], ["openoffice"]),
   toPdf("pages-to-pdf", "Apple Pages", [".pages"], ["iwork"]), toPdf("numbers-to-pdf", "Apple Numbers", [".numbers"], ["iwork"]), toPdf("keynote-to-pdf", "Apple Keynote", [".key"], ["iwork"]),
   toPdf("publisher-to-pdf", "Publisher", [".pub"], ["pub"]), toPdf("visio-to-pdf", "Visio", [".vsd", ".vsdx"]), toPdf("hwp-to-pdf", "HWP", [".hwp", ".hwpx"], ["hangul"]), toPdf("wps-to-pdf", "Works", [".wps"], ["wps"]),
   toPdf("xps-to-pdf", "XPS", [".xps", ".oxps"]), toPdf("ofd-to-pdf", "OFD", [".ofd"]), toPdf("djvu-to-pdf", "DjVu", [".djvu", ".djv"]), toPdf("ps-to-pdf", "PostScript", [".ps", ".eps"], ["eps"]), toPdf("ai-to-pdf", "Illustrator", [".ai"]),
-  toPdf("dxf-to-pdf", "AutoCAD", [".dxf", ".dwg"], ["dwg", "dxf", "cad"]), toPdf("email-to-pdf", "Email", [".eml", ".msg"], ["eml", "outlook"]), toPdf("xml-to-pdf", "XML", [".xml"]), toPdf("chm-to-pdf", "CHM", [".chm"]), toPdf("dicom-to-pdf", "DICOM", [".dcm", ".dicom"], ["medical"]),
+  toPdf("dxf-to-pdf", "AutoCAD", [".dxf", ".dwg"], ["dwg", "dxf", "cad"]), onPaper(toPdf("email-to-pdf", "Email", [".eml", ".msg"], ["eml", "outlook"])), onPaper(toPdf("xml-to-pdf", "XML", [".xml"])), onPaper(toPdf("chm-to-pdf", "CHM", [".chm"])), toPdf("dicom-to-pdf", "DICOM", [".dcm", ".dicom"], ["medical"]),
   { ...toPdf("zip-to-pdf", "ZIP", [".zip"]), blurb: "Turn all the files of a ZIP into one PDF." },
 
   // Optimize

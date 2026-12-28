@@ -26,4 +26,11 @@ const fromPdfOps: Record<string, () => Promise<Op>> = {
   "pdf-to-long-image": async () => (await import("./from-pdf/images")).longImage,
 };
 
-export const convertOps: Record<string, () => Promise<Op>> = { ...fromPdfOps, "read-einvoice": async () => (await import("./einvoice")).readEinvoice };
+const imageOps: Record<string, () => Promise<Op>> = {
+  "photo-collage": async () => (await import("./image-tools")).collage,
+  "compress-images": async () => (await import("./image-tools")).compressImages,
+  ...Object.fromEntries((["png-to-jpg", "heic-to-jpg", "webp-to-jpg", "svg-to-jpg", "jpg-to-png", "heic-to-png", "webp-to-png", "svg-to-png", "png-to-webp"]).map((id) => [id, async () => (await import("./image-tools")).imageTo(id.split("-to-")[1] as "jpg" | "png" | "webp")])),
+  "csv-to-excel": async () => (await import("./csv-to-excel")).csvToExcel,
+};
+
+export const convertOps: Record<string, () => Promise<Op>> = { ...fromPdfOps, ...imageOps, "read-einvoice": async () => (await import("./einvoice")).readEinvoice };

@@ -11,17 +11,23 @@ const start = () => {
 let viewer: Comlink.Remote<EngineApi> | undefined;
 export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= start().api);
 
-/** Run a tool in a worker of its own. Aborting stops it at once, and its memory is freed at the end. */
+/** Do something heavy in a worker of its own. Aborting stops it at once, and its memory is freed at the end. */
+export async function inWorker<T>(work: (api: Comlink.Remote<EngineApi>) => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
+  signal?.throwIfAborted();
+  const { worker, api } = start();
+  const stopped = new Promise<never>((_, reject) => {
+    signal?.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")));
+    worker.addEventListener("error", (event) => reject(new Error(event.message)));
+  });
+  return Promise.race([work(api), stopped]).finally(() => worker.terminate());
+}
+
+/** Run a tool, on the page or in a worker. */
 export async function runTool(id: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void, signal: AbortSignal): Promise<Result> {
   const { MAIN_OPS } = await import("../ops/main");
   const onMain = MAIN_OPS[id];
   if (onMain) return (await onMain())(files, options, { progress, signal });
-  const { worker, api } = start();
-  const stopped = new Promise<never>((_, reject) => {
-    signal.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")));
-    worker.addEventListener("error", (event) => reject(new Error(event.message)));
-  });
-  return Promise.race([api.run(id, files, options, Comlink.proxy(progress)), stopped]).finally(() => worker.terminate());
+  return inWorker((api) => api.run(id, files, options, Comlink.proxy(progress)), signal);
 }
 
 export const isUserError = (error: unknown): boolean => error instanceof UserError || (error instanceof Error && error.name === "UserError");

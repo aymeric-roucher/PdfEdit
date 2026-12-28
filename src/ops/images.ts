@@ -1,6 +1,6 @@
 import { mupdf } from "../engine/pdf";
 import { UserError, type InputFile } from "../types";
-import { printDocument } from "./documents";
+import { printDocument, scaled } from "./documents";
 
 const NATIVE: Record<string, string> = {
   jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "image/jpeg", png: "image/png", gif: "image/gif", bmp: "image/bmp",
@@ -10,8 +10,8 @@ const A4 = 842; // the long side, in points
 
 export const imageKind = (name: string): string => name.split(".").at(-1)!.toLowerCase();
 
-/** Decode a picture that MuPDF does not read. */
-async function decode(file: InputFile): Promise<ImageBitmap> {
+/** The pixels of a picture that is not a drawing. */
+export async function decode(file: InputFile): Promise<ImageBitmap> {
   const blob = new Blob([file.bytes as BlobPart]);
   if (/^hei[cf]$/.test(imageKind(file.name))) return (await import("heic-to/next")).heicTo({ blob, type: "bitmap" });
   return createImageBitmap(blob).catch(() => { throw new UserError(`${file.name} is damaged, or is not a picture.`); });
@@ -37,5 +37,5 @@ export async function imageToPdf(file: InputFile): Promise<Uint8Array> {
   const source = mupdf.Document.openDocument(bytes, native ?? (bytes[0] === 0xff ? "image/jpeg" : "image/png"));
   // Screens and cameras do not know a real size: without this, a photo would make a page as large as a wall.
   const real = ![72, 96].includes(new mupdf.Image(bytes).getXResolution());
-  return printDocument(source, (width, height) => (real ? 1 : Math.min(1, A4 / Math.max(width, height))));
+  return printDocument(source, (width, height) => scaled(real ? 1 : Math.min(1, A4 / Math.max(width, height)))(width, height));
 }

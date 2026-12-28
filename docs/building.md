@@ -1,10 +1,11 @@
 # How the site is built
 
-Everything runs in the visitor's browser. There is no server, so there is nothing to pay for, no account, no limit and no upload. A feature that needs a server does not belong here.
+Everything runs in the visitor's browser. There is no server, so there is nothing to pay for, no account, no limit and no upload. A feature that needs a server does not belong here. The one exception is `functions/relay.ts`, a small Cloudflare function that fetches the address given to "Web page to PDF", since browsers do not let a site read another one. Files never go through it.
 
 - `src/tools.ts` lists every tool: its address, name, words, files and options. Pages, search and navigation come from it.
 - A tool without `screen` is shown by `src/ui/GenericTool.tsx`: files, options, a button, a result. Its work is an `Op` (`src/types.ts`), registered by tool id in `src/ops/pdf.ts` or `src/ops/convert.ts` (run in a worker), or `src/ops/main.ts` (run on the page, when it needs the DOM or workers of its own).
 - A tool with a `screen` has a component in `src/screens`, registered in `src/screens/index.ts`. Use the parts in `src/ui`: `useFiles`, `DropZone`, `FileList`, `Fields`, `PageImage`, `ResultView`.
+- `src/ops/to-pdf` turns files into PDF. `web.ts` tells a file as web pages, `src/engine/html.ts` lets the browser lay them out in a closed frame without scripts or network, and `src/ops/draw.ts` writes the result. `files.ts` has the kinds that MuPDF, Ghostscript and others draw in a worker.
 - `src/engine/pdf.ts` opens and saves PDFs with MuPDF. `src/engine/client.ts` gives `engine()` to show pages and `runTool` to run an operation.
 - Problems the person can act on are thrown as `UserError`, in words they understand. Nothing else is caught.
 
