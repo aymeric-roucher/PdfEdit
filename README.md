@@ -11,6 +11,7 @@
 npm install
 npm run dev      # http://localhost:5199
 npm run build    # writes the site in dist/
+npm run deploy   # publishes dist/, and keeps the files that pages already open still need
 npx vitest run   # the tests that need no browser
 npx playwright test
 ```

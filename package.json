@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build && tsx scripts/prerender.tsx",
     "preview": "vite preview",
+    "deploy": "scripts/deploy.sh",
     "assets": "tsx scripts/assets.ts",
     "postinstall": "npm run assets && npm run assets:ocr && npm run assets:smart",
     "assets:ocr": "tsx scripts/ocr-assets.ts",
