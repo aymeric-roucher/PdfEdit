@@ -80,6 +80,7 @@ html.editing { overflow: hidden; }
   .thumbs span { width: 110px; background: #fff; box-shadow: 0 1px 3px #0003; }
   .thumbs canvas { display: block; width: 100%; height: 100%; }
   .page-number { position: absolute; z-index: 1; right: 20px; bottom: 16px; display: flex; align-items: center; gap: 8px; padding: 4px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); font-size: 0.9rem; color: var(--muted); }
+  &:has(.find-panel) .page-number { right: 360px; }
   .page-number input { width: 56px; min-height: 32px; padding: 2px 6px; text-align: center; }
   .editor-message { position: absolute; z-index: 3; bottom: 20px; left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(620px, 94%); padding: 6px 6px 6px 16px; border-radius: 20px; background: var(--card); border: 1px solid var(--line); box-shadow: 0 6px 24px #0003; }
 

@@ -3,7 +3,7 @@ import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { named, removeField } from "./edit-fields";
-import { gut, inOrder, lettersOf, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
+import { doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
 import { prune, remember } from "./structure";
 
 /** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
@@ -25,35 +25,47 @@ export interface Redaction {
 const overlap = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 const numberOf = (object: mupdf.PDFObject): number => object.asIndirect();
 
-/** The lines of text whose middle is in one of these zones, as they are read, then as they are drawn when it is another order. */
-export function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
-  const letters = lettersOf(page), read = linesIn(inOrder(letters), areas), isKnown = (line: string) => read.some((other) => ` ${other.replace(/\s+/g, " ").trim()} `.includes(` ${line.replace(/\s+/g, " ").trim()} `));
-  return [...read.filter((line) => !/[\u0590-\u08ff]/.test(line)), ...linesIn(letters, areas).filter((line) => /[\u0590-\u08ff]/.test(line) || !isKnown(line))];
-}
-
-/** Letters without a known code, and the ones that change with their neighbors or go to the left: programs write them in ways that are easily read wrongly. */
-const DOUBTFUL = /[\p{Co}\p{Cc}\ufffd\u0590-\u109f\u1780-\u18af\ufb1d-\ufdff\ufe70-\ufefc]/u;
-
-/** Whether the letters under these zones may be read wrongly: they have no sure code, or the file says that they stand for others. */
-function isDoubtfulUnder(page: mupdf.PDFPage, areas: Rect[]): boolean {
-  const letters = lettersOf(page).filter((letter) => letter.text.trim() && areas.some((area) => isIn(letter, area))), said: string[] = [];
-  page.toStructuredText("preserve-whitespace").walk({ onChar(text, _origin, _font, _size, quad) { if (areas.some((area) => isIn({ quad }, area))) said.push(text); } });
-  const sorted = (texts: string[]) => texts.join("").normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").split("").sort().join("");
-  return letters.some(({ text }) => DOUBTFUL.test(text)) || sorted(letters.map(({ text }) => text)) !== sorted(said);
-}
-
 type Letter = ReturnType<typeof lettersOf>[number];
 
-function isIn({ quad }: Pick<Letter, "quad">, [x0, y0, x1, y1]: Rect): boolean {
-  const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
-  return x > x0 && x < x1 && y > y0 && y < y1;
+/** Whether each letter has its middle in a zone. An accent has no width of its own: it goes with the letter that it is on. */
+function areIn(letters: Letter[], [x0, y0, x1, y1]: Rect): boolean[] {
+  const isFlat = ({ quad }: Letter) => Math.hypot(quad[2] - quad[0], quad[3] - quad[1]) < 0.01;
+  const inside = letters.map(({ quad }) => { const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4; return x > x0 && x < x1 && y > y0 && y < y1; });
+  letters.forEach((letter, index) => {
+    const isMark = /^\p{M}/u.test(letter.text), before = letters[index - 1], after = letters[index + 1];
+    if (isMark && before?.text.trim()) inside[index] = inside[index - 1]!;
+    else if ((isMark || (letter.text.trim() && isFlat(letter))) && after?.text.trim() && inside[index + 1]) inside[index] = true;
+  });
+  return inside;
+}
+
+const lettersUnder = (letters: Letter[], areas: Rect[]): Letter[] => { const inside = areas.map((area) => areIn(letters, area)); return letters.filter((_, index) => inside.some((one) => one[index])); };
+
+/** The lines of text whose middle is in one of these zones, as they are read, then as they are drawn when it is another order. */
+export function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
+  const letters = lettersOf(page), read = linesIn(inOrder(letters), areas), flat = (line: string) => ` ${line.replace(/\s+/g, " ").trim()} `, isKnown = (line: string) => read.some((other) => flat(other).includes(flat(line)));
+  return [...read, ...linesIn(letters, areas).filter((line) => !RIGHT_TO_LEFT.test(line) && !isKnown(line))];
+}
+
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
+
+/** Whether the letters under these zones may be read wrongly, or the file says that they stand for others. */
+function isDoubtfulUnder(page: mupdf.PDFPage, areas: Rect[]): boolean {
+  const letters = lettersUnder(lettersOf(page), areas).filter(({ text }) => text.trim());
+  if (letters.some(({ text }) => RIGHT_TO_LEFT.test(text) || JOINED.test(text) || UNKNOWN.test(text))) return letters.some(doubtsOn(page));
+  const drawn: Letter[] = [], sorted = (all: Letter[]) => all.map(({ text }) => text).join("").normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").split("").sort().join("");
+  page.toStructuredText("preserve-whitespace").walk({ onChar(text, origin, _font, size, quad) { drawn.push({ text, origin, size, quad }); } });
+  return sorted(letters) !== sorted(lettersUnder(drawn, areas));
 }
 
 function linesIn(letters: Letter[], areas: Rect[]): string[] {
-  const found = areas.map(() => "");
   // Where a zone cuts a line, what follows is another line.
-  for (const letter of letters) areas.forEach((area, index) => { if (isIn(letter, area)) found[index] += letter.text; else if (letter.text.trim() && !found[index]!.endsWith("\n")) found[index] += "\n"; });
-  return found.flatMap((text) => text.split("\n")).filter((line) => line.trim());
+  return areas.flatMap((area) => {
+    const inside = areIn(letters, area);
+    let found = "";
+    letters.forEach(({ text }, index) => { if (inside[index]) found += text; else if (text.trim() && !found.endsWith("\n")) found += "\n"; });
+    return found.split("\n");
+  }).filter((line) => line.trim());
 }
 
 /** A text, or the ones of a list. */
@@ -81,7 +93,7 @@ function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): {
   const pages = zones.map(({ page }) => document.findPage(page)), memory = remember(pages);
   let isDoubtful = false;
   for (const { page: number, areas } of zones) {
-    const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform(), under = lettersOf(page).filter((letter) => areas.some((area) => isIn(letter, area)));
+    const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform(), under = lettersUnder(lettersOf(page), areas).flatMap((letter) => letter.parts ?? [letter]);
     lines.push(...linesUnder(page, areas));
     isDoubtful ||= isDoubtfulUnder(page, areas);
     const shown = [...page.getAnnotations(), ...page.getWidgets()], taken = takeCovered(document, object, areas, transform);
@@ -93,7 +105,7 @@ function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): {
     if (patterns.length) notes.add("A repeated pattern with words or pictures went under a zone: it was removed as a whole.");
     for (const { pattern } of patterns) dead.add(numberOf(pattern!));
     // MuPDF would move the end of some lines. Here the letters leave a gap of their width, and MuPDF only has to remove the rest.
-    const glyphs = content.glyphs.filter(({ x, y, size }) => under.some(({ origin }) => Math.abs(origin[0] - x) < 0.02 * size + 0.02 && Math.abs(origin[1] - y) < 0.02 * size + 0.02));
+    const glyphs = content.glyphs.filter((glyph) => { const { x, y, size } = glyph; return under.some(({ origin }) => Math.abs(origin[0] - x) < 0.02 * size + 0.02 && Math.abs(origin[1] - y) < 0.02 * size + 0.02) || (!glyph.text && areas.some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1)); });
     const changed = [...paints, ...glyphs, ...content.pictures.filter(isUnder)];
     // What only changes a little is not seen as different later, so its marks are noted now.
     for (const [stream, ops] of Map.groupBy(changed, ({ stream }) => stream)) if (!stream.form) touched.set(numberOf(object), new Set(groupsAround(stream, new Set(ops.map(({ op }) => op))).flatMap(({ number: mark }) => (mark === null ? [] : [mark]))));
@@ -108,7 +120,9 @@ function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): {
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number);
     for (const area of areas) page.createAnnotation("Redact").setRect(area);
-    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_REMOVE);
+    // MuPDF removes other letters of a turned line, and moves the next ones. There, what was removed above is enough.
+    const letters = lettersOf(page), isDone = letters.some(({ quad }) => Math.abs(quad[7] - quad[5]) > 0.01) && !lettersUnder(letters, areas).some(({ text }) => text.trim());
+    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, isDone ? mupdf.PDFPage.REDACT_TEXT_NONE : mupdf.PDFPage.REDACT_TEXT_REMOVE);
     page.update();
     page.destroy();
   }
@@ -203,7 +217,7 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redacti
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) notes.push(...removeZones(document, second).notes);
-  return { words, traces, notes, hadText: lines.length > 0, isDoubtful: isDoubtful || [...words.sure, ...words.maybe].some((word) => DOUBTFUL.test(word)), zones: [...first, ...second] };
+  return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second] };
 }
 
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
@@ -227,7 +241,7 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubt
     }
     page.destroy();
   }
-  const { traces, unread, common, crowded } = search(document, words, () => false, true), looked = [...words.sure, ...words.maybe].map((word) => `“${word}”`);
+  const { traces, unread, common, crowded, blind } = search(document, words, () => false, true), looked = [...words.sure, ...words.maybe].map((word) => `“${word}”`);
   document.destroy();
   const isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
   return {
@@ -238,6 +252,7 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubt
       ...(traces.length > 12 ? [`Still there: ${traces.length - 12} other places.`] : []),
       ...(common.size ? [`Still on the pages, since they may be ordinary words: ${list([...common].map(([word, pages]) => `“${word}” (page${pages.length > 1 ? "s" : ""} ${list(pages.map(String), 5)})`), 6)}. Use “Find words” to remove them.`] : []),
       ...[...crowded].map(([word, places]) => `“${word}” is also inside longer words in ${places} places, too many to list. They were left. Use “Find words” to see them.`),
+      ...(blind.length && looked.length ? [`Some letters of page${blind.length === 1 ? "" : "s"} ${list(blind.map(String), 5)} have no known code, so the words there could not all be searched. Look at ${blind.length === 1 ? "it" : "them"} yourself.`] : []),
       ...(unread.length ? [`${unread.length === 1 ? "An attached file stays" : `${unread.length} attached files stay`} in this PDF: ${list(unread, 5)}. Open ${unread.length === 1 ? "it" : "them"} to check, since documents inside a PDF cannot all be read from here.`] : []),
     ],
     notes: [
@@ -249,7 +264,7 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubt
         : words.hasOrdinary ? "There were only ordinary words under the zone, so nothing else was searched in the file. Use “Find words” to look for them."
         : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
         : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
-      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, days and amounts written in another form (like 90k), single letters, words parted between zones, words of less than 5 letters inside longer ones or with spaces between their letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one (like “the”), " : ""}coded text, hidden text whose font uses its own codes, the tables of fonts, and what is packed inside attached files.`] : []),
+      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, words written only in letters of another alphabet that look the same, days and amounts written in another form (like 90k), single letters, words parted between zones, words of less than 5 letters inside longer ones or with spaces between their letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one (like “the”), " : ""}coded text, hidden text whose font uses its own codes, the tables of fonts, and what is packed inside attached files.`] : []),
     ],
   };
 }

@@ -320,3 +320,12 @@ for (const rotation of [90, 180]) test(`a page turned by ${rotation}, with a shi
   expect(words(after)).not.toContain("Deuxième");
   expect(words(after)).toContain("Facture de prestation");
 });
+
+test("find words finds a name written from right to left", async ({ page }) => {
+  await open(page, "/redact-pdf", sample("scripts/hebrew"));
+  await page.getByRole("button", { name: "Find words" }).click();
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("משה כהן");
+  await expect(page.locator(".find-panel mark").first()).toHaveText("משה כהן");
+  await page.getByRole("button", { name: /^Redact \d+$/ }).click();
+  await expect(page.locator(".find-panel .note")).toContainText("covered in black");
+});

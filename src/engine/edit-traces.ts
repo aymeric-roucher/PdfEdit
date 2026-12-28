@@ -1,5 +1,6 @@
 import { mupdf, type Pdf } from "./pdf";
-import { parse, writeArg, type Arg, type Rect } from "./edit-content";
+import { parse, readContent, spokenIn, writeArg, type Arg, type Rect } from "./edit-content";
+import { asDrawn, FORMS, inOrder as readFromRight, isRtl, RTL } from "./right-to-left";
 
 /** The places of a PDF, on its pages and out of sight, that hold some words. */
 
@@ -32,13 +33,13 @@ const LOOK = new Map([
 const plain = (text: string): string => text
   .replace(/[\p{L}\p{M}]*[^\p{ASCII}\p{M}][\p{L}\p{M}]*/gu, (word) => (/\p{Script=Latin}/u.test(word) ? word.replace(/\P{ASCII}/gu, (letter) => LOOK.get(letter) ?? letter) : word))
   .replace(/[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]/g, "-").replace(/[’‘´`′ʹʻʼʽˈ]/g, "'").replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (digit) => String(digit.charCodeAt(0) & 15));
-const INVISIBLE = /[\u200b-\u200f\u2060-\u2064\ufeff]/g;
+const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff\u0640]/g;
 
-const SPECIAL: Record<string, string> = { ł: "l", ø: "o", đ: "d", ð: "d", þ: "th", ı: "i", ß: "ss", æ: "ae", œ: "oe" }; // letters that are not a letter and an accent
+const SPECIAL: Record<string, string> = { ł: "l", ø: "o", đ: "d", ð: "d", þ: "th", ı: "i", ß: "ss", æ: "ae", œ: "oe", "\u06cc": "\u064a", "\u0649": "\u064a", "\u06a9": "\u0643", "\u06be": "\u0647", "\u06c1": "\u0647" }; // letters that are not a letter and an accent, and the ones of Persian and Urdu that Arabic writes otherwise
 /** The letters without what changes from one writing to another. A second form has the letters that stand for an accent: Müller is also written Mueller. */
 function fold(text: string, isSecond = false): string {
   const letters = text.normalize("NFKD").toLowerCase();
-  return (isSecond ? letters.replace(/([aou])\u0308/g, "$1e").replace(/a\u030a/g, "aa").replace(/ø/g, "oe") : letters).replace(/[\u0300-\u036f\u0591-\u05c7\u064b-\u065f]/g, "").replace(/[łøđðþıßæœ]/g, (letter) => SPECIAL[letter]!);
+  return (isSecond ? letters.replace(/([aou])\u0308/g, "$1e").replace(/a\u030a/g, "aa").replace(/ø/g, "oe") : letters).replace(/[\u0300-\u036f\u0591-\u05c7\u064b-\u065f]/g, "").replace(/[łøđðþıßæœ\u06cc\u0649\u06a9\u06be\u06c1]/g, (letter) => SPECIAL[letter]!);
 }
 const formsOf = (text: string): string[] => [...new Set([fold(plain(text)), fold(plain(text), true)])];
 
@@ -76,7 +77,7 @@ export function wordsOf(lines: string[], chosen: string[], isOrdinary: (word: st
       else if (part.includes("@")) sure.add(part);
       else if (MONEY.test(part) || TITLE.test(part)) return;
       else if (part.length > 1 && /^\p{Lu}/u.test(part)) (index && !/[.!?:]$/.test(line.split(" ")[index - 1]!) ? sure : maybe).add(part);
-      else if (part.length >= LONG && /^\p{L}/u.test(part)) small.add(part);
+      else if (/^\p{L}/u.test(part) && (part.length >= LONG || /^\p{Lo}[\p{Lo}\p{M}]+$/u.test(part))) small.add(part); // no script but a few has capitals to tell a name
     });
   }
   const rare = small.size > SMALL ? [] : [...small].filter((word) => !isOrdinary(word));
@@ -130,8 +131,9 @@ function patternOf(words: string[], whole = true): RegExp | null {
 
 /** The same words written the same way, but for their capitals and signs: such a copy is surely one. */
 function exactly(words: string[]): (said: string) => boolean {
-  const light = (text: string) => clean(text).toLowerCase(), known = new Set(words.flatMap((word) => [light(word), light(word).replaceAll(" ", "")])), numbers = patternOf(words.filter(isNumber));
-  return (said) => known.has(light(said.replace(/-\n/g, "-"))) || known.has(light(said.replace(/-\n/g, ""))) || (numbers !== null && find(said, numbers).length > 0);
+  const light = (text: string) => clean(text).toLowerCase(), known = new Map(words.toSorted((a, b) => Number(/\p{Lu}/u.test(b)) - Number(/\p{Lu}/u.test(a))).flatMap((word) => [light(word), light(word).replaceAll(" ", "")].map((text): [string, boolean] => [text, /\p{Lu}/u.test(word)]))), numbers = patternOf(words.filter(isNumber));
+  const isKnown = (said: string) => known.has(light(said)) && (!known.get(light(said)) || /\p{Lu}/u.test(said)); // “rose” may not be the name “Rose”
+  return (said) => isKnown(said.replace(/-\n/g, "-")) || isKnown(said.replace(/-\n/g, "")) || (numbers !== null && find(said, numbers).length > 0);
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
@@ -184,49 +186,96 @@ const without = (raw: string, ranges: Range[], instead: string): string => range
 
 // Text of the pages
 
-interface Letter { text: string; quad: mupdf.Quad; size: number; origin: mupdf.Point }
+export interface Letter {
+  text: string;
+  quad: mupdf.Quad;
+  size: number;
+  origin: mupdf.Point;
+  parts?: Letter[]; // what is drawn, for a group that the file says in words
+  isAdded?: boolean; // a space or a new line that only shows as a gap
+}
+
+/** Letters without a known code, and the ones that change with their neighbors. */
+export const UNKNOWN = /[\p{Co}\p{Cc}\ufffd]/u, JOINED = /[\u0900-\u0dff\u0f00-\u109f\u1780-\u18af]/;
+const wordsIn = (text: string): string[] => text.split(/\s+/).map(same).filter(Boolean);
+const sorted = (text: string): string => [...text.normalize("NFKC").replace(/[^\p{L}\p{M}\p{N}]/gu, "")].sort().join("");
+
+/** The letters of a page as they are drawn, one by one. */
+export function drawnOn(page: Pick<mupdf.PDFPage, "toStructuredText">): Letter[] {
+  const drawn: Letter[] = [];
+  page.toStructuredText("preserve-whitespace,ignore-actualtext").walk({ beginLine() { if (drawn.length) drawn.push({ ...drawn.at(-1)!, text: "\n", isAdded: true }); }, onChar(text, origin, _font, size, quad) { drawn.push({ text, quad, size, origin }); } });
+  return drawn;
+}
+
+/** The same letters, with the words that the file gives for the ones that join or have no code. */
+function said(page: Pick<mupdf.PDFPage, "toStructuredText">): Letter[] {
+  const drawn = drawnOn(page), text = drawn.map((letter) => letter.text).join("");
+  if (!(page instanceof mupdf.PDFPage) || !(RTL.test(text) || FORMS.test(text) || JOINED.test(text) || UNKNOWN.test(text.replaceAll("\n", ""))) || sorted(page.toStructuredText("preserve-whitespace").asText()) === sorted(text)) return drawn;
+  const places = Map.groupBy(drawn.filter(({ isAdded }) => !isAdded), ({ origin }) => `${Math.round(origin[0])} ${Math.round(origin[1])}`), instead = new Map<Letter, Letter | null>();
+  for (const { text: words, glyphs } of spokenIn(page._doc, readContent(page._doc, page))) {
+    const own = new Set(glyphs.flatMap(({ x, y, size }) => [-1, 0, 1].flatMap((right) => [-1, 0, 1].flatMap((down) => places.get(`${Math.round(x) + right} ${Math.round(y) + down}`) ?? [])).filter(({ origin }) => Math.hypot(origin[0] - x, origin[1] - y) < 0.02 * size + 0.02)));
+    const parts = [...own].filter((letter) => letter.text.trim() && !instead.has(letter)); // a space can start where a sign without width is
+    if (!parts.length || parts.length > 12 || !/\p{L}|\p{N}/u.test(words) || !parts.some((letter) => UNKNOWN.test(letter.text) || RTL.test(letter.text) || FORMS.test(letter.text) || JOINED.test(letter.text))) continue;
+    const widest = parts.reduce((a, b) => (b.quad[2] - b.quad[0] > a.quad[2] - a.quad[0] ? b : a)); // not a dot above the others
+    for (const part of parts) instead.set(part, null);
+    const { quad } = widest, length = Math.hypot(quad[6] - quad[4], quad[7] - quad[5]) || 1, [ux, uy] = [(quad[6] - quad[4]) / length, (quad[7] - quad[5]) / length], along = (x: number, y: number) => (x - quad[4]) * ux + (y - quad[5]) * uy;
+    const from = Math.min(...parts.map((part) => along(part.quad[4], part.quad[5]))), to = Math.max(...parts.map((part) => along(part.quad[6], part.quad[7]))) - length;
+    instead.set(parts[0]!, { ...widest, text: words, quad: quad.map((value, index) => value + (index % 4 < 2 ? from : to) * (index % 2 ? uy : ux)) as mupdf.Quad, parts });
+  }
+  return drawn.flatMap((letter) => { const other = instead.get(letter); return other === null ? [] : [other ?? letter]; });
+}
+
+/** Which of some letters may be read wrongly: they have no code, or the order of the words is not the one that MuPDF finds. */
+export function doubtsOn(page: mupdf.PDFPage): (letter: Letter) => boolean {
+  const letters = said(page), text = letters.map((letter) => letter.text).join(""), hasJoined = JOINED.test(text);
+  const isSaid = !hasJoined || (letters.some(({ parts }) => parts) && sorted(page.toStructuredText("preserve-whitespace").asText()) === sorted(text));
+  const known = RTL.test(text) || FORMS.test(text) ? new Set(wordsIn(inOrder(letters).map((letter) => letter.text).join(""))) : null, wrong = new Set<string>();
+  let word: Letter[] = [];
+  const end = () => { const read = word.map((letter) => letter.text).join(""); if (known && (RTL.test(read) || FORMS.test(read)) && wordsIn(read).some((part) => !known.has(part))) for (const { quad } of word) wrong.add(quad.join()); word = []; };
+  for (const letter of letters) if (letter.text.trim()) word.push(letter); else end();
+  end();
+  return ({ text: own, quad }) => UNKNOWN.test(own) || (JOINED.test(own) && !isSaid) || wrong.has(quad.join());
+}
 
 /** The letters of a page, in the order they are drawn, with a space or a new line where there is a gap, even when each one was placed alone. */
-export function lettersOf(page: Pick<mupdf.PDFPage, "toStructuredText">): Letter[] {
-  const drawn: Letter[] = [];
-  page.toStructuredText("preserve-whitespace,ignore-actualtext").walk({ onChar(text, origin, _font, size, quad) { drawn.push({ text, quad, size, origin }); } });
-  return spaced(drawn);
-}
+export const lettersOf = (page: Pick<mupdf.PDFPage, "toStructuredText">): Letter[] => spaced(said(page).filter(({ isAdded }) => !isAdded));
 
-/** The same letters from left to right and from top to bottom, whatever the order they are drawn in. */
+/** The same letters in the order of reading, from top to bottom, whatever the order they are drawn in. */
 export function inOrder(letters: Letter[]): Letter[] {
-  const placed = letters.filter(({ text }) => text !== "\n").map((letter) => {
-    const { quad, size, text } = letter, angle = Math.round((Math.atan2(quad[7] - quad[5], quad[6] - quad[4]) * 180) / Math.PI), cos = Math.cos((angle * Math.PI) / 180), sin = Math.sin((angle * Math.PI) / 180);
-    return { letter, size, angle, along: quad[4] * cos + quad[5] * sin, end: quad[6] * cos + quad[7] * sin, down: quad[5] * cos - quad[4] * sin, isSpace: !text.trim() };
-  }).sort((a, b) => a.angle - b.angle || a.down - b.down);
-  const lines: (typeof placed)[] = [], words = new Map<Letter, number>();
-  for (const one of placed) { const last = lines.at(-1), first = last?.[0]; if (first && first.angle === one.angle && one.down - first.down < 0.3 * first.size) last!.push(one); else lines.push([one]); }
-  const read = lines.flatMap((line) => {
-    line.sort((a, b) => a.along - b.along);
-    // A letter drawn twice at the same place, to look bold or to have a shadow, is read once.
-    const seen = line.filter(({ isSpace }) => !isSpace).filter((one, index, all) => !all.slice(Math.max(0, index - 3), index).some((other) => other.letter.text === one.letter.text && one.along - other.along < 0.15 * one.size));
-    // The space of the file counts where there is room for it. Letters that are all placed far apart are still one word.
-    const gaps = seen.slice(1).map((one, index) => (one.along - seen[index]!.end) / one.size), usual = gaps.length < 4 ? 0 : Math.max(0, gaps.toSorted((a, b) => a - b)[gaps.length >> 1]!), spaces = line.filter(({ isSpace }) => isSpace);
-    seen.slice(1).forEach((one, index) => {
-      const before = seen[index]!, hasSpace = spaces.some(({ along }) => along > before.along && along < one.along);
-      words.set(one.letter, usual + (hasSpace ? 0.08 : 0.2));
-    });
-    return seen.map(({ letter }) => letter);
+  const placed = letters.filter(({ isAdded }) => !isAdded).map((letter) => {
+    const { quad, size, text, origin } = letter, angle = Math.round((Math.atan2(quad[7] - quad[5], quad[6] - quad[4]) * 180) / Math.PI), cos = Math.cos((angle * Math.PI) / 180), sin = Math.sin((angle * Math.PI) / 180);
+    return { letter, text, size, angle, left: quad[4] * cos + quad[5] * sin, right: quad[6] * cos + quad[7] * sin, down: origin[1] * cos - origin[0] * sin };
   });
-  return spaced(read, words);
+  const isRight = ({ text }: { text: string }) => RTL.test(text) || FORMS.test(text), lines: (typeof placed)[] = [], order = new Map(placed.map((one, index) => [one, index]));
+  for (const one of placed.toSorted((a, b) => a.angle - b.angle || a.down - b.down)) { const last = lines.at(-1), first = last?.[0]; if (first && first.angle === one.angle && one.down - first.down < (last!.some(isRight) ? 0.7 : 0.3) * first.size) last!.push(one); else lines.push([one]); }
+  return lines.flatMap((line) => { // the letters of Urdu go down along each word
+    const isMixed = line.some(isRight), signs = (isMixed ? asDrawn(line.toSorted((a, b) => order.get(a)! - order.get(b)!)) : line).toSorted((a, b) => a.left - b.left);
+    // A letter drawn twice at the same place, to look bold or to have a shadow, is read once.
+    const seen = signs.filter(({ text }) => text.trim()).filter((one, index, all) => !all.slice(Math.max(0, index - 3), index).some((other) => other.text === one.text && one.left - other.left < 0.15 * one.size)), spaces = signs.filter(({ text }) => !text.trim());
+    // The space of the file counts where there is room for it. Letters that are all placed far apart are still one word.
+    const gaps = seen.map((one, index) => (index ? (one.left - seen[index - 1]!.right) / one.size : 0)), usual = gaps.length < 5 ? 0 : Math.max(0, gaps.slice(1).toSorted((a, b) => a - b)[(gaps.length - 1) >> 1]!);
+    const parts: (typeof placed)[] = [[]];
+    seen.forEach((one, index) => {
+      const before = seen[index - 1], hasSpace = before && spaces.some(({ left }) => left > before.left && left < one.left);
+      if (before && gaps[index]! > 2) parts.push([]);
+      else if (before && gaps[index]! > usual + (hasSpace ? 0.08 : isMixed ? 0.15 : 0.2)) parts.at(-1)!.push({ ...before, text: " ", letter: { ...before.letter, isAdded: true } });
+      parts.at(-1)!.push(one);
+    });
+    return parts.flatMap((part) => part.length ? [...(isMixed ? readFromRight(part, isRtl(part) === true) : part).map(({ letter, text }) => ({ ...letter, text })), { ...part.at(-1)!.letter, text: "\n", isAdded: true }] : []);
+  });
 }
 
-/** Letters with the spaces and the ends of lines that their places show. `wide` is how far a letter is from the one before, for its size, when it starts a word. */
-function spaced(drawn: Letter[], wide = new Map<Letter, number>()): Letter[] {
+/** Letters with the spaces and the ends of lines that their places show. */
+function spaced(drawn: Letter[]): Letter[] {
   const letters: Letter[] = [];
   let last: Letter | null = null;
-  const gap = (text: string, letter: Letter) => letters.push({ ...letter, text });
+  const gap = (text: string, letter: Letter) => letters.push({ ...letter, text, isAdded: true });
   for (const letter of drawn) {
     const { quad, size } = letter;
     if (last) {
       const [ax, ay] = [(last.quad[2] + last.quad[6]) / 2, (last.quad[3] + last.quad[7]) / 2], [bx, by] = [(quad[0] + quad[4]) / 2, (quad[1] + quad[5]) / 2];
       const [ux, uy] = [last.quad[6] - last.quad[4], last.quad[7] - last.quad[5]], length = Math.hypot(ux, uy) || 1, along = ((bx - ax) * ux + (by - ay) * uy) / length, aside = Math.abs((bx - ax) * uy - (by - ay) * ux) / length;
-      if (aside > 0.5 * size || along > 2 * size || along < -size) gap("\n", last); else if (along > (wide.get(letter) ?? 0.25) * size) gap(" ", last);
+      if (aside > 0.5 * size || along > 2 * size || along < -size) gap("\n", last); else if (along > 0.25 * size) gap(" ", last);
     }
     letters.push((last = letter));
   }
@@ -239,6 +288,17 @@ const boxOf = ({ quad }: Letter): Rect => { const xs = [quad[0], quad[2], quad[4
 function onPage(page: mupdf.PDFPage, whole: RegExp | null, longer: RegExp | null): Hit[] {
   const letters = lettersOf(page), hits = readIn(letters, whole, longer), known = new Set(hits.flatMap((hit) => hit.letters));
   return [...hits, ...readIn(inOrder(letters), whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
+}
+
+/** Where the pages have some words, read as they are for a redaction. */
+export function findOnPages(document: Pdf, words: string): { page: number; word: string; text: string; areas: Rect[] }[] {
+  const pattern = patternOf([clean(words)].filter(Boolean));
+  if (!pattern) return [];
+  return Array.from({ length: document.countPages() }, (_, index) => index).flatMap((index) => {
+    const page = document.loadPage(index), hits = onPage(page, pattern, null);
+    page.destroy();
+    return hits.map(({ word, text, areas }) => ({ page: index, word, text, areas }));
+  });
 }
 
 interface Hit { word: string; isLonger: boolean; text: string; areas: Rect[]; letters: string[] }
@@ -310,6 +370,7 @@ function roles(document: Pdf): { information: number; scripts: Set<number>; form
 export interface Search {
   traces: Trace[];
   crowded: Map<string, number>; // the words that are inside too many longer ones to list them, with how many
+  blind: number[]; // the pages with words whose letters have no known code
   unread: string[]; // the attached files: what is packed inside them cannot be read
   common: Map<string, number[]>; // the words that say little, and the pages where they are read: they are only told
   more: { page: number; areas: Rect[] }[]; // the zones of the chosen words on the pages
@@ -318,14 +379,14 @@ export interface Search {
 /** Find words everywhere in a PDF, and take out the ones that are chosen. `deep` also looks in parts that nothing can be taken out of. */
 export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Trace) => boolean, deep = false): Search {
   const all = patternOf([...sure, ...maybe]), isCertain = exactly(sure), told = patternOf(sure), inner = [...sure, ...maybe].filter(inLonger), longer = patternOf(inner, false), traces = new Map<string, Trace>(), answers = new Map<string, boolean>();
-  const { information, scripts, forms, files, drawn } = roles(document), changedFields = new Set<number>(), gone: Obj[] = [], unread = new Set<string>(), more: Search["more"] = [], drawnWords: [string, Range[]][] = [], common: Search["common"] = new Map(), read = new Map<string, number>();
+  const { information, scripts, forms, files, drawn } = roles(document), changedFields = new Set<number>(), gone: Obj[] = [], unread = new Set<string>(), more: Search["more"] = [], blind: number[] = [], drawnWords: [string, Range[]][] = [], common: Search["common"] = new Map(), read = new Map<string, number>();
   const counted = new Map<string, Set<string>>();
 
   /** Whether the person wants these words out of this place. */
-  function wants(where: string, text: string, ranges: Range[], isUsual: boolean, xml = false, longer = ""): boolean {
+  function wants(where: string, text: string, ranges: Range[], isUsual: boolean, longer = ""): boolean {
     const [start, end] = ranges[0]!, excerpt = `${start > 40 ? "…" : ""}${text.slice(Math.max(0, start - 40), end + 40).replace(/[\s\0]+/g, " ").trim()}${text.length > end + 40 ? "…" : ""}`, id = `${where}: ${excerpt}${longer && ` (${longer})`}`;
     if (!traces.has(id)) {
-      const trace = { id, where, text: excerpt, effect: EFFECTS[where] ?? "", usual: isUsual && !(where in EFFECTS) && find(text, told, xml).some(([, , said]) => isCertain(said)) };
+      const trace = { id, where, text: excerpt, effect: EFFECTS[where] ?? (longer && `“${longer}” is written in another way.`), usual: isUsual };
       traces.set(id, trace);
       answers.set(id, chosen(trace));
     }
@@ -334,9 +395,9 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
 
   /** The same for words that contain one of the searched ones. */
   function wantsLonger(where: string, text: string, ranges: Range[]): boolean {
-    const found = text.slice(ranges[0]![0], ranges[0]![1]).replace(/-?\s+/g, ""), core = inner.find((word) => holds(found, word))!, before = new Set(traces.keys()), isWanted = wants(where, text, ranges, false, false, found);
+    const found = text.slice(ranges[0]![0], ranges[0]![1]).replace(/-?\s+/g, ""), core = inner.find((word) => holds(found, word))!, before = new Set(traces.keys()), isWanted = wants(where, text, ranges, false, found);
     for (const [id, trace] of traces) if (!before.has(id)) {
-      trace.effect = [`“${found}” contains “${core}”.`, trace.effect].filter(Boolean).join(" ");
+      trace.effect = [`“${found}” contains “${core}”.`, EFFECTS[where]].filter(Boolean).join(" ");
       counted.set(core, (counted.get(core) ?? new Set()).add(id));
     }
     return isWanted;
@@ -346,7 +407,9 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
   function cutOf(where: string, text: string, isUsual: boolean, xml = false): Range[] | null {
     const exact = find(text, all, xml), inside = findLonger(text, longer, exact, xml);
     if (!exact.length && !inside.length) return null;
-    return [...(exact.length && wants(where, text, exact, isUsual, xml) ? exact : []), ...(inside.length && wantsLonger(where, text, inside) ? inside : [])].sort(([a], [b]) => a - b);
+    // Only the copies written the same way go without a question. The others in the same text are another choice.
+    const sames = isUsual && !(where in EFFECTS) ? exact.filter(([, , said]) => isCertain(said)) : [], others = exact.filter((range) => !sames.includes(range));
+    return [...(sames.length && wants(where, text, sames, true) ? sames : []), ...(others.length && wants(where, text, others, false, sames.length ? others[0]![2] : "") ? others : []), ...(inside.length && wantsLonger(where, text, inside) ? inside : [])].sort(([a], [b]) => a - b);
   }
 
   function visit(value: Obj, put: (text: Obj) => void, holder: Obj, key: string, owner: number): void {
@@ -438,6 +501,7 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
       const where = `The text of page ${index + 1}`, start = Math.max(0, text.indexOf(word));
       if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page: index, areas });
     }
+    if (deep && /\ufffd{2}/.test(lettersOf(page).map(({ text }) => text).join(""))) blind.push(index + 1);
     for (const { word, isLonger } of deep ? onPage(page, all, longer) : []) {
       if (!isLonger) read.set(same(word), (read.get(same(word)) ?? 0) + 1);
       const name = isLonger ? (sure.some((other) => inLonger(other) && holds(word, other)) ? null : word) : find(word, told).length ? null : (maybe.find((other) => same(other) === same(word)) ?? word);
@@ -453,7 +517,7 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
   for (const [, file] of files) unread.add([file.get("UF"), file.get("F")].find((name) => name.isString())?.asString() ?? "without a name");
   if (gone.length) removeFiles(document, gone);
   if (changedFields.size) redraw(document, changedFields);
-  return { traces: [...traces.values()], crowded, unread: [...unread], common, more };
+  return { traces: [...traces.values()], crowded, unread: [...unread], common, more, blind };
 }
 
 /** Empty some objects, so that nothing that still leads to them shows what they were. */

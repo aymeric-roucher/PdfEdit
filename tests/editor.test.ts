@@ -388,13 +388,17 @@ test.each([["Together", "sent to get here"], ["Zorg", "Zo rg"], ["Сара", "Ca
 
 /** Where some words are drawn, whatever the order of their letters: a zone on each line. */
 function placesOf(page: mupdf.PDFPage, words: string): Box[] {
-  const letters: [string, Rect][] = [], key = (text: string) => [...text.normalize("NFKD").replace(/[^\p{L}]/gu, "")].sort().join(""), zones: Rect[] = [];
-  page.toStructuredText("preserve-whitespace").walk({ onChar(letter, _origin, _font, _size, [x0, y0, x1, y1, x2, y2, x3, y3]) { if (/\p{L}|\p{M}/u.test(letter)) letters.push([letter, [Math.min(x0, x1, x2, x3), Math.min(y0, y1, y2, y3), Math.max(x0, x1, x2, x3), Math.max(y0, y1, y2, y3)]]); } });
-  for (let from = 0; from < letters.length && !zones.length; from++) for (let to = from + 1; to <= Math.min(letters.length, from + words.length + 3) && !zones.length; to++) {
-    if (key(letters.slice(from, to).map(([letter]) => letter).join("")) !== key(words)) continue;
-    for (const [, [x0, y0, x1, y1]] of letters.slice(from, to)) {
-      const line = zones.find((zone) => y0 < zone[3] - 2 && zone[1] < y1 - 2);
-      if (line) line.splice(0, 4, Math.min(line[0], x0), Math.min(line[1], y0), Math.max(line[2], x1), Math.max(line[3], y1)); else zones.push([x0, y0, x1, y1]);
+  const key = (text: string) => [...text.normalize("NFKD").replace(/[^\p{L}]/gu, "")].sort().join(""), zones: Rect[] = [];
+  for (const options of ["preserve-whitespace,ignore-actualtext", "preserve-whitespace"]) {
+    const letters: [string, Rect][] = [];
+    page.toStructuredText(options).walk({ onChar(letter, _origin, _font, _size, [x0, y0, x1, y1, x2, y2, x3, y3]) { if (/\p{L}|\p{M}|\s/u.test(letter)) letters.push([letter, [Math.min(x0, x1, x2, x3), Math.min(y0, y1, y2, y3), Math.max(x0, x1, x2, x3), Math.max(y0, y1, y2, y3)]]); } });
+    for (let from = 0; from < letters.length && !zones.length; from++) for (let to = from + 1; to <= Math.min(letters.length, from + words.length + 6) && !zones.length; to++) {
+      if (letters[from - 1]?.[0].trim() || letters[to]?.[0].trim() || key(letters.slice(from, to).map(([letter]) => letter).join("")) !== key(words)) continue;
+      for (const [letter, [x0, y0, x1, y1]] of letters.slice(from, to)) {
+        if (!letter.trim()) continue;
+        const line = zones.find((zone) => y0 < zone[3] - 2 && zone[1] < y1 - 2);
+        if (line) line.splice(0, 4, Math.min(line[0], x0), Math.min(line[1], y0), Math.max(line[2], x1), Math.max(line[3], y1)); else zones.push([x0, y0, x1, y1]);
+      }
     }
   }
   if (!zones.length) throw new Error(`${words} is not on the page`);
@@ -402,11 +406,48 @@ function placesOf(page: mupdf.PDFPage, words: string): Box[] {
 }
 
 const SCRIPTS: [string, string][] = [["hebrew", "משה כהן"], ["hebrewpoints", "שָׂרָה לֵוִי"], ["arabicjust", "عبد الرحمن"], ["arabic", "محمد الخطيب"], ["hindi", "प्रिया शर्मा"], ["urdu", "احمد علی"], ["thai", "สมชาย ใจดี"]];
-test.each(SCRIPTS)("%s: a name that may be read wrongly is never said to be nowhere else", async (name, words) => {
+test.each(SCRIPTS)("%s: a name under a zone is read, and found on the other page and in the title", async (name, words) => {
   const bytes = sample(`scripts/${name}`), areas = placesOf(openPdf(bytes).loadPage(0), words);
-  const { warnings, notes } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas, term: "" } });
+  const { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas, term: "" } });
+  expect(openPdf(bytes).getMetaData("info:Title")).toContain(words);
+  expect(openPdf(saved).getMetaData("info:Title")).not.toContain(words);
+  expect(warnings.join("\n")).toMatch(/Still there: the text of page 2/);
+  expect(warnings.join("\n")).not.toContain("could not be read for certain");
+  // The same words, typed by the person.
+  const typed = new EditDocument(bytes).find(words);
+  expect(new Set(typed.map(({ page }) => page))).toEqual(new Set([0, 1]));
+  const again = await new EditDocument(bytes).save({ pages: Object.fromEntries(typed.map(({ page, areas: own }, index) => [page, { [`zone${index}`]: { kind: "redact" as const, areas: own, term: words } }])), values: {} }, {});
+  expect(new EditDocument(again.bytes).find(words)).toEqual([]);
+  const pages = search(openPdf(bytes), wordsOf([], [words], () => false), () => false).traces.map(({ where }) => where);
+  expect(pages).toEqual(expect.arrayContaining(["The title of the document", "The text of page 1", "The text of page 2"]));
+});
+
+/** A line in letters whose codes say something else, or nothing. */
+const coded = (codes: string, info: string): Uint8Array => written(`BT /F2 20 Tf 1 0 0 1 50 700 Tm (ABCDE) Tj ET\n`, {
+  7: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/ToUnicode 8 0 R/FirstChar 65/LastChar 69/Widths[600 600 600 600 600]>>",
+  8: ["", `/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /X def 1 begincodespacerange <00> <FF> endcodespacerange 5 beginbfchar ${codes.split(" ").map((code, index) => `<${(65 + index).toString(16)}> <${code}>`).join(" ")} endbfchar endcmap end end`],
+  3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 7 0 R>>>>/Contents 4 0 R>>`,
+}, { info });
+test.each([["without a code", "FFFD FFFD FFFD FFFD FFFD"], ["with a private code", "E001 E002 E003 E004 E005"], ["in a script that joins, without what they stand for", "092A 094D 0930 093F 092F"]])("letters %s are never said to be nowhere else", async (_, codes) => {
+  const { warnings, notes } = await save(new EditDocument(coded(codes, "/Title(Kowalczyk)")), { zone: { kind: "redact", areas: [ZONE], term: "" } });
   expect(warnings.join("\n")).toMatch(/could not be read for certain[^]*Find words[^]*title[^]*Remove metadata/);
   expect(notes.join("\n")).not.toMatch(/no other copy|only single letters/);
+});
+
+test.each([["Rose", "Ros\xe9 wine and rose garden of Rose", "Ros\xe9 wine and rose garden of"], ["Marin", "Mar-in and Marin", "Mar-in and"], ["Kowalczyk", "KOWALCZYK, kowalczyk", ", kowalczyk"]])("only the exact copies of “%s” go without a question", async (words, title, left) => {
+  const bytes = written(line(words), {}, { info: `/Title(${title})` }), { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
+  expect(openPdf(saved).getMetaData("info:Title")!.trim()).toBe(left);
+  expect(warnings.join("\n")).toContain("Still there: the title of the document");
+});
+
+test.each(["vertical", "rotated", "slanted"])("%s: a part of a turned line can be redacted, and the rest does not move", async (name) => {
+  const bytes = sample(`scripts/${name}`), pdf = new EditDocument(bytes), page = openPdf(bytes).loadPage(0), letters: [string, number, number][] = [];
+  page.toStructuredText("").walk({ onChar(letter, [x, y]) { letters.push([letter, x, y]); } });
+  const line = letters.slice(0, 32), [x0, y0, x1, y1] = [Math.min(...line.map(([, x]) => x)), Math.min(...line.map(([, , y]) => y)), Math.max(...line.map(([, x]) => x)), Math.max(...line.map(([, , y]) => y))];
+  for (let from = 0.1; from < 0.8; from += 0.07) {
+    const { bytes: saved } = await save(pdf, { zone: { kind: "redact", areas: [{ x: x0 - 12, y: y0 + from * (y1 - y0), w: x1 - x0 + 24, h: 0.23 * (y1 - y0) }], term: "" } });
+    openPdf(saved).loadPage(0).toStructuredText("").walk({ onChar(letter, [x, y]) { if (letter.trim()) expect(letters.some(([other, left, top]) => other === letter && Math.hypot(left - x, top - y) < 0.3), `${letter} at ${x} ${y}`).toBe(true); } });
+  }
 });
 
 const FIXTURES = ["chrome", "columns", "invoice", "latex", "libreoffice", "macos", "report", "slides"];

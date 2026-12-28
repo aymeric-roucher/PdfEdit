@@ -341,3 +341,11 @@ export function withLinks(objects: Objects, before: TextBlock | undefined, after
   }
   return changes;
 }
+
+/** Some words read on a page. */
+export interface Found {
+  page: number;
+  word: string;
+  text: string; // around it
+  areas: Box[];
+}

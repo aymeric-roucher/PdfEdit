@@ -596,6 +596,25 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
 
 const SILENT = new Set(["MCID", "Type", "Subtype", "BBox", "Attached", "Lang"]); // of a mark: they say nothing of the text
 
+/** What a page says of its letters: for the ones that join or change, programs write next to them the words that they stand for. */
+export function spokenIn(document: Pdf, { streams, glyphs }: Content): { text: string; glyphs: Glyph[] }[] {
+  const byStream = Map.groupBy(glyphs, ({ stream }) => stream);
+  return streams.flatMap((stream) => {
+    const open: (string | null)[] = [], said = new Map<number, { text: string; glyphs: Glyph[] }>(), byOp = Map.groupBy(byStream.get(stream) ?? [], ({ op }) => op);
+    let group: { text: string; glyphs: Glyph[] } | null = null;
+    for (const [index, { name, args }] of stream.ops.entries()) {
+      if (name === "BDC" || name === "BMC") {
+        const given = args[1], inline = given instanceof Map ? given.get("ActualText") : undefined, listed = given instanceof Name ? stream.resources.get("Properties", given.value) : null;
+        const text = inline instanceof Uint8Array ? document.newByteString(inline).asString() : listed?.isDictionary() && listed.get("ActualText").isString() ? listed.get("ActualText").asString() : null;
+        open.push(text);
+        if (text !== null) said.set(index, (group = { text, glyphs: [] }));
+      } else if (name === "EMC") { if (open.pop() != null) group = null; }
+      else if (group) group.glyphs.push(...(byOp.get(index) ?? []));
+    }
+    return [...said.values()].filter((one) => one.glyphs.length);
+  });
+}
+
 /** The marked groups that hold any of these operators: their number in the structure of the document, and whether they say something in words. */
 export function groupsAround(stream: Stream, wanted: Set<number>): { op: number; number: number | null; says: boolean }[] {
   const open: { op: number; wanted: boolean }[] = [], closed: typeof open = [];

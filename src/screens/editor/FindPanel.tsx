@@ -30,6 +30,7 @@ export interface Match extends Place {
   text: string;
   before: string;
   after: string;
+  areas?: Box[]; // when it was read on the page, not in a paragraph
 }
 
 /** Where a part of the text of a paragraph is on the page. */
@@ -72,6 +73,7 @@ export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | 
 export function FindPanel({ editor, redacting }: { editor: Editor; redacting: boolean }) {
   const [query, setQuery] = useState(""), [words, setWords] = useState(""), [matchCase, setMatchCase] = useState(false), [kinds, setKinds] = useState<string[]>([]);
   const [read, setRead] = useState(0), [out, setOut] = useState<Set<string>>(new Set()), [current, setCurrent] = useState(0), [done, setDone] = useState(""), [busy, setBusy] = useState(false);
+  const [onPages, setOnPages] = useState<Match[]>([]);
   const input = useRef<HTMLInputElement>(null), count = editor.sizes.length;
 
   useEffect(() => {
@@ -81,8 +83,17 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
     return () => { alive = false; };
   }, [editor]);
 
+  useEffect(() => {
+    let alive = true;
+    setOnPages([]);
+    if (redacting && /[\u0590-\u109f\u1780-\u18af]/.test(query)) void editor.find(query).then((found) => {
+      if (alive) setOnPages(found.map(({ page, word, text, areas }, index) => { const at = text.indexOf(word.trim()); return { page, id: `read-${index}`, start: index, end: index, text: word, before: at > 0 ? text.slice(0, at) : "", after: at < 0 ? "" : text.slice(at + word.trim().length), areas }; }));
+    });
+    return () => { alive = false; };
+  }, [editor, query, redacting]);
+
   const matches = useMemo(() => {
-    const patterns = [...(query.trim() ? [new RegExp(escape(query.trim()), matchCase ? "gu" : "giu")] : [])].map((pattern) => ({ pattern, sure: (_: string): boolean => true }));
+    const patterns = [...(query.trim() && !onPages.length ? [new RegExp(escape(query.trim()), matchCase ? "gu" : "giu")] : [])].map((pattern) => ({ pattern, sure: (_: string): boolean => true }));
     if (redacting) for (const [id, , pattern, sure] of KINDS) if (kinds.includes(id)) patterns.push({ pattern, sure: sure ?? (() => true) });
     const found: Match[] = [];
     if (patterns.length) for (let page = 0; page < read; page++) for (const [id, block] of editor.texts(page)) {
@@ -92,15 +103,17 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
         if (hit && sure(hit) && !found.some((other) => other.page === page && other.id === id && other.start < index + hit.length && index < other.end)) found.push({ page, id, start: index, end: index + hit.length, text: hit, before: text.slice(Math.max(0, index - 24), index), after: text.slice(index + hit.length, index + hit.length + 24) });
       }
     }
-    return found;
-  }, [query, matchCase, kinds, read, editor.changes, redacting]);
+    return [...onPages, ...found];
+  }, [onPages, query, matchCase, kinds, read, editor.changes, redacting]);
   const keyOf = ({ page, id, start }: Match) => `${page} ${id} ${start}`, chosen = matches.filter((match) => !out.has(keyOf(match)));
+
+  const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end);
 
   function show(index: number): void {
     const match = matches[(index + matches.length) % matches.length];
     if (!match) return;
     setCurrent((index + matches.length) % matches.length);
-    const [area] = areasOf(editor.object(match) as TextBlock, match.start, match.end);
+    const [area] = areasIn(match);
     dispatchEvent(new CustomEvent("editor-show", { detail: { page: match.page, box: area } }));
   }
 
@@ -113,7 +126,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
 
   function redact(list: Match[]): void {
     const pages: Record<number, PageChanges> = {};
-    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", areas: areasOf(editor.object(match) as TextBlock, match.start, match.end), term: match.text } };
+    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", areas: areasIn(match), term: match.text } };
     editor.commit(pages);
     setOut(new Set([...out, ...list.map(keyOf)]));
     setDone(`${list.length} covered in black. Save the PDF to remove them from the file.`);

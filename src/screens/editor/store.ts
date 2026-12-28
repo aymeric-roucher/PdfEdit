@@ -1,6 +1,6 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
-import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock } from "../../engine/edit-types";
+import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock } from "../../engine/edit-types";
 import type { Trace } from "../../engine/edit-traces";
 import { frameOf, lettersOf, move, reframe } from "./objects";
 import { FontShelf, layOut, mainStyle, naturalWidth, restyle, spansOf, type TextBoxElement } from "./text";
@@ -378,6 +378,9 @@ export class Editor {
     const used = new Set(Object.values(this.changes.pages).flatMap((page) => Object.values(page)).flatMap((object) => (object?.kind === "picture" && object.image ? [object.image] : [])));
     return Object.fromEntries([...used].map((name) => [name, this.pictures[name]!.bytes]));
   }
+
+  /** Some words of the PDF in a script that joins its letters or goes to the left: its paragraphs are not enough to find them. */
+  find(words: string): Promise<Found[]> { return this.engine.editFind(this.key, words); }
 
   /** The other places of the file with the words that are redacted, for the person to decide. */
   async traces(): Promise<Trace[]> {
