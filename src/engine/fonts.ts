@@ -1,9 +1,9 @@
-/** A font served by the site for the letters that the usual fonts do not have. `office` ones are already inside the Office converter. */
+/** A font served by the site for the letters that the usual fonts do not have. */
 interface ScriptFont {
   family: string;
   file: string;
   letters: RegExp;
-  from?: string; // where scripts/assets.ts gets it. The others come with the Office converter
+  from: string; // where scripts/assets.ts gets it
 }
 
 const noto = (script: string, letters: RegExp): ScriptFont => ({
@@ -14,7 +14,6 @@ const cjk = (code: string, letters: RegExp): ScriptFont => ({
   family: `Noto Sans ${code}`, file: `NotoSans${code}-Regular.otf`, letters,
   from: `https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/SubsetOTF/${code}/NotoSans${code}-Regular.otf`,
 });
-const office = (family: string, file: string, letters: RegExp): ScriptFont => ({ family, file, letters });
 
 const HAN = /\p{Script=Han}|[\u3000-\u303f\uff01-\uff5e]/u;
 
@@ -23,11 +22,11 @@ export const SCRIPT_FONTS: ScriptFont[] = [
   cjk("KR", /\p{Script=Hangul}/u),
   cjk("TC", /[這國們說會來對學發嗎沒]/), // letters that only one of the two Chinese writings has, and Japanese has not
   cjk("SC", /[这们为说时对过还发现开问题经长见车东业吗试]/),
-  office("Noto Sans Arabic", "NotoSansArabic-Regular.ttf", /\p{Script=Arabic}/u),
-  office("Noto Sans Hebrew", "NotoSansHebrew-Regular.ttf", /\p{Script=Hebrew}/u),
-  office("Noto Sans Armenian", "NotoSansArmenian-Regular.ttf", /\p{Script=Armenian}/u),
-  office("Noto Sans Georgian", "NotoSansGeorgian-Regular.ttf", /\p{Script=Georgian}/u),
-  office("Noto Sans Lao", "NotoSansLao-Regular.ttf", /\p{Script=Lao}/u),
+  noto("Arabic", /\p{Script=Arabic}/u),
+  noto("Hebrew", /\p{Script=Hebrew}/u),
+  noto("Armenian", /\p{Script=Armenian}/u),
+  noto("Georgian", /\p{Script=Georgian}/u),
+  noto("Lao", /\p{Script=Lao}/u),
   noto("Devanagari", /\p{Script=Devanagari}/u),
   noto("Bengali", /\p{Script=Bengali}/u),
   noto("Tamil", /\p{Script=Tamil}/u),
@@ -41,7 +40,7 @@ export const SCRIPT_FONTS: ScriptFont[] = [
   noto("Myanmar", /\p{Script=Myanmar}/u),
   noto("Sinhala", /\p{Script=Sinhala}/u),
   noto("Ethiopic", /\p{Script=Ethiopic}/u),
-  office("DejaVu Sans", "DejaVuSans.ttf", /[\u2100-\u2bff]/),
+  { family: "DejaVu Sans", file: "DejaVuSans.ttf", letters: /[\u2100-\u2bff]/, from: "https://cdn.jsdelivr.net/npm/dejavu-fonts-ttf@2.37.3/ttf/DejaVuSans.ttf" },
   { family: "Noto Emoji", file: "NotoEmoji.ttf", letters: /\p{Extended_Pictographic}/u, from: "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf" },
 ];
 

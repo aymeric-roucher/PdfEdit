@@ -3,7 +3,7 @@ import { type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 import { relay } from "./functions/relay";
 
-// LibreOffice needs shared memory, which browsers only allow on isolated pages.
+// The engine of the smart tools works on several threads, which browsers only allow on isolated pages.
 const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
 
 /** Cloudflare runs functions/relay.ts for the site. Here, the development server does. */

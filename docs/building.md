@@ -23,5 +23,5 @@ Everything runs in the visitor's browser. There is no server, so there is nothin
 
 People work on this computer, so checks stay light.
 
-- **No LibreOffice in tests or checks**, neither the installed program nor the one the site runs in the browser. Check Office files by reading their XML, and their text, tables and pictures.
+- **No LibreOffice in tests or checks.** Check Office files by reading their XML, and their text, tables and pictures.
 - Playwright, Chrome and full test runs go through `tmp/one.sh <command>`, which lets one run at a time for the whole project. Never start them directly, in the background, in a loop with `&`, or with automatic retries. Close every browser that a script opens.

@@ -1,41 +1,37 @@
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { SCRIPT_FONTS } from "../src/engine/fonts";
 import { numberByPlace } from "./cid-font";
 
-// Puts in public/ what the converters download: the Office converter, cut in parts because hosts refuse files over 25 MB, and the fonts.
-const source = "node_modules/@bentopdf/libreoffice-wasm/assets";
-const PART = 20_000_000;
+// Puts in public/fonts the fonts that the tools need, from their official sources.
+const STYLES = ["Regular", "Bold", "Italic", "BoldItalic"];
+const google = (family: string) => STYLES.map((style): [string, string] => [`${family}-${style}.ttf`, `https://raw.githubusercontent.com/google/fonts/main/ofl/${family.toLowerCase()}/${family}-${style}.ttf`]);
+const noto = (family: string, style: string): [string, string] => [`${family}-${style}.ttf`, `https://cdn.jsdelivr.net/gh/notofonts/notofonts.github.io@main/fonts/${family}/hinted/ttf/${family}-${style}.ttf`];
+const FONTS: [file: string, from: string][] = [
+  ...google("Carlito"), ...google("Caladea"), // as wide as Calibri and Cambria
+  noto("NotoNaskhArabic", "Regular"),
+  ...SCRIPT_FONTS.map(({ file, from }): [string, string] => [file, from]),
+];
+const LIBERATION = "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz"; // as wide as Arial, Times New Roman and Courier New
 
-mkdirSync("public/engines/office", { recursive: true });
-mkdirSync("public/fonts", { recursive: true });
-
-const parts: Record<string, { files: string[]; size: number }> = {};
-for (const name of ["soffice.wasm", "soffice.data"]) {
-  const bytes = readFileSync(`${source}/${name}.gz`);
-  const version = createHash("sha256").update(bytes).digest("hex").slice(0, 8);
-  const files: string[] = [];
-  for (let start = 0; start < bytes.length; start += PART) {
-    const file = `${name}.${version}.${files.length}.bin`;
-    writeFileSync(`public/engines/office/${file}`, bytes.subarray(start, start + PART));
-    files.push(file);
-  }
-  parts[name] = { files, size: bytes.length };
-}
-writeFileSync("public/engines/office/parts.json", JSON.stringify(parts));
-for (const name of ["soffice.js", "soffice.worker.js", "browser.worker.global.js"]) copyFileSync(`${source}/${name}`, `public/engines/office/${name}`);
-
-// The fonts inside the Office converter serve the other tools too.
-const data = gunzipSync(readFileSync(`${source}/soffice.data.gz`));
-for (const [, path, start, end] of readFileSync(`${source}/soffice.js`, "utf8").matchAll(/filename:"([^"]+\/truetype\/(?:Liberation(?:Sans|Serif|Mono)|Carlito|Caladea|DejaVuSans|NotoNaskhArabic|NotoSans(?:Arabic|Hebrew|Armenian|Georgian|Lao)?)-?\w*\.ttf)",start:(\d+),end:(\d+)/g)) {
-  writeFileSync(`public/fonts/${path!.split("/").at(-1)}`, data.subarray(Number(start), Number(end)));
-}
-
-for (const { file, from } of SCRIPT_FONTS) {
-  if (!from || existsSync(`public/fonts/${file}`)) continue;
+async function download(from: string): Promise<Uint8Array> {
   const response = await fetch(from);
   if (!response.ok) throw new Error(`${from} answered ${response.status}`);
-  const font = new Uint8Array(await response.arrayBuffer());
+  return new Uint8Array(await response.arrayBuffer());
+}
+
+mkdirSync("public/fonts", { recursive: true });
+for (const [file, from] of FONTS) {
+  if (existsSync(`public/fonts/${file}`)) continue;
+  const font = await download(from);
   writeFileSync(`public/fonts/${file}`, file.endsWith(".otf") ? numberByPlace(font) : font);
+}
+if (!existsSync("public/fonts/LiberationSans-Regular.ttf")) {
+  const archive = gunzipSync(await download(LIBERATION));
+  // A tar archive: before each file, a block of 512 bytes with its name, and its size in base 8.
+  for (let at = 0; archive[at];) {
+    const [name, size] = [archive.toString("latin1", at, at + 100).replace(/\0.*$/s, ""), Number.parseInt(archive.toString("latin1", at + 124, at + 136), 8)];
+    if (name.endsWith(".ttf")) writeFileSync(`public/fonts/${name.split("/").at(-1)}`, archive.subarray(at + 512, at + 512 + size));
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
 }
