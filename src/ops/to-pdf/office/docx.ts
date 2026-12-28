@@ -3,7 +3,7 @@ import type { InputFile } from "../../../types";
 import { chart } from "./chart";
 import { drawnColor, themeOf } from "./color";
 import { attr, attributes, inside, kid, kids, number, Package, pictureUrl } from "./dom";
-import { escape, lineHeight, numbered, PAGE, PAGES, type Flow, type Running, type Section } from "./flow";
+import { RULE, escape, lineHeight, numbered, PAGE, PAGES, type Flow, type Running, type Section } from "./flow";
 
 type Attributes = Record<string, string>;
 /** Paragraph or run settings, the last word on each. */
@@ -672,7 +672,7 @@ export function docx(file: InputFile): Flow {
     if (index === groups.length - 1 && called.some(({ kind }) => kind === "endnote")) {
       body += `<div style="width:30%;border-top:0.5pt solid #000;margin:12pt 0 4pt"></div>${called.filter(({ kind }) => kind === "endnote").map((note) => noteText(note, inner)).join("")}`;
     }
-    const below = called.slice(firstCall).filter(({ kind }) => kind === "footnote").map((note, at) => `<div data-note="${note.id}" style="display:flow-root;padding-top:2pt">${at ? "" : `<div style="width:30%;border-top:0.5pt solid #000;margin-bottom:2pt"></div>`}${noteText(note, inner)}</div>`).join("");
+    const below = called.slice(firstCall).filter(({ kind }) => kind === "footnote").map((note, at) => `<div data-note="${note.id}" style="display:flow-root;padding-top:2pt">${at ? "" : RULE}${noteText(note, inner)}</div>`).join("");
     if (continues) {
       before.body = before.body.replace("<!--notes-->", `${body}<!--notes-->`) + below;
       continue;

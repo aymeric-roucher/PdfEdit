@@ -16,6 +16,7 @@ const paper: Field = {
   id: "paper", label: "Page size", kind: "choice", default: "a4",
   choices: [["a4", "A4"], ["letter", "US Letter"], ["legal", "US Legal"], ["a3", "A3"], ["a5", "A5"]],
 };
+const separator: Field = { id: "separator", label: "Between the cells", kind: "choice", default: "comma", choices: [["comma", "Comma"], ["semicolon", "Semicolon, for Excel in French, German, Spanish..."]] };
 const orientation: Field = { id: "orientation", label: "Orientation", kind: "choice", default: "auto", choices: [["auto", "Automatic"], ["portrait", "Portrait"], ["landscape", "Landscape"]] };
 const language: Field = {
   id: "language", label: "Language of the document", kind: "choice", default: "eng",
@@ -57,6 +58,8 @@ export const TOOLS: Tool[] = [
   { id: "delete-pages", name: "Delete pages", group: "Organize", accept: PDF, action: "Save PDF", screen: "organize", mode: "delete", also: ["remove"], blurb: "Click the pages you do not want." },
   { id: "extract-pages", name: "Extract pages", group: "Organize", accept: PDF, action: "Extract", screen: "organize", mode: "extract", blurb: "Click the pages to keep, in one file or one file each." },
   { id: "rotate-pdf", name: "Rotate PDF", group: "Organize", accept: PDF, action: "Save PDF", screen: "organize", mode: "rotate", also: ["turn"], blurb: "Turn one page or all of them, for good." },
+  { id: "remove-blank-pages", name: "Remove blank pages", group: "Organize", accept: PDF, action: "Remove blank pages", also: ["empty pages", "double sided scan"], blurb: "Take out the empty pages, like the backs of a scan.",
+    fields: [{ id: "blank", label: "Blank means", kind: "choice", default: "clean", choices: [["clean", "Nothing at all on the page"], ["scan", "Nothing but the specks of a scan"]] }] },
   { id: "mix-pdf", name: "Alternate and mix", group: "Organize", accept: PDF, min: 2, action: "Mix", also: ["interleave", "double sided scan"], blurb: "Take pages from each file in turn, for pages scanned one side at a time.",
     fields: [{ id: "reverse", label: "Take the second file from its end", kind: "toggle", default: false }, { id: "every", label: "Pages taken each time", kind: "number", default: 1, min: 1 }] },
   { id: "halve-pages", name: "Split pages in half", group: "Organize", accept: PDF, action: "Split pages", also: ["book scan", "two-page"], blurb: "Turn double-page scans into single pages.",
@@ -68,6 +71,7 @@ export const TOOLS: Tool[] = [
     fields: [{ id: "columns", label: "Sheets across", kind: "number", default: 2, min: 1, max: 10 }, { id: "rows", label: "Sheets down", kind: "number", default: 2, min: 1, max: 10 }, paper, { id: "overlap", label: "Overlap", kind: "number", default: 15, min: 0, max: 100, unit: "pt" }] },
   { id: "overlay-pdf", name: "Overlay PDFs", group: "Organize", accept: PDF, max: 1, action: "Overlay", also: ["letterhead", "stamp", "background"], blurb: "Put one PDF over or under another, like a letterhead.",
     fields: [{ id: "overlay", label: "The other PDF", kind: "file", accept: PDF, default: null }, { id: "place", label: "Place it", kind: "choice", default: "over", choices: [["over", "On top"], ["under", "Behind"]] }, { id: "repeat", label: "Repeat it on every page", kind: "toggle", default: true }] },
+  { id: "attach-files", name: "Attach files", group: "Organize", accept: [], min: 2, action: "Attach", also: ["embed", "enclose", "attachment"], blurb: "Put files of any kind inside a PDF. The first PDF receives all the others." },
   { id: "resize-pages", name: "Resize pages", group: "Organize", accept: PDF, action: "Resize", also: ["change page size", "a4", "letter", "margins", "scale"], blurb: "Change the paper size or add margins.", fields: [paper, orientation, { ...margin, label: "Margin", default: 0 }, pages] },
   { id: "rename-pdf", name: "Rename by content", group: "Organize", accept: PDF, action: "Rename", also: ["batch rename"], blurb: "Name each PDF after its title, its first line or its date.",
     fields: [{ id: "by", label: "Name after", kind: "choice", default: "heading", choices: [["heading", "The largest text of page 1"], ["title", "The document title"], ["first", "The first line"], ["after", "What follows a word"]] }, { id: "word", label: "Word", kind: "text", default: "", placeholder: "Invoice number", when: ["by", "after"] }] },
@@ -81,6 +85,8 @@ export const TOOLS: Tool[] = [
   editor("whiteout-pdf", "Whiteout", "whiteout", "Cover part of a page and write over it.", ["erase", "eraser", "hide"]),
   editor("fill-pdf", "Fill a form", "fill", "Fill the fields of a form, or write on a form without fields.", ["form filler", "complete"], true),
   editor("create-form", "Create a form", "form", "Add text fields, check boxes and lists for others to fill in.", ["fillable", "fields", "form builder"]),
+  { id: "fill-from-list", name: "Fill a form from a list", group: "Edit", accept: PDF, max: 1, action: "Fill", also: ["mail merge", "batch fill", "certificates", "spreadsheet", "csv"], blurb: "Fill the same form for many people: one PDF for each line of a CSV file.",
+    fields: [{ id: "list", label: "List", kind: "file", accept: [".csv", ".tsv"], default: null, help: "Its first line holds the names of the fields. \"Form answers to CSV\" makes one to start from" }] },
   editor("edit-links", "Edit links", "link", "Add, change and remove links.", ["url", "hyperlink"]),
   editor("replace-text", "Find and replace", "replace", "Replace a word everywhere in a PDF.", ["replace text", "change word"]),
   { id: "crop-pdf", name: "Crop PDF", group: "Edit", accept: PDF, max: 1, action: "Crop", screen: "crop", also: ["trim", "margins", "cut"], blurb: "Drag a frame around what to keep." },
@@ -123,7 +129,7 @@ export const TOOLS: Tool[] = [
   fromPdf("pdf-to-markdown", "Markdown", "Get clean Markdown with headings, lists and tables.", [], ["md", "llm"]),
   fromPdf("pdf-to-html", "HTML", "Get a web page.", [{ id: "style", label: "Page", kind: "choice", default: "flow", choices: [["flow", "Text that adapts to the screen"], ["exact", "Same look as the PDF"]] }], ["web"]),
   fromPdf("pdf-to-epub", "EPUB", "Read a PDF comfortably on an e-reader.", [], ["ebook", "kindle", "kobo"]),
-  fromPdf("pdf-to-csv", "CSV", "Get the tables as CSV files.", [{ id: "separator", label: "Between the cells", kind: "choice", default: "comma", choices: [["comma", "Comma"], ["semicolon", "Semicolon, for Excel in French, German, Spanish..."]] }], ["tables", "data"]),
+  fromPdf("pdf-to-csv", "CSV", "Get the tables as CSV files.", [separator], ["tables", "data"]),
   fromPdf("pdf-to-mobi", "MOBI", "Get a book for older Kindles.", [], ["kindle", "azw3"]),
   fromPdf("pdf-to-xml", "XML", "Get the text with its place and style, for programs.", [], ["data"]),
   fromPdf("pdf-to-long-image", "long image", "Put all the pages in one tall picture.", [dpi("96"), pages], ["stitch", "scroll"]),
@@ -134,6 +140,8 @@ export const TOOLS: Tool[] = [
   fromPdf("pdf-to-pdfa", "PDF/A", "Make an archive copy that will open the same way in decades.", [{ id: "level", label: "Version", kind: "choice", default: "2", choices: [["1", "PDF/A-1b"], ["2", "PDF/A-2b"], ["3", "PDF/A-3b"]] }], ["archive", "iso 19005"]),
   { id: "extract-images", name: "Extract images", group: "Convert from PDF", accept: PDF, action: "Extract images", also: ["pictures", "photos"], blurb: "Get the pictures inside a PDF, in their original quality.", fields: [{ id: "smallest", label: "Ignore pictures smaller than", kind: "number", default: 32, min: 1, unit: "px" }] },
   { id: "extract-attachments", name: "Extract attachments", group: "Convert from PDF", accept: PDF, action: "Extract", also: ["embedded files"], blurb: "Get the files attached to a PDF." },
+  { id: "form-to-csv", name: "Form answers to CSV", group: "Convert from PDF", accept: PDF, action: "Get the answers", also: ["form data", "export fields", "survey", "excel"], blurb: "Gather the answers of filled forms in one table, with a line for each PDF.", fields: [separator] },
+  { id: "comments-to-csv", name: "Comments to CSV", group: "Convert from PDF", accept: PDF, action: "Get the comments", also: ["highlights", "notes", "annotations", "review", "export"], blurb: "List the comments and highlighted passages of PDFs, with their page and author.", fields: [separator] },
 
   // Convert to PDF
   { id: "convert-to-pdf", name: "Anything to PDF", group: "Convert to PDF", accept: [], action: "Convert to PDF", also: ["converter", "file converter"], blurb: "Drop any file: documents, pictures, books, emails and more." },

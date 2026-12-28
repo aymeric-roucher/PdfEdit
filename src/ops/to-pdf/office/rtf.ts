@@ -1,7 +1,7 @@
 import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { pictureUrl } from "./dom";
-import { escape, lineHeight, PAGE, PAGES, type Flow, type Running, type Section } from "./flow";
+import { escape, lineHeight, PAGE, PAGES, RULE, type Flow, type Running, type Section } from "./flow";
 
 type Settings = Record<string, number>;
 /** What a group changes, and gives back when it ends. */
@@ -258,7 +258,7 @@ export function rtf(file: InputFile): Flow {
         const target = current();
         if (target.line) target.html += endParagraph();
         const id = `n${sections.length}-${footnotes.length + 1}`;
-        footnotes.push(`<div data-note="${id}" style="display:flow-root;padding-top:2pt">${target.html}</div>`);
+        footnotes.push(`<div data-note="${id}" style="display:flow-root;padding-top:2pt">${footnotes.length ? "" : RULE}${target.html}</div>`);
         places.delete(into);
         state = parent;
         current().line += `<span data-call="${id}"></span>`;

@@ -107,6 +107,11 @@ const FEATURES: [string, string, string[]][] = [
   ["Spellcheck", "OH", ["spellcheck-pdf"]],
   ["Speech to text", "OG", ["speech-to-text"]],
   ["Workflows", "IKJ", ["workflow"]],
+  ["Remove blank pages", "", ["remove-blank-pages"]],
+  ["Attach files", "", ["attach-files"]],
+  ["Answers of many forms in one table", "", ["form-to-csv"]],
+  ["Fill one form for many people", "", ["fill-from-list"]],
+  ["List of comments and highlights", "", ["comments-to-csv"]],
   ["Ask other people to sign", "ABPD", []],
   ["Share by link, work as a team", "OTHEPD", []],
 ];
@@ -117,7 +122,7 @@ if (unlisted.length) throw new Error(`These tools do not exist: ${unlisted.join(
 
 const rows = FEATURES.toSorted((a, b) => b[1].length - a[1].length).map(([name, sites, ids]) => {
   const ours = ids.map((id) => toolById.get(id)!.name).join(", ") || "Not possible without a server and accounts";
-  return `| ${name} | ${sites.length} | ${[...sites].map((site) => SITES[site]).join(", ") || "None of the 20"} | ${ours} |`;
+  return `| ${name} | ${sites.length} | ${[...sites].map((site) => SITES[site]).join(", ") || "Not named on their pages"} | ${ours} |`;
 });
 const others = TOOLS.filter((tool) => !covered.has(tool.id)).map((tool) => tool.name).join(", ");
 writeFileSync("docs/features.md", `# What the leading PDF sites offer, and what we have

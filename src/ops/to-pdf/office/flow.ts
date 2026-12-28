@@ -30,6 +30,8 @@ const STYLE = `
 export const pageOf = (body: string, title = ""): string => `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
 
 /** The fields that change with the page are written as these marks, then filled. */
+/** The short line above the first footnote of a page. */
+export const RULE = `<div style="width:30%;border-top:0.5pt solid #000;margin-bottom:2pt"></div>`;
 export const PAGE = "\ue000";
 export const PAGES = "\ue001";
 

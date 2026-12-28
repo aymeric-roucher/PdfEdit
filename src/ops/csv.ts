@@ -25,3 +25,14 @@ export function readCsv(text: string): string[][] {
 }
 
 export const isNumber = (cell: string): boolean => /^\s*[-+(]?[$€£]?\s?\d[\d\s.,\u00a0\u202f']*\)?\s?[%$€£]?\s*$/.test(cell);
+
+/** A table as a CSV file. The mark at its start tells Excel how the accents are written. */
+export function writeCsv(rows: string[][], separator: string): Uint8Array<ArrayBuffer> {
+  const sign = separator === "semicolon" ? ";" : ",";
+  // A value that starts like a formula would run when the spreadsheet opens: the quote mark keeps it a text.
+  const cell = (value: string) => {
+    const safe = /^[=+\-@\t\r]/.test(value) && !/^[+-]?[\d\s.,]+$/.test(value) ? `'${value}` : value;
+    return /["\n\r]/.test(safe) || safe.includes(sign) ? `"${safe.replaceAll('"', '""')}"` : safe;
+  };
+  return new TextEncoder().encode(`\ufeff${rows.map((row) => row.map(cell).join(sign)).join("\r\n")}\r\n`);
+}

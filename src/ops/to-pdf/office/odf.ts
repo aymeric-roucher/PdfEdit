@@ -2,7 +2,7 @@ import { layOut, type Paper, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from "./dom";
 import type { Look as CellLook, Looks } from "./sheets";
-import { escape, letters, lineHeight, PAGE, PAGES, pageOf, roman, type Flow, type Running, type Section } from "./flow";
+import { escape, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, type Flow, type Running, type Section } from "./flow";
 
 type Look = Record<string, Record<string, string>>; // the settings of a style by kind: text, paragraph, graphic...
 
@@ -27,6 +27,7 @@ class Reader {
   private readonly counts = new Map<string, number[]>();
   readonly footnotes: string[] = [];
   readonly endnotes: string[] = [];
+  ruled = 0; // the footnotes of the sections before
   private noteCount = 0;
   tabStep = 35.4;
 
@@ -136,7 +137,7 @@ class Reader {
           const label = escape(kid(child, "note-citation")?.textContent ?? "");
           html += `<span style="font-size:58%;vertical-align:33%;line-height:0"${end ? "" : ` data-call="${id}"`}>${label}</span>`;
           const text = this.blocks([...(kid(child, "note-body")?.children ?? [])], 0).replace(/(<(?:div|h\d)[^>]*>)/, `$1${label} `);
-          if (end) this.endnotes.push(text); else this.footnotes.push(`<div data-note="${id}" style="display:flow-root;padding-top:2pt">${text}</div>`);
+          if (end) this.endnotes.push(text); else this.footnotes.push(`<div data-note="${id}" style="display:flow-root;padding-top:2pt">${this.footnotes.length > this.ruled ? "" : RULE}${text}</div>`);
           break;
         }
         case "annotation": this.notes.add("The comments are not shown."); break;
@@ -185,8 +186,8 @@ class Reader {
     const high = own["line-height"];
     if (high?.endsWith("%")) css.push(`line-height:${lineHeight(number(high) / 100, this.font(text))}`); else if (high && high !== "normal") css.push(`line-height:${length(high)}pt`);
     css.push(this.boxCss(own));
-    if (own["break-before"] === "page") css.push("break-before:page");
-    if (own["break-after"] === "page") css.push("break-after:page");
+    if (own["break-before"] === "page" && !this.inTable) css.push("break-before:page");
+    if (own["break-after"] === "page" && !this.inTable) css.push("break-after:page");
     if (own["keep-with-next"] === "always") css.push("break-after:avoid");
     if (own["keep-together"] === "always") css.push("break-inside:avoid");
     if (extra.css) css.push(extra.css);
@@ -285,7 +286,10 @@ class Reader {
     }).join("");
   }
 
+  private inTable = false; // where nothing starts a page
   table(element: Element, width?: number): string {
+    const outside = this.inTable;
+    this.inTable = true;
     const own = this.look(attr(element, "style-name"), "table");
     const settings = own.table ?? {};
     const inGroups = (parent: Element, name: string): Element[] => kids(parent).flatMap((child) => (child.localName === name ? [child] : /^table-(columns|column-group|header-columns|rows|row-group)$/.test(child.localName) ? inGroups(child, name) : []));
@@ -313,7 +317,9 @@ class Reader {
     css.push(`margin:${length(settings["margin-top"])}pt ${settings.align === "center" ? "auto" : settings.align === "right" ? "0" : "auto"} ${length(settings["margin-bottom"])}pt ${settings.align === "center" || settings.align === "right" ? "auto" : `${length(settings["margin-left"])}pt`}`);
     if (settings["break-before"] === "page") css.push("break-before:page");
     if (settings["writing-mode"]?.startsWith("rl")) css.push("direction:rtl");
-    return `<table style="${css.join(";")}">${known ? `<colgroup>${columns.map((one) => `<col style="width:${(one * wide) / total}pt">`).join("")}</colgroup>` : ""}${head ? `<thead>${head}</thead>` : ""}<tbody>${inGroups(element, "table-row").map(row).join("")}</tbody></table>`;
+    const html = `<table style="${css.join(";")}">${known ? `<colgroup>${columns.map((one) => `<col style="width:${(one * wide) / total}pt">`).join("")}</colgroup>` : ""}${head ? `<thead>${head}</thead>` : ""}<tbody>${inGroups(element, "table-row").map(row).join("")}</tbody></table>`;
+    this.inTable = outside;
+    return html;
   }
 
   // Drawings
@@ -447,6 +453,7 @@ export function odt(file: InputFile): Flow {
     };
     const [header, footer] = [running("header"), running("footer")];
     const before = reader.footnotes.length;
+    reader.ruled = before;
     let body = reader.blocks(elements, 0);
     const count = number(attr(kid(layout, "page-layout-properties", "columns"), "column-count"));
     if (count > 1) { const gap = length(attr(kid(layout, "page-layout-properties", "columns"), "column-gap")) || 14; const wide = (inner - gap * (count - 1)) / count; body = `<div data-columns="${count}" data-step="${wide + gap}" style="width:${wide}pt">${body}</div>`; }

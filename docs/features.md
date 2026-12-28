@@ -1,6 +1,6 @@
 # What the leading PDF sites offer, and what we have
 
-Read on the sites' own pages on 28 December 2026. 100 features over 20 sites, most common first. A site may have a feature that its pages do not name.
+Read on the sites' own pages on 28 December 2026. 105 features over 20 sites, most common first. A site may have a feature that its pages do not name.
 
 | Feature | Sites | Which | Ours |
 | --- | --- | --- | --- |
@@ -101,8 +101,13 @@ Read on the sites' own pages on 28 December 2026. 100 features over 20 sites, mo
 | Read aloud | 1 | PDF2Go | Read aloud |
 | PDF to one long picture | 1 | LightPDF | PDF to long image |
 | Photo collage | 1 | PDF24 | Photo collage |
-| Links | 0 | None of the 20 | Edit links |
-| Certificate signature | 0 | None of the 20 | Digital certificate |
-| Extract attachments | 0 | None of the 20 | Extract attachments |
+| Links | 0 | Not named on their pages | Edit links |
+| Certificate signature | 0 | Not named on their pages | Digital certificate |
+| Extract attachments | 0 | Not named on their pages | Extract attachments |
+| Remove blank pages | 0 | Not named on their pages | Remove blank pages |
+| Attach files | 0 | Not named on their pages | Attach files |
+| Answers of many forms in one table | 0 | Not named on their pages | Form answers to CSV |
+| Fill one form for many people | 0 | Not named on their pages | Fill a form from a list |
+| List of comments and highlights | 0 | Not named on their pages | Comments to CSV |
 
 Ours too, not counted above: Anything to PDF, CSV to Excel, XLS to XLSX.

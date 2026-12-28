@@ -1,5 +1,5 @@
 import {
-  BadgeCheck, BookOpen, Bookmark, Camera, Combine, Crop, Eraser, EyeOff, FileInput, FileOutput, FilePlus, GitCompare, Glasses, Hash, Image, Info, Languages, LayoutGrid, Lock, MessageCircle, Palette, PenLine, QrCode, ScanText, Scissors, Shrink, Signature, SpellCheck, Stamp, Workflow, Wrench, type LucideIcon,
+  BadgeCheck, BookOpen, Bookmark, Camera, ClipboardList, Combine, Crop, Eraser, EyeOff, FileInput, FileOutput, FilePlus, GitCompare, Glasses, Hash, Image, Info, Languages, LayoutGrid, Lock, MessageCircle, Palette, PenLine, QrCode, RotateCw, ScanText, Scissors, Shrink, Signature, Stamp, Workflow, Wrench, type LucideIcon,
 } from "lucide-react";
 import { toolById, TOOLS } from "./tools";
 import type { Tool } from "./types";
@@ -20,16 +20,18 @@ const entry = (section: Entry["section"], icon: LucideIcon, name: string, blurb:
 const group = (name: Tool["group"], except: string[] = []) => TOOLS.filter((tool) => tool.group === name && !except.includes(tool.id)).map((tool) => tool.id);
 
 export const CATALOG: Entry[] = [
-  entry("Everyday", PenLine, "Edit PDF", "Click any text to change it. Add text, pictures, drawings, notes, links and form fields.", ["edit-pdf", "annotate-pdf", "add-text", "add-image", "whiteout-pdf", "fill-pdf", "create-form", "edit-links", "replace-text"]),
+  entry("Everyday", PenLine, "Edit PDF", "Click any text to change it. Add text, pictures, drawings, notes and links.", ["edit-pdf", "annotate-pdf", "add-text", "add-image", "whiteout-pdf", "edit-links", "replace-text"]),
   entry("Everyday", Signature, "Sign PDF", "Draw, type or import your signature, and place it.", ["sign-pdf"]),
-  entry("Everyday", Combine, "Merge PDF", "Combine PDFs and pictures into one file.", ["merge-pdf", "mix-pdf", "overlay-pdf"], "How to combine"),
+  entry("Everyday", ClipboardList, "Forms", "Fill a form, create one, or gather the answers.", ["fill-pdf", "create-form", "fill-from-list", "form-to-csv"], "What to do"),
+  entry("Everyday", Combine, "Merge PDF", "Combine PDFs and pictures into one file.", ["merge-pdf", "mix-pdf", "overlay-pdf", "attach-files"], "How to combine"),
   entry("Everyday", Scissors, "Split PDF", "Cut a PDF into several files.", ["split-pdf"]),
   entry("Everyday", Shrink, "Compress PDF", "Make a PDF lighter while keeping it sharp.", ["compress-pdf", "web-optimize"], "Goal"),
   entry("Everyday", FileInput, "Convert to PDF", "Word, Excel, PowerPoint, pictures, web pages, books: drop any file.", ["convert-to-pdf", ...group("Convert to PDF", ["convert-to-pdf"]), "read-einvoice"]),
-  entry("Everyday", FileOutput, "Convert a PDF", "Turn a PDF into Word, Excel, PowerPoint, pictures, text and more.", group("Convert from PDF"), "Convert to"),
+  entry("Everyday", FileOutput, "Convert a PDF", "Turn a PDF into Word, Excel, PowerPoint, pictures, text and more.", group("Convert from PDF", ["form-to-csv"]), "Convert to"),
   entry("Everyday", Camera, "Scan to PDF", "Use your camera as a scanner.", ["scan-to-pdf"]),
 
-  entry("Pages", LayoutGrid, "Organize pages", "Move, turn, delete, extract and add pages.", ["organize-pdf", "delete-pages", "extract-pages", "rotate-pdf"]),
+  entry("Pages", LayoutGrid, "Organize pages", "Move, duplicate, delete, extract and add pages.", ["organize-pdf", "delete-pages", "extract-pages"]),
+  entry("Pages", RotateCw, "Rotate pages", "Turn one page or all of them.", ["rotate-pdf"]),
   entry("Pages", Crop, "Crop pages", "Drag a frame around what to keep.", ["crop-pdf"]),
   entry("Pages", BookOpen, "Page size and layout", "Change the paper size, or put several pages on a sheet.", ["resize-pages", "pages-per-sheet", "booklet", "poster", "halve-pages", "flip-pdf"], "What to do"),
   entry("Pages", Hash, "Page numbers", "Add numbers, a header or a footer.", ["page-numbers", "header-footer", "bates-numbering"], "What to add"),
@@ -42,14 +44,13 @@ export const CATALOG: Entry[] = [
   entry("Finish", BadgeCheck, "Certificates", "Seal a PDF with a certificate, or check who signed it.", ["certify-pdf", "verify-signatures"], "What to do"),
   entry("Finish", Info, "Properties", "See and change the title, author and other details.", ["edit-metadata", "pdf-info", "viewer-preferences", "check-pdfa", "rename-pdf"], "What to do"),
   entry("Finish", Palette, "Colors", "Grayscale, dark pages, brightness, or colors for a print shop.", ["grayscale-pdf", "invert-pdf", "adjust-colors", "pdf-to-cmyk"], "What to do"),
-  entry("Finish", ScanText, "Improve a scan", "Make its text searchable, straighten it, clean it.", ["ocr-pdf", "deskew-pdf", "clean-scan", "scanned-look"], "What to do"),
+  entry("Finish", ScanText, "Improve a scan", "Make its text searchable, straighten it, clean it, drop blank pages.", ["ocr-pdf", "deskew-pdf", "clean-scan", "remove-blank-pages", "scanned-look"], "What to do"),
   entry("Finish", Wrench, "Repair PDF", "Recover a PDF that no longer opens.", ["repair-pdf"]),
 
   entry("Understand", Glasses, "Read", "Read, search and print, or listen.", ["pdf-reader", "pdf-to-speech", "search-pdfs"], "What to do"),
   entry("Understand", GitCompare, "Compare", "See what changed between two versions.", ["compare-pdf"]),
   entry("Understand", MessageCircle, "Ask a PDF", "Ask questions, get a summary, a quiz or a mind map.", ["chat-pdf", "summarize-pdf", "quiz-pdf", "mind-map"]),
-  entry("Understand", Languages, "Translate", "Translate a PDF and keep its layout.", ["translate-pdf"]),
-  entry("Understand", SpellCheck, "Spellcheck", "Find the spelling mistakes of a PDF.", ["spellcheck-pdf"]),
+  entry("Understand", Languages, "Translate and proofread", "Translate a PDF, or find its spelling mistakes.", ["translate-pdf", "spellcheck-pdf"], "What to do"),
 
   entry("More", FilePlus, "Write a document", "Start from a blank page or an invoice.", ["create-pdf", "create-invoice"], "What to write"),
   entry("More", Image, "Convert pictures", "Change the format or the weight of pictures, or make a collage.", ["compress-images", "photo-collage", "png-to-jpg", "jpg-to-png", "png-to-webp", "webp-to-jpg", "webp-to-png", "heic-to-jpg", "heic-to-png", "svg-to-jpg", "svg-to-png"], "What to do"),
