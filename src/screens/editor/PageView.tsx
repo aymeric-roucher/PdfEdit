@@ -373,6 +373,10 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
     aimed?.focus();
   });
 
+  /** A signature follows the pointer until a click puts it. */
+  const isPlacing = tool === "place" && editor.pending !== null;
+  useEffect(() => { if (isPlacing) return () => setDraft(null); }, [isPlacing]);
+
   const isTaken = useRef(false); // this click only leaves the field being filled, or takes an object
 
   const objects = ready ? Object.entries(editor.objects(page)) : [], original = editor.contents.get(page)?.objects ?? {};
@@ -388,7 +392,8 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link";
   return (
     <div ref={sheet} className={`sheet tool-${tool} ${isDrawing(tool) ? "drawing" : ""}`} data-page={page} style={{ width: width * editor.zoom, height: height * editor.zoom, "--pt": `${editor.zoom}px` } as React.CSSProperties}
-      onPointerDownCapture={(event) => { isTaken.current = Boolean(document.activeElement?.matches(".field-box:is(input, textarea)") || (event.target as Element).closest("[data-id]")); }} onPointerDown={start} onClick={click}>
+      onPointerDownCapture={(event) => { isTaken.current = Boolean(document.activeElement?.matches(".field-box:is(input, textarea)") || (event.target as Element).closest("[data-id]")); }} onPointerDown={start} onClick={click}
+      onPointerMove={isPlacing ? (event) => setDraft({ object: editor.pending!(...point(event), page) }) : undefined} onPointerLeave={isPlacing ? () => setDraft(null) : undefined}>
       {near && <Raster editor={editor} page={page} hidden={editor.hidden(page)} onShown={setShown} />}
       {ready && (
         <>

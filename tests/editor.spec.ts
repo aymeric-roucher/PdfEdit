@@ -206,7 +206,7 @@ for (const address of ["/fill-pdf", "/add-text"]) test(`each click writes on ano
   for (const line of ["Ada Lovelace", "12 rue des Lilas", "Lyon", today, ...(isForm ? ["After the date"] : [])]) expect(after).toContain(line);
 });
 
-for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`, async ({ page }) => {
+for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`, async ({ page, isMobile }) => {
   const sheet = await open(page, "/sign-pdf", sample("macos")), dialog = page.getByRole("dialog");
   await dialog.getByRole("tab", { name: way }).click();
   if (way === "Draw") {
@@ -224,8 +224,29 @@ for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`
   }
   await dialog.getByLabel("Keep it on this device").check();
   await dialog.getByRole("button", { name: "Place it on the page" }).click();
-  await clickAt(sheet, 300, 600);
+  const place = page.locator("[data-frame]"), middle = async (locator: Locator) => { const { x, y, width, height } = (await locator.boundingBox())!; return [x + width / 2, y + height / 2] as const; };
+  if (isMobile) { // it is on the page already, and a finger moves it
+    await expect(page.locator(".editor-message")).toContainText("Drag your signature");
+    const [x, y] = await middle(place), [, center] = await middle(page.locator(".sheets"));
+    expect(Math.abs(y - center)).toBeLessThan(60);
+    const grip = page.getByRole("button", { name: "Move this text" }), [fromX, fromY] = await middle(way === "Type" ? grip : place), { x: left, y: top, width } = (await sheet.boundingBox())!, scale = width / 595;
+    await page.mouse.move(fromX, fromY);
+    await page.mouse.down();
+    await page.mouse.move(fromX + left + 300 * scale - x, fromY + top + 600 * scale - y, { steps: 5 });
+    await page.mouse.up();
+    await expect(page.locator(".editor-message")).toHaveCount(0);
+  } else {
+    await sheet.hover({ position: { x: 200, y: 200 } });
+    const ghost = page.locator(".draft"), before = await middle(ghost);
+    await sheet.hover({ position: { x: 300, y: 260 } });
+    const now = await middle(ghost);
+    expect([Math.round(now[0] - before[0]), Math.round(now[1] - before[1])]).toEqual([100, 60]);
+    await page.screenshot({ path: "tmp/editor/ghost.png" });
+    await clickAt(sheet, 300, 600);
+    await expect(ghost).toHaveCount(0);
+  }
   await expect(page.getByRole("button", { name: "Delete" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: "Date", exact: true })).toBeInViewport();
   const after = await save(page), content = after.render(0, 1, { objects: [], lines: {} }), row = (y: number) => Buffer.from(content.getPixels()).subarray(y * content.getStride(), (y + 1) * content.getStride());
   if (way === "Type") expect(words(after)).toContain("Camille Durand");
   if (way === "Picture") expect(objects(after, "picture")).toHaveLength(1);
@@ -480,7 +501,6 @@ test("without a pointer, every tool puts its object on the page, where the arrow
   await page.getByLabel("Your name").fill("Ada");
   await page.getByRole("button", { name: "Place it on the page" }).press("Enter");
   await expect.poll(() => focused(page)).toContain("sheets");
-  await page.keyboard.press("Enter");
   await chooseByKeys(page, "Highlight");
   await page.keyboard.press("Tab");
   await expect.poll(() => focused(page)).toContain("Réunion");

@@ -137,6 +137,13 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     void editor.putByKeys(page, middle(sheet.left, sheet.right, view.left, view.right), middle(sheet.top, sheet.bottom, view.top, view.bottom));
   }
 
+  // A finger or a key has no pointer to follow: the signature goes to the middle of the page on screen, ready to be moved.
+  useEffect(() => {
+    if (editor.tool !== "place" || !(editor.keys || matchMedia("(pointer: coarse)").matches)) return;
+    put();
+    if (!editor.keys) editor.set({ message: "Drag your signature to its place. Pull a corner to change its size." });
+  }, [editor.tool]);
+
   const leave = () => !editor.unsaved || confirm("Leave without saving your changes?");
 
   // The page behind does not scroll. On a phone the keyboard takes a part of the screen: the editor fits in what is left.

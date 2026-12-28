@@ -284,7 +284,7 @@ function ToolOptions({ editor }: { editor: Editor }) {
   if (tool === "fill") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} a line to write on it, or a field to fill it.</span></>;
   if (tool === "text") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} where to write.</span></>;
   if (tool === "image") return <><PictureInput primary label="Choose a picture" onFile={(file) => void editor.addPicture(file)} /><span className="hint">{fingers ? "It goes on the page you see." : "Or paste it, or drop it on a page."}</span></>;
-  if (tool === "place") return <span className="hint">{click} where to put it.</span>;
+  if (tool === "place") return <span className="hint">Your signature follows the pointer. Click where it goes.</span>;
   if (tool === "sign") return <Action icon={Signature} label="Choose a signature" onClick={() => editor.set({ panel: "sign" })} />;
   if (tool === "pen") return <><Colors value={look.ink} onChange={(ink) => editor.setLook({ ink })} /><Width value={look.width} onChange={(width) => editor.setLook({ width })} /></>;
   if (MARKERS.includes(tool)) return <><Choices editor={editor} tools={[["highlight", "Highlight", Highlighter], ["underline", "Underline", Underline], ["strike", "Strike out", Strikethrough]]} /><Colors colors={tool === "highlight" ? MARKER_COLORS : COLORS} value={tool === "highlight" ? look.marker : look.shape} onChange={(color) => editor.setLook(tool === "highlight" ? { marker: color } : { shape: color })} /></>;

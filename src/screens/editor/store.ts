@@ -156,6 +156,7 @@ export class Editor {
     const now = Date.now(), merged = merge && merge === this.merging.key && now - this.merging.time < 1500;
     if (!merged) this.past.push(this.changes);
     this.merging = { key: merge, time: now };
+    if (merge.includes("drag")) this.message = ""; // the person knows how to move it
     this.future = [];
     const next = { pages: { ...this.changes.pages }, values: { ...this.changes.values, ...values } };
     for (const [page, objects] of Object.entries(pages)) {
