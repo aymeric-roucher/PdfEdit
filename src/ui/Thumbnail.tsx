@@ -27,19 +27,17 @@ export function PageImage({ pdf, page, width, label }: { pdf: string; page: numb
 /** The first page of a PDF that is not among the open files, like a result. A new one takes the place of the last once it is ready. */
 export function PdfImage({ file, width }: { file: InputFile; width: number }) {
   const [shown, setShown] = useState("");
-  const last = useRef("");
   useEffect(() => {
     let alive = true;
     const key = crypto.randomUUID();
     void openFile(key, file.bytes).then(({ locked, pages }) => {
       if (!alive || locked || !pages.length) return void engine().close(key);
-      if (last.current) void engine().close(last.current);
-      last.current = key;
       setShown(key);
     }, (error: unknown) => { if (!isUserError(error)) throw error; }); // a damaged file has no picture, and the tool will say why
     return () => { alive = false; };
   }, [file.bytes]);
-  useEffect(() => () => { if (last.current) void engine().close(last.current); }, []);
+  // Runs once the picture of the old file has left the page, which would otherwise ask for a closed file.
+  useEffect(() => () => { if (shown) void engine().close(shown); }, [shown]);
   return shown ? <PageImage pdf={shown} page={0} width={width} label={`First page of ${file.name}`} /> : null;
 }
 
