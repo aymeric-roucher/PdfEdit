@@ -25,7 +25,7 @@ export const ORGANIZE: Record<string, Guide> = {
     facts: [
       "Splitting by size puts as many pages as fit in each file, which helps with the limit of an email.",
       "Splitting where a text appears starts a new file at each page with that text. It suits a pile of invoices in one PDF.",
-      "By bookmarks cuts at those of the first level, and names the files after them.",
+      "By chapter cuts at the bookmarks of the first level, and names the files after them. It shows when the file has some.",
     ],
     questions: [
       ["How do I split a PDF into single pages?", "Leave the box of the pages empty and press Split. You get one file for each page."],

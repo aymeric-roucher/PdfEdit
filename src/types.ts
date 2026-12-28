@@ -39,7 +39,7 @@ interface FieldBase {
 
 export type Field = FieldBase &
   (
-    | { kind: "choice"; choices: [value: string, label: string][]; default: string }
+    | { kind: "choice"; choices: [value: string, label: string][]; default: string; open?: boolean } // open: all in sight, even when they are many
     | { kind: "number"; default: number; min?: number; max?: number; step?: number; unit?: string }
     | { kind: "length"; default: number; max: number } // in points, and shown in millimeters or inches
     | { kind: "slider"; default: number; min: number; max: number; step: number; unit?: string }

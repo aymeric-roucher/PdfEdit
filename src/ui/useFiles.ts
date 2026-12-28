@@ -8,6 +8,7 @@ import { hasOthers, useCarried, useHeld } from "./router";
 export interface OpenFile extends InputFile {
   key: string;
   pages: { width: number; height: number }[]; // empty when it is not a PDF
+  chapters: number;
   state: "opening" | "ready" | "locked" | "broken";
 }
 
@@ -23,13 +24,13 @@ export function useFiles() {
     keys.current.add(key);
     // A damaged file still goes to the tools: one of them repairs it.
     await openFile(key, bytes).then(
-      ({ pages, locked }) => { update(key, { bytes, pages, state: locked ? "locked" : "ready" }); if (locked) say(`${name} needs its password`); },
+      ({ pages, locked, chapters }) => { update(key, { bytes, pages, chapters, state: locked ? "locked" : "ready" }); if (locked) say(`${name} needs its password`); },
       () => { update(key, { state: "broken" }); say(`${name} is damaged`); },
     );
   }
 
   function add(added: InputFile[]): void {
-    const fresh = added.map((file): OpenFile => ({ ...file, key: crypto.randomUUID(), pages: [], state: extension(file.name) === ".pdf" ? "opening" : "ready" }));
+    const fresh = added.map((file): OpenFile => ({ ...file, key: crypto.randomUUID(), pages: [], chapters: 0, state: extension(file.name) === ".pdf" ? "opening" : "ready" }));
     setFiles((all) => [...all, ...fresh]);
     if (fresh.length) say(`${fresh.length > 1 ? `${fresh.length} files` : fresh[0]!.name} added`);
     for (const file of fresh) if (file.state === "opening") void open(file);

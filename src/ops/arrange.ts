@@ -217,7 +217,7 @@ export const split: Op = async (files, options, { progress }) => {
       if (tooLarge.length) notes.push(`${file.name}: page${tooLarge.length > 1 ? "s" : ""} ${tooLarge.join(", ")} alone ${tooLarge.length > 1 ? "are" : "is"} larger than ${megabytes} MB. Compress the PDF to make ${tooLarge.length > 1 ? "them" : "it"} smaller.`);
     } else if (options.by === "bookmarks") {
       const starts = (pdf.loadOutline() ?? []).filter(({ page }) => page !== undefined && page >= 0).map(({ page, title }) => ({ page: page!, name: fileName(title ?? "") }));
-      if (!starts.length) throw new UserError(`${file.name} has no bookmarks to split at.`);
+      if (!starts.length) throw new UserError(`${file.name} has no chapters marked. Choose At chosen pages, and write where each one starts.`);
       parts = startingAt(starts);
     } else {
       const text = (options.text as string).trim();

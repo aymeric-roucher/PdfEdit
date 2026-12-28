@@ -2,7 +2,7 @@ import { TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { runTool } from "../engine/client";
 import { maxFiles } from "../tools";
-import type { Tool } from "../types";
+import type { Field, Tool } from "../types";
 import { known } from "./Boundary";
 import { DropZone, Refused, type LeftOut } from "./DropZone";
 import { defaults, Fields } from "./Fields";
@@ -13,6 +13,9 @@ import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
 import { startAgain, useResult, useShown } from "./router";
 import { useFiles } from "./useFiles";
+
+/** Files are cut by chapter when they have some. */
+const withoutChapters = (field: Field): Field => (field.kind === "choice" ? { ...field, choices: field.choices.filter(([value]) => value !== "bookmarks"), help: "By chapter is not here, because this file has none marked." } : field);
 
 /** Files, options, a button, a result: what most tools are. When another variant is chosen, the files stay. */
 export function GenericTool({ tool }: { tool: Tool }) {
@@ -40,7 +43,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const missing = max === 0 ? 0 : Math.max(0, (tool.min ?? 1) - files.length);
   // Pictures go together into one PDF, unless one says otherwise. Documents stay apart.
   const pictures = arePictures(files), given = options.together === null ? { ...options, together: pictures && files.length > 1 } : options;
-  const fields = tool.fields?.filter((field) => !field.many || files.length > 1).map((field) => (field.id === "together" ? { ...field, label: `One PDF with your ${files.length} ${pictures ? "pictures" : "files"}` } : field));
+  const fields = tool.fields?.filter((field) => !field.many || files.length > 1).map((field) => (field.id === "together" ? { ...field, label: `One PDF with your ${files.length} ${pictures ? "pictures" : "files"}` } : tool.id === "split-pdf" && field.id === "by" && files.every(({ state, chapters }) => state !== "opening" && !chapters) ? withoutChapters(field) : field));
   const waiting = files.some((file) => file.state === "opening"), locked = files.find((file) => file.state === "locked");
 
   async function run(): Promise<void> {

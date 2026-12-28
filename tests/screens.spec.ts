@@ -387,3 +387,15 @@ test("home: the search opens its first tool with Enter, proposes others when not
   await expect(page).toHaveURL("/rotate-pdf");
   await expect(page.locator(".drop:not(.compact)")).toHaveCount(0); // the file came along
 });
+
+test("a PDF is split by chapter when it has some, and says when it has none", async ({ page }) => {
+  await page.goto("/split-pdf");
+  await give(page, pdf("a.pdf", makePdf(3)));
+  await page.getByRole("radio", { name: "By chapter" }).click();
+  await press(page, "Split");
+  await expect(page.locator(".outputs li")).toHaveCount(3);
+  await page.goto("/split-pdf");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await expect(page.getByText("this file has none marked")).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(4);
+});

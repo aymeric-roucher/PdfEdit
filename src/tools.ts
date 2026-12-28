@@ -48,9 +48,9 @@ export const TOOLS: Tool[] = [
   // Organize
   { id: "merge-pdf", name: "Merge PDF", group: "Organize", popular: true, accept: [...PDF, ...IMAGES], min: 2, action: "Merge", blurb: "Combine several PDFs and images into one file, in the order you want.",
     fields: [{ id: "outline", label: "Add a bookmark for each file", kind: "toggle", default: true }] },
-  { id: "split-pdf", name: "Split PDF", group: "Organize", popular: true, accept: PDF, action: "Split", blurb: "Cut a PDF into several files: by pages, size, bookmarks or text.",
+  { id: "split-pdf", name: "Split PDF", group: "Organize", popular: true, accept: PDF, action: "Split", blurb: "Cut a PDF into several files: by pages, chapters, size or text.",
     fields: [
-      { id: "by", label: "Split", kind: "choice", default: "ranges", choices: [["ranges", "At chosen pages"], ["every", "Every few pages"], ["size", "By file size"], ["bookmarks", "By bookmarks"], ["text", "Where a text appears"]] },
+      { id: "by", label: "Split", kind: "choice", default: "ranges", open: true, choices: [["ranges", "At chosen pages"], ["bookmarks", "By chapter"], ["every", "Every few pages"], ["size", "By file size"], ["text", "Where a text appears"]] },
       { id: "ranges", label: "Files to make", kind: "text", default: "", placeholder: "1-3, 4-6, 7", help: "One file per group. Empty makes one file per page.", when: ["by", "ranges"] },
       { id: "every", label: "Pages in each file", kind: "number", default: 1, min: 1, when: ["by", "every"] },
       { id: "megabytes", label: "Largest size", kind: "number", default: 5, min: 0.1, step: 0.1, unit: "MB", when: ["by", "size"] },

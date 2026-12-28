@@ -12,6 +12,7 @@ import { viewsApi } from "./views";
 export interface PdfSummary {
   pages: { width: number; height: number }[];
   locked: boolean; // it needs a password
+  chapters: number; // its bookmarks of the first level
 }
 
 const opened = new Map<string, mupdf.PDFDocument>();
@@ -31,13 +32,13 @@ const api = {
   open(key: string, bytes: Uint8Array): PdfSummary {
     const document = openPdf(bytes);
     opened.set(key, document);
-    if (document.needsPassword()) return { pages: [], locked: true };
+    if (document.needsPassword()) return { pages: [], locked: true, chapters: 0 };
     try {
       const pages = Array.from({ length: document.countPages() }, (_, index) => {
         const [left, top, right, bottom] = document.loadPage(index).getBounds();
         return { width: right - left, height: bottom - top };
       });
-      return { pages, locked: false };
+      return { pages, locked: false, chapters: (document.loadOutline() ?? []).filter(({ page }) => page !== undefined && page >= 0).length };
     } catch (error) {
       throw explainDamage(error);
     }

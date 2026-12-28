@@ -50,7 +50,7 @@ function FileField({ id, accept, value, onChange }: { id: string; accept: string
 function Control({ field, id, value, onChange }: { field: Field; id: string; value: Value; onChange: (value: Value) => void }) {
   switch (field.kind) {
     case "choice":
-      if (field.choices.length <= 4) {
+      if (field.choices.length <= 4 || field.open) {
         return (
           <span role="radiogroup" aria-labelledby={`${id}-label`} className={`choices ${field.choices.length === 2 && field.choices.every(([, label]) => label.length <= 14) ? "pair" : ""}`}>
             {field.choices.map(([key, label]) => (
