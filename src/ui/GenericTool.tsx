@@ -5,10 +5,11 @@ import type { Result, Tool } from "../types";
 import { DropZone } from "./DropZone";
 import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
+import { accepts } from "./files";
 import { ResultView } from "./ResultView";
 import { useFiles } from "./useFiles";
 
-/** Files, options, a button, a result: what most tools are. */
+/** Files, options, a button, a result: what most tools are. When another variant is chosen, the files stay. */
 export function GenericTool({ tool }: { tool: Tool }) {
   const { files, setFiles, add, remove, unlock } = useFiles();
   const [options, setOptions] = useState(() => defaults(tool.fields));
@@ -16,7 +17,15 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const [result, setResult] = useState<Result | null>(null);
   const [problem, setProblem] = useState("");
   const running = useRef<AbortController | null>(null);
-  useEffect(() => () => running.current?.abort(), []);
+  const [shown, setShown] = useState(tool);
+  if (shown !== tool) {
+    setShown(tool);
+    setOptions(defaults(tool.fields));
+    setProblem("");
+    setResult(null);
+    setFiles(files.filter((file) => accepts(tool.accept, file.name)).slice(0, maxFiles(tool)));
+  }
+  useEffect(() => () => running.current?.abort(), [tool]);
 
   const max = maxFiles(tool);
   const missing = max === 0 ? 0 : Math.max(0, (tool.min ?? 1) - files.length);
