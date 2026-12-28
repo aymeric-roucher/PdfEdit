@@ -22,10 +22,20 @@ function heavyPdf(): Buffer {
   return Buffer.from(text, "latin1");
 }
 
-test("a file that is slow to open can be removed, and the others open", async ({ page }) => {
+/** A PDF that opens at once and takes minutes to draw: each drawing holds ten times the next, eight levels deep. */
+function slowPdf(): Buffer {
+  const levels = 9;
+  const drawing = (level: number) => (level === levels ? "0 0 200 200 re f" : "/D Do ".repeat(10));
+  const stream = (level: number, dictionary: string) => `<<${dictionary}/Length ${drawing(level).length}${level < levels ? `/Resources<</XObject<</D ${level + 5} 0 R>>>>` : ""}>>stream\n${drawing(level)}\nendstream`;
+  const objects = ["<</Type/Catalog/Pages 2 0 R>>", "<</Type/Pages/Count 1/Kids[3 0 R]>>", "<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R/Resources<</XObject<</D 5 0 R>>>>>>", stream(0, "")];
+  for (let level = 1; level <= levels; level++) objects.push(stream(level, "/Type/XObject/Subtype/Form/BBox[0 0 200 200]"));
+  return Buffer.from(`%PDF-1.7\n${objects.map((object, index) => `${index + 1} 0 obj${object}endobj\n`).join("")}trailer<</Size ${objects.length + 1}/Root 1 0 R>>\n%%EOF`, "latin1");
+}
+
+for (const [slow, file, sign] of [["open", heavyPdf, "Opening"], ["draw", slowPdf, "1 page"]] as const) test(`a file that is slow to ${slow} can be removed, and the others open`, async ({ page }) => {
   await page.goto("/merge-pdf");
-  await page.getByTestId("file-input").setInputFiles({ name: "heavy.pdf", mimeType: "application/pdf", buffer: heavyPdf() });
-  await expect(page.getByText("Opening")).toBeVisible();
+  await page.getByTestId("file-input").setInputFiles({ name: "heavy.pdf", mimeType: "application/pdf", buffer: file() });
+  await expect(page.getByText(sign)).toBeVisible();
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
   await page.getByRole("button", { name: "Remove heavy.pdf" }).click();
   await expect(page.getByText("1 page, 89 kB")).toBeVisible();

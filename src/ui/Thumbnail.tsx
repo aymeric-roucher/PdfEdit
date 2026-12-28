@@ -1,6 +1,6 @@
 import { File as FileIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { engine } from "../engine/client";
+import { drawPage } from "../engine/client";
 import { extension } from "./files";
 import type { InputFile } from "../types";
 
@@ -12,7 +12,7 @@ export function PageImage({ pdf, page, width, label }: { pdf: string; page: numb
     const observer = new IntersectionObserver(async ([entry]) => {
       if (!entry!.isIntersecting) return;
       observer.disconnect();
-      const bitmap = await engine().render(pdf, page, (width * Math.min(devicePixelRatio, 2)) / 600);
+      const bitmap = await drawPage(pdf, page, (width * Math.min(devicePixelRatio, 2)) / 600);
       if (!alive || !canvas.current) return;
       canvas.current.width = bitmap.width;
       canvas.current.height = bitmap.height;

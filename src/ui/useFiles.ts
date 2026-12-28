@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { engine, restartEngine } from "../engine/client";
+import { engine, isBusy, openFile, restartEngine } from "../engine/client";
 import type { InputFile } from "../types";
 import { extension } from "./files";
 import { takeCarried } from "./router";
@@ -14,19 +14,16 @@ export interface OpenFile extends InputFile {
 export function useFiles() {
   const [files, setFiles] = useState<OpenFile[]>([]);
   const keys = useRef(new Set<string>());
-  const opening = useRef(new Set<string>());
 
   const update = (key: string, change: Partial<OpenFile>) => setFiles((all) => all.map((file) => (file.key === key ? { ...file, ...change } : file)));
 
   async function open(key: string, bytes: Uint8Array): Promise<void> {
     keys.current.add(key);
-    opening.current.add(key);
     // A damaged file still goes to the tools: one of them repairs it.
-    await engine().open(key, bytes).then(
+    await openFile(key, bytes).then(
       ({ pages, locked }) => update(key, { bytes, pages, state: locked ? "locked" : "ready" }),
       () => update(key, { state: "broken" }),
     );
-    opening.current.delete(key);
   }
 
   function add(added: InputFile[]): void {
@@ -39,10 +36,9 @@ export function useFiles() {
     const others = files.filter((file) => file.key !== key);
     setFiles(others);
     if (!keys.current.delete(key)) return;
-    if (!opening.current.has(key)) return void engine().close(key);
-    // The viewer opens one file at a time: the others would wait for this one.
+    if (!isBusy(key)) return void engine().close(key);
+    // The viewer does one thing at a time: the others would wait for this one.
     restartEngine();
-    opening.current.clear();
     for (const file of others) if (keys.current.has(file.key)) {
       update(file.key, { state: "opening" });
       void open(file.key, file.bytes);
@@ -60,9 +56,8 @@ export function useFiles() {
   useEffect(() => {
     add(takeCarried());
     const mine = keys.current;
-    const stuck = opening.current;
     return () => {
-      if (stuck.size) restartEngine();
+      if ([...mine].some(isBusy)) restartEngine();
       else for (const key of mine) void engine().close(key);
       mine.clear();
     };

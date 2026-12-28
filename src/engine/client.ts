@@ -11,10 +11,22 @@ const start = () => {
 let viewer: ReturnType<typeof start> | undefined;
 export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= start()).api;
 
+/** The files that the viewer is opening or drawing, once for each piece of work. */
+const atWork: string[] = [];
+export const isBusy = (file: string): boolean => atWork.includes(file);
+
+async function track<T>(file: string, work: Promise<T>): Promise<T> {
+  atWork.push(file);
+  return work.finally(() => atWork.splice(atWork.indexOf(file), 1));
+}
+export const openFile = (file: string, bytes: Uint8Array) => track(file, engine().open(file, bytes));
+export const drawPage = (file: string, page: number, scale: number) => track(file, engine().render(file, page, scale));
+
 /** Stop the viewer at once, when it is stuck on a heavy file. It forgets the files it had open. */
 export function restartEngine(): void {
   viewer?.worker.terminate();
   viewer = undefined;
+  atWork.length = 0; // stopped work never ends
 }
 
 /** Do something heavy in a worker of its own. Aborting stops it at once, and its memory is freed at the end. */
