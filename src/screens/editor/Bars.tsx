@@ -260,7 +260,7 @@ export function KeyHint({ editor }: { editor: Editor }) {
         : tool === "pen" ? "Drawing needs a mouse or a finger."
           : [...MARKERS, "redact-text"].includes(tool) ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
             : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";
-  useSaid(hint);
+  useSaid(hint.replace(/\.$/, "")); // what is told together is joined by points
   return hint && <p id="key-hint" className="key-hint">{hint}</p>;
 }
 

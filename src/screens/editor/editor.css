@@ -73,7 +73,7 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
 
   .editor-middle { position: relative; flex: 1; min-height: 0; display: flex; }
   .sheets { flex: 1; min-width: 0; overflow: auto; background: var(--desk); outline: none; padding: 20px 0; overscroll-behavior: contain; touch-action: pan-x pan-y; }
-  &.keys .sheets:focus { box-shadow: inset 0 0 0 2px var(--accent); }
+  &.keys .sheets:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
   .key-hint { position: absolute; z-index: 2; bottom: 12px; left: 50%; translate: -50% 0; width: max-content; max-width: 92%; margin: 0; padding: 8px 16px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 0.9rem; pointer-events: none; }
   &.keys .editor-message { bottom: 76px; }
   .sheet-place { position: relative; width: max-content; margin: 0 auto 20px; padding: 0 8px; }

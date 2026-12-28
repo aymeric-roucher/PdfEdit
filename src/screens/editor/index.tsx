@@ -15,7 +15,7 @@ import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar } from "./Bars";
 import "./editor.css";
 import { FindPanel } from "./FindPanel";
 import { frameOf } from "./objects";
-import { isReachable, PageView, REACHABLE } from "./PageView";
+import { hasStops, isReachable, PageView, REACHABLE } from "./PageView";
 import { RedactReview } from "./RedactReview";
 import { SignDialog } from "./SignDialog";
 import { Editor, hasCopied } from "./store";
@@ -105,12 +105,14 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     return () => clearTimeout(later);
   });
 
+  const prepare = (page: number) => { if (sizes[page] && !near.has(page)) setNear((before) => new Set(before).add(page)); };
+
   /** Tab goes on to the next page that has something to change, even if that page is not drawn yet. */
   function tab(event: KeyboardEvent): void {
     const view = scroller.current!, active = document.activeElement!, step = event.shiftKey ? -1 : 1, sheet = active.closest<HTMLElement>(".sheet");
-    if (!view.contains(active) || (!sheet && step < 0)) return;
+    if (!view.contains(active) || (!sheet && step < 0) || !hasStops(editor.tool)) return;
     const isBeside = (other: Element) => other !== active && !(active.matches("[type=radio]") && active.getAttribute("name") === other.getAttribute("name")) && Boolean(active.compareDocumentPosition(other) & (step > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING));
-    if (sheet && [...sheet.querySelectorAll(REACHABLE)].some(isBeside)) return;
+    if (sheet && [...sheet.querySelectorAll(REACHABLE)].some(isBeside)) { prepare(Number(sheet.dataset.page) + step); return; }
     let page = (sheet ? Number(sheet.dataset.page) : editor.page - 1) + step;
     while (sizes[page] && editor.contents.has(page) && !isReachable(editor, page)) page += step;
     if (!sizes[page]) return;
@@ -119,7 +121,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       for (; sizes[page]; page += step) {
         await editor.load(page);
         if (!isReachable(editor, page)) continue;
-        setNear((before) => new Set(before).add(page));
+        prepare(page);
         editor.set({ aim: { page, last: step < 0 } });
         return;
       }

@@ -237,10 +237,13 @@ function Raster({ editor, page, hidden, onShown }: { editor: Editor; page: numbe
 /** What Tab goes through on a page. */
 export const REACHABLE = ".text-box[contenteditable=plaintext-only], .field-box:not(:disabled)";
 
+/** The tools with which Tab goes through the texts or the fields of the PDF. */
+export const hasStops = (tool: ToolName): boolean => tool === "edit" || tool === "fill" || MARKING.includes(tool);
+
 /** Whether a page has something that Tab goes to, even if it is not drawn yet. */
 export function isReachable(editor: Editor, page: number): boolean {
   const { tool } = editor;
-  return Object.entries(editor.objects(page)).some(([id, object]) => object.kind === "text" ? !object.locked && (tool === "edit" || MARKING.includes(tool) || (tool === "fill" || tool === "text") && !editor.original({ page, id }))
+  return Object.entries(editor.objects(page)).some(([id, object]) => object.kind === "text" ? !object.locked && (tool !== "fill" || !editor.original({ page, id }))
     : object.kind === "field" && (tool === "edit" || tool === "fill") && !object.readOnly && object.type !== "button");
 }
 

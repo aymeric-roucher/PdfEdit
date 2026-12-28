@@ -452,6 +452,8 @@ test("Tab goes through all the fields and the texts, even of pages that are not 
   for (const name of ["First", "Second", "Third"]) { await page.keyboard.press("Tab"); await expect.poll(() => focused(page)).toContain(name); }
   await page.keyboard.press("Shift+Tab");
   await expect.poll(() => focused(page)).toContain("Second");
+  for (let index = 0; index < 4; index++) { await page.keyboard.press("Tab"); await page.waitForTimeout(300); } // and then out of the pages
+  expect(await focused(page)).not.toMatch(/sheets|field-box/);
 });
 
 test("the focus stays in the editor, and its menu follows the arrows", async ({ page }) => {
