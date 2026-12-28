@@ -10,7 +10,7 @@
 .page-text > div { position: absolute; transform-origin: 0 0; white-space: pre; color: transparent; font-family: sans-serif; cursor: text; }
 .page-text ::selection { background: #2f7fd455; color: transparent; }
 .page-link { position: absolute; padding: 0; border: 0; background: none; cursor: pointer; }
-.page-link:hover { background: var(--accent)22; }
+.page-link:hover { background: color-mix(in srgb, var(--accent) 13%, transparent); }
 .hit { position: absolute; background: #ffd54a88; mix-blend-mode: multiply; }
 .hit.current { background: #ff8f1faa; }
 .dark-pages .live-page { background: #000; }

@@ -27,7 +27,7 @@
 .corner-photo path { fill: #0007; }
 .corner-photo polygon { fill: none; stroke: #2f9c78; stroke-width: 2.5px; vector-effect: non-scaling-stroke; }
 .corner { position: absolute; width: 48px; height: 48px; margin: -24px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
-.corner::after { content: ""; position: absolute; inset: 12px; border-radius: 50%; border: 3px solid white; background: var(--accent)aa; box-shadow: 0 0 4px #0008; }
+.corner::after { content: ""; position: absolute; inset: 12px; border-radius: 50%; border: 3px solid white; background: color-mix(in srgb, var(--accent) 67%, transparent); box-shadow: 0 0 4px #0008; }
 .loupe { position: absolute; top: 8px; left: 8px; width: 110px; height: 110px; border-radius: 50%; border: 3px solid white; box-shadow: 0 2px 10px #0008; pointer-events: none; }
 .loupe.right { left: auto; right: 8px; }
 @media (max-width: 860px) { .shots { grid-template-columns: minmax(0, 1fr); } .shots .flat { height: 340px; } .shots .flat canvas { max-height: 340px; } }

@@ -71,7 +71,7 @@ html.editing { overflow: hidden; }
 .picture-zone:hover { stroke: var(--accent); stroke-width: 1.5px; }
 .object.annotation:hover rect { stroke: var(--accent); stroke-width: 1px; }
 .zone { fill: #000000cc; stroke: #000; }
-.link-zone { fill: var(--accent)22; stroke: var(--accent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.link-zone { fill: color-mix(in srgb, var(--accent) 13%, transparent); stroke: var(--accent); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .scan { position: absolute; top: 12px; left: 50%; translate: -50% 0; width: max-content; max-width: 90%; padding: 6px 14px; border-radius: 8px; background: #1f1d1acc; color: #fff; font-size: 0.9rem; pointer-events: none; }
 
 /* The sizes of the texts are in points, the unit of the PDF: --pt is a point on the screen. */
@@ -80,13 +80,13 @@ html.editing { overflow: hidden; }
 .text-box.wraps { width: 100%; }
 .text-box span { position: relative; line-height: 0; }
 .text-host.active .text-box { pointer-events: auto; cursor: text; }
-.text-host.active .text-box:hover { outline-color: var(--accent); background: var(--accent)1a; }
+.text-host.active .text-box:hover { outline-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .text-host.active .text-box:focus { outline: 1.5px solid var(--accent); background: none; }
 .text-host.open .text-box, .text-host.open .text-box span { color: var(--color); }
 .text-bench { position: fixed; top: 0; left: 0; width: 100%; visibility: hidden; pointer-events: none; }
 
-.sheet .field-box { position: absolute; min-height: 0; margin: 0; padding: 0 calc(var(--pt) * 2); box-shadow: none; border: 1px solid var(--accent)66; border-radius: 1px; background: var(--accent)14; color: transparent; caret-color: #111; font: calc(var(--pt) * var(--size)) / 1.2 "Liberation Sans", Arial, sans-serif; }
-.sheet .field-box:not(:disabled):hover { border-color: var(--accent); background: var(--accent)26; }
+.sheet .field-box { position: absolute; min-height: 0; margin: 0; padding: 0 calc(var(--pt) * 2); box-shadow: none; border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); border-radius: 1px; background: color-mix(in srgb, var(--accent) 8%, transparent); color: transparent; caret-color: #111; font: calc(var(--pt) * var(--size)) / 1.2 "Liberation Sans", Arial, sans-serif; }
+.sheet .field-box:not(:disabled):hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 .sheet .field-box:is(:focus, .changed) { color: #111; background: #f2f6ff; }
 .sheet .field-box:focus { outline: 2px solid var(--accent); outline-offset: 0; }
 .sheet .field-box.required { border-color: var(--danger); }

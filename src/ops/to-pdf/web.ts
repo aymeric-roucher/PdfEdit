@@ -11,11 +11,11 @@ const STYLE = `
   body { font: 11pt/1.5 Arial, sans-serif; color: #1f1d1a; overflow-wrap: anywhere; }
   h1 { font-size: 22pt; line-height: 1.2; margin: 0 0 12pt; } h2 { font-size: 16pt; line-height: 1.3; margin: 18pt 0 6pt; } h3 { font-size: 13pt; margin: 14pt 0 4pt; }
   p, ul, ol, blockquote, table, pre { margin: 0 0 9pt; } ul, ol { padding-left: 22pt; } li > ul, li > ol, li > p { margin-bottom: 0; }
-  blockquote { padding-left: 12pt; border-left: 2pt solid #b9b2a5; color: #55504a; }
-  a { color: #1f6f54; } hr { border: 0; border-top: 0.75pt solid #b9b2a5; margin: 14pt 0; }
+  blockquote { padding-left: 12pt; border-left: 2pt solid #b6bcc8; color: #55504a; }
+  a { color: #1a56ff; } hr { border: 0; border-top: 0.75pt solid #b6bcc8; margin: 14pt 0; }
   code, pre { font-family: monospace; font-size: 9.5pt; background: #f3f0ea; border-radius: 2pt; } code { padding: 0 2pt; }
   pre { padding: 8pt 10pt; line-height: 1.4; white-space: pre-wrap; } pre code { padding: 0; }
-  table { border-collapse: collapse; } td, th { border: 0.75pt solid #b9b2a5; padding: 3pt 6pt; vertical-align: top; text-align: left; } th { background: #f3f0ea; }`;
+  table { border-collapse: collapse; } td, th { border: 0.75pt solid #b6bcc8; padding: 3pt 6pt; vertical-align: top; text-align: left; } th { background: #f3f0ea; }`;
 
 export const escape = (text: string): string => text.replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]!);
 const page = (body: string, style = STYLE): string => `<!doctype html><html><head><meta charset="utf-8"><style>${style}</style></head><body>${body}</body></html>`;
@@ -165,7 +165,7 @@ export async function xml(file: InputFile, options: Options): Promise<Web> {
     }
     return node.nodeType === Node.COMMENT_NODE ? `<div><em>&lt;!--${escape(node.textContent!)}--&gt;</em></div>` : `<div>${escape(node.textContent!.trim())}</div>`;
   };
-  const style = "body { font: 9pt/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; } section { padding-left: 14pt; } b { font-weight: 400; color: #1f6f54; } i { font-style: normal; color: #8a5a12; } u { text-decoration: none; color: #33567f; } em { color: #77716a; }";
+  const style = "body { font: 9pt/1.5 monospace; white-space: pre-wrap; overflow-wrap: anywhere; } section { padding-left: 14pt; } b { font-weight: 400; color: #1a56ff; } i { font-style: normal; color: #8a5a12; } u { text-decoration: none; color: #33567f; } em { color: #77716a; }";
   return { pages: [{ html: page([...document.childNodes].map(show).join(""), style) }], paper: paperOf(options) };
 }
 
@@ -212,7 +212,7 @@ export async function email(file: InputFile, options: Options): Promise<Web> {
   const document = await embed(html ?? page(`<div style="white-space: pre-wrap">${escape(text)}</div>`), LOCAL, (address) => inline.get(address));
   const rows = [...fields, ...(attached.length ? [["Attachments", attached.join(", ")]] : [])].filter(([, value]) => value);
   const top = document.createElement("div");
-  top.innerHTML = `<table style="border-collapse:collapse;margin:0 0 16px;width:100%;border:0;border-bottom:1px solid #b9b2a5;font:10pt/1.4 Arial;color:#1f1d1a;background:none">${rows.map(([name, value]) => `<tr><td style="border:0;padding:0 14px 4px 0;color:#6b655d;white-space:nowrap;vertical-align:top;width:1%">${name}</td><td style="border:0;padding:0 0 4px;overflow-wrap:anywhere${name === "Subject" ? ";font-weight:bold" : ""}">${escape(value!)}</td></tr>`).join("")}</table>`;
+  top.innerHTML = `<table style="border-collapse:collapse;margin:0 0 16px;width:100%;border:0;border-bottom:1px solid #b6bcc8;font:10pt/1.4 Arial;color:#1f1d1a;background:none">${rows.map(([name, value]) => `<tr><td style="border:0;padding:0 14px 4px 0;color:#6b655d;white-space:nowrap;vertical-align:top;width:1%">${name}</td><td style="border:0;padding:0 0 4px;overflow-wrap:anywhere${name === "Subject" ? ";font-weight:bold" : ""}">${escape(value!)}</td></tr>`).join("")}</table>`;
   document.body.prepend(top);
   return { pages: [{ html: written(document) }], paper: paperOf(options, 43) };
 }
