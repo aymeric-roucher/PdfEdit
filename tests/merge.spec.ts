@@ -156,7 +156,7 @@ test("a file with a password opens where it is chosen, among the options too", a
 });
 
 test("a screen that could not be loaded is loaded again by itself, and keeps the files that were brought", async ({ page }) => {
-  const screen = "**/src/screens/Organize.tsx*";
+  const screen = /\/(src\/screens\/Organize\.tsx|assets\/Organize-[^/]+\.js)/; // while developing, or once built
   await page.route(screen, (route) => route.abort(), { times: 1 });
   await page.goto("/organize-pdf");
   await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
@@ -170,4 +170,10 @@ test("a screen that could not be loaded is loaded again by itself, and keeps the
   await page.unrouteAll();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.locator(".tile")).toHaveCount(1);
+});
+
+test("a photo of an iPhone shows what is in it", async ({ page }) => {
+  await page.goto("/jpg-to-pdf");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/photo.heic");
+  await expect(page.getByRole("img", { name: "First page of photo.heic" })).toBeVisible();
 });
