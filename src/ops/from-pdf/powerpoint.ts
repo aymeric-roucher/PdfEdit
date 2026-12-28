@@ -1,7 +1,8 @@
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type PptxGenJS from "pptxgenjs";
 import { height, width, type Border, type Box, type Paragraph, type Table } from "../../engine/layout";
 import { base64, documentOp, sizeOf } from "./shared";
-import { slidesOf, spaceAbove, textBox, type Slide } from "./slides";
+import { slidesOf, spaceAbove, textBox, type Item, type Slide } from "./slides";
 
 const hex = (color: string): string => color.slice(1).toUpperCase();
 const inches = (points: number): number => points / 72;
@@ -14,8 +15,11 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
   deck.layout = "PDF";
   deck.title = layout.title;
   deck.author = layout.author;
+  const master = "Title and text", named = "PDF title";
+  deck.defineSlideMaster({ title: master, objects: [{ placeholder: { options: { name: "title", type: "title", x: 0.5, y: 0.4, w: inches(wide) - 1, h: 1 }, text: "" } }] });
   for (const slide of slides) {
-    const target = deck.addSlide();
+    const title = titleOf(slide);
+    const target = title ? deck.addSlide({ masterName: master }) : deck.addSlide();
     if (slide.page.background) target.background = { color: hex(slide.page.background) };
     for (const item of slide.items) {
       const place = placeOf(slide, item.box);
@@ -33,12 +37,22 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
         target.addText(runsOf(item.paragraphs, slide.scale), { x: place.x + (place.w - w) / 2, y: place.y + (place.h - h) / 2, w, h, rotate: (item.angle + 360) % 360, margin: 0, wrap: false, valign: "middle", align: "center" });
       } else {
         const { box, wraps } = textBox(item);
-        target.addText(runsOf(item.paragraphs, slide.scale), { ...placeOf(slide, box), margin: 0, wrap: wraps, valign: "top", fit: "none" });
+        target.addText(runsOf(item.paragraphs, slide.scale), { ...placeOf(slide, box), margin: 0, wrap: wraps, valign: "top", fit: "none", objectName: item === title ? named : undefined });
       }
     }
   }
-  return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  // The library moves a title to the place of its layout, so the title is named here and becomes one after, instead of the empty one that the library adds.
+  const title = new RegExp(`(<p:cNvPr id="\\d+" name=")${named}(".*?<p:nvPr>)(</p:nvPr>)`, "s");
+  for (const [name, bytes] of Object.entries(parts)) if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) parts[name] = strToU8(strFromU8(bytes).replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3'));
+  return zipSync(parts);
 });
+
+/** The largest title of a slide, which PowerPoint shows in its list of slides. */
+function titleOf({ items }: Slide): Item | undefined {
+  const titles = items.flatMap((item) => (item.kind === "text" && !item.angle && item.paragraphs.every((paragraph) => paragraph.level) ? [{ item, level: item.paragraphs[0]!.level }] : []));
+  return titles.toSorted((a, b) => a.level - b.level)[0]?.item;
+}
 
 const placeOf = ({ scale, left, top }: Slide, box: Box) => ({ x: inches(left + box[0] * scale), y: inches(top + box[1] * scale), w: inches(width(box) * scale), h: inches(height(box) * scale) });
 const steps = (edges: number[], scale: number): number[] => edges.slice(1).map((edge, index) => inches((edge - edges[index]!) * scale));

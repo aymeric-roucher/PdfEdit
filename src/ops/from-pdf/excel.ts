@@ -2,7 +2,7 @@ import type { Borders } from "exceljs";
 import type { Border } from "../../engine/layout";
 import { documentOp } from "./shared";
 import { sheetsOf } from "./sheets";
-import { numberFormat } from "./values";
+import { dateFormat, numberFormat } from "./values";
 
 const argb = (color: string): { argb: string } => ({ argb: `FF${color.slice(1).toUpperCase()}` });
 const line = (border: Border | undefined) => border && { style: border.width > 1.3 ? ("medium" as const) : ("thin" as const), color: argb(border.color) };
@@ -23,7 +23,7 @@ export const excel = documentOp({ extension: "xlsx", type: "application/vnd.open
         const { value, date } = cell;
         target.value = value?.number ?? date?.date ?? (cell.text || null);
         if (value) target.numFmt = numberFormat(value);
-        if (date) target.numFmt = date.format;
+        if (date) target.numFmt = dateFormat(date);
         target.font = { name: cell.font, size: cell.size, bold: cell.bold, italic: cell.italic, color: argb(cell.color) };
         target.alignment = { vertical: "middle", horizontal: cell.align === "justify" ? "left" : cell.align, wrapText: cell.text.includes("\n") || (typeof target.value === "string" && cell.text.length > 30) };
         if (cell.fill) target.fill = { type: "pattern", pattern: "solid", fgColor: argb(cell.fill) };

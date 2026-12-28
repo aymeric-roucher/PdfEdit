@@ -6,9 +6,15 @@ import { COMPACT, formFields, items, type Obj } from "./objects";
 const isButton = (field: Obj): boolean => field.getInheritable("FT").toString() === "/Btn";
 const isPush = (field: Obj): boolean => isButton(field) && (field.getInheritable("Ff").asNumber() & 0x10000) !== 0;
 
+/** The text of a button's choice. Some files name their buttons 0, 1, 2, and keep the texts in a list. */
+function choiceOf(field: Obj, name: string): string {
+  const text = /^\d+$/.test(name) ? field.getInheritable("Opt").get(Number(name)) : undefined;
+  return text?.isString() ? text.asString() : name;
+}
+
 function answer(field: Obj): string {
   const value = field.getInheritable("V");
-  if (value.isName()) return value.asName() === "Off" ? "" : value.asName();
+  if (value.isName()) return value.asName() === "Off" ? "" : choiceOf(field, value.asName());
   if (value.isArray()) return items(value).map((one) => one.asString()).join(", ");
   if (value.isStream()) return value.readStream().asString();
   return value.isString() ? value.asString() : "";
@@ -40,7 +46,7 @@ function fill(bytes: Uint8Array, values: Map<string, string>): Uint8Array {
       if (value === undefined || widget.isPushButton()) continue;
       if (widget.isCheckbox() || widget.isRadioButton()) {
         const on = Object.keys(namesOf(widget.getObject().get("AP", "N"))).find((name) => name !== "Off");
-        const wanted = value === on || (widget.isCheckbox() && /^(yes|true|x|1|on|oui|vrai)$/i.test(value));
+        const wanted = value === on || (on !== undefined && value === choiceOf(widget.getObject(), on)) || (widget.isCheckbox() && /^(yes|true|x|1|on|oui|vrai)$/i.test(value));
         if (wanted !== (widget.getObject().get("AS").toString() === `/${on}`) && (wanted || widget.isCheckbox())) widget.toggle();
       } else if (widget.isChoice()) widget.setChoiceValue(value);
       else widget.setTextValue(value);

@@ -7,11 +7,11 @@ const literal = (text: string): string => (text ? xml("number:text", {}, escapeX
 
 function dataStyle(file: Package, { value, date }: SheetCell): string | undefined {
   if (date) {
-    const parts = date.format.split(/([^a-z])/).map((part) => (part.startsWith("d") ? '<number:day number:style="long"/>' : part.startsWith("m") ? '<number:month number:style="long"/>' : part.startsWith("y") ? xml("number:year", part.length === 4 ? { "number:style": "long" } : {}) : literal(part)));
-    return file.named((name) => xml("number:date-style", { "style:name": name }, parts.join("")));
+    const parts = date.format.split(/([^a-z])/).map((part) => (part.startsWith("d") ? xml("number:day", part.length === 2 ? { "number:style": "long" } : {}) : part.startsWith("m") ? xml("number:month", { "number:textual": part.length > 2 ? "true" : undefined, "number:style": part.length === 3 ? undefined : "long" }) : part.startsWith("y") ? xml("number:year", part.length === 4 ? { "number:style": "long" } : {}) : literal(part)));
+    return file.named((name) => xml("number:date-style", { "style:name": name, "number:language": date.language }, parts.join("")));
   }
   if (!value) return undefined;
-  const digits = xml("number:number", { "number:decimal-places": value.decimals, "number:min-decimal-places": value.decimals, "number:min-integer-digits": 1, "number:grouping": value.grouped || value.kind === "currency" ? "true" : undefined });
+  const digits = xml("number:number", { "number:decimal-places": value.decimals, "number:min-decimal-places": value.decimals, "number:min-integer-digits": 1, "number:grouping": value.grouped ? "true" : undefined });
   return file.named((name) => xml(value.kind === "percent" ? "number:percentage-style" : "number:number-style", { "style:name": name }, literal(value.before) + digits + literal(value.kind === "percent" ? "%" : value.after && ` ${value.after}`)));
 }
 

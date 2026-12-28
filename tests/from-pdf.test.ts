@@ -1,5 +1,6 @@
+import { PDFDocument } from "@cantoo/pdf-lib";
 import ExcelJS from "exceljs";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { expect, test } from "vitest";
 import * as XLSX from "xlsx";
@@ -8,7 +9,7 @@ import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
 import { pdfOps } from "../src/ops/pdf";
 import { cadToSvg } from "../src/ops/to-pdf/cad";
-import { conventionsOf, readNumber } from "../src/ops/from-pdf/values";
+import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
 import { writePdf } from "./make-pdf";
 
@@ -54,7 +55,7 @@ test.each<[tool: string, options: Options, extension: string, content: (string |
   ["pdf-to-odt", {}, "odt", [/<text:h [^>]*outline-level="2">.*?Résultats/, 'number-columns-spanned="2"', "13 750,50 €", /<text:list-item>.*?<text:list>.*?nouvelle recherche/, "<text:page-number/>", 'xlink:href="https://example.org/objectifs"']],
   ["pdf-to-excel", { sheets: "one" }, "xlsx", ["<v>13750.5</v>", "<mergeCell ", "Prestation numéro 34", "<v>0.4</v>"]],
   ["pdf-to-ods", { sheets: "one" }, "ods", ['office:value="13750.5"', 'number-columns-spanned="2"', "Prestation numéro 34", 'office:date-value="2026-09-01"']],
-  ["pdf-to-powerpoint", {}, "pptx", ["Rapport annuel 2026", 'gridSpan="2"', "13 750,50 €", "https://example.org/objectifs"]],
+  ["pdf-to-powerpoint", {}, "pptx", [/type="title"[^]*?Rapport annuel 2026/, "Rapport annuel 2026", 'gridSpan="2"', "13 750,50 €", "https://example.org/objectifs"]],
   ["pdf-to-odp", {}, "odp", ["Rapport annuel 2026", 'number-columns-spanned="2"', "13 750,50 €", /(<draw:page .*){3}/s]],
   ["pdf-to-text", {}, "txt", ["\n\n1. Résultats\n\n", "Nord\t12 500,00 €\t13 750,50 €\t10 %", "  ◦ nouvelle recherche"]],
   ["pdf-to-markdown", {}, "md", [/^# Rapport annuel 2026\n/, "## 1. Résultats", "| Nord | 12 500,00 € | 13 750,50 € | 10 % |", "**hausse marquée**", "[objectifs de la suivante](https://example.org/objectifs)", "   - nouvelle recherche"]],
@@ -97,6 +98,15 @@ test.each<[text: string, language: string, number: number | undefined]>([
 ])("reads the number %s in %s", (text, language, number) => {
   const value = readNumber(text, conventionsOf([text], language));
   number === undefined ? expect(value).toBeUndefined() : expect(value!.number).toBeCloseTo(number);
+});
+
+test.each<[text: string, language: string, day: string | undefined, format?: string]>([
+  ["1 mars 2026", "fr", "2026-03-01", "d mmmm yyyy"], ["1er août 2026", "fr", "2026-08-01", "d mmmm yyyy"], ["01 Nov 2026", "en", "2026-11-01", "dd mmm yyyy"], ["12 janv. 2026", "fr", "2026-01-12", "dd mmm yyyy"], ["November 3, 2026", "en", "2026-11-03", "mmmm d, yyyy"],
+  ["3. März 2026", "de", "2026-03-03", "d. mmmm yyyy"], ["5 de mayo de 2026", "es", "2026-05-05", "d mmmm yyyy"], ["31/03/2026", "fr", "2026-03-31", "dd/mm/yyyy"], ["31 février 2026", "fr", undefined], ["5 Marseille 2026", "fr", undefined], ["mars 2026", "fr", undefined],
+])("reads the date %s in %s", (text, language, day, format) => {
+  const date = readDate(text, conventionsOf([text], language));
+  expect(date?.date.toISOString().slice(0, 10)).toBe(day);
+  if (format) expect(date!.format.replace(/^\[.*?\]/, "").replaceAll('"', "")).toBe(format);
 });
 
 test("pictures: every format, and a tall one in several parts", async () => {
@@ -248,4 +258,16 @@ test.each([["slides", false], ["macos", false], ["a text to be read in another w
   if (changed) expect(read(files[0]!.bytes)).toContain("Hello");
   else expect(read(files[0]!.bytes).split(/\s+/)).toEqual(read(bytes).split(/\s+/));
   expect(notes!.some((note) => note.includes("page 1 look the same, but searching"))).toBe(changed);
+});
+
+test("the answer of round buttons is the text of the choice, to a list and back", async () => {
+  const pdf = await PDFDocument.create();
+  const page = pdf.addPage([400, 400]), group = pdf.getForm().createRadioGroup("choice");
+  for (const [index, option] of ["Oui", "Non"].entries()) group.addOptionToPage(option, page, { x: 80 + 40 * index, y: 260, width: 15, height: 15 });
+  group.select("Oui");
+  const read = async (bytes: Uint8Array): Promise<string> => strFromU8((await (await pdfOps["form-to-csv"]!())([{ name: "form.pdf", bytes }], { separator: "comma" }, { progress: () => {} })).files[0]!.bytes);
+  const bytes = new Uint8Array(await pdf.save());
+  expect(await read(bytes)).toContain("form.pdf,Oui");
+  const { files } = await (await pdfOps["fill-from-list"]!())([{ name: "form.pdf", bytes }], { list: { name: "list.csv", bytes: strToU8("choice\nNon\n") } }, { progress: () => {} });
+  expect(await read(files[0]!.bytes)).toContain("form.pdf,Non");
 });
