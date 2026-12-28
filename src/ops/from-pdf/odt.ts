@@ -1,7 +1,7 @@
 import { height, width, type Block, type Box, type Cell, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { Lists, partsOf, settle, sidesOf, stylesOf, type Part, type Place } from "./document";
 import { ALIGN, borderProperties, fontProperties, isRtl, Package, pt, rowCells, xml } from "./opendocument";
-import { documentOp, escapeXml, withPageNumber } from "./shared";
+import { documentOp, escapeXml, localeOf, withPageNumber } from "./shared";
 
 interface More {
   before?: string; // written at the start of the first paragraph
@@ -10,12 +10,18 @@ interface More {
   page?: PageLayout; // whose numbers are written by the program
 }
 
+interface Item {
+  list: number;
+  level: number;
+  content: string;
+}
+
 class Writer {
   readonly file = new Package();
   readonly body: Style;
   readonly titles: Map<number, Style>;
   private readonly lists = new Lists();
-  private readonly last = new Map<string, string>(); // the last part of each list, by its number and level
+  private readonly last = new Map<number, string>(); // the last part of each list
 
   constructor(readonly layout: DocumentLayout) {
     ({ body: this.body, titles: this.titles } = stylesOf(layout));
@@ -25,7 +31,7 @@ class Writer {
     return this.file.style("paragraph", xml("style:paragraph-properties", { "fo:margin-bottom": "0pt", "fo:break-before": cut, ...properties }, tabs), { "style:parent-style-name": parent, "style:master-page-name": master });
   }
 
-  private paragraph(paragraph: Paragraph, place: Place, more: More): string {
+  private paragraph(paragraph: Paragraph, place: Place, more: More): string | Item {
     const { align, tabs, level, list } = paragraph;
     const { before, left, right, first, line, exact } = settle(paragraph, place);
     const { page } = more;
@@ -40,7 +46,6 @@ class Writer {
     const written = xml("text:p", { "text:style-name": style }, content);
     if (!list) return written;
     const item = this.lists.use(paragraph, place.left);
-    const key = `${item.list} ${item.level}`;
     const { found } = this.lists;
     const levels = found[item.list]!.map((one) => {
       const position = xml("style:list-level-properties", { "text:list-level-position-and-space-mode": "label-alignment" }, xml("style:list-level-label-alignment", { "text:label-followed-by": "listtab", "text:list-tab-stop-position": pt(one.left), "fo:text-indent": pt(-one.hanging), "fo:margin-left": pt(one.left) }));
@@ -49,13 +54,25 @@ class Writer {
         : xml("text:list-level-style-number", { ...shared, "style:num-format": { decimal: "1", letter: "a", roman: "i" }[one.format], "style:num-prefix": one.before || undefined, "style:num-suffix": one.after, "text:start-value": one.start }, position);
     });
     this.definitions.set(item.list, xml("text:list-style", { "style:name": `List_${item.list}` }, levels.join("")));
+    return { ...item, content: written };
+  }
+
+  /** Items that follow each other, where deeper ones are in lists of their own. */
+  private items(items: Item[], level = 0): string {
+    const entries: string[] = [];
+    for (let at = 0; at < items.length; ) {
+      const own = items[at]!.level <= level ? items[at++]!.content : "";
+      const deeper = items.slice(at).findIndex((item) => item.level <= level);
+      const end = deeper < 0 ? items.length : at + deeper;
+      entries.push(xml("text:list-item", {}, own + (end > at ? this.items(items.slice(at, end), level + 1) : "")));
+      at = end;
+    }
+    if (level) return xml("text:list", {}, entries.join(""));
+    const { list } = items[0]!;
     const id = `list${this.count++}`;
-    const goesOn = this.last.get(key);
-    this.last.set(key, id);
-    // A deeper item is in a list of its own inside the others.
-    let nested = xml("text:list-item", {}, written);
-    for (let depth = item.level; depth > 0; depth--) nested = xml("text:list-item", {}, xml("text:list", {}, nested));
-    return xml("text:list", { "xml:id": id, "text:style-name": `List_${item.list}`, "text:continue-list": goesOn }, nested);
+    const goesOn = this.last.get(list);
+    this.last.set(list, id);
+    return xml("text:list", { "xml:id": id, "text:style-name": `List_${list}`, "text:continue-list": goesOn }, entries.join(""));
   }
   readonly definitions = new Map<number, string>();
   private count = 0;
@@ -75,7 +92,7 @@ class Writer {
   }
 
   blocks(blocks: Block[], place: Place, more: More = {}): string {
-    return blocks.map((block, index) => {
+    const written = blocks.map((block, index) => {
       const first: More = index ? { page: more.page } : more;
       if (block.kind === "paragraph") return this.paragraph(block, place, first);
       const before = Math.max(0, block.box[1] - place.y);
@@ -90,7 +107,15 @@ class Writer {
       }
       const needed = before > 1 || first.cut || first.master || first.before || (index > 0 && blocks[index - 1]!.kind !== "paragraph");
       return (needed ? this.thin(before - 1, first) : "") + (block.kind === "table" ? this.table(block, place) : this.sideBySide(block, place));
-    }).join("");
+    });
+    const parts: (string | Item[])[] = [];
+    for (const part of written) {
+      const last = parts.at(-1);
+      if (typeof part === "string") parts.push(part);
+      else if (Array.isArray(last) && last[0]!.list === part.list) last.push(part);
+      else parts.push([part]);
+    }
+    return parts.map((part) => (typeof part === "string" ? part : this.items(part))).join("");
   }
 
   private cell(blocks: Block[], box: Box, centered: boolean): string {
@@ -193,7 +218,8 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
     last = { kind, key, name };
   }
   close();
-  const language = layout.language ? { "fo:language": layout.language, "fo:hyphenate": layout.hyphenated ? "true" : "false" } : {};
+  const locale = localeOf(layout.language);
+  const language = { ...(locale && { "fo:language": locale[0], "fo:country": locale[1] }), "fo:hyphenate": layout.hyphenated ? "true" : "false", "fo:hyphenation-remain-char-count": "2", "fo:hyphenation-push-char-count": "2" };
   const standard = xml("style:style", { "style:name": "Standard", "style:family": "paragraph" }, xml("style:text-properties", { ...fontProperties(body, body.size), ...language }));
   const headings = [...titles].map(([level, title]) => xml("style:style", { "style:name": `Heading_20_${level}`, "style:display-name": `Heading ${level}`, "style:family": "paragraph", "style:parent-style-name": "Standard", "style:default-outline-level": level }, xml("style:paragraph-properties", { "fo:keep-with-next": "always" }) + xml("style:text-properties", fontProperties(title, title.size))));
   return file.zip("text", written.join(""), { styles: standard + headings.join(""), automatic: kinds.map((kind) => kind.layout).join(""), master: kinds.map((kind) => kind.master).join("") }, layout.title, [...writer.definitions.values()].join(""));

@@ -26,7 +26,8 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
     left: align === "right" || (align === "center" && !wraps) ? 0 : notable(box[0] - Math.min(0, indent) - place.left),
     right: align === "right" || wraps ? notable(place.right - paragraph.right) : 0,
     first: paragraph.list ? 0 : notable(indent),
-    line: single ? 0 : leading,
+    // A hair less than on the page, so that a text cut in other places does not need one more page.
+    line: single ? 0 : wraps && lines.length > 2 ? 0.985 * leading : leading,
     exact: leading < 1.22 * size,
   };
 }

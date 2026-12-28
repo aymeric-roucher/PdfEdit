@@ -32,6 +32,14 @@ export function readText(file: InputFile, pictures: boolean, progress: (fraction
 }
 
 export const RTL = /[\u0590-\u08ff]/; // Hebrew and Arabic
+const COUNTRIES: Record<string, string> = { en: "US", fr: "FR", es: "ES", de: "DE", it: "IT", pt: "PT", nl: "NL" };
+/** A language with its country, as spelling checkers want it: "fr" gives ["fr", "FR"]. */
+export function localeOf(language: string): [language: string, country: string] | undefined {
+  const [code, country] = language.split(/[-_]/) as [string, string?];
+  const known = country ?? COUNTRIES[code];
+  return known ? [code, known.toUpperCase()] : undefined;
+}
+
 export function base64(bytes: Uint8Array): string {
   let text = "";
   for (let at = 0; at < bytes.length; at += 32768) text += String.fromCharCode(...bytes.subarray(at, at + 32768));

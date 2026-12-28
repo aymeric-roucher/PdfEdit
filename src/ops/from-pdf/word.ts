@@ -6,7 +6,7 @@ import {
 import { height, plain, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { mupdf } from "../../engine/pdf";
 import { Lists, partsOf, settle, sidesOf, stylesOf, type Place } from "./document";
-import { documentOp, RTL, sizeOf, withPageNumber } from "./shared";
+import { documentOp, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
 const hex = (color: string): string => color.slice(1);
@@ -231,11 +231,12 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
   const titles = [...writer.titles].map(([level, { font, size, bold, italic, color }]) => {
     return [`heading${level}`, { run: { font, size: Math.round(2 * size), bold, italics: italic, color: hex(color) }, paragraph: { keepNext: true } }];
   });
+  const locale = localeOf(layout.language);
   const document = new Document({
     title: layout.title || undefined, creator: layout.author || undefined,
     background: background ? { color: hex(background) } : undefined,
     hyphenation: { autoHyphenation: layout.hyphenated },
-    styles: { default: { document: { run: { language: layout.language ? { value: layout.language } : undefined, font: writer.body.font, size: Math.round(writer.body.size * 2), color: hex(writer.body.color) } }, ...Object.fromEntries(titles) } },
+    styles: { default: { document: { run: { language: locale && { value: locale.join("-") }, font: writer.body.font, size: Math.round(writer.body.size * 2), color: hex(writer.body.color) } }, ...Object.fromEntries(titles) } },
     numbering: { config: writer.numbering() },
     sections: sections.map(({ options, children }) => ({ ...options, children })),
   });

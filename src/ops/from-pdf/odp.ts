@@ -24,7 +24,7 @@ export const odp = documentOp({ extension: "odp", type: "application/vnd.oasis.o
       if (!item.angle) return xml("draw:frame", { "draw:style-name": look, ...place }, content);
       // Turned around its top left corner, then put where that corner goes.
       const up = item.angle < 0;
-      const [across, down] = [height(box) * slide.scale, width(box) * slide.scale];
+      const [across, down] = [1.08 * height(box) * slide.scale, width(box) * slide.scale];
       const corner = [slide.left + (up ? box[0] : box[2]) * slide.scale, slide.top + (up ? box[3] : box[1]) * slide.scale] as const;
       return xml("draw:frame", { "draw:style-name": look, "svg:width": pt(across), "svg:height": pt(down), "draw:transform": `rotate(${((-item.angle * Math.PI) / 180).toFixed(4)}) translate(${pt(corner[0])} ${pt(corner[1])})` }, content);
     });
@@ -71,7 +71,7 @@ function tableOf(file: Package, table: Table, scale: number): string {
       const side = (space: number): string => pt(Math.max(0, Math.min(8, space - 1)) * scale);
       const [left, right] = [Math.min(...paragraphs.map((own) => own.box[0])) - cell.box[0], cell.box[2] - Math.max(...paragraphs.map((own) => own.box[2]))];
       const align = paragraphs[0]?.align ?? "left";
-      const look = file.style("table-cell", xml("style:graphic-properties", { ...(cell.fill ? { "draw:fill": "solid", "draw:fill-color": cell.fill } : { "draw:fill": "none" }), "draw:textarea-vertical-align": "middle", "fo:padding-top": "0pt", "fo:padding-bottom": "0pt", "fo:padding-left": align === "left" ? side(left) : "0pt", "fo:padding-right": align === "right" ? side(right) : "0pt" }) + xml("style:paragraph-properties", borderProperties(cell.borders)));
+      const look = file.style("table-cell", xml("loext:graphic-properties", { ...(cell.fill ? { "draw:fill": "solid", "draw:fill-color": cell.fill } : { "draw:fill": "none" }), "draw:textarea-vertical-align": "middle", "fo:padding-top": "0pt", "fo:padding-bottom": "0pt", "fo:padding-left": align === "left" ? side(left) : "0pt", "fo:padding-right": align === "right" ? side(right) : "0pt" }) + xml("style:table-cell-properties", { "fo:background-color": cell.fill, "style:vertical-align": "middle" }) + xml("style:paragraph-properties", borderProperties(cell.borders)));
       return xml("table:table-cell", { "table:style-name": look, "table:number-columns-spanned": cell.columnSpan > 1 ? cell.columnSpan : undefined, "table:number-rows-spanned": cell.rowSpan > 1 ? cell.rowSpan : undefined }, texts(file, paragraphs, scale));
     });
     return xml("table:table-row", { "table:style-name": file.style("table-row", xml("style:table-row-properties", { "style:row-height": pt(row.tall) })) }, cells.join(""));
