@@ -1,0 +1,234 @@
+import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check, CheckSquare, Circle, CircleDot, Copy, CopyPlus, Droplet, Eraser, FormInput, Highlighter, Image as ImageIcon, Italic, Link2, List, ListChecks, Minus, MoreHorizontal, MousePointer2, MoveUpRight, PenLine, Plus, Search, Shapes, ShieldOff, Signature, Square, Stamp, StickyNote, Strikethrough, TextSelect, Trash2, Type, Underline, X, type LucideIcon } from "lucide-react";
+import { useRef } from "react";
+import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
+import type { Editor, ToolName } from "./store";
+
+interface Entry {
+  tool: ToolName;
+  name: string;
+  icon: LucideIcon;
+  group: ToolName[]; // the tools that it stands for
+}
+
+const MARKERS: ToolName[] = ["highlight", "underline", "strike"], SHAPES: ToolName[] = ["rectangle", "ellipse", "line", "arrow"], FILLING: ToolName[] = ["fill", "check", "cross", "dot", "date"];
+const FORMS: ToolName[] = ["form-text", "form-check", "form-radio", "form-combo", "form-list", "form-date", "form-signature"];
+const MAIN: Entry[] = [
+  { tool: "edit", name: "Edit", icon: MousePointer2, group: ["edit"] },
+  { tool: "text", name: "Text", icon: Type, group: ["text"] },
+  { tool: "image", name: "Image", icon: ImageIcon, group: ["image"] },
+  { tool: "sign", name: "Sign", icon: Signature, group: ["sign", "place"] },
+  { tool: "highlight", name: "Highlight", icon: Highlighter, group: MARKERS },
+  { tool: "pen", name: "Draw", icon: PenLine, group: ["pen"] },
+  { tool: "rectangle", name: "Shapes", icon: Shapes, group: SHAPES },
+];
+const MORE: Entry[] = [
+  { tool: "fill", name: "Check marks and dates", icon: CheckSquare, group: FILLING },
+  { tool: "cover", name: "Whiteout", icon: Eraser, group: ["cover"] },
+  { tool: "note", name: "Note", icon: StickyNote, group: ["note"] },
+  { tool: "stamp", name: "Stamp", icon: Stamp, group: ["stamp"] },
+  { tool: "link", name: "Links", icon: Link2, group: ["link"] },
+  { tool: "form-text", name: "Form fields", icon: FormInput, group: FORMS },
+  { tool: "redact", name: "Redact", icon: ShieldOff, group: ["redact", "redact-text"] },
+];
+
+/** Buttons do not take the cursor out of the text being typed. */
+const keepFocus = (event: React.PointerEvent | React.MouseEvent) => event.preventDefault();
+
+export function ToolBar({ editor }: { editor: Editor }) {
+  const { tool, panel } = editor, hidden = MORE.find(({ group }) => group.includes(tool));
+  const button = ({ tool: name, name: words, icon: Icon, group }: Entry) => (
+    <button key={name} type="button" className="tool-button" aria-pressed={group.includes(tool)} onClick={() => editor.choose(name)}><Icon aria-hidden /><span>{words}</span></button>
+  );
+  return (
+    <nav className="tool-bar" aria-label="Tools">
+      {MAIN.map(button)}
+      {hidden && button(hidden)}
+      <button type="button" className="tool-button" aria-expanded={panel === "more"} aria-haspopup="menu" onClick={() => editor.set({ panel: panel === "more" ? "" : "more" })}><MoreHorizontal aria-hidden /><span>More</span></button>
+    </nav>
+  );
+}
+
+export function MoreMenu({ editor }: { editor: Editor }) {
+  return (
+    <>
+      <div className="backdrop" onClick={() => editor.set({ panel: "" })} />
+      <div className="more-menu" role="menu">
+        {MORE.map(({ tool, name, icon: Icon }) => <button key={tool} type="button" role="menuitem" onClick={() => editor.choose(tool)}><Icon aria-hidden /> {name}</button>)}
+        <button type="button" role="menuitem" onClick={() => editor.set({ panel: "find" })}><Search aria-hidden /> Find and replace</button>
+      </div>
+    </>
+  );
+}
+
+const COLORS: [string, string][] = [["#1f1d1a", "Black"], ["#1f4e8c", "Blue"], ["#c0392b", "Red"], ["#1f7a4d", "Green"], ["#d97a1d", "Orange"], ["#ffffff", "White"]];
+const MARKER_COLORS: [string, string][] = [["#ffd84d", "Yellow"], ["#9be39b", "Green"], ["#8fd3ff", "Blue"], ["#ffb3b8", "Pink"], ["#ffc48a", "Orange"]];
+
+function Colors({ value, onChange, colors = COLORS, label = "Color" }: { value: string; onChange: (color: string) => void; colors?: [string, string][]; label?: string }) {
+  return (
+    <span className="colors" role="group" aria-label={label}>
+      {colors.map(([color, name]) => <button key={color} type="button" className="swatch" aria-label={name} title={name} aria-pressed={value === color} style={{ "--swatch": color } as React.CSSProperties} onMouseDown={keepFocus} onClick={() => onChange(color)} />)}
+      <label className="swatch other" title="Another color" aria-pressed={!colors.some(([color]) => color === value)} style={{ "--swatch": value || "transparent" } as React.CSSProperties}><Plus aria-hidden /><input type="color" aria-label="Another color" value={value || "#ffffff"} onChange={(event) => onChange(event.target.value)} /></label>
+    </span>
+  );
+}
+
+function Toggle({ on, label, icon: Icon, onClick }: { on: boolean; label: string; icon: LucideIcon; onClick: () => void }) {
+  return <button type="button" className="icon" aria-label={label} title={label} aria-pressed={on} onMouseDown={keepFocus} onClick={onClick}><Icon aria-hidden /></button>;
+}
+
+const Action = ({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) => (
+  <button type="button" className="action" onMouseDown={keepFocus} onClick={onClick}><Icon aria-hidden /> <span>{label}</span></button>
+);
+
+function Width({ value, onChange }: { value: number; onChange: (width: number) => void }) {
+  return <label className="width">Width <input type="range" min={0.5} max={12} step={0.5} value={value} onChange={(event) => onChange(Number(event.target.value))} /></label>;
+}
+
+const SITE_FONTS: [string, string][] = [["LiberationSans", "Arial"], ["LiberationSerif", "Times"], ["LiberationMono", "Courier"], ["Carlito", "Calibri"], ["Caladea", "Cambria"], ["Gelasio", "Georgia"], ["Caveat", "Handwriting"], ["DancingScript", "Brush"], ["GreatVibes", "Calligraphy"]];
+const familyOf = (font: string): string => /^site:(.+)-/.exec(font)?.[1] ?? "";
+
+function Size({ value, onChange }: { value: number; onChange: (size: number) => void }) {
+  const rounded = Math.round(value * 10) / 10;
+  return (
+    <span className="size">
+      <button type="button" className="icon" aria-label="Smaller" onMouseDown={keepFocus} onClick={() => onChange(Math.max(1, Math.ceil(value) - 1))}><Minus aria-hidden /></button>
+      <input key={rounded} type="number" aria-label="Size" min={1} max={400} step={0.5} defaultValue={rounded} onChange={(event) => { const size = Number(event.target.value); if (size >= 4 && size <= 400) onChange(size); }} />
+      <button type="button" className="icon" aria-label="Larger" onMouseDown={keepFocus} onClick={() => onChange(Math.floor(value) + 1)}><Plus aria-hidden /></button>
+    </span>
+  );
+}
+
+function TextOptions({ editor, block }: { editor: Editor; block: TextBlock | null }) {
+  const style = (block && editor.currentStyle()) || editor.look.text, own = familyOf(style.font) ? null : style.name;
+  const info = editor.fonts.ready.get(style.font), bold = info?.bold ?? style.font.includes("Bold"), italic = info?.italic ?? style.font.includes("Italic");
+  const fonts = () => [...editor.fonts.ready].filter(([id]) => id.startsWith("doc:"));
+  const setFont = async (font: string) => {
+    const { name } = await editor.engine.editFontInfo(editor.key, font);
+    if (block) await editor.style((before) => ({ ...before, font, name })); else editor.setLook({ text: { ...style, font, name } });
+  };
+  const variant = async (heavy: boolean, slanted: boolean) => {
+    if (!block) { await setFont(await editor.engine.editVariant(editor.key, style.font, heavy, slanted)); return; }
+    await editor.style(async (before) => {
+      const { bold: wasBold, italic: wasItalic } = await editor.engine.editFontInfo(editor.key, before.font);
+      const font = await editor.engine.editVariant(editor.key, before.font, heavy === bold ? wasBold : heavy, slanted === italic ? wasItalic : slanted);
+      return { ...before, font, name: (await editor.engine.editFontInfo(editor.key, font)).name, stroke: heavy ? before.stroke : 0 };
+    });
+  };
+  const setColor = (color: string) => (block ? void editor.style((before) => ({ ...before, color, underline: before.underline && { ...before.underline, color } })) : editor.setLook({ text: { ...style, color } }));
+  const underline = () => void editor.style((before) => ({ ...before, underline: style.underline ? null : { place: 0.13 * before.size, width: 0.06 * before.size, color: before.color } }));
+  const align = (to: TextBlock["align"]) => {
+    const { fragments } = block!, left = Math.min(...fragments.map(({ xs }) => xs[0]!)), right = Math.max(...fragments.map((fragment) => fragment.right));
+    void editor.relay(editor.selected ?? editor.typing!, { align: to, indent: 0, ...(block!.wraps ? {} : { left, right: right + 0.5 }) });
+  };
+  return (
+    <>
+      <select aria-label="Font" className="font" value={own ? style.font : familyOf(style.font)} onChange={(event) => void setFont(event.target.value.startsWith("doc:") ? event.target.value : `site:${event.target.value}-Regular`)}>
+        {block && fonts().length > 0 && <optgroup label="In this PDF">{fonts().map(([id, { name }]) => <option key={id} value={id}>{name}</option>)}</optgroup>}
+        <optgroup label="Other fonts">{SITE_FONTS.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</optgroup>
+      </select>
+      <Size value={style.size} onChange={(size) => (block ? void editor.resize(size) : editor.setLook({ text: { ...style, size } }))} />
+      <span className="toggles">
+        <Toggle on={bold} label="Bold" icon={Bold} onClick={() => void variant(!bold, italic)} />
+        <Toggle on={italic} label="Italic" icon={Italic} onClick={() => void variant(bold, !italic)} />
+        {block && <Toggle on={Boolean(style.underline)} label="Underline" icon={Underline} onClick={underline} />}
+      </span>
+      <Colors value={style.color} onChange={setColor} />
+      {block && (
+        <>
+          <span className="toggles">{([["left", "Align left", AlignLeft], ["center", "Center", AlignCenter], ["right", "Align right", AlignRight], ["justify", "Justify", AlignJustify]] as const).map(([to, label, icon]) => <Toggle key={to} on={block.align === to} label={label} icon={icon} onClick={() => align(to)} />)}</span>
+          <label className="background" title="Background"><Droplet aria-hidden /><input type="color" aria-label="Background color" value={block.background || "#ffffff"} onChange={(event) => editor.change(editor.selected ?? editor.typing!, { ...block, background: event.target.value }, "background")} />{block.background && <button type="button" className="icon" aria-label="No background" onMouseDown={keepFocus} onClick={() => editor.change(editor.selected ?? editor.typing!, { ...block, background: "" })}><X aria-hidden /></button>}</label>
+        </>
+      )}
+    </>
+  );
+}
+
+function FieldOptions({ editor, field }: { editor: Editor; field: FieldObject }) {
+  const place = editor.selected!, change = (next: Partial<FieldObject>) => editor.change(place, { ...field, ...next }, `field ${place.id}`);
+  const taken = field.type !== "radio" && Object.entries(editor.objects(place.page)).some(([id, other]) => id !== place.id && other.kind === "field" && other.name === field.name);
+  return (
+    <>
+      <label className="named">{field.type === "radio" ? "Question" : "Name"} <input type="text" value={field.name} onChange={(event) => event.target.value.trim() && change({ name: event.target.value })} /></label>
+      {taken && <small className="error">Another field has this name</small>}
+      {field.type === "radio" && <label className="named">Choice <input type="text" value={field.choice} onChange={(event) => event.target.value.trim() && change({ choice: event.target.value })} /></label>}
+      {(field.type === "combo" || field.type === "list") && <label className="named">Choices, one per line <textarea rows={2} defaultValue={field.options.join("\n")} onChange={(event) => change({ options: event.target.value.split("\n").map((line) => line.trim()).filter(Boolean) })} /></label>}
+      {field.type === "text" && <label className="ticked"><input type="checkbox" checked={field.multiline} onChange={(event) => change({ multiline: event.target.checked })} /> Several lines</label>}
+      <label className="ticked"><input type="checkbox" checked={field.required} onChange={(event) => change({ required: event.target.checked })} /> Required</label>
+    </>
+  );
+}
+
+function PictureInput({ onFile, label, primary = false }: { onFile: (file: File) => void; label: string; primary?: boolean }) {
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <button type="button" className={primary ? "button primary" : "action"} onClick={() => input.current!.click()}><ImageIcon aria-hidden /> <span>{label}</span></button>
+      <input ref={input} type="file" hidden accept="image/*" data-testid="picture-input" onChange={(event) => { const [file] = event.target.files!; event.target.value = ""; if (file) onFile(file); }} />
+    </>
+  );
+}
+
+const canRepeat = ({ kind }: EditorObject): boolean => ["text", "picture", "ink", "stamp", "symbol", "shape", "cover"].includes(kind);
+
+/** What can be changed in the selected object. */
+function ObjectOptions({ editor, object }: { editor: Editor; object: EditorObject }) {
+  const place = editor.selected ?? editor.typing!, set = (next: Partial<EditorObject>, merge = "") => editor.change(place, { ...object, ...next } as EditorObject, merge && `${merge} ${place.id}`);
+  return (
+    <>
+      {object.kind === "text" && <TextOptions editor={editor} block={object} />}
+      {object.kind === "picture" && <PictureInput label="Replace" onFile={(file) => void editor.replacePicture(file)} />}
+      {(object.kind === "shape" || object.kind === "ink") && <><Colors value={object.color} onChange={(color) => set({ color }, "color")} /><Width value={object.width} onChange={(width) => set({ width }, "width")} /></>}
+      {object.kind === "shape" && (object.shape === "rectangle" || object.shape === "ellipse") && <label className="ticked"><input type="checkbox" checked={Boolean(object.fill)} onChange={(event) => set({ fill: event.target.checked ? object.color : "" })} /> Filled</label>}
+      {object.kind === "mark" && <Colors value={object.color} colors={object.mark === "highlight" ? MARKER_COLORS : COLORS} onChange={(color) => set({ color }, "color")} />}
+      {(object.kind === "symbol" || object.kind === "stamp" || object.kind === "cover") && <Colors value={object.color} onChange={(color) => set({ color }, "color")} />}
+      {(object.kind === "note" || (object.kind === "annotation" && object.type !== "Stamp")) && <label className="named note-text">Note <textarea rows={2} autoFocus={object.kind === "note"} value={object.text} onChange={(event) => set({ text: event.target.value }, "note")} /></label>}
+      {object.kind === "link" && (
+        <>
+          <label className="named">Address <input type="text" inputMode="url" autoFocus placeholder="https://" value={object.url} onChange={(event) => set({ url: event.target.value }, "url")} /></label>
+          <label className="named short">or page <input type="number" min={1} max={editor.sizes.length} value={object.url ? "" : object.page + 1} onChange={(event) => { const page = Number(event.target.value); if (page >= 1 && page <= editor.sizes.length) set({ url: "", page: page - 1 }); }} /></label>
+        </>
+      )}
+      {object.kind === "field" && editor.tool.startsWith("form-") && <FieldOptions editor={editor} field={object} />}
+      <span className="end">
+        {canRepeat(object) && editor.sizes.length > 1 && <Action icon={CopyPlus} label="On every page" onClick={() => editor.toEveryPage()} />}
+        {(canRepeat(object) || object.kind === "field") && <Action icon={Copy} label="Duplicate" onClick={() => void editor.duplicate()} />}
+        <Action icon={Trash2} label="Delete" onClick={() => editor.remove()} />
+      </span>
+    </>
+  );
+}
+
+function Choices({ editor, tools }: { editor: Editor; tools: [ToolName, string, LucideIcon][] }) {
+  return <span className="choices-row" role="group">{tools.map(([tool, name, Icon]) => <button key={tool} type="button" className="action" aria-pressed={editor.tool === tool} onClick={() => editor.choose(tool)}><Icon aria-hidden /> <span>{name}</span></button>)}</span>;
+}
+
+const STAMPS = ["APPROVED", "DRAFT", "CONFIDENTIAL", "PAID", "FINAL", "COPY", "VOID", "URGENT"];
+
+/** What the tool in hand does, and how. */
+function ToolOptions({ editor }: { editor: Editor }) {
+  const { tool, look } = editor, fingers = matchMedia("(pointer: coarse)").matches, click = fingers ? "Tap" : "Click";
+  if (tool === "edit") return <span className="hint">{click} any text to change it, or a field to fill it.</span>;
+  if (tool === "text") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} where to write.</span></>;
+  if (tool === "image") return <><PictureInput primary label="Choose a picture" onFile={(file) => void editor.addPicture(file)} /><span className="hint">{fingers ? "It goes on the page you see." : "Or paste it, or drop it on a page."}</span></>;
+  if (tool === "place") return <span className="hint">{click} where to put it.</span>;
+  if (tool === "sign") return <Action icon={Signature} label="Choose a signature" onClick={() => editor.set({ panel: "sign" })} />;
+  if (tool === "pen") return <><Colors value={look.ink} onChange={(ink) => editor.setLook({ ink })} /><Width value={look.width} onChange={(width) => editor.setLook({ width })} /></>;
+  if (MARKERS.includes(tool)) return <><Choices editor={editor} tools={[["highlight", "Highlight", Highlighter], ["underline", "Underline", Underline], ["strike", "Strike out", Strikethrough]]} /><Colors colors={tool === "highlight" ? MARKER_COLORS : COLORS} value={tool === "highlight" ? look.marker : look.shape} onChange={(color) => editor.setLook(tool === "highlight" ? { marker: color } : { shape: color })} /></>;
+  if (SHAPES.includes(tool)) return <><Choices editor={editor} tools={[["rectangle", "Rectangle", Square], ["ellipse", "Ellipse", Circle], ["line", "Line", Minus], ["arrow", "Arrow", MoveUpRight]]} /><Colors value={look.shape} onChange={(shape) => editor.setLook({ shape, fill: look.fill && shape })} /><Width value={look.width} onChange={(width) => editor.setLook({ width })} />{(tool === "rectangle" || tool === "ellipse") && <label className="ticked"><input type="checkbox" checked={Boolean(look.fill)} onChange={(event) => editor.setLook({ fill: event.target.checked ? look.shape : "" })} /> Filled</label>}</>;
+  if (FILLING.includes(tool)) return <><Choices editor={editor} tools={[["fill", "Fields", FormInput], ["text", "Text", Type], ["check", "Check", Check], ["cross", "Cross", X], ["dot", "Dot", CircleDot], ["date", "Date", Calendar], ["sign", "Sign", Signature]]} />{tool === "fill" && <span className="hint">{click} a field to fill it. If there are none, write anywhere.</span>}</>;
+  if (tool === "cover") return <span className="hint">Drag over what to cover. To really remove it from the file, <button type="button" className="as-link" onClick={() => editor.choose("redact")}>redact it</button>.</span>;
+  if (tool === "note") return <><Colors colors={MARKER_COLORS} value={look.note} onChange={(note) => editor.setLook({ note })} /><span className="hint">{click} where to leave a note.</span></>;
+  if (tool === "stamp") return <><label className="named">Stamp <input type="text" list="stamps" value={look.stamp} onChange={(event) => editor.setLook({ stamp: event.target.value })} /><datalist id="stamps">{STAMPS.map((stamp) => <option key={stamp} value={stamp} />)}</datalist></label><Colors value={look.shape} onChange={(shape) => editor.setLook({ shape })} /><span className="hint">{click} where to stamp.</span></>;
+  if (tool === "link") return <span className="hint">Drag over a zone to make a link, or {click.toLowerCase()} a link to change it.</span>;
+  if (FORMS.includes(tool)) return <><Choices editor={editor} tools={[["form-text", "Text", FormInput], ["form-check", "Check box", CheckSquare], ["form-radio", "Choice", CircleDot], ["form-combo", "Dropdown", List], ["form-list", "List", ListChecks], ["form-date", "Date", Calendar], ["form-signature", "Signature", Signature]]} /><span className="hint">{click} or drag where the field goes.</span></>;
+  return <><Choices editor={editor} tools={[["redact", "Zone", Square], ["redact-text", "Text", TextSelect]]} /><Action icon={Search} label="Find words" onClick={() => editor.set({ panel: "redact-find" })} /><span className="hint">Black zones are removed from the file when you save.</span></>;
+}
+
+export function OptionBar({ editor }: { editor: Editor }) {
+  const object = editor.object(editor.selected ?? editor.typing);
+  return (
+    <div className={`option-bar ${object ? "for-object" : ""}`} role="toolbar" aria-label={object ? "Selected object" : "Options"} onPointerDown={(event) => { if (!(event.target as Element).closest("input, select, textarea, label")) keepFocus(event); }}>
+      {object && !(object.kind === "field" && !editor.tool.startsWith("form-")) ? <ObjectOptions editor={editor} object={object} /> : <ToolOptions editor={editor} />}
+    </div>
+  );
+}

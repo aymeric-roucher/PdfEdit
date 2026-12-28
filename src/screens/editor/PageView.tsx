@@ -1,0 +1,371 @@
+import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, stampText, symbolPath, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
+import { canMove, canResize, frameOf, keepsShape, lettersOf, move, reframe, selectText } from "./objects";
+import type { Editor, Place, ToolName } from "./store";
+import { TextBoxElement } from "./text";
+
+const toSvg = (path: Segment[]): string => path.map(([name, ...values]) => name + values.map((value) => +value.toFixed(2)).join(" ")).join("");
+const DRAGGED: ToolName[] = ["pen", "highlight", "underline", "strike", "rectangle", "ellipse", "line", "arrow", "cover", "link", "redact", "redact-text"];
+export const isDrawing = (tool: ToolName): boolean => DRAGGED.includes(tool) || tool.startsWith("form-");
+
+function Letters({ editor, block, fragments }: { editor: Editor; block: TextBlock; fragments: Fragment[] }) {
+  const { x, y, w, h } = extentOf(block);
+  return (
+    <g transform={block.angle ? `rotate(${block.angle})` : undefined}>
+      {block.background && <rect x={x - 2} y={y} width={w + 4} height={h} fill={block.background} />}
+      {fragments.map(({ text, xs, right, line, style }, index) => {
+        const baseline = block.baseline + line * block.leading, { underline } = style;
+        return (
+          <g key={index} opacity={style.opacity}>
+            <text x={xs.join(" ")} y={baseline - style.rise} fontFamily={editor.fonts.css(style.font)} fontSize={style.size} fill={style.color} stroke={style.stroke ? style.color : undefined} strokeWidth={style.stroke || undefined}>{text}</text>
+            {underline && text.trim() && <rect x={xs[0]} y={baseline + underline.place - underline.width / 2} width={(text.endsWith(" ") ? xs[text.trimEnd().length]! : right) - xs[0]!} height={underline.width} fill={underline.color} />}
+          </g>
+        );
+      })}
+    </g>
+  );
+}
+
+function OriginalPicture({ editor, place, box: { x, y, w, h } }: { editor: Editor; place: Place; box: Box }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    let made = "";
+    void editor.engine.editPicture(editor.key, place.page, place.id, 3).then((bytes) => { made = URL.createObjectURL(new Blob([bytes as BlobPart])); setUrl(made); });
+    return () => URL.revokeObjectURL(made);
+  }, [editor, place.page, place.id]);
+  return url ? <image href={url} x={x} y={y} width={w} height={h} preserveAspectRatio="none" /> : null;
+}
+
+/** An object as it will be in the PDF. */
+export function Shown({ editor, place, object }: { editor: Editor; place: Place; object: EditorObject }) {
+  switch (object.kind) {
+    case "text": {
+      const before = editor.original(place), kept = before?.kind === "text" ? keptLines(before, object) : new Set<number>();
+      return <Letters editor={editor} block={object} fragments={object.fragments.filter(({ line }) => !kept.has(line))} />;
+    }
+    case "picture": {
+      const { box: { x, y, w, h }, image } = object, picture = editor.pictures[image];
+      return picture ? <image href={picture.url} x={x} y={y} width={w} height={h} preserveAspectRatio="none" /> : <OriginalPicture editor={editor} place={place} box={object.box} />;
+    }
+    case "shape": {
+      const { shape, color, fill, width, opacity } = object, ends = object.points as [[number, number], [number, number]];
+      const path = shape === "rectangle" ? rectangle(boxOf(ends)) : shape === "ellipse" ? ellipse(boxOf(ends)) : shape === "arrow" ? arrowPath(ends, width) : ([["M", ...ends[0]], ["L", ...ends[1]]] as Segment[]);
+      return <path d={toSvg(path)} stroke={color} strokeWidth={width} fill={(shape === "rectangle" || shape === "ellipse") && fill ? fill : "none"} opacity={opacity} />;
+    }
+    case "ink": return <path d={object.strokes.map((stroke) => toSvg(smooth(stroke))).join("")} stroke={object.color} strokeWidth={object.width} opacity={object.opacity} fill="none" strokeLinecap="round" strokeLinejoin="round" />;
+    case "mark": return <>{object.areas.map(({ x, y, w, h }, index) => (object.mark === "highlight"
+      ? <path key={index} style={{ mixBlendMode: "multiply" }} fill={object.color} d={`M${x} ${y + h}C${x - 0.236 * h} ${y + 0.764 * h} ${x - 0.236 * h} ${y + 0.236 * h} ${x} ${y}L${x + w} ${y}C${x + w + 0.236 * h} ${y + 0.236 * h} ${x + w + 0.236 * h} ${y + 0.764 * h} ${x + w} ${y + h}Z`} />
+      : <path key={index} stroke={object.color} strokeWidth={h / 16} d={`M${x} ${y + (object.mark === "underline" ? 6 / 7 : 4 / 7) * h}h${w}`} />))}</>;
+    case "symbol": { const { path, width } = symbolPath(object); return <path d={toSvg(path)} fill={width ? "none" : object.color} stroke={width ? object.color : "none"} strokeWidth={width} strokeLinecap="round" strokeLinejoin="round" />; }
+    case "cover": { const { x, y, w, h } = object.box; return <rect x={x} y={y} width={w} height={h} fill={object.color} />; }
+    case "note": { const { x, y, w, h } = object.box; return <g><rect x={x} y={y} width={w} height={h} rx={2} fill={object.color} stroke="#00000055" strokeWidth={0.8} /><path d={`M${x + 4} ${y + 6}h${w - 8}M${x + 4} ${y + 10}h${w - 8}M${x + 4} ${y + 14}h${w - 12}`} stroke="#000000aa" strokeWidth={1.2} /></g>; }
+    case "stamp": {
+      const { box: { x, y, w, h }, color } = object, line = 0.07 * h, words = stampText(object);
+      return <g><rect x={x + line} y={y + line} width={w - 2 * line} height={h - 2 * line} fill="none" stroke={color} strokeWidth={line} strokeLinejoin="round" /><Letters editor={editor} block={words} fragments={words.fragments} /></g>;
+    }
+    case "redact": return <>{object.areas.map(({ x, y, w, h }, index) => <rect key={index} x={x} y={y} width={w} height={h} className="zone" />)}</>;
+    case "link": return <>{object.areas.map(({ x, y, w, h }, index) => <rect key={index} x={x} y={y} width={w} height={h} className="link-zone" />)}</>;
+    case "annotation": { const { x, y, w, h } = object.box; return <rect x={x} y={y} width={w} height={h} fill="transparent" />; }
+    case "field": return null;
+  }
+}
+
+/** A text to click and type in. It is invisible until it is edited: the image of the page shows it. */
+const TextBox = memo(function TextBox({ editor, place, block, open, active }: { editor: Editor; place: Place; block: TextBlock; open: boolean; active: boolean }) {
+  const host = useRef<HTMLDivElement>(null), element = useRef<TextBoxElement | null>(null);
+  const typing = editor.typing?.id === place.id;
+
+  useLayoutEffect(() => {
+    if (element.current?.block === block) return; // it comes from here
+    const before = element.current, focused = before && document.activeElement === before.box, made = new TextBoxElement(editor.fonts, block);
+    const range = editor.range, { box } = made;
+    element.current = made;
+    editor.boxes.set(place.id, made);
+    box.contentEditable = active ? "plaintext-only" : "false";
+    box.spellcheck = false;
+    box.dataset.text = place.id;
+    box.setAttribute("role", "textbox");
+    box.setAttribute("aria-multiline", "true");
+    box.setAttribute("aria-label", "Text of the page");
+    listen(made);
+    host.current!.replaceChildren(made.area);
+    if (focused) { box.focus({ preventScroll: true }); if (range) made.select(...range); }
+  }, [block]);
+
+  function listen(made: TextBoxElement): void {
+    const { box } = made;
+    box.addEventListener("focus", () => editor.set({ typing: place, selected: place, range: null }));
+    box.addEventListener("blur", () => {
+      if (element.current !== made) return; // it was replaced while typing
+      const now = editor.object(place);
+      if (editor.typing?.id === place.id) editor.set({ typing: null });
+      if (now?.kind === "text" && now.spans && !now.spans.some(({ text }) => text.trim())) { editor.change(place, null, `type ${place.id}`); editor.set({ selected: null }); }
+    });
+    box.addEventListener("keydown", (event) => { if (event.key === "Escape") { event.stopPropagation(); box.blur(); } });
+    box.addEventListener("beforeinput", (event) => { if (event.inputType === "historyUndo" || event.inputType === "historyRedo") event.preventDefault(); });
+    box.addEventListener("input", () => {
+      made.settle();
+      editor.typed(place, made);
+      void checkLetters(made);
+    });
+  }
+
+  /** Letters that the font does not have are drawn by the closest one, and the person is told. */
+  async function checkLetters(made: TextBoxElement): Promise<void> {
+    const messages: string[] = [];
+    let changed = false;
+    for (const { text, style } of made.spans()) {
+      const before = editor.fonts.ready.get(style.font), font = await editor.fonts.load(style.font, text);
+      changed ||= before !== font;
+      const letters = [...new Set(text)].filter((letter) => letter.trim() && !/\p{Cf}|\p{M}/u.test(letter)), none = letters.filter((letter) => !font.all.includes(letter));
+      if (none.length) { made.remove(new Set(none)); changed = true; messages.push(`“${none.join("")}” cannot be written in a PDF.`); }
+      const missing = letters.filter((letter) => !font.own.includes(letter) && !none.includes(letter));
+      if (missing.length) messages.push(`This PDF does not have “${missing.join("")}” in ${style.name}: ${font.substitute} draws it instead.`);
+    }
+    if (changed && element.current === made) editor.typed(place, made);
+    const message = messages.join(" ");
+    if (message !== editor.message) editor.set({ message });
+  }
+
+  useEffect(() => { if (element.current) element.current.box.contentEditable = active ? "plaintext-only" : "false"; }, [active]);
+  useEffect(() => { if (typing && element.current && document.activeElement !== element.current.box) element.current.box.focus({ preventScroll: true }); }, [typing]);
+  useEffect(() => () => { editor.boxes.delete(place.id); }, []);
+  return <div ref={host} className={`text-host ${open ? "open" : ""} ${active ? "active" : ""}`} />;
+});
+
+function Field({ editor, place, field, active, changed }: { editor: Editor; place: Place; field: FieldObject; active: boolean; changed: boolean }) {
+  const { type, name, box, options, choice, readOnly, required, multiline, maxLength } = field, value = editor.value(name, place.page);
+  const style = { left: `calc(var(--pt) * ${box.x})`, top: `calc(var(--pt) * ${box.y})`, width: `calc(var(--pt) * ${box.w})`, height: `calc(var(--pt) * ${box.h})`, "--size": field.size || Math.min(12, 0.7 * box.h) };
+  const fill = (next: string) => editor.commit({}, { [name]: next }, `field ${name}`);
+  const common = { style, disabled: !active || readOnly, "aria-label": name, "aria-required": required, title: name, "data-field": name, className: `field-box ${type} ${changed ? "changed" : ""} ${required && !value ? "required" : ""}` };
+  if (type === "check") return <input type="checkbox" {...common} checked={value === choice} onChange={(event) => fill(event.target.checked ? choice : "")} />;
+  if (type === "radio") return <input type="radio" {...common} name={`${editor.key} ${name}`} checked={value === choice} onChange={() => fill(choice)} />;
+  if (type === "combo" || type === "list") return <select {...common} size={type === "list" ? Math.max(2, options.length) : undefined} value={value} onChange={(event) => fill(event.target.value)}>{!options.includes("") && <option value="" />}{options.map((option) => <option key={option}>{option}</option>)}</select>;
+  if (type === "signature") return <button type="button" {...common} onClick={() => editor.set({ panel: "sign", pending: null, selected: null })}>Sign here</button>;
+  if (type === "button") return null;
+  return multiline ? <textarea {...common} maxLength={maxLength || undefined} value={value} onChange={(event) => fill(event.target.value)} /> : <input type="text" {...common} maxLength={maxLength || undefined} value={value} onChange={(event) => fill(event.target.value)} />;
+}
+
+const HANDLES = [["nw", 0, 0], ["ne", 1, 0], ["sw", 0, 1], ["se", 1, 1]] as const;
+
+/** Around the selected object: drag it, or pull its corners. */
+function Frame({ editor, place, object, point }: { editor: Editor; place: Place; object: EditorObject; point: (event: PointerEvent) => [number, number] }) {
+  const frame = frameOf(object), line = object.kind === "shape" && (object.shape === "line" || object.shape === "arrow"), text = object.kind === "text";
+  const at = (x: number, y: number) => ({ left: `calc(var(--pt) * ${x})`, top: `calc(var(--pt) * ${y})` });
+
+  /** Follow the pointer, and undo the whole gesture at once. */
+  function follow(event: ReactPointerEvent, change: (x: number, y: number) => EditorObject | Promise<void>): void {
+    event.preventDefault();
+    event.stopPropagation();
+    const target = event.currentTarget as HTMLElement, key = `drag ${event.timeStamp}`;
+    target.setPointerCapture(event.pointerId);
+    const go = (next: PointerEvent) => { const changed = change(...point(next)); if (!(changed instanceof Promise)) editor.change(place, changed, key); };
+    const stop = () => { target.removeEventListener("pointermove", go); target.removeEventListener("pointerup", stop); target.removeEventListener("pointercancel", stop); };
+    target.addEventListener("pointermove", go);
+    target.addEventListener("pointerup", stop);
+    target.addEventListener("pointercancel", stop);
+  }
+
+  const drag = (event: ReactPointerEvent) => { const [x0, y0] = point(event.nativeEvent), start = editor.object(place)!; follow(event, (x, y) => move(start, x - x0, y - y0)); };
+
+  function resize(event: ReactPointerEvent, right: number, bottom: number): void {
+    const start = frameOf(editor.object(place)!), whole = editor.object(place)!, fixed = [start.x + (right ? 0 : start.w), start.y + (bottom ? 0 : start.h)] as const, ratio = start.h / start.w;
+    follow(event, (x, y) => {
+      let w = Math.max(6, right ? x - fixed[0] : fixed[0] - x), h = Math.max(6, bottom ? y - fixed[1] : fixed[1] - y);
+      if (keepsShape(whole)) { w = Math.max(w, h / ratio); h = w * ratio; }
+      return reframe(whole, { x: right ? fixed[0] : fixed[0] - w, y: bottom ? fixed[1] : fixed[1] - h, w, h });
+    });
+  }
+
+  function widen(event: ReactPointerEvent, right: boolean): void {
+    let latest = 0;
+    const start = object as TextBlock, x0 = point(event.nativeEvent)[0], from = extentOf(start);
+    follow(event, async (x) => {
+      const turn = ++latest;
+      await new Promise(requestAnimationFrame);
+      if (turn === latest) await editor.relay(place, right ? { left: start.wraps ? start.left : from.x, right: Math.max(from.x + 20, (start.wraps ? start.right : from.x + from.w) + x - x0), wraps: true } : { left: Math.min(from.x + from.w - 20, (start.wraps ? start.left : from.x) + x - x0), right: start.wraps ? start.right : from.x + from.w, wraps: true });
+    });
+  }
+
+  return (
+    <div className={`frame ${text ? "around-text" : ""} ${canMove(object) ? "" : "still"}`} data-frame style={{ ...at(frame.x, frame.y), width: `calc(var(--pt) * ${frame.w})`, height: `calc(var(--pt) * ${frame.h})` }}
+      onPointerDown={canMove(object) && !text ? drag : undefined}>
+      {text && <button type="button" className="grip" aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
+      {text && !object.angle && [false, true].map((right) => <span key={String(right)} className={`handle side ${right ? "e" : "w"}`} onPointerDown={(event) => widen(event, right)} />)}
+      {line ? object.points.map(([x, y], index) => <span key={index} className="handle" style={{ left: `calc(var(--pt) * ${x - frame.x})`, top: `calc(var(--pt) * ${y - frame.y})` }}
+        onPointerDown={(event) => follow(event, (nx, ny) => ({ ...object, points: object.points.map((other, end) => (end === index ? [nx, ny] : other)) }))} />)
+        : canResize(object) && !(object.kind === "redact" && object.areas.length > 1) && HANDLES.map(([name, right, bottom]) => <span key={name} className={`handle ${name}`} style={{ left: `${100 * right}%`, top: `${100 * bottom}%` }} onPointerDown={(event) => resize(event, right, bottom)} />)}
+    </div>
+  );
+}
+
+/** The image of a page. It says what it leaves out, once it is shown. */
+function Raster({ editor, page, hidden, onShown }: { editor: Editor; page: number; hidden: Hidden; onShown: (hidden: Hidden) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null), turn = useRef(0), { width, height } = editor.sizes[page]!;
+  const scale = Math.min(editor.zoom * devicePixelRatio, Math.sqrt(16e6 / (width * height))), key = JSON.stringify(hidden);
+  useEffect(() => {
+    const mine = ++turn.current, soon = setTimeout(async () => {
+      const bitmap = await editor.engine.editRender(editor.key, page, scale, hidden);
+      if (mine !== turn.current || !canvas.current) return; // a newer image is on its way
+      canvas.current.width = bitmap.width;
+      canvas.current.height = bitmap.height;
+      canvas.current.getContext("bitmaprenderer")!.transferFromImageBitmap(bitmap);
+      onShown(hidden);
+    }, canvas.current!.dataset.scale === String(scale) || !canvas.current!.dataset.scale ? 0 : 150);
+    canvas.current!.dataset.scale = String(scale);
+    return () => clearTimeout(soon);
+  }, [scale, key]);
+  useEffect(() => () => { turn.current = -1; }, []);
+  return <canvas ref={canvas} className="raster" role="img" aria-label={`Page ${page + 1}`} />;
+}
+
+type Draft = { object: EditorObject; text?: string } | null;
+
+export const PageView = memo(function PageView({ editor, page, near }: { editor: Editor; page: number; near: boolean; version: number }) {
+  const { width, height } = editor.sizes[page]!, sheet = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<Hidden>({ objects: [], lines: {} }), [draft, setDraft] = useState<Draft>(null), [ready, setReady] = useState(false);
+  const { tool } = editor;
+
+  useEffect(() => {
+    if (!near) { setReady(false); return; }
+    let alive = true;
+    void editor.load(page).then(async () => { await editor.fonts.loadFor(editor.texts(page).map(([, block]) => block)); if (alive) setReady(true); });
+    return () => { alive = false; };
+  }, [near]);
+
+  const point = (event: { clientX: number; clientY: number }): [number, number] => { const { left, top } = sheet.current!.getBoundingClientRect(); return [(event.clientX - left) / editor.zoom, (event.clientY - top) / editor.zoom]; };
+
+  function draw(start: [number, number], points: [number, number][], event: PointerEvent): Draft {
+    const { look } = editor, end = points.at(-1)!, box = boxOf([start, end]);
+    if (event.shiftKey && (tool === "line" || tool === "arrow")) { if (Math.abs(end[0] - start[0]) > Math.abs(end[1] - start[1])) end[1] = start[1]; else end[0] = start[0]; }
+    if (tool === "pen") return { object: { kind: "ink", strokes: [points], color: look.ink, width: look.width, opacity: 1, content: false } };
+    if (tool === "rectangle" || tool === "ellipse" || tool === "line" || tool === "arrow") return { object: { kind: "shape", shape: tool, points: [start, end], color: look.shape, fill: look.fill, width: look.width, opacity: 1 } };
+    if (tool === "cover") return { object: { kind: "cover", box, color: "#ffffff" } };
+    if (tool === "link") return { object: { kind: "link", areas: [box], url: "https://", page: 0 } };
+    if (tool === "redact") return { object: { kind: "redact", areas: [box], term: "" } };
+    if (tool === "highlight" || tool === "underline" || tool === "strike" || tool === "redact-text") {
+      const { areas, text } = selectText(lettersOf(editor.texts(page)), start, end), all = areas.length ? areas : [box];
+      return { text, object: tool === "redact-text" ? { kind: "redact", areas: all, term: text } : { kind: "mark", mark: tool, areas: all, color: tool === "highlight" ? look.marker : look.shape } };
+    }
+    return { object: { kind: "cover", box, color: "#00000022" } };
+  }
+
+  function start(event: ReactPointerEvent<HTMLDivElement>): void {
+    if (event.button || !ready) return;
+    const target = event.target as Element, from = point(event.nativeEvent), wasTyping = editor.typing;
+    if (target.closest("[data-frame], .field-box:not(:disabled), .text-host.active .text-box")) return;
+    if (isDrawing(tool)) {
+      const hit = target.closest<Element>("[data-id]")?.getAttribute("data-id"), object = hit ? editor.object({ page, id: hit }) : undefined;
+      // A field or a link is changed with the tool that makes it.
+      if (hit && ((object?.kind === "field" && tool.startsWith("form-")) || (object?.kind === "link" && tool === "link") || (object?.kind === "redact" && tool.startsWith("redact")))) { editor.set({ selected: { page, id: hit } }); return; }
+      event.preventDefault();
+      (document.activeElement as HTMLElement | null)?.blur();
+      const { currentTarget } = event, points: [number, number][] = [from];
+      let latest: Draft = null;
+      editor.set({ selected: null });
+      currentTarget.setPointerCapture(event.pointerId);
+      const go = (next: PointerEvent) => { for (const each of next.getCoalescedEvents().length ? next.getCoalescedEvents() : [next]) points.push(point(each)); latest = draw(from, tool === "pen" ? thin(points) : [...points], next); setDraft(latest); };
+      const stop = (end: PointerEvent) => {
+        for (const name of ["pointermove", "pointerup", "pointercancel"] as const) currentTarget.removeEventListener(name, name === "pointermove" ? go : stop);
+        setDraft(null);
+        if (end.type === "pointerup") finish(from, points, latest);
+      };
+      currentTarget.addEventListener("pointermove", go);
+      currentTarget.addEventListener("pointerup", stop);
+      currentTarget.addEventListener("pointercancel", stop);
+      return;
+    }
+    if (tool === "edit" || tool === "fill") {
+      const id = target.closest("[data-id]")?.getAttribute("data-id");
+      if (wasTyping) (document.activeElement as HTMLElement).blur();
+      if (!id) { if (editor.selected) editor.set({ selected: null }); return; }
+      const object = editor.object({ page, id })!;
+      editor.set({ selected: { page, id } });
+      if (canMove(object) && event.pointerType !== "touch") drag(event, id, object, from);
+    }
+  }
+
+  function drag(event: ReactPointerEvent<HTMLDivElement>, id: string, object: EditorObject, from: [number, number]): void {
+    const { currentTarget } = event, key = `drag ${event.timeStamp}`;
+    currentTarget.setPointerCapture(event.pointerId);
+    const go = (next: PointerEvent) => { const [x, y] = point(next); if (Math.hypot(x - from[0], y - from[1]) * editor.zoom > 3) editor.change({ page, id }, move(object, x - from[0], y - from[1]), key); };
+    const stop = () => { currentTarget.removeEventListener("pointermove", go); currentTarget.removeEventListener("pointerup", stop); };
+    currentTarget.addEventListener("pointermove", go);
+    currentTarget.addEventListener("pointerup", stop);
+  }
+
+  function finish(from: [number, number], points: [number, number][], latest: Draft): void {
+    const end = points.at(-1)!, distance = Math.hypot(end[0] - from[0], end[1] - from[1]) * editor.zoom;
+    if (tool.startsWith("form-")) {
+      const type = tool.slice(5) as Exclude<FieldType, "button">, toggles = type === "check" || type === "radio", h = type === "list" ? 60 : type === "signature" ? 40 : 22;
+      editor.addField(page, type, distance > 6 ? boxOf([from, end]) : { x: from[0] - (toggles ? 8 : 0), y: from[1] - (toggles ? 8 : h / 2), w: toggles ? 16 : 160, h: toggles ? 16 : h });
+      return;
+    }
+    if (distance < 4 && tool !== "pen") { // a click takes what is there: a word, or an object made before
+      const id = Object.entries(editor.objects(page)).filter(([, object]) => !["text", "picture", "field", "annotation"].includes(object.kind) && contains(frameOf(object), ...from)).at(-1)?.[0];
+      if (id) editor.set({ selected: { page, id }, tool: "edit" });
+      return;
+    }
+    const object = latest?.object ?? (tool === "pen" ? draw(from, points, new PointerEvent("pointerup"))!.object : null);
+    if (!object) return;
+    const place = editor.add(page, object);
+    if (object.kind === "link" || object.kind === "shape") editor.set({ selected: place });
+  }
+
+  /** What a tool puts where one clicks. */
+  function click(event: React.MouseEvent): void {
+    if (!ready || (event.target as Element).closest("[data-frame], .field-box:not(:disabled)")) return;
+    const [x, y] = point(event);
+    if (tool === "place" && editor.pending) { const object = editor.pending(x, y, page); editor.set({ selected: editor.add(page, object), tool: "edit", pending: null }); return; }
+    if (tool === "text") {
+      if (leaving.current) { leaving.current = false; return; }
+      const typed = (event.target as Element).closest(".text-box");
+      if (typed) return;
+      const place = editor.startText(page, x, y);
+      void editor.fonts.load(editor.look.text.font).then(() => editor.set({ typing: place, selected: place }));
+      return;
+    }
+    void editor.placeSymbol(page, x, y);
+  }
+  const leaving = useRef(false); // this click only ends the text being typed
+
+  const objects = ready ? Object.entries(editor.objects(page)) : [], original = editor.contents.get(page)?.objects ?? {};
+  const selected = editor.selected?.page === page ? editor.selected : null, chosen = selected && editor.object(selected);
+  const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link";
+  return (
+    <div ref={sheet} className={`sheet tool-${tool} ${isDrawing(tool) ? "drawing" : ""}`} data-page={page} style={{ width: width * editor.zoom, height: height * editor.zoom, "--pt": `${editor.zoom}px` } as React.CSSProperties}
+      onPointerDownCapture={() => { leaving.current = editor.typing !== null; }} onPointerDown={start} onClick={click}>
+      {near && <Raster editor={editor} page={page} hidden={editor.hidden(page)} onShown={setShown} />}
+      {ready && (
+        <>
+          <svg className="layer" viewBox={`0 0 ${width} ${height}`} aria-hidden>
+            {objects.map(([id, object]) => {
+              const place = { page, id }, changed = object !== original[id];
+              if (object.kind === "field" || (object.kind === "text" && (!changed || shown.objects.includes(id) || editor.typing?.id === id))) return null;
+              if (object.kind === "link" && !linkTool && selected?.id !== id) return null;
+              if (!changed && object.kind === "picture") { const { x, y, w, h } = object.box; return texts ? <rect key={id} data-id={id} className="picture-zone" x={x} y={y} width={w} height={h} /> : null; }
+              if (object.kind === "text") return <Shown key={id} editor={editor} place={place} object={object} />;
+              return <g key={id} data-id={id} className={`object ${object.kind}`}><Shown editor={editor} place={place} object={object} /></g>;
+            })}
+            {draft && <Shown editor={editor} place={{ page, id: "draft" }} object={draft.object} />}
+          </svg>
+          {objects.map(([id, object]) => object.kind === "text" && !object.locked && (
+            <TextBox key={id} editor={editor} place={{ page, id }} block={object} open={original[id] ? shown.objects.includes(id) : editor.typing?.id === id} active={texts || (tool === "fill" || tool === "text") && !original[id]} />
+          ))}
+          {objects.map(([id, object]) => object.kind === "field" && (tool.startsWith("form-")
+            ? <div key={id} data-id={id} className="field-outline" style={{ left: object.box.x * editor.zoom, top: object.box.y * editor.zoom, width: object.box.w * editor.zoom, height: object.box.h * editor.zoom }}><span>{object.type === "radio" ? object.choice : object.name}{object.required && " *"}</span></div>
+            : <Field key={id} editor={editor} place={{ page, id }} field={object} active={fields} changed={shown.objects.includes(id) || !original[id]} />))}
+          {selected && chosen && <Frame editor={editor} place={selected} object={chosen} point={point} />}
+        </>
+      )}
+      {ready && tool === "edit" && !objects.length && <p className="scan">No text to change on this page. You can still write and draw on it.</p>}
+    </div>
+  );
+});
+
+/** A hand draws more points than its line needs. */
+function thin(points: [number, number][]): [number, number][] {
+  const kept: [number, number][] = [points[0]!];
+  points.forEach((next, index) => { const last = kept.at(-1)!; if (Math.hypot(next[0] - last[0], next[1] - last[1]) > 1.5 || index === points.length - 1) kept.push(next); });
+  return kept;
+}

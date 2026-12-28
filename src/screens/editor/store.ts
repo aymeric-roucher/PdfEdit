@@ -1,0 +1,399 @@
+import type * as Comlink from "comlink";
+import type { EngineApi } from "../../engine/api";
+import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock } from "../../engine/edit-types";
+import { frameOf, lettersOf, move, reframe } from "./objects";
+import { FontShelf, layOut, mainStyle, naturalWidth, restyle, spansOf, type TextBoxElement } from "./text";
+
+export type ToolName =
+  | "edit" | "fill" | "text" | "image" | "sign" | "pen" | "highlight" | "underline" | "strike" | "rectangle" | "ellipse" | "line" | "arrow" | "cover"
+  | "check" | "cross" | "dot" | "date" | "note" | "stamp" | "link" | "redact" | "redact-text" | "place" | `form-${Exclude<FieldType, "button">}`;
+
+export interface Place {
+  page: number;
+  id: string;
+}
+
+export interface Picture {
+  bytes: Uint8Array;
+  url: string;
+  width: number;
+  height: number;
+}
+
+export type Panel = "" | "sign" | "find" | "redact-find" | "more";
+
+const STANDARD: Style = { font: "site:LiberationSans-Regular", name: "Arial", size: 14, color: "#1f1d1a", opacity: 1, rise: 0, spacing: 0, stroke: 0, underline: null, link: "" };
+
+/** The document being edited: its changes, what is selected, and the tool in hand. */
+export class Editor {
+  changes: Changes = { pages: {}, values: {} };
+  private past: Changes[] = [];
+  private future: Changes[] = [];
+  private merging = { key: "", time: 0 };
+  savedAs: Changes = this.changes;
+  tool: ToolName = "edit";
+  panel: Panel = "";
+  selected: Place | null = null;
+  typing: Place | null = null;
+  range: [number, number] | null = null; // the characters selected in the text being typed
+  zoom = 1; // pixels in a point
+  page = 0; // the one in the middle of the screen
+  message = "";
+  pending: ((x: number, y: number, page: number) => EditorObject) | null = null; // what the next click places
+  look = { ink: "#1f4e8c", marker: "#ffd84d", shape: "#c0392b", fill: "", width: 2, stamp: "APPROVED", text: STANDARD, note: "#ffd84d" };
+  readonly pictures: Record<string, Picture> = {};
+  readonly contents = new Map<number, PageContent>();
+  readonly boxes = new Map<string, TextBoxElement>(); // the texts on screen
+  readonly fonts: FontShelf;
+  private readonly loading = new Map<number, Promise<PageContent>>();
+  private readonly listeners = new Set<() => void>();
+  version = 0;
+
+  constructor(readonly key: string, readonly name: string, readonly sizes: { width: number; height: number }[], readonly engine: Comlink.Remote<EngineApi>) {
+    this.fonts = new FontShelf(key, engine);
+  }
+
+  subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
+
+  notify(): void {
+    this.version++;
+    for (const listener of this.listeners) listener();
+  }
+
+  set(change: Partial<Pick<Editor, "tool" | "panel" | "selected" | "typing" | "range" | "zoom" | "page" | "message" | "pending">>): void {
+    Object.assign(this, change);
+    this.notify();
+  }
+
+  setLook(change: Partial<Editor["look"]>): void {
+    this.look = { ...this.look, ...change };
+    this.notify();
+  }
+
+  choose(tool: ToolName): void {
+    (document.activeElement as HTMLElement | null)?.blur();
+    this.set({ tool, pending: null, selected: null, message: "", panel: tool === "sign" ? "sign" : this.panel === "more" || this.panel === "sign" ? "" : this.panel });
+  }
+
+  // Pages
+
+  load(page: number): Promise<PageContent> {
+    if (!this.loading.has(page)) this.loading.set(page, this.engine.editPage(this.key, page).then((content) => { this.contents.set(page, content); this.notify(); return content; }));
+    return this.loading.get(page)!;
+  }
+
+  /** The objects of a page as they are now: the ones that did not change, then the others in the order of their changes. */
+  objects(page: number): Objects {
+    const before = this.contents.get(page)?.objects ?? {}, after = this.changes.pages[page] ?? {};
+    return Object.fromEntries([...Object.entries(before).filter(([id]) => !(id in after)), ...Object.entries(after)].filter((entry): entry is [string, EditorObject] => entry[1] !== null));
+  }
+
+  object(place: Place | null): EditorObject | undefined {
+    if (!place) return undefined;
+    const changed = this.changes.pages[place.page]?.[place.id];
+    return changed === undefined ? this.contents.get(place.page)?.objects[place.id] : (changed ?? undefined);
+  }
+
+  original({ page, id }: Place): EditorObject | undefined {
+    return this.contents.get(page)?.objects[id];
+  }
+
+  texts(page: number): [string, TextBlock][] {
+    return Object.entries(this.objects(page)).filter((entry): entry is [string, TextBlock] => entry[1].kind === "text");
+  }
+
+  value(name: string, page: number): string {
+    return this.changes.values[name] ?? this.contents.get(page)?.values[name] ?? "";
+  }
+
+  /** What the image of a page leaves out, because it is drawn over it. */
+  hidden(page: number): Hidden {
+    const hidden: Hidden = { objects: [], lines: {} }, content = this.contents.get(page), changes = this.changes.pages[page] ?? {};
+    if (!content) return hidden;
+    for (const [id, after] of Object.entries(changes)) {
+      const before = content.objects[id];
+      if (!before || before.kind === "link" || before === after || (before.kind === "annotation" && after)) continue;
+      if (before.kind === "text" && after?.kind === "text") hidden.lines[id] = replacedLines(before, after);
+      else hidden.objects.push(id);
+    }
+    if (this.typing?.page === page && content.objects[this.typing.id]) { delete hidden.lines[this.typing.id]; if (!hidden.objects.includes(this.typing.id)) hidden.objects.push(this.typing.id); }
+    for (const [id, object] of Object.entries(content.objects)) if (object.kind === "field" && object.name in this.changes.values && !hidden.objects.includes(id)) hidden.objects.push(id);
+    return hidden;
+  }
+
+  // Changes
+
+  get count(): number {
+    return Object.values(this.changes.pages).reduce((sum, page) => sum + Object.keys(page).length, 0) + Object.keys(this.changes.values).length;
+  }
+  get unsaved(): boolean {
+    return this.changes !== this.savedAs && this.count > 0;
+  }
+  get canUndo(): boolean { return this.past.length > 0; }
+  get canRedo(): boolean { return this.future.length > 0; }
+
+  /** Change objects. Changes with the same key, close in time, are undone together. */
+  commit(pages: Record<number, PageChanges>, values: Record<string, string> = {}, merge = ""): void {
+    const now = Date.now(), merged = merge && merge === this.merging.key && now - this.merging.time < 1500;
+    if (!merged) this.past.push(this.changes);
+    this.merging = { key: merge, time: now };
+    this.future = [];
+    const next = { pages: { ...this.changes.pages }, values: { ...this.changes.values, ...values } };
+    for (const [page, objects] of Object.entries(pages)) {
+      const all: PageChanges = { ...next.pages[Number(page)], ...objects }, before = this.contents.get(Number(page))?.objects ?? {};
+      for (const [id, object] of Object.entries(all)) if (object === before[id] || (object === null && !before[id])) delete all[id]; // as it was, or it never was in the PDF
+      next.pages[Number(page)] = all;
+    }
+    this.changes = next;
+    this.notify();
+  }
+
+  change({ page, id }: Place, object: EditorObject | null, merge = ""): void {
+    const before = this.object({ page, id }), links = before?.kind === "text" && (object === null || object.kind === "text") ? withLinks(this.objects(page), before, object) : {};
+    this.commit({ [page]: { [id]: object, ...links } }, {}, merge);
+  }
+
+  add(page: number, object: EditorObject): Place {
+    const place = { page, id: crypto.randomUUID() };
+    this.commit({ [page]: { [place.id]: object } });
+    return place;
+  }
+
+  private travel(from: Changes[], to: Changes[]): void {
+    const changes = from.pop();
+    if (!changes) return;
+    to.push(this.changes);
+    this.changes = changes;
+    this.merging.key = "";
+    if (this.selected && !this.object(this.selected)) this.selected = null;
+    if (this.typing && !this.object(this.typing)) this.typing = null;
+    this.notify();
+  }
+  undo(): void { this.travel(this.past, this.future); }
+  redo(): void { this.travel(this.future, this.past); }
+
+  // The selected object
+
+  remove(): void {
+    if (!this.selected) return;
+    this.change(this.selected, null);
+    this.set({ selected: null, typing: null });
+  }
+
+  nudge(dx: number, dy: number): void {
+    const object = this.object(this.selected);
+    if (object) this.change(this.selected!, move(object, dx, dy), `move ${this.selected!.id}`);
+  }
+
+  copy(): void {
+    const object = this.object(this.selected);
+    if (object) copied = { object: this.free(object, this.selected!), editor: this };
+  }
+
+  /** The same object, that does not depend on what is in the PDF. */
+  private free(object: EditorObject, { page, id }: Place): EditorObject {
+    if (object.kind === "picture" && !object.image) return { ...object, image: `${page} ${id}` };
+    if (object.kind === "text") return { ...object, spans: spansOf(this.fonts, object).map((span) => ({ ...span, style: { ...span.style, link: "" } })), fragments: object.fragments.map((fragment) => ({ ...fragment, style: { ...fragment.style, link: "" } })) };
+    if (object.kind === "field") return object.type === "radio" ? { ...object, choice: this.freeName(object.choice) } : { ...object, name: this.freeName(object.name) };
+    return object;
+  }
+
+  async paste(): Promise<void> {
+    if (!copied) return;
+    const { object, editor } = copied;
+    if (object.kind === "picture" && !this.pictures[object.image]) {
+      const known = editor.pictures[object.image], [page, id] = object.image.split(" ");
+      if (known) this.pictures[object.image] = known;
+      else await this.keepPicture(object.image, await editor.engine.editPicture(editor.key, Number(page), id!, 3));
+    }
+    const { width, height } = this.sizes[this.page]!, frame = frameOf(object), inside = frame.x + 12 < width && frame.y + 12 < height;
+    const place = this.add(this.page, this.free(move(object, inside ? 12 : 0, inside ? 12 : 0), { page: this.page, id: "" }));
+    copied = { object: this.object(place)!, editor: this };
+    this.set({ selected: place, typing: null, tool: "edit" });
+  }
+
+  async duplicate(): Promise<void> {
+    this.copy();
+    await this.paste();
+  }
+
+  toEveryPage(): void {
+    const { page, id } = this.selected!, object = this.free(this.object(this.selected)!, this.selected!), { width, height } = this.sizes[page]!, frame = frameOf(object);
+    if (object.kind === "picture" && !this.pictures[object.image]) { void this.engine.editPicture(this.key, page, id, 3).then((bytes) => this.keepPicture(object.image, bytes)).then(() => this.toEveryPage()); return; }
+    const copies: Record<number, PageChanges> = {};
+    this.sizes.forEach((size, other) => { if (other !== page) copies[other] = { [crypto.randomUUID()]: reframe(object, { ...frame, x: (frame.x * size.width) / width, y: (frame.y * size.height) / height }) }; });
+    this.commit(copies);
+    this.set({ message: `Added to the ${this.sizes.length - 1} other page${this.sizes.length > 2 ? "s" : ""}.` });
+  }
+
+  // Pictures
+
+  async keepPicture(name: string, bytes: Uint8Array): Promise<Picture> {
+    const url = URL.createObjectURL(new Blob([bytes as BlobPart])), image = new Image();
+    image.src = url;
+    await image.decode();
+    return (this.pictures[name] = { bytes, url, width: image.naturalWidth, height: image.naturalHeight });
+  }
+
+  /** Put a picture in the middle of a page, or where it was dropped. */
+  async addPicture(file: Blob, page = this.page, at?: [number, number]): Promise<void> {
+    const name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), size = this.sizes[page]!;
+    const scale = Math.min((0.5 * size.width) / width, (0.4 * size.height) / height, 0.75), w = width * scale, h = height * scale, [x, y] = at ?? [size.width / 2, size.height / 2];
+    const place = this.add(page, { kind: "picture", box: { x: x - w / 2, y: y - h / 2, w, h }, image: name });
+    this.set({ selected: place, tool: "edit" });
+  }
+
+  async replacePicture(file: Blob): Promise<void> {
+    const place = this.selected!, { box } = this.object(place) as PictureObject, name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file));
+    const scale = Math.min(box.w / width, box.h / height), w = width * scale, h = height * scale; // inside the place of the old one
+    this.change(place, { kind: "picture", image: name, box: { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h } });
+  }
+
+  // Texts
+
+  startText(page: number, x: number, y: number, words = "", style = this.look.text): Place {
+    const block: TextBlock = {
+      kind: "text", left: x, right: this.sizes[page]!.width - 12, baseline: y + 0.35 * style.size, leading: 1.25 * style.size, indent: 0, angle: 0, align: "left", wraps: false,
+      fragments: [], endings: [""], spans: [{ text: words, style, stretch: 0 }], background: "", locked: false,
+    };
+    return this.add(page, block);
+  }
+
+  /** What was typed in a text on screen. */
+  typed(place: Place, element: TextBoxElement): TextBlock {
+    const block: TextBlock = { ...element.block, spans: element.spans(), fragments: element.measure(this.zoom) }, original = this.original(place);
+    const same = original?.kind === "text" && block.baseline === original.baseline && textOf(block) === textOf(original) && keptLines(original, block).size === countLines(original);
+    const result = same ? original : block;
+    element.block = result;
+    this.change(place, result, `type ${place.id}`);
+    return result;
+  }
+
+  /** Change the style of the selected characters, or of the whole text. */
+  async style(change: (style: Style) => Style | Promise<Style>, whole: (block: TextBlock) => TextBlock = (block) => block): Promise<void> {
+    const place = this.selected ?? this.typing;
+    if (!place) return;
+    const block = this.object(place) as TextBlock, range = this.typing && this.range && this.range[0] < this.range[1] ? this.range : undefined;
+    await this.fonts.loadFor([block]);
+    const spans = spansOf(this.fonts, block), styles = new Map<Style, Style>();
+    for (const { style } of spans) styles.set(style, await change(style));
+    const next = restyle(spans, (style) => styles.get(style)!, range);
+    this.change(place, await layOut(this.fonts, { ...(range ? block : whole(block)), spans: next }));
+  }
+
+  async resize(size: number): Promise<void> {
+    const before = this.currentStyle()!.size;
+    await this.style((style) => ({ ...style, size, underline: style.underline && { ...style.underline, place: (style.underline.place * size) / style.size } }), (block) => ({ ...block, leading: (block.leading * size) / before }));
+  }
+
+  async relay(place: Place, change: Partial<TextBlock>): Promise<void> {
+    const block = this.object(place) as TextBlock;
+    await this.fonts.loadFor([block]);
+    this.change(place, await layOut(this.fonts, { ...block, ...change, spans: spansOf(this.fonts, block) }));
+  }
+
+  /** The style shown in the bar: of the selected characters, or most of the text. */
+  currentStyle(): Style | null {
+    const block = this.object(this.selected ?? this.typing);
+    if (block?.kind !== "text") return null;
+    if (this.typing && this.range && block.spans) {
+      let at = 0;
+      for (const { text, style } of block.spans) { at += text.length; if (this.range[0] < at) return style; }
+    }
+    return mainStyle(block.spans ?? block.fragments.map(({ text, style }) => ({ text, style, stretch: 0 })));
+  }
+
+  // Form fields
+
+  freeName(wanted: string): string {
+    const base = wanted.replace(/ \d+$/, ""), used = new Set([...this.contents.keys()].flatMap((page) => Object.values(this.objects(page))).flatMap((object) => (object.kind === "field" ? [object.name, object.choice] : [])));
+    if (!used.has(wanted)) return wanted;
+    let count = 2;
+    while (used.has(`${base} ${count}`)) count++;
+    return `${base} ${count}`;
+  }
+
+  addField(page: number, type: Exclude<FieldType, "button">, box: Box): void {
+    const names = { text: "Text", check: "Check box", radio: "Choice", combo: "List", list: "List", date: "Date", signature: "Signature" }, toggles = type === "check" || type === "radio", size = Math.max(12, Math.min(box.w, box.h));
+    const others = [...this.contents.keys()].flatMap((number) => Object.values(this.objects(number))).filter((object): object is FieldObject => object.kind === "field" && object.type === "radio");
+    const field: FieldObject = {
+      kind: "field", type, name: type === "radio" ? (others.at(-1)?.name ?? "Choice") : this.freeName(names[type]), box: toggles ? { ...box, w: size, h: size } : box, options: type === "combo" || type === "list" ? ["First choice", "Second choice"] : [],
+      choice: type === "check" ? "Yes" : type === "radio" ? this.freeName("Option") : "", required: false, readOnly: false, multiline: type === "text" && box.h > 40, maxLength: 0, size: 0,
+    };
+    this.set({ selected: this.add(page, field) });
+  }
+
+  // Placed by a click
+
+  async placeSymbol(page: number, x: number, y: number): Promise<void> {
+    const { tool, look } = this, { width, height } = this.sizes[page]!;
+    if (tool === "check" || tool === "cross" || tool === "dot") this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color });
+    if (tool === "note") this.set({ selected: this.add(page, { kind: "note", box: { x: Math.min(x - 10, width - 24), y: Math.min(y - 10, height - 24), w: 20, h: 20 }, text: "", color: look.note }) });
+    if (tool === "date") {
+      const place = this.startText(page, x, y, new Date().toLocaleDateString());
+      this.change(place, await layOut(this.fonts, this.object(place) as TextBlock), "date");
+      this.set({ selected: place, tool: "edit" });
+    }
+    if (tool === "stamp") {
+      await this.fonts.load("site:LiberationSans-Bold", look.stamp);
+      this.set({ selected: this.add(page, this.stamp(look.stamp, look.shape, x, y, 18)), tool: "edit" });
+    }
+  }
+
+  stamp(text: string, color: string, x: number, y: number, size: number): EditorObject {
+    const style = { ...STANDARD, font: "site:LiberationSans-Bold", size: 1 }, xs = [...text].map((_, index) => naturalWidth(this.fonts, [...text].slice(0, index).join(""), style));
+    const w = (naturalWidth(this.fonts, text, style) + 1.4) * size, h = STAMP_HEIGHT * size;
+    return { kind: "stamp", box: { x: x - w / 2, y: y - h / 2, w, h }, text, xs, color };
+  }
+
+  /** The next click places a signature. */
+  hold(make: (page: number) => { object: InkObject | PictureObject | TextBlock; box: Box }): void {
+    this.set({
+      panel: "", tool: "place", selected: null, message: "",
+      pending: (x, y, page) => { const { object, box } = make(page); return reframe(object, { ...box, x: x - box.w / 2, y: y - box.h / 2 }); },
+    });
+  }
+
+  /** The texts under a box, and their words. */
+  wordsUnder(page: number, box: Box): string {
+    return lettersOf(this.texts(page).filter(([, block]) => touches(extentOf(block), box) || block.angle)).filter((letter) => touches(letter.box, box)).map(({ text }) => text).join("");
+  }
+
+  async save(): Promise<{ bytes: Uint8Array; notes: string[] }> {
+    const { changes } = this, used = new Set(Object.values(changes.pages).flatMap((page) => Object.values(page)).flatMap((object) => (object?.kind === "picture" && object.image ? [object.image] : [])));
+    const images = Object.fromEntries([...used].map((name) => [name, this.pictures[name]!.bytes]));
+    const saved = await this.engine.editSave(this.key, changes, images);
+    this.savedAs = changes;
+    this.notify();
+    return saved;
+  }
+
+  close(): void {
+    this.fonts.close();
+    for (const { url } of Object.values(this.pictures)) URL.revokeObjectURL(url);
+    void this.engine.editClose(this.key);
+  }
+}
+
+let copied: { object: EditorObject; editor: Editor } | null = null;
+export const hasCopied = (): boolean => copied !== null;
+
+/** PDFs take JPEG and PNG. The browser turns the other pictures into PNG. */
+async function asPicture(file: Blob): Promise<Uint8Array> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if ((bytes[0] === 0xff && bytes[1] === 0xd8 && !turned(bytes)) || (bytes[0] === 0x89 && bytes[1] === 0x50)) return bytes;
+  const bitmap = await createImageBitmap(file), canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+  return new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
+}
+
+/** Phones store some photos lying on their side, with a note to turn them, that PDFs do not read. */
+function turned(bytes: Uint8Array): boolean {
+  const view = new DataView(bytes.buffer);
+  for (let at = 2; at + 4 < bytes.length && bytes[at] === 0xff; at += 2 + view.getUint16(at + 2)) {
+    if (bytes[at + 1] !== 0xe1 || view.getUint32(at + 4) !== 0x45786966) continue;
+    const start = at + 10, little = view.getUint16(start) === 0x4949, first = start + view.getUint32(start + 4, little);
+    for (let entry = 0; entry < view.getUint16(first, little); entry++) if (view.getUint16(first + 2 + 12 * entry, little) === 0x112) return view.getUint16(first + 10 + 12 * entry, little) > 1;
+  }
+  return false;
+}
