@@ -4,7 +4,7 @@ import { changeField, createField, fillFields, readField, removeField } from "./
 import { Fonts } from "./edit-fonts";
 import { check, redact } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
-import { findOnPage, plainOf, type Trace } from "./edit-traces";
+import { findOnPage, hiddenOn, plainOf, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
 import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock, type Told } from "./edit-types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
@@ -90,8 +90,10 @@ export class EditDocument {
   }
 
   page(number: number): PageContent {
-    const { objects, values } = this.model(number);
-    return { objects, values };
+    const { objects, values } = this.model(number), page = this.document.loadPage(number);
+    const hidden = hiddenOn(page).map(({ text, box, line }) => ({ text, box: toBox(box), line: `hidden ${line}` }));
+    page.destroy();
+    return { objects, values, hidden };
   }
 
   /** The image of a page, without what the editor draws itself. */

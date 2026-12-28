@@ -1,12 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
 import { areasOf } from "./FindPanel";
-import { canMove, canResize, frameOf, keepsShape, lettersOf, move, nameOf, reframe, selectText } from "./objects";
+import { canMove, canResize, frameOf, keepsShape, move, nameOf, reframe, selectText } from "./objects";
 import { FILLING, nameOfPlace, type Editor, type Place, type ToolName } from "./store";
 import { TextBoxElement } from "./text";
 
 const toSvg = (path: Segment[]): string => path.map(([name, ...values]) => name + values.map((value) => +value.toFixed(2)).join(" ")).join("");
 const DRAGGED: ToolName[] = ["pen", "highlight", "underline", "strike", "rectangle", "ellipse", "line", "arrow", "cover", "link", "redact", "redact-text"];
+const LINE = 20; // the least height of what is dragged along words that cannot be read
 const MARKING: ToolName[] = ["highlight", "underline", "strike", "redact-text"];
 export const isDrawing = (tool: ToolName): boolean => DRAGGED.includes(tool) || tool.startsWith("form-");
 
@@ -294,7 +295,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
     if (tool === "link") return { object: { kind: "link", areas: [box], url: "https://", page: 0 } };
     if (tool === "redact") return { object: { kind: "redact", areas: [box], term: "" } };
     if (tool === "highlight" || tool === "underline" || tool === "strike" || tool === "redact-text") {
-      const { areas, text } = selectText(lettersOf(editor.texts(page)), start, end), all = areas.length ? areas : [box];
+      const { areas, text } = selectText(editor.letters(page), start, end), h = Math.max(LINE, box.h), all = areas.length ? areas : [tool === "redact-text" ? { ...box, y: box.y + (box.h - h) / 2, h } : box];
       return { text, object: editor.marked(all, text) };
     }
     return { object: { kind: "cover", box, color: "#00000022" } };

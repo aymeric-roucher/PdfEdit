@@ -5,6 +5,7 @@ import type { Letter } from "./edit-traces";
 /** Letters that the reader sees in a picture or a drawing, under the ones of the text: they go away by zones of the page, not letter by letter. */
 
 export interface Ink {
+  hidesText: boolean;
   has: (letter: Letter) => boolean; // whether there may be ink of a letter that is not text
   isHidden: (letter: Letter) => boolean; // whether the letter itself is not shown, as after text recognition
 }
@@ -20,7 +21,7 @@ export function inkOn(page: mupdf.PDFPage): Ink {
   device.close();
   const isHidden = ({ origin }: Letter): boolean => hidden.has(placeOf(origin));
   const isOver = (letter: Letter): boolean => { const [x0, y0, x1, y1] = boxOf(letter); return pictures.some((box) => x0 < box[2] && box[0] < x1 && y0 < box[3] && box[1] < y1); };
-  return { isHidden, has: (letter) => isHidden(letter) || isOver(letter) };
+  return { hidesText: hidden.size > 0, isHidden, has: (letter) => isHidden(letter) || isOver(letter) };
 }
 
 export const boxOf = ({ quad }: Letter): Rect => { const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]]; return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };

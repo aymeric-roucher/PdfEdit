@@ -176,8 +176,16 @@ export interface Changes {
   values: Record<string, string>; // of the form fields, by name
 }
 
+/** A letter that is not shown, as text recognition writes them over a scan. */
+export interface HiddenLetter {
+  text: string;
+  box: Box;
+  line: string;
+}
+
 export interface PageContent {
   objects: Objects;
+  hidden: HiddenLetter[]; // line by line
   values: Record<string, string>;
 }
 

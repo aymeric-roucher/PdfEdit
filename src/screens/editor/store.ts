@@ -1,6 +1,6 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
-import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
+import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
 import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
@@ -115,6 +115,11 @@ export class Editor {
 
   texts(page: number): [string, TextBlock][] {
     return Object.entries(this.objects(page)).filter((entry): entry is [string, TextBlock] => entry[1].kind === "text");
+  }
+
+  /** The letters of a page that can be marked: the ones of its texts, and the ones that text recognition wrote over a scan. */
+  letters(page: number, texts = this.texts(page)): HiddenLetter[] {
+    return [...lettersOf(texts), ...(this.contents.get(page)?.hidden ?? [])];
   }
 
   value(name: string, page: number): string {
@@ -396,7 +401,7 @@ export class Editor {
     await this.load(page);
     if (tool.startsWith("form-")) { this.addField(page, tool.slice(5) as Exclude<FieldType, "button">, x, y); return; }
     const object: EditorObject | null = tool === "rectangle" || tool === "ellipse" || tool === "line" || tool === "arrow" ? { kind: "shape", shape: tool, points: [[x - 60, y - 30], [x + 60, y + 30]], color: look.shape, fill: look.fill, width: look.width, opacity: 1 }
-      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" ? { kind: "redact", areas: [zone], term: "" } : null;
+      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" || (tool === "redact-text" && !this.texts(page).some(([, block]) => !block.locked)) ? { kind: "redact", areas: [zone], term: "" } : null;
     if (object) this.set({ selected: this.add(page, object) }); else await this.put(page, x, y);
   }
 
@@ -428,7 +433,7 @@ export class Editor {
 
   /** The texts under a box, and their words. */
   wordsUnder(page: number, box: Box): string {
-    return lettersOf(this.texts(page).filter(([, block]) => touches(extentOf(block), box) || block.angle)).filter((letter) => touches(letter.box, box)).map(({ text, line }, index, all) => (index && line !== all[index - 1]!.line ? ` ${text}` : text)).join("");
+    return this.letters(page, this.texts(page).filter(([, block]) => touches(extentOf(block), box) || block.angle)).filter((letter) => touches(letter.box, box)).map(({ text, line }, index, all) => (index && line !== all[index - 1]!.line ? ` ${text}` : text)).join("");
   }
 
   private images(): Record<string, Uint8Array> {

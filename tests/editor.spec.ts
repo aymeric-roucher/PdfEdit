@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { EditDocument } from "../src/engine/edit-document";
 import { countLines, lineRight, textOf, type EditorObject, type FieldObject, type TextBlock } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
+import { ocrLayer } from "../src/ops/ocr-layer";
 
 const sample = (name: string): Buffer => readFileSync(`tests/fixtures/${name}.pdf`);
 const pdfOf = (bytes: Uint8Array): EditDocument => new EditDocument(new Uint8Array(bytes));
@@ -479,6 +480,29 @@ test("find words names the pages whose words are only pictures", async ({ page }
   expect(words(after, 3)).toMatch(/Call[^\d]*in the morning/);
   await expect(page.locator(".result")).toContainText(said);
   await expect(page.locator(".result")).toContainText("Numbers written in other ways, or cut between two columns or pages, are not found: look at the pages yourself.");
+});
+
+test("a straight drag along the words of a scan removes them whole, read by text recognition or not", async ({ page }) => {
+  const source = openPdf(new Uint8Array(sample("chrome"))), picture = new mupdf.Image(source.loadPage(0).toPixmap(mupdf.Matrix.scale(2, 2), mupdf.ColorSpace.DeviceGray, false)), document = new mupdf.PDFDocument();
+  document.insertPage(0, document.addPage([0, 0, 595, 842], 0, { XObject: { Scan: document.addImage(picture) } }, "q 595 0 0 842 0 0 cm /Scan Do Q"));
+  const block = starting(pdfOf(sample("chrome")), "Bonjour"), y = block.baseline, left = block.left, scan = { name: "scan.pdf", bytes: savePdf(document) };
+  const { files } = await ocrLayer([scan, { name: "found.json", bytes: new TextEncoder().encode(JSON.stringify({ 0: [{ text: "Bonjour,", x: left, y, angle: 0, width: 48, size: 13 }, { text: "voici", x: left + 52, y, angle: 0, width: 28, size: 13 }] })) }], {}, { progress: () => {} });
+  const dark = (bytes: Uint8Array): number => { // how much ink of the first word is left in the picture
+    let count = 0;
+    openPdf(bytes).loadPage(0).run(new mupdf.Device({ fillImage: (image) => { const map = image.toPixmap(), pixels = map.getPixels(), step = map.getNumberOfComponents(); for (let row = Math.round(2 * (y - 10)); row < 2 * (y + 3); row++) for (let x = Math.round(2 * left + 4); x < 2 * (left + 40); x++) if (pixels[row * map.getStride() + x * step]! < 128) count++; } }), mupdf.Matrix.identity);
+    return count;
+  };
+  expect(dark(scan.bytes)).toBeGreaterThan(100);
+  for (const { bytes } of [files[0]!, scan]) {
+    await page.goto("/redact-pdf");
+    await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(bytes) });
+    await expect(page.locator(".sheet .layer")).toBeAttached();
+    await page.getByRole("button", { name: "Text", exact: true }).last().click();
+    await drag(page, page.locator(".sheet").first(), [left - 2, y - 4], [left + 47, y - 4]);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).click()]), after = new Uint8Array(readFileSync(await download.path()));
+    expect(dark(after)).toBe(0);
+    expect(openPdf(after).loadPage(0).toStructuredText("").asText()).not.toContain("Bonjour");
+  }
 });
 
 const focused = (page: Page): Promise<string> => page.evaluate(() => { const element = document.activeElement!; return `${element.localName} ${element.className} ${element.getAttribute("aria-label") ?? element.textContent}`; });

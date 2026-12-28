@@ -300,6 +300,14 @@ function zonesOn(page: mupdf.PDFPage, ordered: Letter[]): (letters: Letter[]) =>
   };
 }
 
+/** The letters of a page that are not shown, line by line, with the number of their line. */
+export function hiddenOn(page: mupdf.PDFPage): { text: string; box: Rect; line: number }[] {
+  const { hidesText, isHidden } = inkOn(page);
+  if (!hidesText) return [];
+  let line = 0;
+  return inOrder(lettersOf(page)).flatMap((letter) => { if (letter.isAdded && letter.text === "\n") line++; return isHidden(letter) && letter.text !== "\n" ? [{ text: letter.text, box: boxOf(letter), line }] : []; });
+}
+
 /** Some words on a page, with their letters. */
 function onPage(letters: Letter[], ordered: Letter[], whole: RegExp | null, longer: RegExp | null): Hit[] {
   const hits = readIn(letters, whole, longer), known = new Set(hits.flatMap((hit) => hit.letters));
