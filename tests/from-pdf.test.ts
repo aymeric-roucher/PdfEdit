@@ -328,6 +328,10 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: 
   ["texts drawn twice at one place", [...PRICES(40, 100), ...PRICES(40.4, 100.4)], "Tea\t2.50\nCoffee\t3.50\nFresh juice\t4.50\nWater\t5.50\n"],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
   ["a list with degree signs", ["1\\260", "2\\260", "3\\260"].flatMap((marker, row): Placed[] => [[60, 100 + 16 * row, marker], [84, 100 + 16 * row, "The rent is paid each month"]]), "1° The rent is paid each month\n2° The rent is paid each month\n3°"],
+  ["skills with the sign of their number under it, beside a text", [
+    ...["English", "Spanish", "Excel", "Python"].flatMap((name, row): Placed[] => [[48, 170 + 30 * row, name], [281, 163 + 30 * row, `${9 - row}0`], [281, 177 + 30 * row, "%"]]),
+    ...["2021 to 2026 Harbour Ltd, team of", "eight people and a budget of two million.", "2017 to 2021 Mill Studio, events for", "museums and for all of the schools."].map((line, row): Placed => [340, 162 + 12 * row + 12 * Number(row > 1), line]),
+  ], "English\t90 %\nSpanish\t80 %\nExcel\t70 %\nPython\t60 %\n"],
   ["clauses with a number and lists", CLAUSES, "1.1\tThe supplier carries out the services described in the first schedule with all the care of a professional.\n\n(a) one report for each month;\n(b) one final report, with:\n  (i) one summary of two pages;\n  (ii) the figures.\n"],
 ])("the columns of %s are kept apart", async (_, texts, expected, grid, next) => {
   expect(inside((await convert("pdf-to-text", "file", place(next ? [texts, next] : [texts], grid))).files[0]!)).toContain(expected);

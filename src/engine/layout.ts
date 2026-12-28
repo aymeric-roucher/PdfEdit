@@ -702,8 +702,9 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
     const start = index++;
     if (!between(rows[start]!).length) continue;
     let { group, gutters } = grown(start);
+    let strip = betweenColumns(group);
     // The lines above a table, like an address in two parts, may stand in the wrong columns: the table starts where there are more.
-    for (let next = start + 1; next < start + Math.min(group.length, 8); next++) {
+    for (let next = start + 1; !strip && next < start + Math.min(group.length, 8); next++) {
       if (rows[next]!.length <= Math.max(...rows.slice(start, next).map((row) => row.length))) continue;
       const other = grown(next);
       if (other.gutters.length <= gutters.length || other.group.length < Math.max(3, 0.6 * (group.length - next + start))) continue;
@@ -711,10 +712,10 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       if (table && above.every((row) => row.length > 1)) keep(above, table);
       index = next;
       ({ group, gutters } = other);
+      strip = betweenColumns(group);
       break;
     }
     const first = index === start + 1 ? start : index;
-    const strip = betweenColumns(group);
     if (strip) {
       const [from, to] = strip;
       const clear = (row: Item[]): boolean => boxes(row).every((box) => box[2] <= from + 0.1 || box[0] >= to - 0.1);
@@ -806,12 +807,20 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
     return gutters.some(([from, to]) => title!.box[0] < from - 1 && title!.box[2] > to + 1);
   }
 
-  /** The space between two columns of the page, each with its own table: almost no row has texts on both sides. */
+  /** The space between two columns of the page, each with its own table, or with a table and a text: almost no row has texts on both sides. */
   function betweenColumns(group: Item[][]): [number, number] | undefined {
-    return gaps(group.flatMap(boxes), 9).find(([from]) => {
+    return gaps(group.flatMap(boxes), 9).find(([from, to]) => {
       const sides = group.map((row) => [row.filter((item) => item.box[2] <= from + 0.1).length, row.filter((item) => item.box[0] > from).length] as const);
-      return sides.filter(([left, right]) => left && right).length < 0.1 * group.length && sides.filter(([left]) => left > 1).length > 2 && sides.filter(([, right]) => right > 1).length > 2;
+      const both = sides.filter(([left, right]) => left && right).length / group.length;
+      // A line of a text may happen to be as high as a row.
+      const isText = both < 0.25 && to - from > 24 && isProse(group.flatMap((row) => row.filter((item) => item.box[0] > from)));
+      return sides.filter(([left]) => left > 1).length > 2 && (isText || (both < 0.1 && sides.filter(([, right]) => right > 1).length > 2));
     });
+  }
+
+  /** Whether these are the lines of a text. */
+  function isProse(lines: Item[]): boolean {
+    return lines.length > 2 && median(lines.map((item) => textOf(item.piece!).split(" ").length)) > 4;
   }
 
   /** The rows just above a table that hold the titles of its columns, close to each other and on one or more lines. */
@@ -1385,6 +1394,16 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
 
   const charts = findCharts(drawings, pieces.map((piece) => ({ box: piece.box, size: piece.size, text: textOf(piece), piece })), area);
   const inChart = (box: Box): boolean => charts.some((chart) => holds(chart.box, middle(box)));
+
+  // In a narrow column "%" may be under its number. They are read on one line, in the middle of the two.
+  for (const sign of pieces.filter((piece) => textOf(piece) === "%")) {
+    const number = pieces.find((piece) => /^\d+([.,]\d+)?$/.test(textOf(piece)) && near(piece.box[0], sign.box[0], 1) && sign.baseline > piece.baseline && sign.baseline - piece.baseline < 1.7 * piece.size);
+    if (!number) continue;
+    const baseline = (number.baseline + sign.baseline) / 2, space = number.box[2] + 0.25 * number.size;
+    const moved = pieceOf(sign.glyphs.map((glyph) => ({ ...glyph, left: glyph.left - sign.box[0] + space, right: glyph.right - sign.box[0] + space })), baseline, sign.size)!;
+    const whole = joinRow([pieceOf(number.glyphs, baseline, number.size)!, moved], " ");
+    pieces = pieces.flatMap((piece) => (piece === number ? [whole] : piece === sign ? [] : [piece]));
+  }
 
   // Bars that show the numbers of their lines, one under the other, perhaps over a bar of the whole length: they stand behind the text.
   const thin = panels.filter((panel) => panel.fill && height(panel.box) < 14 && !inChart(panel.box) && pieces.some((piece) => {
