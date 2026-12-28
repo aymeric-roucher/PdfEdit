@@ -574,6 +574,61 @@ describe("files", () => {
     await expect(run("extract-attachments", [file(makePdf(1))])).rejects.toThrow(/No file/);
   });
 
+  test.each([["clean", [1, 3, 4, 5]], ["scan", [1, 4, 5]]])("blank pages leave: %s", async (blank, kept) => {
+    // 2 is empty, 3 has a speck, 4 only a page number, 5 a field.
+    const marks = ["BT /F1 20 Tf 60 700 Td (One) Tj ET", "1 g 0 0 595 842 re f", "0.3 g 200 200 3 3 re f", "BT /F1 9 Tf 300 30 Td (4) Tj ET", ""];
+    const pdf = new mupdf.PDFDocument();
+    const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+    for (const mark of marks) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F1: font } }, mark));
+    pdf.findPage(4).put("Annots", [pdf.addObject({ Type: pdf.newName("Annot"), Subtype: pdf.newName("Widget"), FT: pdf.newName("Tx"), T: pdf.newString("name"), Rect: [60, 560, 260, 584], F: 4 })]);
+    const { files, notes } = await run("remove-blank-pages", [file(pdf.saveToBuffer("").asUint8Array().slice())], { blank });
+    expect(open(files[0]!.bytes).countPages()).toBe(kept.length);
+    expect(notes!.join()).toContain([1, 2, 3, 4, 5].filter((page) => !kept.includes(page)).join(", "));
+  });
+
+  test("files are attached to the first PDF, and can be taken out again", async () => {
+    const parts = [{ name: "données.csv", bytes: new TextEncoder().encode("a,b") }, file(makePdf(2), "b.pdf"), file(makePdf(1), "c.pdf")];
+    const bytes = only(await run("attach-files", parts));
+    expect(open(bytes).countPages()).toBe(2);
+    expect((await run("extract-attachments", [file(bytes)])).files.map(({ name, bytes: { length } }) => [name, length])).toEqual([["c.pdf", parts[2]!.bytes.length], ["données.csv", 3]]);
+    await expect(run("attach-files", [parts[0]!, parts[0]!])).rejects.toThrow(/PDF/);
+  });
+
+  test("a form is filled from a list, and its answers gathered", async () => {
+    const list = { name: "people.csv", bytes: new TextEncoder().encode('field1;field2\nZoé;"a ""b""; c"\n=1+1;-5\n') };
+    const { files } = await run("fill-from-list", [file(makePdf(2), "form.pdf")], { list });
+    expect(files.map(({ name }) => name)).toEqual(["form-1 Zoé.pdf", "form-2 =1+1.pdf"]);
+    expect(difference(checked(files[0]!.bytes), makePdf(2))).toBeGreaterThan(0.01); // the answer is drawn
+    const table = new TextDecoder().decode((await run("form-to-csv", files)).files[0]!.bytes);
+    expect(table.trim().split("\r\n")).toEqual(["File,field1,field2", 'form-1 Zoé.pdf,Zoé,"a ""b""; c"', "form-2 =1+1.pdf,'=1+1,-5"]);
+    await expect(run("fill-from-list", [file(makePdf(1))], { list: { name: "x.csv", bytes: new TextEncoder().encode("city\nParis\n") } })).rejects.toThrow(/field1/);
+    await expect(run("form-to-csv", [file(makePdf(1, "Page", undefined, false))])).rejects.toThrow(/no fields/);
+  });
+
+  test("a list ticks boxes, by a word that means yes or by the name of the choice", async () => {
+    const pdf = open(makePdf(1));
+    const mark = (content: string) => pdf.addStream(content, { Type: pdf.newName("XObject"), Subtype: pdf.newName("Form"), BBox: [0, 0, 20, 20] });
+    const box = pdf.addObject({ Type: pdf.newName("Annot"), Subtype: pdf.newName("Widget"), FT: pdf.newName("Btn"), T: pdf.newString("member"), V: pdf.newName("Off"), AS: pdf.newName("Off"), Rect: [60, 500, 80, 520], F: 4, AP: { N: { Oui: mark("0 0 20 20 re f"), Off: mark("") } }, P: pdf.findPage(0) });
+    pdf.findPage(0).get("Annots").push(box);
+    pdf.getTrailer().get("Root", "AcroForm", "Fields").push(box);
+    const list = { name: "l.csv", bytes: new TextEncoder().encode("field1,member\nA,yes\nB,Oui\nC,no\nD,\n") };
+    const { files } = await run("fill-from-list", [file(pdf.saveToBuffer("").asUint8Array().slice())], { list });
+    expect(files.map(({ bytes }) => open(bytes).loadPage(0).getWidgets().find((widget) => widget.getName() === "member")!.getObject().get("AS").asName())).toEqual(["Oui", "Oui", "Off", "Off"]);
+  });
+
+  test("comments and highlighted passages are listed", async () => {
+    const pdf = open(makePdf(2));
+    const page = pdf.loadPage(1);
+    const mark = page.createAnnotation("Highlight");
+    mark.setQuadPoints(page.search("Page", "")[0]!);
+    mark.setContents("Why?");
+    mark.setAuthor("Ana");
+    const rows = new TextDecoder().decode((await run("comments-to-csv", [file(pdf.saveToBuffer("").asUint8Array().slice())])).files[0]!.bytes).trim().split("\r\n");
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toMatch(/^sample.pdf,2,Highlight,Ana,.*,Page,Why\?$/);
+    await expect(run("comments-to-csv", [file(makePdf(1))])).rejects.toThrow(/no comments/);
+  });
+
   test("search ignores accents, capitals and line ends", async () => {
     const { report } = await run("search-pdfs", [file(makePdf(3)), fixture("latex")], { text: "PÂGE 2" });
     expect(report).toHaveLength(1);
