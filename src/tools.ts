@@ -106,9 +106,9 @@ export const TOOLS: Tool[] = [
     ] },
   { id: "page-numbers", name: "Add page numbers", group: "Edit", popular: true, accept: PDF, action: "Add page numbers", blurb: "Number the pages, where and how you want.",
     fields: [{ id: "format", label: "Style", kind: "choice", default: "{n}", choices: [["{n}", "1"], ["{n} / {total}", "1 / 9"], ["Page {n}", "Page 1"], ["Page {n} of {total}", "Page 1 of 9"], ["{roman}", "i, ii, iii"]] }, position("bottom-center"), { id: "start", label: "First number", kind: "number", default: 1, min: 0 }, size, color("#222222"), margin, pages] },
-  { id: "header-footer", name: "Header and footer", group: "Edit", accept: PDF, action: "Add", blurb: "Add the same text at the top or bottom of the pages.",
+  { id: "header-footer", name: "Header and footer", short: "Text at the top or bottom", group: "Edit", accept: PDF, action: "Add", blurb: "Add the same text at the top or bottom of the pages.",
     fields: [{ id: "header", label: "Header", kind: "text", default: "", help: "You can use {n}, {total}, {date} and {file}" }, { id: "footer", label: "Footer", kind: "text", default: "{file}, page {n} of {total}" }, { id: "align", label: "Alignment", kind: "choice", default: "center", choices: [["left", "Left"], ["center", "Center"], ["right", "Right"]] }, size, color("#222222"), margin, pages] },
-  { id: "bates-numbering", name: "Bates numbering", group: "Edit", accept: PDF, action: "Number", blurb: "Give every page a unique number that runs on across files.",
+  { id: "bates-numbering", name: "Bates numbering", short: "Numbers for legal files (Bates)", group: "Edit", accept: PDF, action: "Number", blurb: "Give every page a unique number that runs on across files.",
     fields: [{ id: "prefix", label: "Before the number", kind: "text", default: "" }, { id: "digits", label: "Digits", kind: "number", default: 6, min: 1, max: 12 }, { id: "suffix", label: "After the number", kind: "text", default: "" }, { id: "start", label: "First number", kind: "number", default: 1, min: 0 }, position("bottom-right"), size, color("#222222"), margin] },
   { id: "flip-pdf", name: "Flip pages", group: "Edit", accept: PDF, action: "Flip", blurb: "Mirror the pages.", fields: [{ id: "direction", label: "Direction", kind: "choice", default: "horizontal", choices: [["horizontal", "Left to right"], ["vertical", "Top to bottom"]] }, pages] },
   { id: "remove-watermark", name: "Remove watermark", group: "Edit", accept: PDF, action: "Remove", blurb: "Take away a watermark that was added to your document.", fields: [{ id: "text", label: "Text of the watermark", kind: "text", default: "", help: "Leave empty to look for whatever repeats on every page" }] },
@@ -118,7 +118,7 @@ export const TOOLS: Tool[] = [
 
   // Convert from PDF
   fromPdf("pdf-to-word", "Word", "Get a Word document that you can edit.", [], true),
-  fromPdf("pdf-to-excel", "Excel", "Get the tables of a PDF in a spreadsheet.", [{ id: "sheets", label: "Sheets", kind: "choice", default: "auto", choices: [["auto", "One per page, and one for a table that goes on over several"], ["page", "One per page"], ["one", "All in one"]] }], true),
+  fromPdf("pdf-to-excel", "Excel", "Get the tables of a PDF in a spreadsheet.", [{ id: "sheets", label: "Sheets", kind: "choice", default: "auto", choices: [["auto", "One per page, but keep long tables together"], ["page", "One per page"], ["one", "All in one"]] }], true),
   fromPdf("pdf-to-powerpoint", "PowerPoint", "Get slides that you can edit.", [], true),
   fromPdf("pdf-to-jpg", "JPG", "Save each page as a picture.", [dpi("150"), { id: "quality", label: "Compression", kind: "slider", default: 90, min: 30, max: 100, step: 5, unit: "%" }, pages], true),
   fromPdf("pdf-to-png", "PNG", "Save each page as a sharp picture.", [dpi("150"), { id: "transparent", label: "Transparent background", kind: "toggle", default: false }, pages]),

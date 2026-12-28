@@ -142,6 +142,12 @@ ajouter un tampon ~ watermark-pdf
 aplatir > flatten-pdf
 pièces jointes ~ extract-attachments
 redresser un scan > deskew-pdf
+send by mail > compress-pdf
+envoyer par mail > compress-pdf
+mettre en un seul pdf > merge-pdf
+sing > sign-pdf
+chapitres ~ split-pdf
+stamp ~ edit-pdf
 `.trim().split("\n").map((line) => / [>~] /.exec(line)!).map(({ input, index }) => [input.slice(0, index), input.slice(index + 3), input[index + 1] === ">" ? 1 : 3] as const);
 
 test.each([...TYPED, ...TOOLS.map(({ id, name }) => [name, id, 1] as const)])("searching %s finds %s", (query, wanted, among) => {

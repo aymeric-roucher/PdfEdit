@@ -3,8 +3,8 @@
  * It is loaded with the search, not with the page.
  */
 export const WORDS: Record<string, string> = {
-  "merge-pdf": "staple, agrafer, combine, combine files, join, put together, put two pdfs together, unite, append, one single file, fusionner, fusion, assembler, assembler plusieurs fichiers, joindre, réunir, regrouper, combiner, rassembler",
-  "split-pdf": "separate, separate pages, cut, divide, break apart, by size, by bookmarks, one file per page, couper, découper, diviser, séparer, séparer les pages, scinder, fractionner",
+  "merge-pdf": "staple, one pdf, un seul pdf, mettre en un seul pdf, agrafer, combine, combine files, join, put together, put two pdfs together, unite, append, one single file, fusionner, fusion, assembler, assembler plusieurs fichiers, joindre, réunir, regrouper, combiner, rassembler",
+  "split-pdf": "separate, by chapter, chapters, chapitres, par chapitre, separate pages, cut, divide, break apart, by size, by bookmarks, one file per page, couper, découper, diviser, séparer, séparer les pages, scinder, fractionner",
   "organize-pdf": "reorder, rearrange, sort, change order, move pages, insert pages, add pages, duplicate, organiser, réorganiser, trier, déplacer, changer l'ordre des pages, ajouter des pages, insérer une page, dupliquer",
   "delete-pages": "remove pages, take out a page, erase page, supprimer une page, enlever des pages, retirer, effacer une page",
   "extract-pages": "keep pages, save one page, pull out, only some pages, extraire des pages, garder une page, récupérer une page, isoler",
@@ -20,7 +20,7 @@ export const WORDS: Record<string, string> = {
   "resize-pages": "change page size, a4, a3, a5, letter, add margins, scale, paper size, redimensionner, format de page, taille des pages, ajouter des marges",
   "rename-pdf": "batch rename, file name, renommer, nom du fichier, renommer des fichiers",
   bookmarks: "outline, table of contents, index, chapters, signets, marque-pages, sommaire, table des matières",
-  "edit-pdf": "delete text, supprimer du texte, bold, modify, change text, change date, change name, date, editor, write on pdf, correct, éditer, modifier, modifier le texte, modifier un pdf, changer la date, éditeur, écrire sur un pdf, corriger",
+  "edit-pdf": "stamp, tampon, delete text, supprimer du texte, bold, modify, change text, change date, change name, date, editor, write on pdf, correct, éditer, modifier, modifier le texte, modifier un pdf, changer la date, éditeur, écrire sur un pdf, corriger",
   "annotate-pdf": "highlight, yellow highlight, comment, note, markup, highlighter, underline, draw, annoter, surligner, commenter, souligner, dessiner, remarque, stabilo",
   "add-text": "type on pdf, write, insert text, text box, ajouter du texte, écrire, insérer du texte, zone de texte",
   "add-image": "insert picture, add photo, paste image, logo, ajouter une image, insérer une photo, coller une image, mettre un logo",
@@ -102,7 +102,7 @@ export const WORDS: Record<string, string> = {
   "chm-to-pdf": "windows help, chm en pdf, aide windows",
   "dicom-to-pdf": "dcm, medical, x-ray, mri, dicom en pdf, radio, irm, médical",
   "zip-to-pdf": "archive, folder, zip en pdf, dossier",
-  "compress-pdf": "reduce size, reduce the size, make smaller, too big, too large, too heavy, lighter, shrink, under 1mb, small, for email, réduire, réduire la taille, compresser, trop lourd, trop gros, alléger, diminuer, plus petit, poids",
+  "compress-pdf": "reduce size, reduce the size, make smaller, too big, too large, too heavy, lighter, shrink, under 1mb, small, for email, send by mail, send by email, envoyer par mail, par email, réduire, réduire la taille, compresser, trop lourd, trop gros, alléger, diminuer, plus petit, poids",
   "ocr-pdf": "scan to word, document scanné en word, scan to text, image to text, make scan searchable, recognize text, read a scan, select text, copy text from image, reconnaissance de texte, reconnaître le texte, texte d'un scan, image en texte, océriser",
   "repair-pdf": "fix, corrupt, broken, damaged, wont open, cannot open, recover, réparer, abîmé, endommagé, corrompu, ne s'ouvre pas, récupérer",
   "deskew-pdf": "deskew, crooked, tilted, level, redresser, redresser un scan, de travers, penché, incliné",
@@ -118,7 +118,7 @@ export const WORDS: Record<string, string> = {
   "flatten-pdf": "lock form, freeze, merge layers, aplatir, figer, verrouiller un formulaire",
   "protect-pdf": "password, add password, encrypt, lock, secure, prevent editing, protéger, mot de passe, ajouter un mot de passe, chiffrer, crypter, verrouiller, sécuriser",
   "unlock-pdf": "remove password, forgot password, decrypt, open locked, remove restrictions, déverrouiller, débloquer, enlever le mot de passe, supprimer le mot de passe, sans mot de passe, déprotéger",
-  "sign-pdf": "sign, sign a contract, signature, e-sign, electronic signature, initials, autograph, signer, signer un contrat, signature électronique, parapher, paraphe",
+  "sign-pdf": "sign, sing, sign a contract, signature, e-sign, electronic signature, initials, autograph, signer, signer un contrat, signature électronique, parapher, paraphe",
   "certify-pdf": "digital signature, p12, pfx, seal, signature numérique, certificat, certifier, cachet",
   "verify-signatures": "validate signature, authentic, who signed, vérifier une signature, valider, authentique",
   "redact-pdf": "censor, black out, black out text, hide text, hide name, anonymize, remove name, noircir, caviarder, censurer, cacher un nom, cacher du texte, anonymiser, masquer, biffer",

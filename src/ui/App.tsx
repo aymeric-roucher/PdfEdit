@@ -83,9 +83,12 @@ function Home() {
   );
 }
 
+/** Whether the first tool is what most people come for, and the others are for a few. */
+const isLed = ({ name, tools: [first] }: Entry): boolean => first!.name.endsWith(name.toLowerCase()) || first!.name === name;
+
 function Variants({ entry, tool }: { entry: Entry; tool: Tool }) {
   if (entry.tools.length <= 6) {
-    return <nav className="variants" aria-label={entry.choice}>{entry.tools.map((one) => <a key={one.id} href={`/${one.id}`} aria-current={one === tool ? "page" : undefined}>{one.short ?? one.name}</a>)}</nav>;
+    return <nav className={`variants ${isLed(entry) ? "led" : ""}`} aria-label={entry.choice}>{entry.tools.map((one) => <a key={one.id} href={`/${one.id}`} aria-current={one === tool ? "page" : undefined}>{one.short ?? one.name}</a>)}</nav>;
   }
   const popular = entry.tools.filter((one) => one.popular);
   const first = popular.length ? popular : entry.tools.slice(0, 4);

@@ -40,7 +40,7 @@ export function ToolSearch({ id, title, query, onQuery, files, fits, children }:
         </form>
       </div>
       {found?.isGuess && <p className="closest">{found.tools.length ? "One of these may be what you want." : "No tool can take these files."}</p>}
-      {!query.trim() ? children : found && <Links items={found.tools.map(({ id: tool, name, blurb }) => { const { icon, color } = entryOf.get(tool)!; return { href: `/${tool}`, name, blurb, icon, color }; })} files={files} />}
+      {!query.trim() ? children : found && <Links items={found.tools.map(({ id: tool, name, short, blurb }) => { const { icon, color } = entryOf.get(tool)!; return { href: `/${tool}`, name: short ?? name, blurb, icon, color }; })} files={files} />}
     </section>
   );
 }
