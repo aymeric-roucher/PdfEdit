@@ -19,6 +19,7 @@ export interface Result {
 
 export interface Context {
   progress: (fraction: number, label?: string) => void;
+  signal?: AbortSignal; // tells the tools that run on the page to stop. The others are stopped from outside
 }
 
 /** A tool's work. PDFs are already decrypted when it receives them. Problems the person can act on are thrown as UserError. */

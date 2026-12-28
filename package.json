@@ -8,6 +8,7 @@
     "preview": "vite preview",
     "assets": "tsx scripts/assets.ts",
     "postinstall": "tsx scripts/assets.ts",
+    "assets:ocr": "tsx scripts/ocr-assets.ts",
     "svg2pdf": "cargo build --release --target wasm32-unknown-unknown --manifest-path scripts/svg2pdf/Cargo.toml --target-dir tmp/svg2pdf && cp tmp/svg2pdf/wasm32-unknown-unknown/release/svg2pdf_wasm.wasm src/engine/svg2pdf.wasm",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

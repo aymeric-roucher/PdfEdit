@@ -15,7 +15,7 @@ export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= start().api);
 export async function runTool(id: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void, signal: AbortSignal): Promise<Result> {
   const { MAIN_OPS } = await import("../ops/main");
   const onMain = MAIN_OPS[id];
-  if (onMain) return (await onMain())(files, options, { progress });
+  if (onMain) return (await onMain())(files, options, { progress, signal });
   const { worker, api } = start();
   const stopped = new Promise<never>((_, reject) => {
     signal.addEventListener("abort", () => reject(new DOMException("Stopped", "AbortError")));
