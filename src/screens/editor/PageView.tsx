@@ -2,7 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent a
 import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
 import { areasOf } from "./FindPanel";
 import { canMove, canResize, frameOf, keepsShape, lettersOf, move, nameOf, reframe, selectText } from "./objects";
-import type { Editor, Place, ToolName } from "./store";
+import { nameOfPlace, type Editor, type Place, type ToolName } from "./store";
 import { TextBoxElement } from "./text";
 
 const toSvg = (path: Segment[]): string => path.map(([name, ...values]) => name + values.map((value) => +value.toFixed(2)).join(" ")).join("");
@@ -75,7 +75,7 @@ export function Shown({ editor, place, object }: { editor: Editor; place: Place;
 /** A text to click and type in. It is invisible until it is edited: the image of the page shows it. */
 const TextBox = memo(function TextBox({ editor, place, block, open, active, marking }: { editor: Editor; place: Place; block: TextBlock; open: boolean; active: boolean; marking: boolean }) {
   const host = useRef<HTMLDivElement>(null), end = useRef<HTMLSpanElement>(null), isMarking = useRef(marking), name = nameOf(block, () => ""), element = useRef<TextBoxElement | null>(null);
-  const typing = editor.typing?.id === place.id, editable = active || marking ? "plaintext-only" : "false";
+  const at = nameOfPlace(place), typing = nameOfPlace(editor.typing) === at, editable = active || marking ? "plaintext-only" : "false";
   isMarking.current = marking;
 
   useLayoutEffect(() => {
@@ -83,7 +83,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
     const before = element.current, focused = before && document.activeElement === before.box, made = new TextBoxElement(editor.fonts, block);
     const range = editor.range, { box } = made;
     element.current = made;
-    editor.boxes.set(place.id, made);
+    editor.boxes.set(at, made);
     box.contentEditable = editable;
     box.spellcheck = false;
     box.dataset.text = place.id;
@@ -101,7 +101,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
       if (element.current !== made) return; // it was replaced while typing
       const now = editor.object(place);
       if (box.contains(getSelection()!.anchorNode)) getSelection()!.removeAllRanges(); // it would stay blue
-      if (editor.typing?.id === place.id) editor.set({ typing: null });
+      if (nameOfPlace(editor.typing) === at) editor.set({ typing: null });
       if (now?.kind === "text" && now.spans && !now.spans.some(({ text }) => text.trim())) { editor.change(place, null, `type ${place.id}`); editor.set({ selected: null }); }
     });
     box.addEventListener("keydown", (event) => { 
@@ -143,7 +143,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
   useEffect(() => { if (element.current) element.current.box.contentEditable = editable; }, [editable]);
   useEffect(() => { if (!typing) { element.current!.box.setAttribute("aria-label", name); element.current!.box.ariaReadOnly = marking ? "true" : null; } }, [name, typing, marking, block]);
   useEffect(() => { if (typing && element.current && document.activeElement !== element.current.box) element.current.box.focus({ preventScroll: true }); }, [typing]);
-  useEffect(() => () => { editor.boxes.delete(place.id); }, []);
+  useEffect(() => () => { editor.boxes.delete(at); }, []);
   return <><div ref={host} className={`text-host ${open ? "open" : ""} ${active ? "active" : ""} ${marking ? "marking" : ""}`} /><span ref={end} className="text-end" tabIndex={-1} role="group" aria-label={name} /></>;
 });
 
@@ -387,6 +387,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   const stops = objects.filter(([, object]) => isStop(tool, object)), order = useRef<string[]>([]), all = new Map([...base, ...stops]), known = new Set(order.current);
   if (!sheet.current?.contains(document.activeElement)) order.current = inOrder(base, stops);
   else order.current = [...order.current.filter((id) => all.has(id)), ...[...all.keys()].filter((id) => !known.has(id))];
+  const typing = editor.typing?.page === page ? editor.typing.id : null;
   const selected = editor.selected?.page === page ? editor.selected : null, chosen = selected && editor.object(selected);
   const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link";
   return (
@@ -398,7 +399,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
           <svg className="layer" viewBox={`0 0 ${width} ${height}`} aria-hidden>
             {objects.map(([id, object]) => {
               const place = { page, id }, changed = object !== original[id];
-              if (object.kind === "field" || (object.kind === "text" && (!changed || shown.objects.includes(id) || editor.typing?.id === id))) return null;
+              if (object.kind === "field" || (object.kind === "text" && (!changed || shown.objects.includes(id) || typing === id))) return null;
               if (object.kind === "link" && !linkTool && selected?.id !== id) return null;
               if (!changed && object.kind === "picture") { const { x, y, w, h } = object.box; return texts ? <rect key={id} data-id={id} className="picture-zone" x={x} y={y} width={w} height={h} /> : null; }
               if (object.kind === "text") return <Shown key={id} editor={editor} place={place} object={object} />;
@@ -408,7 +409,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
           </svg>
           {order.current.map((id) => {
             const object = all.get(id)!;
-            if (object.kind === "text") return !object.locked && <TextBox key={id} editor={editor} place={{ page, id }} block={object} open={original[id] ? shown.objects.includes(id) : editor.typing?.id === id} active={texts || (tool === "fill" || tool === "text") && !original[id]} marking={editor.keys && MARKING.includes(tool)} />;
+            if (object.kind === "text") return !object.locked && <TextBox key={id} editor={editor} place={{ page, id }} block={object} open={original[id] ? shown.objects.includes(id) : typing === id} active={texts || (tool === "fill" || tool === "text") && !original[id]} marking={editor.keys && MARKING.includes(tool)} />;
             if (object.kind === "field" && !tool.startsWith("form-")) return <Field key={id} editor={editor} place={{ page, id }} field={object} active={fields} changed={shown.objects.includes(id) || !original[id]} />;
             return isStop(tool, object) && <Stop key={`stop ${id}`} editor={editor} page={page} id={id} object={object} isSelected={selected?.id === id} />;
           })}

@@ -13,6 +13,8 @@ export interface Place {
   page: number;
   id: string;
 }
+/** The name of an object in the whole file: its id alone starts again on each page. */
+export const nameOfPlace = (place: Place | null): string => (place ? `${place.page} ${place.id}` : "");
 
 export interface Picture {
   bytes: Uint8Array;
@@ -47,7 +49,7 @@ export class Editor {
   look = { ink: "#1f4e8c", marker: "#ffd84d", shape: "#c0392b", fill: "", width: 2, stamp: "APPROVED", text: STANDARD, note: "#ffd84d" };
   readonly pictures: Record<string, Picture> = {};
   readonly contents = new Map<number, PageContent>();
-  readonly boxes = new Map<string, TextBoxElement>(); // the texts on screen
+  readonly boxes = new Map<string, TextBoxElement>(); // the texts on screen, by nameOfPlace
   readonly fonts: FontShelf;
   private readonly loading = new Map<number, Promise<PageContent>>();
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
@@ -162,7 +164,7 @@ export class Editor {
 
   change({ page, id }: Place, object: EditorObject | null, merge = ""): void {
     const before = this.object({ page, id }), links = before?.kind === "text" && (object === null || object.kind === "text") ? withLinks(this.objects(page), before, object) : {};
-    this.commit({ [page]: { [id]: object, ...links } }, {}, merge);
+    this.commit({ [page]: { [id]: object, ...links } }, {}, merge && `${page} ${merge}`);
   }
 
   add(page: number, object: EditorObject): Place {

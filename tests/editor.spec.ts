@@ -128,6 +128,28 @@ test("typing in the middle, undo, styles, Tab, move and delete", async ({ page, 
   expect(words(after)).not.toContain("Conseil");
 });
 
+test("texts of two pages that have the same rank are never taken for each other", async ({ page, isMobile }) => {
+  if (!isMobile) await page.setViewportSize({ width: 1920, height: 1300 });
+  await open(page, "/edit-pdf", sample("report"));
+  const text = (index: number, id: string): Locator => page.locator(`[data-page="${index}"] [data-text="${id}"]`), id = (await page.locator('[data-page="0"] .text-box').first().getAttribute("data-text"))!;
+  await expect(text(1, id)).toBeAttached();
+  const before = await text(1, id).innerText();
+  await text(0, id).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("QQQ");
+  await expect(text(0, id)).toBeFocused();
+  await expect(text(0, id)).toContainText("QQQ");
+  expect(await text(1, id).innerText()).toBe(before);
+  await text(1, id).focus(); // at once: two changes that follow each other on two pages are still two steps
+  await page.keyboard.type("WWW");
+  await expect(text(1, id)).toContainText("WWW");
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".text-box", { hasText: "WWW" })).toHaveCount(0);
+  await expect(text(0, id)).toContainText("QQQ");
+  const saved = await save(page);
+  expect([0, 1, 2].map((index) => words(saved, index).includes("QQQ"))).toEqual([true, false, false]);
+});
+
 test("new text, shapes, drawing, marks, notes and stamps", async ({ page }) => {
   const sheet = await open(page, "/edit-pdf", sample("macos"));
   await choose(page, "Text");

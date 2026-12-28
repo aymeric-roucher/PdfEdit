@@ -18,7 +18,7 @@ import { frameOf } from "./objects";
 import { hasStops, isReachable, PageView, REACHABLE } from "./PageView";
 import { RedactReview } from "./RedactReview";
 import { SignDialog } from "./SignDialog";
-import { Editor, hasCopied } from "./store";
+import { Editor, hasCopied, nameOfPlace } from "./store";
 
 const FIRST: Record<string, Partial<Editor>> = {
   annotate: { tool: "highlight" }, text: { tool: "text" }, image: { tool: "image" }, whiteout: { tool: "cover" }, fill: { tool: "fill" }, form: { tool: "form-text" },
@@ -254,7 +254,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   const smaller = useRef<{ before: number; now: number } | null>(null);
   useEffect(() => {
     if (!matchMedia("(pointer: coarse)").matches) return;
-    const typing = editor.typing, box = typing && editor.boxes.get(typing.id)?.box.getBoundingClientRect(), size = editor.currentStyle()?.size ?? 12;
+    const typing = editor.typing, box = typing && editor.boxes.get(nameOfPlace(typing))?.box.getBoundingClientRect(), size = editor.currentStyle()?.size ?? 12;
     if (typing && box && size * editor.zoom < 12) {
       const caret = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined, before = smaller.current?.before ?? editor.zoom, now = Math.min(15 / size, 3 * before);
       if (now > editor.zoom) { zoomTo(now, caret?.left ?? box.left, caret?.top ?? box.top); smaller.current = { before, now }; }
@@ -262,7 +262,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     if (typing) return;
     const back = setTimeout(() => { if (smaller.current?.now === editor.zoom) zoomTo(smaller.current.before); smaller.current = null; }, 250);
     return () => clearTimeout(back);
-  }, [editor.typing?.id]);
+  }, [nameOfPlace(editor.typing)]);
 
   // What is typed or selected stays in view, above the keyboard.
   useEffect(() => {
@@ -281,7 +281,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     const later = setTimeout(reveal, 60);
     visualViewport!.addEventListener("resize", reveal);
     return () => { clearTimeout(later); visualViewport!.removeEventListener("resize", reveal); };
-  }, [editor.typing?.id, editor.selected?.id, editor.panel === "style"]);
+  }, [nameOfPlace(editor.typing), nameOfPlace(editor.selected), editor.panel === "style"]);
 
   useEffect(() => {
     if (away) return;
@@ -333,7 +333,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       else if (hasCopied()) { event.preventDefault(); void editor.paste(); }
     };
     const select = () => {
-      const box = editor.typing && editor.boxes.get(editor.typing.id), range = box?.selection();
+      const box = editor.typing && editor.boxes.get(nameOfPlace(editor.typing)), range = box?.selection();
       if (range && range.join() !== editor.range?.join()) editor.set({ range });
     };
     const drag = (event: DragEvent) => event.preventDefault();
