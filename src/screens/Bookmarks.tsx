@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { engine, runTool } from "../engine/client";
 import type { Bookmark } from "../engine/views";
 import type { Tool } from "../types";
+import { useSaid } from "../ui/live";
 import type { OpenFile } from "../ui/useFiles";
 import { ActionBar, Done, LivePage, OnePdf, Pager, ToolButton, useRun, useWidth } from "./shared";
 import "./Bookmarks.css";
@@ -36,12 +37,13 @@ function Editor({ tool, file, close }: { tool: Tool; file: OpenFile; close: () =
   const [at, setAt] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const [note, setNote] = useState("");
+  useSaid(note);
   const [stage, width] = useWidth<HTMLDivElement>();
   const list = useRef<HTMLOListElement>(null);
   const run = useRun();
   useEffect(() => { void engine().bookmarks(file.key).then((items) => setRows(flatten(items))); }, [file.key]);
 
-  if (!rows) return <p role="status" className="muted center-text">Reading the bookmarks</p>;
+  if (!rows) return <p className="muted center-text">Reading the bookmarks</p>;
   if (run.result) return <Done run={run} onAgain={close} />;
 
   const change = (next: Row[]) => { setPast([...past, rows]); setRows(settle(next)); setNote(""); };
@@ -98,7 +100,7 @@ function Editor({ tool, file, close }: { tool: Tool; file: OpenFile; close: () =
           <ToolButton icon={Undo2} label="Undo" disabled={!past.length} onClick={() => { setRows(past.at(-1)!); setPast(past.slice(0, -1)); }} />
         </div>
         {rows.length === 0 && <p className="muted">This PDF has no bookmarks. Go to a page and press Add, or let the headings make them.</p>}
-        {note && <p role="status" className="muted">{note}</p>}
+        {note && <p className="muted">{note}</p>}
         <ol ref={list} className="rows" onKeyDown={key}>
           {rows.map((each) => (
             <li key={each.id} data-id={each.id} data-depth={each.depth} className={each.id === at ? "current" : ""} style={{ paddingLeft: Math.min(each.depth, 5) * 18 }}>

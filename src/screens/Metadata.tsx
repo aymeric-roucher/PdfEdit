@@ -28,7 +28,7 @@ function Form({ tool, file, close }: { tool: Tool; file: OpenFile; close: () => 
   const [now, setNow] = useState(true);
   const run = useRun();
   useEffect(() => { void engine().properties(file.key).then(setProperties); }, [file.key]);
-  if (!properties) return <p role="status" className="muted center-text">Reading the details</p>;
+  if (!properties) return <p className="muted center-text">Reading the details</p>;
   if (run.result) return <Done run={run} onAgain={close} />;
 
   const set = (key: Key, value: string) => setProperties({ ...properties, [key]: value });

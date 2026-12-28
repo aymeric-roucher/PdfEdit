@@ -4,6 +4,7 @@ import { engine } from "../engine/client";
 import type { Comparison } from "../engine/views";
 import type { Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
+import { useSaid } from "../ui/live";
 import { useFiles, type OpenFile } from "../ui/useFiles";
 import { LivePage, Pager, ToolButton, useWidth, Waiting } from "./shared";
 import "./Reader.css";
@@ -88,13 +89,15 @@ function Overlay({ before, after, steps }: { before: OpenFile; after: OpenFile; 
     setStep(steps.length - 1);
   }
   const share = changed[step];
+  const verdict = first < 0 ? "This page is new." : second < 0 ? "This page was removed." : share === undefined ? "Comparing" : share === 0 ? "No visible change." : `${share < 0.001 ? "Less than 0.1" : (share * 100).toFixed(1)}% of the page changed.`;
+  useSaid(verdict);
   return (
     <div className="overlay">
       <div className="row center">
         <Pager page={step} count={steps.length} onPage={setStep} />
         <button type="button" className="button" disabled={step === steps.length - 1} onClick={next}>Next page with changes</button>
       </div>
-      <p className="legend" role="status"><span className="gone">Only before</span> <span className="new">Only after</span> <span className="muted">{first < 0 ? "This page is new." : second < 0 ? "This page was removed." : share === undefined ? "Comparing" : share === 0 ? "No visible change." : `${share < 0.001 ? "Less than 0.1" : (share * 100).toFixed(1)}% of the page changed.`}</span></p>
+      <p className="legend"><span className="gone">Only before</span> <span className="new">Only after</span> <span className="muted">{verdict}</span></p>
       <div ref={attach} className="over-page"><canvas ref={canvas} role="img" aria-label={`Changes on page ${step + 1}`} style={{ width }} /></div>
     </div>
   );
@@ -123,7 +126,7 @@ function Changes({ before, after, onSwap, onClose }: { before: OpenFile; after: 
     return list;
   }, [comparison]);
 
-  if (!comparison) return <p role="status" className="muted center-text">Comparing the two files</p>;
+  if (!comparison) return <p className="muted center-text">Comparing the two files</p>;
   const { differences, pairs } = comparison;
 
   function follow(from: Side, page: number, part: number): void {

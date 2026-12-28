@@ -70,7 +70,7 @@ export default function InvoiceScreen({ tool }: { tool: Tool }) {
     return () => URL.revokeObjectURL(url);
   }, [logo]);
 
-  if (!kept) return <p role="status" className="muted center-text">Opening your invoice</p>;
+  if (!kept) return <p className="muted center-text">Opening your invoice</p>;
   const { invoice } = kept;
   const set = (values: Partial<Invoice>) => setKept({ ...kept, invoice: { ...invoice, ...values } });
   const setLine = (index: number, values: Partial<Line>) => set({ lines: invoice.lines.map((line, each) => (each === index ? { ...line, ...values } : line)) });

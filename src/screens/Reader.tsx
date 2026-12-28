@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { engine } from "../engine/client";
 import type { Bookmark, Box } from "../engine/views";
 import type { Tool } from "../types";
+import { useSaid } from "../ui/live";
 import type { OpenFile } from "../ui/useFiles";
 import { PageLinks, PageText } from "./PageText";
 import { LivePage, OnePdf, Pager, ToolButton, useWidth } from "./shared";
@@ -58,6 +59,7 @@ function Show({ file, start, onClose }: { file: OpenFile; start: number; onClose
 function Print({ file, onDone }: { file: OpenFile; onDone: () => void }) {
   const [urls, setUrls] = useState<string[]>([]);
   const count = file.pages.length;
+  useSaid("Preparing the pages");
   useEffect(() => {
     let alive = true;
     const made: string[] = [];
@@ -87,7 +89,7 @@ function Print({ file, onDone }: { file: OpenFile; onDone: () => void }) {
     <>
       <style>{[...sizes].map(([name, { width, height }]) => `@page ${name} { size: ${width}pt ${height}pt; margin: 0; }`).join("\n")}</style>
       <div ref={images} className="reader-print">{urls.map((url, page) => <img key={url} src={url} alt="" style={{ page: `p${Math.round(file.pages[page]!.width)}x${Math.round(file.pages[page]!.height)}` }} />)}</div>
-      {urls.length < count && <div className="reader-preparing panel" role="status"><p>Preparing page {urls.length + 1} of {count}</p><progress value={urls.length} max={count} /><button type="button" className="button" onClick={onDone}>Cancel</button></div>}
+      {urls.length < count && <div className="reader-preparing panel"><p>Preparing page {urls.length + 1} of {count}</p><progress value={urls.length} max={count} /><button type="button" className="button" onClick={onDone}>Cancel</button></div>}
     </>, document.body);
 }
 

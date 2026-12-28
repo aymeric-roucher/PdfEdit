@@ -5,6 +5,7 @@ import { paperSize, type Corners, type Look, type Point } from "../engine/scan-i
 import type { InputFile, Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
 import { readFiles } from "../ui/files";
+import { useSaid } from "../ui/live";
 import { takeCarried } from "../ui/router";
 import { ActionBar, Done, ToolButton, useRun, useWidth } from "./shared";
 import "./Scan.css";
@@ -68,6 +69,7 @@ function Finder({ count, onPhoto, onClose }: { count: number; onPhoto: (photo: H
   const video = useRef<HTMLVideoElement>(null);
   const [live, setLive] = useState(false);
   const [flash, setFlash] = useState(0);
+  useSaid(!live && "Starting the camera");
   useEffect(() => {
     let stream: MediaStream | undefined;
     let alive = true;
@@ -88,7 +90,7 @@ function Finder({ count, onPhoto, onClose }: { count: number; onPhoto: (photo: H
     <div className="finder-screen" role="dialog" aria-label="Camera" onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
       <video ref={video} autoPlay playsInline muted onPlaying={() => setLive(true)} />
       {flash > 0 && <span key={flash} className="flash" />}
-      {!live && <p role="status">Starting the camera</p>}
+      {!live && <p>Starting the camera</p>}
       <div className="finder-bar">
         <button type="button" className="button" onClick={() => onClose()}><X aria-hidden /> Close</button>
         <button type="button" className="shutter" autoFocus aria-label="Take the photo" disabled={!live} onClick={() => { const { current } = video; setFlash(flash + 1); onPhoto(drawn(current!, current!.videoWidth, current!.videoHeight, LARGEST)); }}><Camera aria-hidden /></button>
@@ -202,6 +204,7 @@ export default function Scan({ tool }: { tool: Tool }) {
   const [paper, setPaper] = useState<string>(navigator.language === "en-US" ? "letter" : "a4");
   const [camera, setCamera] = useState(false);
   const [problem, setProblem] = useState("");
+  useSaid(problem);
   const [editing, setEditing] = useState<string | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const run = useRun();
@@ -237,14 +240,14 @@ export default function Scan({ tool }: { tool: Tool }) {
   return (
     <>
       {camera && <Finder count={shots.length} onPhoto={async (photo) => { const shot = await shotOf(photo); setShots((all) => [...all, shot]); }} onClose={(why = "") => { setCamera(false); setProblem(why); }} />}
-      {problem && <p role="alert" className="note scan-problem">{problem}</p>}
+      {problem && <p className="note scan-problem">{problem}</p>}
       {!shots.length ? (
         <div className="scan-start">
           {!TOUCH && <DropZone accept={tool.accept} multiple onFiles={addFiles} />}
           <button type="button" className={`button ${TOUCH ? "primary large" : ""}`} onClick={() => { setProblem(""); setCamera(true); }}><Camera aria-hidden /> Use the camera</button>
           {TOUCH && <DropZone compact label="Add photos" accept={tool.accept} multiple onFiles={addFiles} />}
-          {run.progress && <p role="status" className="muted">{run.progress.label}</p>}
-          {run.problem && <p role="alert" className="error">{run.problem}</p>}
+          {run.progress && <p className="muted">{run.progress.label}</p>}
+          {run.problem && <p className="error">{run.problem}</p>}
         </div>
       ) : (
         <div className="work">

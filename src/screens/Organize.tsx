@@ -6,6 +6,7 @@ import type { PlannedPage } from "../ops/organize";
 import { UserError, type InputFile, type Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
 import { extension, readFiles } from "../ui/files";
+import { say } from "../ui/live";
 import { useFiles, type OpenFile } from "../ui/useFiles";
 import { ActionBar, Done, LivePage, ToolButton, useRun, useWidth, Waiting } from "./shared";
 import "./Organize.css";
@@ -49,9 +50,9 @@ const Tile = memo(function Tile({ item, index, width, chosen, click, drop, onPre
   const pressed = { select: chosen, delete: item.deleted, turn: undefined }[click];
   return (
     <li className={`tile ${chosen ? "chosen" : ""} ${item.deleted ? "deleted" : ""} ${drop ? `drop-${drop}` : ""}`} data-index={index} data-id={item.id}>
-      <button type="button" className="sheet" aria-pressed={pressed} aria-label={`Page ${index + 1}${item.file ? "" : ", blank"}${item.turn ? `, turned ${item.turn} degrees` : ""}`}
+      <button type="button" className="sheet" aria-pressed={pressed} aria-label={`Page ${index + 1}${item.file ? "" : ", blank"}${item.turn ? `, turned ${item.turn} degrees` : ""}${item.deleted ? ", deleted" : ""}`}
         style={{ height: width * 1.35 }} onClick={(event) => onPress(item.id, event.shiftKey)}>
-        <span className="turning" style={{ rotate: `${item.turn}deg` }}>
+        <span className="turning" aria-hidden style={{ rotate: `${item.turn}deg` }}>
           {item.file ? <LivePage pdf={item.file} page={item.page} size={item.size} width={Math.floor(w * fit)} label="" /> : <span className="live-page" style={{ width: Math.floor(w * fit), height: Math.floor(h * fit) }} />}
         </span>
         {item.deleted && <span className="mark"><Trash2 aria-hidden /> Deleted</span>}
@@ -150,7 +151,8 @@ export default function Organize({ tool }: { tool: Tool }) {
 
   const latest = useRef(items);
   latest.current = items;
-  const change = useCallback((next: Item[]) => {
+  const change = useCallback((next: Item[], said: string) => {
+    say(said);
     const before = latest.current;
     setPast((all) => [...all, before]);
     setFuture([]);
@@ -163,7 +165,7 @@ export default function Organize({ tool }: { tool: Tool }) {
     const fresh = ready.flatMap((file) => { placed.current.add(file.key); return file.pages.map((size, page): Item => ({ id: `${file.key}-${page}`, file: file.key, page, size, turn: 0, deleted: false })); });
     if (!items.length) return setItems(fresh);
     const at = insertAt.current ? items.findIndex(({ id }) => id === insertAt.current) + 1 : items.length;
-    change(items.toSpliced(at, 0, ...fresh));
+    change(items.toSpliced(at, 0, ...fresh), `${plural(fresh.length, "page")} added`);
   }, [files]);
 
   async function addFiles(added: InputFile[]): Promise<void> {
@@ -189,8 +191,9 @@ export default function Organize({ tool }: { tool: Tool }) {
   const press = useCallback((id: string, extend: boolean) => {
     if (dragged.current) return;
     const all = latest.current;
-    if (click === "turn") return change(all.map((item) => (item.id === id ? turned(item, 90) : item)));
-    if (click === "delete") return change(all.map((item) => (item.id === id ? { ...item, deleted: !item.deleted } : item)));
+    const at = all.findIndex((item) => item.id === id), page = `Page ${at + 1}`;
+    if (click === "turn") return change(all.with(at, turned(all[at]!, 90)), `${page} turned right`);
+    if (click === "delete") return change(all.with(at, { ...all[at]!, deleted: !all[at]!.deleted }), `${page} ${all[at]!.deleted ? "kept" : "deleted"}`);
     setRange("");
     setChosen((old) => {
       const next = new Set(old);
@@ -205,15 +208,19 @@ export default function Organize({ tool }: { tool: Tool }) {
 
   const isChosen = (item: Item) => chosen.has(item.id);
   const count = items.filter(isChosen).length;
-  const turn = (by: number) => change(items.map((item) => (isChosen(item) || !count ? turned(item, by) : item)));
+  /** "Page 3", or "4 pages". */
+  const named = (some: Item[]): string => (some.length === 1 ? `Page ${items.indexOf(some[0]!) + 1}` : plural(some.length, "page"));
+  const alter = (some: Item[], how: (item: Item) => Item, said: string) => change(items.map((item) => (some.includes(item) ? how(item) : item)), `${named(some)} ${said}`);
+  const turn = (by: number, some = count ? items.filter(isChosen) : items) => alter(some, (item) => turned(item, by), by < 0 ? "turned left" : "turned right");
+  const erase = (some: Item[]) => alter(some, (item) => ({ ...item, deleted: true }), "deleted");
   const lastChosen = items.findLastIndex(isChosen);
   const place = lastChosen < 0 ? items.length : lastChosen + 1; // new pages go after the selection
 
   function moveTo(moving: Set<string>, to: number): void {
     const before = items.slice(0, to).filter(({ id }) => !moving.has(id));
     const after = items.slice(to).filter(({ id }) => !moving.has(id));
-    const next = [...before, ...items.filter(({ id }) => moving.has(id)), ...after];
-    if (next.some((item, index) => item !== items[index])) change(next);
+    const moved = items.filter(({ id }) => moving.has(id)), next = [...before, ...moved, ...after];
+    if (next.some((item, index) => item !== items[index])) change(next, `${named(moved)} moved to place ${before.length + 1} of ${items.length}`);
   }
   const { drag, ghost, start, dragged } = useTileDrag(grid, (id, to) => moveTo(chosen.has(id) ? chosen : new Set([id]), to));
   const step = (by: -1 | 1) => {
@@ -221,25 +228,25 @@ export default function Organize({ tool }: { tool: Tool }) {
     moveTo(chosen, by < 0 ? Math.max(0, first - 1) : Math.min(items.length, lastChosen + 2));
   };
   function remove(): void {
-    change(items.map((item) => (isChosen(item) ? { ...item, deleted: true } : item)));
+    erase(items.filter(isChosen));
     choose([]);
   }
   function duplicate(): void {
     const copies = items.filter(isChosen).map((item) => ({ ...item, id: crypto.randomUUID() }));
-    change(items.toSpliced(place, 0, ...copies));
+    change(items.toSpliced(place, 0, ...copies), `${named(items.filter(isChosen))} duplicated`);
     choose(copies.map(({ id }) => id));
   }
   function blank(): void {
     const size = items[Math.max(0, place - 1)]?.size ?? { width: 595, height: 842 };
-    change(items.toSpliced(place, 0, { id: crypto.randomUUID(), file: null, page: 0, size, turn: 0, deleted: false }));
+    change(items.toSpliced(place, 0, { id: crypto.randomUUID(), file: null, page: 0, size, turn: 0, deleted: false }), `Blank page added at place ${place + 1}`);
   }
   const travel = (from: Item[][], setFrom: typeof setPast, setTo: typeof setPast) => {
     setFrom(from.slice(0, -1));
     setTo((all) => [...all, items]);
     setItems(from.at(-1)!);
   };
-  const undo = () => { if (past.length) travel(past, setPast, setFuture); };
-  const redo = () => { if (future.length) travel(future, setFuture, setPast); };
+  const undo = () => { if (past.length) { travel(past, setPast, setFuture); say("Undone"); } };
+  const redo = () => { if (future.length) { travel(future, setFuture, setPast); say("Redone"); } };
 
   const [rangeProblem, setRangeProblem] = useState("");
   function writeRange(text: string): void {
@@ -269,8 +276,9 @@ export default function Organize({ tool }: { tool: Tool }) {
       if (event.altKey) moveTo(new Set([tile.dataset.id!]), to > index ? to + 1 : to);
       requestAnimationFrame(() => grid.current!.querySelector<HTMLElement>(`[data-index="${to}"] .sheet`)!.focus());
     }
-    if (event.key === "Delete" || event.key === "Backspace") change(items.map((item) => ((count ? isChosen(item) : item.id === tile.dataset.id) ? { ...item, deleted: true } : item)));
-    if (event.key.toLowerCase() === "r" && !control) change(items.map((item) => ((count ? isChosen(item) : item.id === tile.dataset.id) ? turned(item, 90) : item)));
+    const aimed = count ? items.filter(isChosen) : [items[index]!];
+    if (event.key === "Delete" || event.key === "Backspace") erase(aimed);
+    if (event.key.toLowerCase() === "r" && !control) turn(90, aimed);
   }
 
   const kept = items.filter((item) => !item.deleted);
@@ -301,7 +309,7 @@ export default function Organize({ tool }: { tool: Tool }) {
     <div className="organize-screen" onKeyDown={key}>
       {!files.length && <DropZone accept={tool.accept} multiple onFiles={addFiles} />}
       {waiting.map((file: OpenFile) => <Waiting key={file.key} file={file} onUnlock={(password) => unlock(file.key, password)} />)}
-      {!files.length && run.problem && <p role="alert" className="error center-text">{run.problem}</p>}
+      {!files.length && run.problem && <p className="error center-text">{run.problem}</p>}
       {waiting.some((file) => file.state === "broken") && !items.length && <div className="row center"><button type="button" className="button" onClick={again}>Choose another file</button></div>}
       <div hidden={!items.length && !past.length}>
         <div className="tool-bar" role="toolbar" aria-label="Pages">

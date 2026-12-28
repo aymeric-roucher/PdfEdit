@@ -197,7 +197,7 @@ test("invoice: right sums, and the next one has the next number", async ({ page 
   await expect(page.locator(".sums .total")).toContainText("120.01");
   await page.getByLabel("Electronic invoice").check();
   await press(page, "Create invoice");
-  await expect(page.getByRole("alert")).toContainText("your tax number");
+  await expect(page.locator(".action-bar .error")).toContainText("your tax number");
   for (const [who, number] of [["You", "FR32123456789"], ["Client", "DE123456789"]] as const) {
     await page.getByRole("group", { name: who }).getByLabel("Tax number").fill(number);
     await page.getByRole("group", { name: who }).getByLabel("Country").selectOption(number.slice(0, 2));
@@ -286,4 +286,80 @@ test("write: the draft is still there after closing the page, and becomes a PDF"
   const made = await result(page);
   expect(text(made, 0)).toMatch(/Plan\s+Strong words/);
   expect(made.loadPage(0).getBounds().map(Math.round)).toEqual([0, 0, 420, 595]);
+});
+
+const focused = (page: Page) => page.evaluate(() => { const { activeElement: element } = document; return element === document.body ? "nothing" : (element!.getAttribute("aria-label") ?? element!.textContent!).trim(); });
+const said = (page: Page) => page.locator("#said");
+/** Choose files with the keyboard. */
+async function chooseBy(page: Page, button: string | RegExp, ...files: ReturnType<typeof pdf>[]): Promise<void> {
+  await page.getByRole("button", { name: button }).focus();
+  const chooser = page.waitForEvent("filechooser");
+  await page.keyboard.press("Enter");
+  await (await chooser).setFiles(files);
+}
+
+test("with the keyboard and a screen reader: the focus is never lost, and each step is told", async ({ page }) => {
+  const step = async (name: string, focus: string | RegExp, words: string | RegExp) => {
+    await expect.poll(() => focused(page), name).toMatch(focus);
+    if (words) await expect(said(page), name).toContainText(words);
+  };
+  const enter = async (name: string | RegExp) => { await page.getByRole("button", { name }).first().focus(); await page.keyboard.press("Enter"); };
+  await page.goto("/merge-pdf");
+  await chooseBy(page, "Choose files", ...["file 10.pdf", "file 2.pdf", "file 1.pdf"].map((name) => pdf(name, makePdf(1))));
+  await step("chosen", /^Files$/, "3 files added");
+  await enter("Move file 2.pdf earlier");
+  await step("moved first", "Move file 2.pdf later", "file 2.pdf is now 1 of 3");
+  await enter("Remove file 1.pdf");
+  await step("removed", /^Files$/, "file 1.pdf removed");
+  await chooseBy(page, "Add files", ...["file 3.pdf", "b.pdf"].map((name) => pdf(name, makePdf(1))));
+  await step("added", "Add files", "2 files added");
+  await enter("Sort by name");
+  await expect(page.locator(".file-name")).toHaveText(["b.pdf", "file 2.pdf", "file 3.pdf", "file 10.pdf"]);
+  await enter("Move file 10.pdf to the start");
+  await step("moved to the start", "Move file 10.pdf later", "file 10.pdf is now 1 of 4");
+  await enter(/^Merge$/);
+  await step("done", "Your file is ready", "Done");
+  await enter("Compress PDF");
+  await step("continue", /Compress/, "merged.pdf added");
+  await expect(page).toHaveURL(/compress-pdf/);
+  await enter("Remove merged.pdf");
+  await step("none left", /Choose files/, "merged.pdf removed");
+  await page.goto("/split-pdf");
+  await chooseBy(page, /^Choose/, pdf("a.pdf", makePdf(2)));
+  await step("chosen", /^Files$/, "a.pdf added");
+  await page.getByRole("textbox").first().fill("9-12");
+  await enter(/^Split$/);
+  await step("error", "Problem", /pages/);
+});
+
+test("stop gives the focus back, and a mouse sees no ring", async ({ page, isMobile }) => {
+  await page.goto("/pdf-to-jpg");
+  await give(page, pdf("a.pdf", makePdf(400)));
+  const action = page.getByRole("button", { name: /^Convert/ }), ring = () => page.evaluate(() => getComputedStyle(document.activeElement!).outlineStyle);
+  await expect(action).toBeEnabled();
+  await action.focus();
+  await page.keyboard.press("Enter");
+  await expect.poll(() => focused(page)).toBe("Stop");
+  await expect(said(page)).toContainText("Working");
+  expect(await ring()).not.toBe("none");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => focused(page)).toMatch(/^Convert/);
+  await expect(said(page)).toContainText("Stopped");
+  if (isMobile) await action.tap(); else await action.click();
+  await expect.poll(() => focused(page)).toBe("Stop");
+  expect(await ring()).toBe("none");
+});
+
+test("organize tells each change, and the name of a page says what became of it", async ({ page }) => {
+  await page.goto("/organize-pdf");
+  await chooseBy(page, "Choose files", pdf("a.pdf", makePdf(3)));
+  await expect.poll(() => focused(page)).toBe("Page 1");
+  await expect(said(page)).toContainText("a.pdf added");
+  for (const [key, words, name] of [["r", "Page 1 turned right", "Page 1, turned 90 degrees"], ["Alt+ArrowRight", "Page 1 moved to place 2 of 3", "Page 2, turned 90 degrees"], ["Delete", "Page 2 deleted", "Page 2, turned 90 degrees, deleted"]] as const) {
+    await page.keyboard.press(key);
+    await expect(said(page)).toHaveText(words);
+    await expect.poll(() => focused(page)).toContain(name);
+  }
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(said(page)).toHaveText("Undone");
 });

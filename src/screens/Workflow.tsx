@@ -7,6 +7,7 @@ import { UserError, type Field, type InputFile, type Options, type OutputFile, t
 import { DropZone } from "../ui/DropZone";
 import { defaults, Fields } from "../ui/Fields";
 import { FileList } from "../ui/FileList";
+import { say, useSaid } from "../ui/live";
 import { useFiles } from "../ui/useFiles";
 import { ActionBar, Done, useRun } from "./shared";
 import { keep, load } from "./storage";
@@ -14,6 +15,8 @@ import "./Workflow.css";
 
 interface Step { id: string; tool: string; options: Options }
 interface Chain { name: string; steps: { tool: string; options: Options }[] }
+
+const MISPLACED = "This step does not give a PDF, so it must be the last one.";
 
 /** Whether a tool can go in a chain: it takes PDFs, and needs nothing but its options. */
 const fits = (tool: Tool): boolean => !tool.screen && tool.accept.includes(".pdf") && tool.group !== "View" && tool.group !== "Create" && tool.id !== "verify-signatures";
@@ -49,7 +52,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
     setSaved(clean);
   }
   function save(): void {
-    void store([...saved.filter((chain) => chain.name !== name.trim()), { name: name.trim(), steps: steps.map(({ tool: id, options }) => ({ tool: id, options })) }]);
+    void store([...saved.filter((chain) => chain.name !== name.trim()), { name: name.trim(), steps: steps.map(({ tool: id, options }) => ({ tool: id, options })) }]).then(() => say("Saved on this device"));
   }
   const open = (chain: Chain, title: string) => { setSteps(chain.steps.map(stepOf)); setName(title); };
   const move = (from: number, to: number) => setSteps(steps.toSpliced(from, 1).toSpliced(to, 0, steps[from]!));
@@ -77,10 +80,11 @@ export default function Workflow({ tool }: { tool: Tool }) {
     return { files: made, notes: [...new Set(notes)] };
   });
 
+  const broken = steps.findIndex((step, index) => index < steps.length - 1 && !givesPdf(toolById.get(step.tool)!, step.options));
+  useSaid(broken >= 0 && MISPLACED);
   if (run.result) return <Done run={run} onAgain={() => { setFiles([]); setSteps(steps.map(withoutSecrets)); }} />;
   const last = steps.at(-1);
   const ended = last !== undefined && !givesPdf(toolById.get(last.tool)!, last.options);
-  const broken = steps.findIndex((step, index) => index < steps.length - 1 && !givesPdf(toolById.get(step.tool)!, step.options));
   const waiting = files.some(({ state }) => state === "opening" || state === "locked");
   const chains = [...saved.map((chain) => ({ chain, mine: true })), ...READY.map((chain) => ({ chain, mine: false }))];
   return (
@@ -107,7 +111,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
                   <button type="button" className="icon" aria-label={`Move ${each.name} down`} disabled={index === steps.length - 1} onClick={() => move(index, index + 1)}><ArrowDown /></button>
                   <button type="button" className="icon" aria-label={`Delete ${each.name}`} onClick={() => setSteps(steps.toSpliced(index, 1))}><Trash2 /></button>
                 </div>
-                {broken === index && <p role="alert" className="error">This step does not give a PDF, so it must be the last one.</p>}
+                {broken === index && <p className="error">{MISPLACED}</p>}
                 {each.fields?.length ? <details open={secretsOf(each.id).length > 0}><summary>Options</summary><Fields fields={each.fields} options={step.options} onChange={(options) => setSteps(steps.map((old) => (old.id === step.id ? { ...old, options } : old)))} /></details> : null}
               </li>
             );
@@ -124,7 +128,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
             <input type="text" aria-label="Name of this workflow" placeholder="Name it" value={name} onChange={(event) => setName(event.target.value)} />
             <button className="button" disabled={!name.trim()}><Save aria-hidden /> Save</button>
             <button type="button" className="button quiet" onClick={() => { setSteps([]); setName(""); }}>Clear</button>
-            {saved.some((chain) => chain.name === name.trim()) && <small role="status">Saved on this device, without passwords, certificates or lists.</small>}
+            {saved.some((chain) => chain.name === name.trim()) && <small>Saved on this device, without passwords, certificates or lists.</small>}
           </form>
         )}
       </section>
