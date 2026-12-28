@@ -6,8 +6,8 @@ import { relay } from "./worker";
 
 // The engine of the smart tools works on several threads, which browsers only allow on isolated pages.
 const headers = { "Cross-Origin-Opener-Policy": "same-origin", "Cross-Origin-Embedder-Policy": "require-corp" };
-/** The preview answers with the headers of the published site. */
-const published = Object.fromEntries(readFileSync("public/_headers", "utf8").split("\n").slice(1).filter(Boolean).map((line) => line.trim().split(/: (.*)/s, 2) as [string, string]));
+/** The preview answers with the headers that every page of the published site has. */
+const published = Object.fromEntries(readFileSync("public/_headers", "utf8").split("\n\n")[0]!.split("\n").slice(1).map((line) => line.trim().split(/: (.*)/s, 2) as [string, string]));
 
 /** Cloudflare runs worker.ts for the site. Here, the development server does. */
 const relayPlugin: Plugin = {

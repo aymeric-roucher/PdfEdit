@@ -79,7 +79,22 @@ main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; 
 .tool > header { text-align: center; margin-bottom: 28px; }
 .tool > header .badge { width: 60px; height: 60px; border-radius: 18px; margin: 0 auto 16px; }
 .tool > header .badge svg.lucide { width: 30px; height: 30px; }
-.related { margin-top: 88px; }
+/* The place of a tool that starts without files, until it is there. */
+.space { min-height: 100vh; }
+.space ~ .guide { display: none; }
+/* The text under a tool, or under the list of the tools. */
+.guide { --accent: var(--tint); display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 48px 64px; margin-top: 88px; color: var(--muted); }
+.guide h2 { font-size: 1.2rem; color: var(--ink); }
+.guide h3 { font-size: 1rem; color: var(--ink); }
+.guide :is(ol, section > ul:not(.tools)) { margin: 14px 0 0; padding-left: 1.3em; list-style: revert; display: grid; gap: 8px; }
+.guide .questions, .guide .related { grid-column: 1 / -1; }
+.questions > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 24px 64px; margin-top: 14px; }
+.questions p { margin-top: 4px; }
+.guide .tools { color: var(--ink); }
+.index ul { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 4px; }
+.index div { margin-top: 24px; }
+.index a { display: inline-block; padding: 8px 0; color: var(--muted); text-decoration: none; }
+.index a:hover { color: var(--accent); text-decoration: underline; }
 @media (min-width: 861px) and (max-width: 1160px) { .related li:nth-child(4) { display: none; } } /* three in a row */
 .variants { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: -4px 0 28px; font-weight: 600; }
 .variants a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 18px; border-radius: 24px; background: var(--wash); text-decoration: none; }
@@ -164,6 +179,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .generated-password { font: 600 1.3rem ui-monospace, monospace; overflow-wrap: anywhere; text-align: center; padding: 16px; background: var(--paper); border-radius: 8px; }
 
 @media (max-width: 860px) {
+  .guide { grid-template-columns: minmax(0, 1fr); gap: 36px; margin-top: 56px; }
   .top nav { display: none; }
   main { padding: 28px 16px 64px; }
   .hero { grid-template-columns: minmax(0, 1fr); gap: 32px; }
@@ -210,7 +226,7 @@ input[role="switch"]::before { content: ""; position: absolute; inset: -9px 0; }
 
 .result > .page-image, .result > img { justify-self: center; max-width: 100%; max-height: 240px; border-radius: 6px; box-shadow: 0 2px 6px #0f14201f, 0 12px 32px #0f14201f; }
 .result .muted b { display: block; color: var(--ink); overflow-wrap: anywhere; }
-main.tool:has(.result) :is(.variants, .related) { display: none; }
+main.tool:has(.result) :is(.variants, .guide), main.takes-files:not(:has(.drop:not(.compact))) .guide { display: none; }
 main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--muted); letter-spacing: -0.01em; }
 
 @media (max-width: 860px) {

@@ -1,0 +1,206 @@
+import type { Guide } from "./index";
+
+export const CREATE: Record<string, Guide> = {
+  "create-pdf": {
+    title: "Create a PDF online: write it and save, free",
+    description: "Write a document in your browser and save it as a PDF, with titles, lists, tables, pictures and links. Free, with no account and no watermark.",
+    steps: ["Write or paste your text.", "Give it titles, lists, tables or pictures.", "Press Create PDF."],
+    facts: ["Your draft is kept on this device, so you can close the page and come back.", "Titles become headings that screen readers understand."],
+    questions: [
+      ["Can I change the PDF later?", "Yes. Your draft stays here, or you can change the PDF itself with Edit PDF."],
+      ["Can I start from a Word file?", "Use Word to PDF, which keeps its layout."],
+    ],
+    related: ["edit-pdf", "word-to-pdf", "text-to-pdf", "create-form"],
+  },
+  "scan-to-pdf": {
+    title: "Scan to PDF with your phone, without an app",
+    description: "Use the camera of your phone or your photos to make a clean PDF: the paper is found, straightened and whitened. Free, no app, no watermark, no upload.",
+    steps: ["Take a photo of each page, or add photos that you have.", "Check the corners, and choose color, gray, or black and white.", "Press Create PDF."],
+    facts: ["The edges of the paper are found by themselves, and you can drag the corners.", "Pages come out in A4, US Letter or the shape of the paper.", "Pages can be turned, moved and deleted before you save."],
+    questions: [
+      ["How do I scan with an iPhone or an Android phone?", "Open this page in the browser of the phone and allow the camera. There is nothing to install."],
+      ["Can I search the text of the scan?", "Run OCR PDF on the result to make its text searchable."],
+      ["Are my photos sent anywhere?", "No. They are worked on by the phone itself."],
+    ],
+    related: ["ocr-pdf", "jpg-to-pdf", "clean-scan", "heic-to-pdf", "compress-pdf"],
+  },
+  "photo-collage": {
+    title: "Photo collage PDF: several photos on a page",
+    description: "Put 2, 4, 6 or more pictures on each page of a PDF, to print photos and save paper. Choose the grid, the paper and the gaps. Free, no watermark.",
+    steps: ["Choose your pictures.", "Set how many go across and down, the paper and the space between.", "Press Create collage."],
+    facts: ["Up to 8 by 8 pictures on each page. The others go on the next pages.", "Pictures can fill their frame, or be shown whole."],
+    questions: [
+      ["How do I put 4 photos on an A4 page?", "Write 2 across and 2 down, and choose A4."],
+      ["Why are the edges of my photos cut?", "Fill each frame is on. Turn it off to see the whole picture."],
+    ],
+    related: ["jpg-to-pdf", "compress-images", "pages-per-sheet", "poster"],
+  },
+  "create-invoice": {
+    title: "Free invoice generator with PDF and Factur-X",
+    description: "Fill in an invoice and download it as a PDF, with taxes and totals computed. Can add the Factur-X or ZUGFeRD electronic version. Free, no account.",
+    steps: ["Write your details and those of your customer.", "Add the lines with their price and tax.", "Press Create invoice."],
+    facts: ["The electronic version is a file inside the PDF, which accounting programs read by themselves.", "The invoice can be written in 5 languages.", "Your details can stay on this device for the next invoice. They are not sent."],
+    questions: [
+      ["What is Factur-X?", "A normal PDF invoice that also carries its data in XML. It is the same standard as ZUGFeRD in Germany."],
+      ["Does it send the invoice to a tax platform?", "No. It makes the file, and you send it."],
+      ["Is my invoice valid in my country?", "The usual parts are there, but rules differ. Check what your country asks for."],
+    ],
+    related: ["read-einvoice", "sign-pdf", "qr-code", "protect-pdf"],
+  },
+  "read-einvoice": {
+    title: "Read an XML e-invoice: XRechnung, Factur-X",
+    description: "Open an electronic invoice (XRechnung, UBL, ZUGFeRD, Factur-X) as a readable PDF and check that its totals are right. Free, nothing uploaded.",
+    steps: ["Choose the .xml file, or the PDF that contains it.", "Press Read.", "Look at the invoice and the result of the check."],
+    facts: ["Sums, taxes and totals are computed again and compared with the file.", "Both kinds of XML are read: UBL and CII."],
+    questions: [
+      ["I received an XML instead of an invoice. What is it?", "An electronic invoice, meant for programs. This tool shows it as a page you can read and keep."],
+      ["Is it an official validation?", "No. It checks the sums, not all the rules of the standard."],
+    ],
+    related: ["create-invoice", "extract-attachments", "xml-to-pdf", "pdf-to-excel"],
+  },
+  "qr-code": {
+    title: "QR code generator free, codes never expire",
+    description: "Make a QR code from a link or a text, and save it as PNG, SVG or PDF. The code holds the link itself, so it never expires. Free, without sign up.",
+    steps: ["Paste the address or write the text.", "Choose the format and the color.", "Press Create QR code."],
+    facts: ["The code does not go through any other site, so nobody counts its scans or can switch it off.", "SVG and PDF stay sharp on a large sign."],
+    questions: [
+      ["Can I change the link later?", "No, it is written in the code. Point it to a page of your own site, whose content you can change."],
+      ["Can the code be in color?", "Yes. Keep it dark, or phones will have trouble reading it."],
+      ["How long can the text be?", "About 2,300 letters without accents. Short texts give codes that are easier to scan."],
+    ],
+    related: ["add-image", "poster", "create-invoice", "generate-password"],
+  },
+  "compress-images": {
+    title: "Compress images: JPG, PNG and WebP, free",
+    description: "Make pictures lighter for the web or an email, many at once. Choose the quality and the largest side in pixels. Free, and your photos stay with you.",
+    steps: ["Choose your pictures.", "Set the quality, and a largest side if you want them smaller.", "Press Compress, and download them in a ZIP."],
+    facts: ["A PNG stays a PNG, with at most 256 colors, and keeps its clear parts.", "WebP stays WebP. Other pictures become JPG."],
+    questions: [
+      ["How do I send photos by email?", "Set the largest side to 1600 pixels and keep the quality at 75. They look good on a screen and weigh little."],
+      ["Does it change my own files?", "No. You download lighter copies."],
+    ],
+    related: ["compress-pdf", "png-to-webp", "png-to-jpg", "heic-to-jpg"],
+  },
+  "png-to-jpg": {
+    title: "PNG to JPG converter, many files at once",
+    description: "Convert PNG pictures to JPG to make them lighter or to upload them where only JPG is accepted. Clear parts become white. Free, no upload.",
+    steps: ["Choose your PNG files.", "Press Convert.", "Download the JPG files, one by one or in a ZIP."],
+    facts: ["JPG has no transparency, so clear parts are painted white."],
+    questions: [
+      ["When should I keep the PNG?", "For logos, drawings and screenshots with small text, which stay sharper in PNG."],
+      ["How do I make the files even lighter?", "Compress images lets you choose the quality and the size in pixels."],
+    ],
+    related: ["jpg-to-png", "compress-images", "png-to-webp", "png-to-pdf"],
+  },
+  "jpg-to-png": {
+    title: "JPG to PNG converter, free and without loss",
+    description: "Convert JPG photos to PNG without any new loss of quality, before you edit them or when a site asks for PNG. Many at once, free, in your browser.",
+    steps: ["Choose your JPG files.", "Press Convert.", "Download the PNG files."],
+    facts: ["A PNG is heavier than the JPG it comes from: every pixel is kept as it is."],
+    questions: [
+      ["Does PNG make my photo sharper?", "No. What the JPG lost does not come back, but nothing more is lost."],
+      ["Will the background be transparent?", "No. The format changes, not the picture."],
+    ],
+    related: ["png-to-jpg", "jpg-to-pdf", "compress-images", "heic-to-png"],
+  },
+  "heic-to-jpg": {
+    title: "HEIC to JPG: convert iPhone photos, free",
+    description: "Convert HEIC photos from an iPhone to JPG, to open them on Windows or upload them anywhere. Many at once, free, and no photo leaves your device.",
+    steps: ["Choose your HEIC photos.", "Press Convert.", "Download the JPG files, together in a ZIP if you like."],
+    facts: ["The photos keep their full number of pixels.", "It works in browsers that cannot show HEIC, since the site brings its own decoder."],
+    questions: [
+      ["Can I open HEIC on Windows without this?", "Only with an extension from the Microsoft store. A JPG opens everywhere."],
+      ["How do I make my iPhone save JPG?", "In Settings, Camera, Formats, choose Most compatible."],
+      ["What about Live Photos?", "You get the still picture, not the video."],
+    ],
+    related: ["heic-to-png", "heic-to-pdf", "compress-images", "jpg-to-pdf"],
+  },
+  "heic-to-png": {
+    title: "HEIC to PNG converter without quality loss",
+    description: "Convert HEIC pictures from an iPhone or iPad to PNG, to edit them without further loss. Many at once, free, converted on your own device.",
+    steps: ["Choose your HEIC pictures.", "Press Convert.", "Download the PNG files."],
+    facts: ["PNG files of photos are heavy, often several times the size of the HEIC."],
+    questions: [
+      ["PNG or JPG for my photos?", "JPG to share them, PNG if you are going to edit them again and again."],
+      ["Can I join them in a document?", "Yes. JPG to PDF takes HEIC and PNG alike."],
+    ],
+    related: ["heic-to-jpg", "heic-to-pdf", "jpg-to-png", "compress-images"],
+  },
+  "webp-to-jpg": {
+    title: "WebP to JPG: open web pictures anywhere",
+    description: "Convert WebP pictures saved from the web to JPG, for programs and sites that do not take WebP. Many files at once, free, with no upload.",
+    steps: ["Choose your WebP files.", "Press Convert.", "Download the JPG files."],
+    facts: ["Clear parts of the picture become white, since JPG has no transparency."],
+    questions: [
+      ["How do I keep the transparent background?", "Use WebP to PNG."],
+      ["Can I just change the name to .jpg?", "Some programs will open it, others will not, as the content is still WebP. A real conversion always works."],
+    ],
+    related: ["webp-to-png", "webp-to-pdf", "png-to-jpg", "compress-images"],
+  },
+  "webp-to-png": {
+    title: "WebP to PNG with a transparent background",
+    description: "Convert WebP to PNG and keep transparent backgrounds, for logos, stickers and pictures to edit. Many files at once, free, right in your browser.",
+    steps: ["Choose your WebP files.", "Press Convert.", "Download the PNG files."],
+    facts: ["Every pixel of the WebP is kept, with its transparency."],
+    questions: [
+      ["Why is the PNG heavier?", "PNG packs photos less tightly than WebP. For photos, WebP to JPG gives lighter files."],
+      ["Does it turn stickers into PNG?", "Yes. Those of messaging apps are often WebP files. Moving ones are not supported."],
+    ],
+    related: ["webp-to-jpg", "png-to-webp", "webp-to-pdf", "add-image"],
+  },
+  "png-to-webp": {
+    title: "PNG to WebP and JPG to WebP, for the web",
+    description: "Convert PNG and JPG pictures to WebP to make a website load faster. Transparency is kept. Many files at once, free, with nothing uploaded.",
+    steps: ["Choose your PNG or JPG files.", "Press Convert.", "Download the WebP files."],
+    facts: ["WebP is usually much lighter than PNG for photos.", "It works in every browser, since the site brings its own encoder."],
+    questions: [
+      ["Do all browsers show WebP?", "All current ones do."],
+      ["Should I also reduce the size in pixels?", "Yes, when a picture is larger than its place on the page. Compress images has a setting for the largest side."],
+    ],
+    related: ["compress-images", "webp-to-png", "pdf-to-webp", "png-to-jpg"],
+  },
+  "svg-to-jpg": {
+    title: "SVG to JPG: turn a drawing into a picture",
+    description: "Convert SVG drawings and logos to JPG pictures of at least 2,000 pixels, on a white background. For sites that refuse SVG. Free, many at once.",
+    steps: ["Choose your SVG files.", "Press Convert.", "Download the JPG files."],
+    facts: ["The longest side has at least 2,000 pixels, so small drawings come out large and sharp.", "The background is white."],
+    questions: [
+      ["How do I keep a clear background?", "Use SVG to PNG."],
+      ["Can I print it large?", "For a large print, prefer SVG to PDF: it stays sharp at any size."],
+    ],
+    related: ["svg-to-png", "svg-to-pdf", "png-to-jpg", "compress-images"],
+  },
+  "svg-to-png": {
+    title: "SVG to PNG in high resolution, transparent",
+    description: "Convert SVG files to PNG pictures with a transparent background and at least 2,000 pixels on the long side. For logos and icons. Free and online.",
+    steps: ["Choose your SVG files.", "Press Convert.", "Download the PNG files."],
+    facts: ["The clear background of the drawing is kept.", "The longest side has at least 2,000 pixels."],
+    questions: [
+      ["How do I get an icon of 512 pixels?", "Convert it here, then set 512 as the largest side in Compress images."],
+      ["Why does a text look different?", "Its font is not in the SVG. Turn the text into paths in your drawing program first."],
+    ],
+    related: ["svg-to-jpg", "svg-to-pdf", "pdf-to-svg", "png-to-webp"],
+  },
+  "csv-to-excel": {
+    title: "CSV to Excel: open a CSV in columns, free",
+    description: "Convert CSV files to Excel (.xlsx) with columns in place, real numbers, and accents that show right. Leading zeros are kept. Free, no upload.",
+    steps: ["Choose your CSV or TSV files.", "Press Convert.", "Open the .xlsx in Excel or another spreadsheet."],
+    facts: ["Commas, semicolons and tabs are recognized by themselves.", "Codes such as 00123 stay text, so their zeros are not lost.", "The first row is bold and stays in view when you scroll."],
+    questions: [
+      ["Why does Excel put my CSV in one column?", "It expects another separator than the one of the file. In an .xlsx, the columns are already there."],
+      ["Why are accents broken in Excel?", "Excel guesses the encoding wrongly. It is read from the content here, then saved in a clear way."],
+    ],
+    related: ["csv-to-pdf", "pdf-to-excel", "xls-to-xlsx", "form-to-csv"],
+  },
+  "xls-to-xlsx": {
+    title: "XLS to XLSX: old Excel files with formulas",
+    description: "Convert old .xls workbooks to .xlsx with their values, formulas, number formats and merged cells, without Excel. Free, nothing uploaded.",
+    steps: ["Choose your .xls files.", "Press Convert.", "Open the .xlsx and check it."],
+    facts: ["Values, formulas, formats of numbers, column widths and merged cells are kept.", "Fonts, borders, pictures, charts and macros are not."],
+    questions: [
+      ["How do I keep charts and macros?", "Open the file in Excel and use Save as. Choose .xlsm if it has macros."],
+      ["Why change the format?", "Some programs and sites no longer accept .xls, which dates from before 2007."],
+    ],
+    related: ["excel-to-pdf", "csv-to-excel", "pdf-to-excel", "ods-to-pdf"],
+  },
+};

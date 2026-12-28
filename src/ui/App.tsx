@@ -1,37 +1,30 @@
 import { Check, Search } from "lucide-react";
-import { Suspense, useEffect, useState, type CSSProperties } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { SCREENS } from "../screens";
 import { SITE } from "../site";
 import { CATALOG, search, entryOf, SECTIONS, type Entry } from "../catalog";
-import { toolById } from "../tools";
+import { HEADINGS } from "../headings";
+import { GROUPS, maxFiles, toolById, TOOLS } from "../tools";
 import type { InputFile, Tool } from "../types";
 import { DropZone } from "./DropZone";
 import { accepts, shorten } from "./files";
 import { GenericTool } from "./GenericTool";
-import { pageTitle } from "./head";
+import { GuideText } from "./GuideText";
+import { HOME_TITLE, pageTitle } from "./head";
 import { HeroPicture } from "./HeroPicture";
+import { Badge, Links, tint } from "./Links";
 import { go, usePath, useVisits } from "./router";
 import { PdfImage } from "./Thumbnail";
 
 const COMMON = ["Edit PDF", "Merge PDF", "Compress PDF", "Sign PDF", "Convert a PDF"];
 const address = (entry: Entry) => `/${entry.tools[0]!.id}`;
-interface LinkItem { href: string; name: string; blurb: string; icon: Entry["icon"]; color: string }
 
-const tint = (color: string) => ({ "--tint": color }) as CSSProperties;
-
-function Badge({ icon: Icon }: Pick<LinkItem, "icon">) {
-  return <span className="badge"><Icon aria-hidden /></span>;
-}
-
-function Links({ items, files = [] }: { items: LinkItem[]; files?: InputFile[] }) {
-  return (
-    <ul className="tools">
-      {items.map(({ href, name, blurb, icon, color }) => (
-        <li key={href} style={tint(color)}><a href={href} onClick={(event) => { if (files.length) { event.preventDefault(); go(href, files); } }}><Badge icon={icon} /><span><b>{name}</b><small>{blurb}</small></span></a></li>
-      ))}
-    </ul>
-  );
-}
+const QUESTIONS = [
+  ["Are my files sent to a server?", "No. The tools run inside your browser, and your files stay on your device. One tool needs our server: Web page to PDF, which fetches the address you give it."],
+  ["How can it be free?", "Your own device does the work, so there are no servers to pay for. There is no paid version, and the source code is open."],
+  ["Is there a limit on size or on the number of files?", "We set none. Very large files depend on the memory of your device, and a phone has less of it than a computer."],
+  ["Does it work on a phone?", "Yes, in the browser, with nothing to install. Every tool can be used with a finger."],
+] as const;
 
 const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon, color: entry.color }));
 
@@ -80,6 +73,8 @@ function Home() {
           : <Links items={entryLinks(CATALOG.filter((entry) => entry.section === "Everyday"))} />}
       </section>
       {!query.trim() && SECTIONS.slice(1).map((section) => <section key={section}><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
+      {!searching && <section className="index"><h2>All {TOOLS.length} tools</h2>{GROUPS.map((group) => <div key={group}><h3>{group}</h3><ul>{TOOLS.filter((tool) => tool.group === group).map(({ id, name }) => <li key={id}><a href={`/${id}`}>{name}</a></li>)}</ul></div>)}</section>}
+      {!searching && <section className="guide"><div className="questions"><h2>Questions</h2><div>{QUESTIONS.map(([question, answer]) => <article key={question}><h3>{question}</h3><p>{answer}</p></article>)}</div></div></section>}
     </main>
   );
 }
@@ -107,13 +102,14 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   if (tool.screen && !Screen) throw new Error(`The screen ${tool.screen} does not exist`);
   const [ready, setReady] = useState(false); // tools need a browser, so the page prepared in advance only has their text
   useEffect(() => setReady(true), []);
-  const main = tool === entry.tools[0];
+  const waiting = <div className={maxFiles(tool) ? "drop" : "space"} role="status" />;
+  const guide = useMemo(() => <Suspense><GuideText tool={tool} /></Suspense>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
   return (
-    <main className={`tool ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)}>
-      <header><Badge icon={entry.icon} /><h1>{main && !entry.choice ? entry.name : tool.name}</h1><p className="lead">{main && !entry.choice ? entry.blurb : tool.blurb}</p></header>
+    <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)}>
+      <header><Badge icon={entry.icon} /><h1>{HEADINGS[tool.id] ?? tool.name}</h1><p className="lead">{tool.blurb}</p></header>
       {entry.choice && <Variants entry={entry} tool={tool} />}
-      {ready ? <Suspense fallback={<p role="status" className="muted">Loading</p>}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense> : <div className="drop" />}
-      <aside className="related"><h2>More tools</h2><Links items={entryLinks(CATALOG.filter((other) => other.section === entry.section && other !== entry).slice(0, 4))} /></aside>
+      {ready ? <Suspense fallback={waiting}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense> : waiting}
+      {guide}
     </main>
   );
 }
@@ -126,7 +122,7 @@ export function App({ initialPath }: { initialPath?: string }) {
   const path = usePath(initialPath);
   const visits = useVisits();
   const tool = toolById.get(path.slice(1));
-  useEffect(() => { document.title = pageTitle(path); }, [path]);
+  useEffect(() => { if (!tool) document.title = pageTitle(path === "/" ? HOME_TITLE : "This page does not exist"); }, [path, tool]); // a tool has its title in its guide
   return (
     <>
       <header className="top">
