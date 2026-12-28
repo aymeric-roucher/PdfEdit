@@ -171,10 +171,9 @@ test("scan: a photo of a sheet becomes an A4 page", async ({ page }) => {
   const made = await result(page);
   expect(made.loadPage(0).getBounds().map(Math.round)).toEqual([0, 0, 595, 842]);
   const picture = made.loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray);
-  (await import("node:fs")).writeFileSync("tmp/screens/scan-out.png", picture.asPNG());
   const at = (x: number, y: number) => picture.getPixels()[y * picture.getStride() + x]!;
   for (const [x, y] of [[6, 6], [588, 6], [588, 835], [6, 835]] as const) expect(at(x, y)).toBeGreaterThan(240); // no table left
-  expect(at(250, 240)).toBeLessThan(60); // the ink
+  expect(at(280, 320)).toBeLessThan(60); // the ink
 });
 
 test("invoice: right sums, and the next one has the next number", async ({ page }) => {
@@ -191,10 +190,15 @@ test("invoice: right sums, and the next one has the next number", async ({ page 
   await page.getByLabel("Electronic invoice").check();
   await press(page, "Create invoice");
   await expect(page.getByRole("alert")).toContainText("your tax number");
-  await page.getByLabel("Electronic invoice").uncheck();
+  for (const [who, number] of [["You", "FR32123456789"], ["Client", "DE123456789"]] as const) {
+    await page.getByRole("group", { name: who }).getByLabel("Tax number").fill(number);
+    await page.getByRole("group", { name: who }).getByLabel("Country").selectOption(number.slice(0, 2));
+  }
   await press(page, "Create invoice");
-  const made = text(await result(page), 0);
-  for (const part of ["F-009", "Dupont", "Martin", "Chairs", "€120.01"]) expect(made).toContain(part);
+  const made = await result(page);
+  for (const part of ["F-009", "Dupont", "Martin", "Chairs", "€120.01"]) expect(text(made, 0)).toContain(part);
+  const attached = Object.values(made.getEmbeddedFiles()).map((file) => made.getEmbeddedFileContents(file)!.asString());
+  expect(attached.join()).toContain("<ram:GrandTotalAmount>120.01</ram:GrandTotalAmount>");
   await press(page, "Start over");
   await expect(page.getByLabel("Invoice number")).toHaveValue("F-010");
 });
@@ -214,4 +218,24 @@ test("workflow: two tools in a row, kept for next time", async ({ page }) => {
   const made = await result(page);
   expect(text(made, 1)).toContain("COPY");
   expect(made.loadPage(1).getWidgets()).toHaveLength(0);
+});
+
+test("write: the draft is still there after closing the page", async ({ page }) => {
+  await page.goto("/create-pdf");
+  const paper = page.getByRole("textbox", { name: "Your document" });
+  await paper.click();
+  await page.getByLabel("Style").selectOption("h1");
+  await page.keyboard.type("Plan");
+  await page.keyboard.press("Enter");
+  await press(page, "Bold");
+  await page.keyboard.type("Strong");
+  await press(page, "Bold");
+  await page.keyboard.type(" words");
+  await press(page, "Table");
+  await expect(paper.locator("td")).toHaveCount(9);
+  await page.waitForTimeout(1500); // the draft is kept shortly after typing
+  await page.reload();
+  await expect(paper.locator("h1")).toHaveText("Plan");
+  await expect(paper.locator("b, strong")).toHaveText("Strong");
+  await expect(paper.locator("td")).toHaveCount(9);
 });

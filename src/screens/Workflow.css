@@ -7,7 +7,7 @@
 .chains li > button:first-child:hover { border-color: var(--accent); }
 .chains b, .chains small { display: block; }
 .steps li { border: 1px solid var(--line); border-radius: 10px; padding: 6px 12px; background: var(--paper); }
-.steps li input, .steps li select { background: var(--card); }
+.steps li input:not([type="checkbox"]), .steps li select { background: var(--card); }
 .step-head { display: flex; align-items: center; min-height: 44px; }
 .step-head b { flex: 1; }
 .save-chain { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -15,5 +15,5 @@
 .save-chain small { width: 100%; }
 @media (max-width: 860px) {
   .workflow-work { grid-template-columns: minmax(0, 1fr); }
-  .workflow-work .action-bar { position: sticky; }
+  .workflow-work .action-bar { position: static; }
 }

@@ -1,17 +1,22 @@
+.invoice-work, .invoice-work:not(:has(.stage)) { grid-template-columns: minmax(0, 1fr) 320px; justify-content: normal; }
 .invoice-form { display: grid; gap: 14px; min-width: 0; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 18px; min-width: 0; }
 .invoice-form label, .invoice-work .panel .party label { display: grid; gap: 4px; font-size: 0.92rem; color: var(--muted); align-content: start; }
 .invoice-form input, .invoice-form select, .invoice-form textarea, .invoice-work .panel select, .invoice-work .panel input { color: var(--ink); }
+.invoice-form input, .invoice-form select, .invoice-form textarea { width: 100%; min-width: 0; }
 .invoice-form textarea { min-height: 44px; resize: vertical; }
-.heading { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1fr; gap: 12px; align-items: end; }
+.heading { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; align-items: end; }
 .logo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .logo img { max-width: 120px; max-height: 60px; background: white; border-radius: 4px; }
 .parties { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
-.party { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; border: 0; padding: 0; margin: 0; min-width: 0; align-content: start; }
+.party { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 0; margin: 0; min-width: 0; align-content: start; }
+fieldset.party { border: 0; }
 .card.party { padding: 18px; }
 .party legend { padding: 0; margin-bottom: 10px; font-weight: 650; }
 .party .wide { grid-column: 1 / -1; }
 .invoice-form details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 550; }
+.invoice-form summary::before { content: "+"; width: 1.2em; }
+.invoice-form details[open] summary::before { content: "\2212"; }
 .line { display: grid; grid-template-columns: minmax(0, 1fr) 84px 104px 100px 72px 96px 36px; gap: 8px; align-items: center; margin-bottom: 8px; }
 .line label > span { display: none; }
 .line.names { color: var(--muted); font-size: 0.9rem; }
@@ -32,10 +37,13 @@
   .line .icon { justify-self: end; }
 }
 @media (max-width: 860px) {
-  .heading { grid-template-columns: 1fr 1fr; }
+  .invoice-work, .invoice-work:not(:has(.stage)) { grid-template-columns: minmax(0, 1fr); }
+  .heading { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .heading label:nth-of-type(1) { grid-column: 1 / -1; }
+  .heading input[type="date"] { padding-inline: 8px; }
   .logo { grid-column: 1 / -1; }
   .parties { grid-template-columns: minmax(0, 1fr); }
   .card, .card.party { padding: 14px; }
-  .line { grid-template-columns: 1fr 1fr; }
+  .line { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .line output { grid-column: 1; text-align: left; font-weight: 600; }
 }

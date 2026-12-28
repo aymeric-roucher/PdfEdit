@@ -310,7 +310,7 @@ export default function Organize({ tool }: { tool: Tool }) {
           <div className="acts">
             <ToolButton icon={RotateCcw} label={count ? "Turn left" : "All left"} onClick={() => turn(-90)} />
             <ToolButton icon={RotateCw} label={count ? "Turn right" : "All right"} onClick={() => turn(90)} />
-            <ToolButton icon={Trash2} label="Delete" title="Delete the selected pages" disabled={!count} onClick={remove} />
+            {count > 0 && <ToolButton icon={Trash2} label={`Delete ${count}`} title="Delete the selected pages" onClick={remove} />}
             <ToolButton icon={Undo2} label="Undo" disabled={!past.length} onClick={undo} />
             <ToolButton icon={Ellipsis} label="More" pressed={more} onClick={() => setMore(!more)} />
           </div>
