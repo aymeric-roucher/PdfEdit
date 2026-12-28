@@ -23,9 +23,10 @@ export function kindOf({ name, bytes }: InputFile): string {
   const own = (names: RegExp): boolean => names.test(kind); // the right family already
   if (start.startsWith("PK")) {
     const names = latin.decode(bytes);
-    if (names.includes("word/document")) return own(/^\.do[ct][xm]$/) ? kind : ".docx";
-    if (names.includes("xl/workbook")) return own(/^\.xl([st][xm]|sb)$/) ? kind : ".xlsx";
-    if (names.includes("ppt/presentation")) return own(/^\.(pp[st]|pot)[xm]$/) ? kind : ".pptx";
+    // A presentation or a document may hold a whole workbook: the family that the extension tells comes first.
+    const families = ([["word/document", /^\.do[ct][xm]$/, ".docx"], ["xl/workbook", /^\.xl([st][xm]|sb)$/, ".xlsx"], ["ppt/presentation", /^\.(pp[st]|pot)[xm]$/, ".pptx"]] as const).filter(([part]) => names.includes(part));
+    if (families.some(([, usual]) => own(usual))) return kind;
+    if (families[0]) return families[0][2];
     const open = /opendocument\.(text|spreadsheet|presentation|graphics)/.exec(names.slice(0, 300))?.[1];
     if (open) return { text: ".odt", spreadsheet: ".ods", presentation: ".odp", graphics: ".odg" }[open]!;
   }
