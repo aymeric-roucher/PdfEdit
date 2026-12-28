@@ -28,8 +28,8 @@ const READY: Chain[] = [
   { name: "Draft to share", steps: [{ tool: "watermark-pdf", options: { text: "DRAFT" } }, { tool: "flatten-pdf", options: {} }] },
 ];
 
-/** A password, or a file that holds a private key: never kept, and asked again each time. */
-const isSecret = (field: Field): boolean => field.kind === "password" || (field.kind === "file" && field.accept.includes(".p12"));
+/** A password, a private key, or a list of people: never kept, and asked again each time. */
+const isSecret = (field: Field): boolean => field.kind === "password" || (field.kind === "file" && field.accept.some((type) => type === ".p12" || type === ".csv"));
 const secretsOf = (id: string): Field[] => (toolById.get(id)!.fields ?? []).filter(isSecret);
 const withoutSecrets = <T extends Chain["steps"][number]>(step: T): T => ({ ...step, options: { ...step.options, ...defaults(secretsOf(step.tool)) } });
 
@@ -124,7 +124,7 @@ export default function Workflow({ tool }: { tool: Tool }) {
             <input type="text" aria-label="Name of this workflow" placeholder="Name it" value={name} onChange={(event) => setName(event.target.value)} />
             <button className="button" disabled={!name.trim()}><Save aria-hidden /> Save</button>
             <button type="button" className="button quiet" onClick={() => { setSteps([]); setName(""); }}>Clear</button>
-            {saved.some((chain) => chain.name === name.trim()) && <small role="status">Saved on this device, without passwords or certificates.</small>}
+            {saved.some((chain) => chain.name === name.trim()) && <small role="status">Saved on this device, without passwords, certificates or lists.</small>}
           </form>
         )}
       </section>

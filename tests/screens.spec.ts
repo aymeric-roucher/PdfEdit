@@ -234,13 +234,13 @@ test("workflow: two tools in a row, kept for next time", async ({ page }) => {
   expect(made.loadPage(1).getWidgets()).toHaveLength(0);
 });
 
-test("workflow: the certificate and the password are never kept, even by a workflow saved before", async ({ page }) => {
+test("workflow: the certificate, the password and the list are never kept, even by a workflow saved before", async ({ page }) => {
   await page.goto("/workflow");
   await expect(page.getByRole("button", { name: /^Draft to share/ })).toBeVisible();
-  await keptIn(page, ["workflows", [{ name: "Old", steps: [{ tool: "certify-pdf", options: { certificate: { name: "old.p12", bytes: [1] }, password: "old-secret", reason: "Agreed", place: "" } }] }]]);
+  await keptIn(page, ["workflows", [{ name: "Old", steps: [{ tool: "certify-pdf", options: { certificate: { name: "old.p12", bytes: [1] }, password: "old-secret", reason: "Agreed", place: "" } }] }, { name: "People", steps: [{ tool: "fill-from-list", options: { list: { name: "people.csv", bytes: [1] } } }] }]]);
   await page.reload();
   await expect(page.getByRole("button", { name: /^Old/ })).toBeVisible();
-  await expect.poll(() => keptIn(page)).not.toMatch(/old\.p12|old-secret/);
+  await expect.poll(() => keptIn(page)).not.toMatch(/old\.p12|old-secret|people\.csv/);
   await page.getByRole("button", { name: /^Old/ }).click();
   await expect(page.getByLabel("Reason")).toHaveValue("Agreed");
   const certificate = page.getByLabel("Certificate", { exact: true });
@@ -248,7 +248,7 @@ test("workflow: the certificate and the password are never kept, even by a workf
   await certificate.setInputFiles({ name: "new.p12", mimeType: "application/x-pkcs12", buffer: Buffer.from("key") });
   await page.getByLabel("Password of the certificate").fill("new-secret");
   await press(page, "Save");
-  await expect(page.getByText("Saved on this device, without passwords or certificates.")).toBeVisible();
+  await expect(page.getByText("Saved on this device, without passwords, certificates or lists.")).toBeVisible();
   const kept = await keptIn(page);
   expect(kept).toContain("Agreed");
   expect(kept).not.toMatch(/new\.p12|new-secret/);
