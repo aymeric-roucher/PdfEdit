@@ -1,6 +1,6 @@
 # How the site is built
 
-Everything runs in the visitor's browser. There is no server, so there is nothing to pay for, no account, no limit and no upload. A feature that needs a server does not belong here. The one exception is `functions/relay.ts`, a small Cloudflare function that fetches the address given to "Web page to PDF", since browsers do not let a site read another one. Files never go through it.
+Everything runs in the visitor's browser. There is no server, so there is nothing to pay for, no account, no limit and no upload. A feature that needs a server does not belong here. The one exception is `worker.ts`, a small Cloudflare function that fetches the address given to "Web page to PDF", since browsers do not let a site read another one. Files never go through it.
 
 - `src/tools.ts` lists every tool: its address, name, words, files and options. Pages, search and navigation come from it.
 - A tool without `screen` is shown by `src/ui/GenericTool.tsx`: files, options, a button, a result. Its work is an `Op` (`src/types.ts`), registered by tool id in `src/ops/pdf.ts` or `src/ops/convert.ts` (run in a worker), or `src/ops/main.ts` (run on the page, when it needs the DOM or workers of its own).

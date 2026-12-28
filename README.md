@@ -15,7 +15,7 @@ npx vitest run   # the tests that need no browser
 npx playwright test
 ```
 
-`functions/relay.ts` is the only part that runs on a server. "Web page to PDF" needs it, because browsers do not let a site read another one. It receives the address to convert, and nothing else.
+`worker.ts` is the only part that runs on a server. "Web page to PDF" needs it, because browsers do not let a site read another one. It receives the address to convert, and nothing else.
 
 "Ask a PDF", translation and speech to text can download a model from Hugging Face. The model then runs on the device.
 

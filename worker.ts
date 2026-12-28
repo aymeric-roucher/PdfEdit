@@ -29,4 +29,5 @@ export async function relay(request: Request): Promise<Response> {
   return new Response(body, { headers: { "Content-Type": type, "X-Address": address!.href, "Content-Security-Policy": "sandbox; default-src 'none'", "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300" } });
 }
 
-export const onRequestGet = ({ request }: { request: Request }): Promise<Response> => relay(request);
+/** Cloudflare serves the files of the site itself, and only calls this for /relay. */
+export default { fetch: relay };
