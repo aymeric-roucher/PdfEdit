@@ -121,6 +121,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .stage { background: var(--wash); border-radius: 24px; padding: 16px; min-height: 280px; }
 .panel { display: flex; flex-direction: column; gap: 18px; background: var(--card); border: 1px solid var(--line); border-radius: 24px; padding: 24px; position: sticky; top: calc(var(--header) + 15px); box-shadow: var(--shadow); }
 .panel.narrow { max-width: 460px; margin: 0 auto; }
+.panel > .button.large, .panel .row > .button.large { flex: 1; }
 .panel > .button.large { width: 100%; }
 .files { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 .files li { position: relative; display: flex; flex-direction: column; background: var(--card); border-radius: 16px; box-shadow: var(--shadow); padding: 10px; }
@@ -236,8 +237,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
   :root:has(main.tool) .top { position: static; }
   .picture-hero { height: 280px; }
   .result h2 { flex-direction: column; font-size: 1.5rem; }
-  .panel > .button.large { position: sticky; bottom: 12px; z-index: 2; box-shadow: 0 0 0 14px var(--card); }
-  .panel > .button.large:disabled { opacity: 1; border-color: transparent; background: color-mix(in srgb, var(--accent) 45%, white); }
+  .action-bar .button.large:disabled { opacity: 1; border-color: transparent; background: color-mix(in srgb, var(--accent) 45%, white); }
   :root { scroll-padding-bottom: 96px; }
 }
 @media (min-width: 500px) and (max-width: 860px) { .files:not(.single) { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
@@ -263,3 +263,26 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 @media (pointer: fine) { .order .icon { width: 32px; min-width: 32px; } }
 @media (pointer: coarse) { .order { flex-wrap: wrap; width: 88px; margin: 0 auto; } }
 .sent .muted { white-space: nowrap; }
+
+/* The main button, with how far the work is and what went wrong. On a phone it is always in view. */
+.action-bar { position: sticky; bottom: 12px; z-index: 5; width: fit-content; max-width: 100%; margin: 16px auto 0; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 24px; text-align: center; box-shadow: var(--shadow); }
+.panel .action-bar { position: static; width: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.action-bar :is(.error, .problem) { margin-bottom: 8px; }
+.action-bar .progress { width: 420px; max-width: 100%; margin: 0 auto; }
+@media (max-width: 860px) {
+  .panel .action-bar { position: fixed; inset: auto 0 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); border-radius: 0; }
+  #root:has(.panel .action-bar) { padding-bottom: 84px; }
+  .files.single .picture :is(img, canvas) { max-height: 220px; } /* so that the options show */
+  .plain .panel { padding: 0; border: 0; box-shadow: none; }
+}
+
+@media (max-width: 600px) {
+  .action-bar { bottom: 0; width: auto; max-width: none; margin: 16px -8px 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
+  .action-bar .button.large { flex: 1; padding-inline: 12px; font-size: 1rem; white-space: nowrap; }
+}
+/* Little height, as with a large zoom or a phone on its side: the page gets all of it. */
+@media (max-height: 560px) {
+  .action-bar, .panel .action-bar { position: static; }
+  .panel .action-bar { padding: 0; border: 0; }
+  #root:has(.panel .action-bar) { padding-bottom: 0; }
+}

@@ -77,22 +77,24 @@ export function GenericTool({ tool }: { tool: Tool }) {
       )}
       <form className="panel" onSubmit={(event) => { event.preventDefault(); if (!missing) void run(); }}>
         {fields && <Fields fields={fields} options={given} onChange={setOptions} />}
-        {problem && (
-          <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
-            {max > 0 && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
-          </div>
-        )}
-        {progress ? (
-          <div className="progress">
-            <progress aria-label="Progress" value={progress.fraction || undefined} max={1} />
-            <span>{progress.label ?? "Working"}</span>
-            <button type="button" className="button quiet" onClick={() => running.current!.abort()}>Stop</button>
-          </div>
-        ) : missing ? (
-          <p className="row center muted">Add {missing} more file{missing > 1 ? "s" : ""}</p>
-        ) : (
-          <button className="button primary large" disabled={waiting}>{tool.action}</button>
-        )}
+        <div className={max > 0 ? "action-bar" : ""}>
+          {problem && (
+            <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
+              {max > 0 && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
+            </div>
+          )}
+          {progress ? (
+            <div className="progress">
+              <progress aria-label="Progress" value={progress.fraction || undefined} max={1} />
+              <span>{progress.label ?? "Working"}</span>
+              <button type="button" className="button quiet" onClick={() => running.current!.abort()}>Stop</button>
+            </div>
+          ) : missing ? (
+            <p className="row center muted">Add {missing} more file{missing > 1 ? "s" : ""}</p>
+          ) : (
+            <div className="row"><button className="button primary large" disabled={waiting}>{tool.action}</button></div>
+          )}
+        </div>
       </form>
     </div>
   );

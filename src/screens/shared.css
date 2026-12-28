@@ -8,11 +8,6 @@
 .tool-button:hover:not(:disabled) { background: var(--soft); }
 .tool-button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
 
-.action-bar { position: sticky; bottom: 12px; z-index: 5; width: fit-content; max-width: 100%; margin: 16px auto 0; padding: 10px; background: var(--card); border: 1px solid var(--line); border-radius: 24px; text-align: center; box-shadow: var(--shadow); }
-.panel .action-bar { position: static; width: auto; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
-.panel .action-bar .primary { flex: 1; }
-.action-bar .error { margin-bottom: 8px; }
-.action-bar .progress { width: 420px; max-width: 100%; margin: 0 auto; }
 .pager { display: flex; align-items: center; gap: 4px; }
 .pager label { white-space: nowrap; }
 .pager input { width: 62px; text-align: center; padding: 4px; }
@@ -20,21 +15,7 @@
 .back { margin-bottom: 16px; }
 .center-text { text-align: center; }
 
-@media (max-width: 860px) {
-  .panel .action-bar { position: fixed; inset: auto 0 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); border-radius: 0; }
-  #root:has(.panel .action-bar) { padding-bottom: 84px; }
-}
-
-@media (max-width: 600px) {
-  .action-bar { bottom: 0; width: auto; max-width: none; margin: 16px -8px 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
-  .action-bar .button.large { flex: 1; padding-inline: 12px; font-size: 1rem; white-space: nowrap; }
-}
-/* Little height, as with a large zoom or a phone on its side: the page gets all of it. */
-@media (max-height: 560px) {
-  .tool-bar, .action-bar, .panel .action-bar { position: static; }
-  .panel .action-bar { padding: 0; border: 0; }
-  #root:has(.panel .action-bar) { padding-bottom: 0; }
-}
+@media (max-height: 560px) { .tool-bar { position: static; } }
 
 .panel details { display: grid; }
 .panel summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 550; }

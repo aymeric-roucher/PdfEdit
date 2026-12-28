@@ -101,3 +101,11 @@ test("stopping a tool gives its button back for good", async ({ page }) => {
     await expect(page.locator("progress")).toHaveCount(0);
   }
 });
+
+for (const path of ["/merge-pdf", "/compress-pdf", "/word-to-pdf", "/protect-pdf"]) test(`the main button is in view as soon as files are there: ${path}`, async ({ page }) => {
+  await page.goto(path);
+  const names = path === "/word-to-pdf" ? ["word.doc"] : ["chrome.pdf", "latex.pdf"];
+  await page.getByTestId("file-input").setInputFiles(names.map((name) => `tests/fixtures/${name}`));
+  await expect(page.locator(".file-name")).toHaveCount(names.length);
+  await expect(page.locator(".panel .button.primary")).toBeInViewport({ ratio: 1 });
+});
