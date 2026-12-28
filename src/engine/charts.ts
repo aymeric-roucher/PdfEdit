@@ -95,7 +95,9 @@ export function findCharts<Text extends Label>({ rules, panels, arts }: Drawings
       edge = Math.max(edge, shape.box[2]);
     }
     const drawn = own.filter((shape) => shapes.includes(shape));
-    if (!drawn.length || (grid.length < 2 && !barsOf(drawn, 1).length && !drawn.some((shape) => arts.some((art) => art.box === shape.box) && span(shape.box, 0) > 60))) continue;
+    const curves = drawn.filter((shape) => arts.some((art) => art.box === shape.box));
+    const isScattered = curves.length > 4 && [0, 1].every((side) => spread(curves.map((shape) => middle(shape.box, side as 0 | 1))) > 3 * size);
+    if (!drawn.length || (grid.length < 2 && !barsOf(drawn, 1).length && !isScattered && !curves.some((shape) => span(shape.box, 0) > 60))) continue;
     found.push({ box: around([box, ...grid.map((line) => line.box), ...own.map((shape) => shape.box)]), own });
   }
   for (const { labels, box } of along) {
@@ -137,7 +139,9 @@ export function findCharts<Text extends Label>({ rules, panels, arts }: Drawings
     if (least === 1) whole = withNames(whole, box);
     const inside = texts.filter((text) => isIn(text.box, whole));
     if (inside.some((text) => text.text.split(" ").length > 7)) return [];
-    return [{ box: around([whole, ...inside.map((text) => text.box)]), texts: inside }];
+    // A frame around the chart alone goes with it.
+    const frame = panels.find((panel) => panel.border && isIn(whole, panel.box) && panel.box[0] < whole[0] && panel.box[2] > whole[2] && panel.box[1] < whole[1] && panel.box[3] > whole[3] && texts.every((text) => !isIn(text.box, panel.box) || inside.includes(text)));
+    return [{ box: around([whole, ...inside.map((text) => text.box), ...(frame ? [frame.box] : [])]), texts: inside }];
   });
 
   /** The marks near a chart that have one of its colors and a short text beside them. */

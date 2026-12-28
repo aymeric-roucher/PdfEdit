@@ -454,6 +454,7 @@ test.each<[kind: string, drawn: string[], words: string]>([
     `0 0 1 rg 520 550 7 7 re f ${write(531, 550, "Site")} 1 0 0 rg 520 530 7 7 re f ${write(531, 530, "Shop")}`,
   ], "0 100 200 300 Site Shop"],
   ["a curve and a legend, without lines", [...LEVELS.map((value) => write(80, 397 + value, value)), `0 0 1 RG 110 450 m 240 520 l 370 480 l 490 640 l S 510 550 m 526 550 l S ${write(531, 547, "Site")}`], "0 100 200 300 Site"],
+  ["points", [...LEVELS.map((value) => write(80, 397 + value, value)), ...Array.from({ length: 8 }, (_, index) => `0 0 1 rg ${130 + 40 * index} ${430 + 47 * (index * 3 % 5)} m ${133 + 40 * index} ${434 + 47 * (index * 3 % 5)} l ${136 + 40 * index} ${430 + 47 * (index * 3 % 5)} l h f`)], "0 100 200 300"],
   ["parts of a circle and a legend", [`0 0 1 rg 200 500 m 300 500 l 300 600 200 600 200 600 c h f 1 0 0 rg 200 500 m 200 600 l 100 600 100 500 100 500 c h f 0 0 1 rg 340 550 7 7 re f ${write(351, 550, "Site")} 1 0 0 rg 340 530 7 7 re f ${write(351, 530, "Shop")}`], "Site Shop"],
 ])("a chart with %s is a drawing, not a table", (_, drawn, words) => {
   const pdf = new mupdf.PDFDocument();
@@ -512,4 +513,9 @@ test("a small square of the color of the text before it is the mark of a list", 
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, items.join(" ")));
   const [page] = readDocument(pdf).pages;
   expect(page!.blocks.map((block) => (block.kind === "paragraph" ? [block.list?.marker, plain(block)] : block.kind))).toEqual([["•", "two trips in January"], ["•", "one trip in March"]]);
+});
+
+test("the items of a list start at the left, even when their middles are one under the other", () => {
+  const items: Placed[] = [[60, 100, "1."], [74, 100, "Counting at the door."], [58.1, 116, "2."], [72.1, 116, "Survey of 400 people."], [40, 160, "The visitors were counted at each of the doors of the museum all year long."]];
+  expect(paragraphsOf(readDocument(openPdf(place([items]))).pages[0]!.blocks).map((paragraph) => paragraph.align)).toEqual(["left", "left", "left"]);
 });

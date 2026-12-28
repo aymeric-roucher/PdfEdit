@@ -1115,6 +1115,7 @@ function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): A
   const others = lines.filter((line) => line !== group[0]);
   const count = (place: (box: Box) => number): number => others.filter((line) => near(place(line.box), place(box), 0.5)).length;
   const center = near(middle(box)[0], middle(area)[0], 2) && box[0] - area[0] > 10;
+  if (markerOf(group[0]!) && !center) return "left";
   const votes: [Align, number][] = [
     ["left", count((other) => other[0]) + (near(box[0], area[0], 2) ? 1 : 0)],
     ["center", count((other) => middle(other)[0]) + (center ? 1 : 0)],
