@@ -26,7 +26,7 @@ const clean = (text: string): string => text.normalize("NFKC").replace(/\s+/g, "
 
 const NUMBER = /(?<![\p{L}\p{N}])(?:\p{Lu}{2}\d{2}(?:\s?[\p{Lu}\d]{4}){2,}(?:\s?(?:\d[\p{Lu}\d]{0,2}|[\p{Lu}\d]{1,2}\d))?|\+?\(?\d(?:[\s.\-/()]{0,2}\d){5,})(?![\p{L}\p{N}])/gu; // of a bank account, a card, a phone or a day
 const AMOUNT = /(?<![\d.,])(?:\d{1,3}(?:[\s.,'’]\d{3})+|\d{5,})(?:[.,]\d{2})?(?!\d)|(?<![\d.,])\d+[.,]\d{2}(?!\d)/g;
-const MONEY = /^(?:EUR|USD|GBP|CHF|CAD|AUD|JPY|CNY|SEK|NOK|DKK|PLN)$/, SMALL = 40; // words in small letters: more than that is a text, not a secret
+const TITLE = /^(?:Mr|Mrs|Ms|Dr|Mme|Mlle)$/, MONEY = /^(?:EUR|USD|GBP|CHF|CAD|AUD|JPY|CNY|SEK|NOK|DKK|PLN)$/, SMALL = 40; // words in small letters: more than that is a text, not a secret
 
 /** What to look for elsewhere, from the lines that were removed. `isOrdinary` tells the words that the file uses everywhere. */
 export function wordsOf(lines: string[], chosen: string[], isOrdinary: (word: string) => boolean): Words {
@@ -40,11 +40,12 @@ export function wordsOf(lines: string[], chosen: string[], isOrdinary: (word: st
     const numbers = [NUMBER, AMOUNT].flatMap((pattern) => [...line.matchAll(pattern)].map(([number]) => clean(number))), pieces = new Set(numbers.flatMap((number) => number.split(" ")));
     for (const number of numbers) sure.add(number);
     if (line.length > 1) (/^\p{Ll}{1,3}$/u.test(line) && !chosen.some((word) => clean(word) === line) ? maybe : sure).add(line); // “of” alone says nothing
+    for (const [, name] of line.matchAll(/([\p{L}\p{N}]+[._-][\p{L}\p{N}._-]+)@/gu)) sure.add(name!); // of an email address
     const parts = line.split(" ").map((part) => clean(part));
     if (parts.length > 1) parts.forEach((part, index) => {
       if (/\d/.test(part)) { if (part.length > 3) (pieces.has(part) && !numbers.includes(part) || /^\d{4}$/.test(part) ? maybe : sure).add(part); }
       else if (part.includes("@")) sure.add(part);
-      else if (MONEY.test(part)) return;
+      else if (MONEY.test(part) || TITLE.test(part)) return;
       else if (part.length > 1 && /^\p{Lu}/u.test(part)) (index && !/[.!?:]$/.test(line.split(" ")[index - 1]!) ? sure : maybe).add(part);
       else if (part.length >= LONG && /^\p{L}/u.test(part)) small.add(part);
     });
@@ -90,7 +91,9 @@ function patternOf(words: string[], whole = true, loose = true): RegExp | null {
     const number = isNumber(word), isLoose = loose && same(word).length >= 4, letters = number ? [...same(word)] : word.normalize("NFKD").match(/\P{M}\p{M}*/gu) ?? [];
     const body = letters.map((text, index) => {
       if (/\s/.test(text)) return isLoose ? "[\\s+_.\\-]{0,3}" : "\\s*";
-      if (text === "-") return isLoose ? "[-‐‑‒–_+\\s]\\n?" : "[-‐‑‒–]\\n?";
+      if (text === "-") return isLoose ? `[-‐‑‒–_+\\s]${/\d/.test(word) ? "?" : ""}\\n?` : "[-‐‑‒–]\\n?";
+      if (text === "." && isLoose) return "[._+\\-\\s]?";
+      if (/['’‘ʼ′`]/.test(text)) return isLoose ? "['’‘ʼ′`\\-_+\\s]?" : "['’‘ʼ′`]"; // they look the same, and programs change one into another
       const base = [...text][0]!, other = OTHERS[base.toLowerCase()], plain = isLoose && other ? `(?:${base}|${other})` : escape(base);
       const accents = !isLetter(base) ? "" : isLoose ? (text.includes("\u0308") ? "(?:e|\\p{M}*)" : "\\p{M}*") : `${text.slice(base.length)}(?!\\p{M})`;
       return plain + accents + (index === letters.length - 1 ? "" : number ? APART : isLetter(text) && isLetter(letters[index + 1]) ? "(?:[-‐]\\n)?" : "");
@@ -322,7 +325,8 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
     if (drawn.has(number) || CONTENT.test(nameOf(object.get("Subtype"))) || object.get("PatternType").isNumber()) { content(object, bytes); return; }
     const isFile = type === "EmbeddedFile" || files.has(number), where = isFile ? FILE : scripts.has(number) ? SCRIPT : COPY;
     if (!xml && !isFile && !scripts.has(number) && !deep) return;
-    for (const [index, text] of readings(bytes).entries()) {
+    for (const [index, read] of readings(bytes).entries()) {
+      const text = read.includes("begincmap") ? read.replace(/<[\da-f\s]*>/gi, (codes) => " ".repeat(codes.length)) : read; // the codes of the letters of a font are not words
       const ranges = cutOf(xml || isFile || scripts.has(number) ? where : "A hidden part of the file", text, xml, xml || isFile);
       if (!ranges) continue;
       if (ranges.length) {

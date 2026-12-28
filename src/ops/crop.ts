@@ -71,6 +71,7 @@ export const crop: Op = async ([file], options, { progress }) => {
   }
   const whole = [left.drawings && plural(left.drawings, "drawing"), left.patterns && plural(left.patterns, "pattern"), left.masks && plural(left.masks, "mask"), left.comments && plural(left.comments, "comment or field", "comments and fields")].filter(Boolean);
   const notes = whole.length ? [`Still whole in the file, since only a part of it may show: ${whole.join(", ")}. The part outside is hidden, but someone could bring it back. To remove it too, turn the pages into pictures with Rasterize PDF.`] : [];
+  if (!options.remove) notes.push("What is outside the frame is only hidden. It is still in the file, and another program can show it again. To delete it, crop again with “Really delete what is outside”.");
   if (cut) notes.push(`${plural(cut, "bookmark")} ${cut === 1 ? "leads" : "lead"} to a part that was cut off, and ${cut === 1 ? "its title is" : "their titles are"} still in the file. Edit bookmarks can remove ${cut === 1 ? "it" : "them"}.`);
   return { files: [pdfFile(rename(file!.name, "-cropped"), savePdf(document))], notes };
 };

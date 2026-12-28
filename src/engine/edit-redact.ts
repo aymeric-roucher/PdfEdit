@@ -232,7 +232,7 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText }: Redac
       looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy written this way."}`
         : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
         : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
-      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, single letters, other spellings, initials and translations, days and amounts written in another form (like 90k), words with spaces between their letters or parted between zones, longer words around one of less than 5 letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one, " : ""}coded text, hidden text whose font uses its own codes, and what is packed inside attached files.`] : []),
+      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, days and amounts written in another form (like 90k), single letters, words with spaces between their letters or parted between zones, longer words around one of less than 5 letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one, " : ""}coded text, hidden text whose font uses its own codes, and what is packed inside attached files.`] : []),
     ],
   };
 }

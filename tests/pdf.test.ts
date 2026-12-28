@@ -215,6 +215,11 @@ describe("organize", () => {
     expect(textOf(files[0]!.bytes, 0)).toContain("Public");
   });
 
+  test("cropping says that the rest is only hidden", async () => {
+    const { notes } = await run("crop-pdf", [file(makePdf(1))], { frames: JSON.stringify([[0, 0, 100, 100]]), remove: false });
+    expect(notes!.join()).toMatch(/only hidden/);
+  });
+
   test("merge keeps the page numbers and the language of each file", async () => {
     const bytes = only(await run("merge-pdf", [file(makePdf(2, "Plain", undefined, false)), file(makeTagged())]));
     const pdf = open(bytes);

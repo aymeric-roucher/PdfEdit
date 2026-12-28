@@ -331,7 +331,7 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
     count.pictures && `hidden data in ${plural(count.pictures, "picture")}`,
   ].filter(Boolean);
   const kept = count.authors ? ` ${plural(count.authors, "comment")} still ${count.authors > 1 ? "show" : "shows"} who wrote ${count.authors > 1 ? "them" : "it"}: use Remove annotations to delete comments.` : "";
-  return `${all.length ? `Removed: ${all.join(", ")}.` : "There was nothing to remove."}${kept} Not looked at, and can still say something: the text, links and bookmarks, what pictures show, the names of fields, layers and colors, the insides of fonts${options.attachments ? "" : " and attached files"}, and what programs hide in ways that this tool does not know.`;
+  return `${all.length ? `Removed: ${all.join(", ")}.` : "There was nothing to remove."}${kept} Not looked at, and can still say something: the text, links and bookmarks, what pictures show and their descriptions, the names of fields, layers and colors, the insides of fonts${options.attachments ? "" : " and attached files"}, and what programs hide in ways that this tool does not know.`;
 });
 
 export const removeAnnotations = eachPdf("-clean", (pdf, options) => {
