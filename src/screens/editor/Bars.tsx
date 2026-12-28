@@ -256,7 +256,7 @@ export function KeyHint({ editor }: { editor: Editor }) {
   const { tool, keys, typing } = editor, object = editor.object(editor.selected);
   const hint = !keys ? "" : typing ? "Press Escape, then the arrows move this text."
     : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
-      : tool === "edit" || tool === "fill" ? "Tab goes to the next text or field."
+      : tool === "edit" || tool === "fill" ? "Tab goes to the next text, field or object."
         : tool === "pen" ? "Drawing needs a mouse or a finger."
           : [...MARKERS, "redact-text"].includes(tool) ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
             : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";

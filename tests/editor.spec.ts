@@ -441,6 +441,44 @@ test("without a pointer, every tool puts its object on the page, where the arrow
   expect(mark!.box.w).toBeLessThan(0.8 * (lineRight(title, 0) - title.left));
 });
 
+test("Tab also goes to the objects of a page, where Enter selects them and Delete removes them", async ({ page }) => {
+  await open(page, "/edit-pdf", sample("macos"));
+  for (const [name, choice] of [["Shapes", "Ellipse"], ["Stamp", ""], ["Redact", "Zone"]] as const) {
+    await chooseByKeys(page, name, choice);
+    await page.keyboard.press("Enter");
+    await expect(page.locator("[data-frame]")).toBeVisible();
+    await page.keyboard.press("Escape");
+  }
+  await chooseByKeys(page, "Highlight");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".object.mark")).toHaveCount(1);
+  await chooseByKeys(page, "Edit");
+  const seen: string[] = [], next = async (key = "Tab") => { await page.keyboard.press(key); return focused(page); };
+  for (let index = 0; index < 6; index++) seen.push((await next()).replace(/^(div text-box( wraps)?|button stop) /, ""));
+  expect(seen.map((name) => name.slice(0, 16))).toEqual(["Réunion d’équipe", "Highlight: Réuni", "Compte rendu de ", ...seen.slice(3).map((name) => name.slice(0, 16))]);
+  expect(seen.slice(3).sort()).toEqual(["Black zone", "Ellipse", "Stamp: APPROVED"]);
+  while (!(await focused(page)).includes("Black zone")) await next("Shift+Tab");
+  await page.keyboard.press("Delete");
+  await expect(page.locator(".object.redact")).toHaveCount(0);
+  await page.locator(".sheets").focus();
+  while (!(await focused(page)).includes("Stamp")) await next();
+  await page.keyboard.press("Enter");
+  const frame = page.locator("[data-frame]"), before = (await frame.boundingBox())!;
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("ArrowDown");
+  expect((await frame.boundingBox())!.x).toBeGreaterThan(before.x);
+  expect(await focused(page)).toContain("Stamp");
+  await page.keyboard.press("Escape");
+  await expect(frame).toHaveCount(0);
+  await page.locator(".sheets").focus();
+  while (!(await focused(page)).includes("Highlight")) await next();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Delete");
+  const made = await save(page);
+  expect(objects(made, "annotation").map(({ type }) => type).sort()).toEqual(["Circle", "Stamp"]);
+});
+
 test("Tab goes through all the fields and the texts, even of pages that are not drawn yet", async ({ page }) => {
   const document = openPdf(new Uint8Array(sample("macos"))), blank = () => document.insertPage(-1, document.addPage([0, 0, 595, 842], 0, {}, ""));
   for (let index = 0; index < 5; index++) blank();

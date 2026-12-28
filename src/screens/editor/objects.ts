@@ -1,4 +1,4 @@
-import { boxOf, extentOf, rotate, touches, type Box, type EditorObject, type Style, type TextBlock } from "../../engine/edit-types";
+import { boxOf, extentOf, rotate, textOf, touches, type Box, type EditorObject, type Style, type TextBlock } from "../../engine/edit-types";
 
 /** Where objects are, and how they move. */
 
@@ -86,6 +86,29 @@ export function selectText(letters: Letter[], from: [number, number], to: [numbe
 }
 
 export const under = (letters: Letter[], box: Box): Letter[] => letters.filter((letter) => touches(letter.box, box));
+
+const SHAPES = { rectangle: "Rectangle", ellipse: "Ellipse", line: "Line", arrow: "Arrow" }, SYMBOLS = { check: "Check mark", cross: "Cross", dot: "Dot" }, MARKS = { highlight: "Highlight", underline: "Underline", strike: "Strike out" };
+const ANNOTATIONS: Record<string, string> = { StrikeOut: "Strike out", Text: "Note", FreeText: "Text", Square: "Rectangle", Circle: "Ellipse", Ink: "Drawing", FileAttachment: "Attached file" };
+
+/** What an object is, in words. `under` reads the page. */
+export function nameOf(object: EditorObject, under: (box: Box) => string): string {
+  const middle = ({ x, y, w, h }: Box): Box => ({ x: x + 1, y: y + 0.4 * h, w: Math.max(1, w - 2), h: 0.2 * h }), named = (kind: string, words: string) => (words.trim() ? `${kind}: ${words.trim().slice(0, 80)}` : kind);
+  switch (object.kind) {
+    case "text": return textOf(object).trim().slice(0, 80) || "New text";
+    case "field": return object.name;
+    case "shape": return SHAPES[object.shape];
+    case "ink": return object.content ? "Signature" : "Drawing";
+    case "symbol": return SYMBOLS[object.symbol];
+    case "picture": return "Picture";
+    case "cover": return "Whiteout";
+    case "note": return named("Note", object.text);
+    case "stamp": return named("Stamp", object.text);
+    case "mark": return named(MARKS[object.mark], object.areas.map((area) => under(middle(area))).join(" "));
+    case "redact": return named("Black zone", object.term);
+    case "link": return named("Link", object.url || `page ${object.page + 1}`);
+    case "annotation": return named(ANNOTATIONS[object.type] ?? object.type, object.text || (/^(Highlight|Underline|StrikeOut)$/.test(object.type) ? under(middle(object.box)) : ""));
+  }
+}
 
 /** Objects that have a size to change, and the ones that keep their proportions. */
 export const canResize = ({ kind }: EditorObject): boolean => !["text", "mark", "note", "annotation"].includes(kind);

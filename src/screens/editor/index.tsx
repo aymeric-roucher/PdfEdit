@@ -286,7 +286,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     if (away) return;
     const typingElsewhere = () => Boolean(document.activeElement?.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, dialog"));
-    const onPage = () => document.activeElement === document.body || Boolean(document.activeElement?.matches(".sheets, .text-end")); // on a button, keys act on the button
+    const onPage = () => document.activeElement === document.body || Boolean(document.activeElement?.matches(".sheets, .text-end, .stop[aria-pressed=true]")); // on a button, keys act on the button
     const key = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey, letter = event.key.toLowerCase();
       if (command && letter === "s") { event.preventDefault(); void save(); return; }
@@ -294,9 +294,20 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       if (command && (letter === "z" || letter === "y")) { event.preventDefault(); if (letter === "y" || event.shiftKey) editor.redo(); else editor.undo(); return; }
       if (command && (letter === "=" || letter === "+" || letter === "-")) { event.preventDefault(); zoomTo(editor.zoom * (letter === "-" ? 1 / 1.2 : 1.2)); return; }
       if (event.key === "Tab" && !command && !event.altKey) { tab(event); return; }
-      if (event.key === "Escape" && document.activeElement?.closest(".option-bar")) { scroller.current!.focus({ preventScroll: true }); return; }
+      if (event.key === "Escape" && document.activeElement?.closest(".option-bar")) { (scroller.current!.querySelector<HTMLElement>(".stop[aria-pressed=true]") ?? scroller.current!).focus({ preventScroll: true }); return; }
       if (editor.typing || typingElsewhere()) return;
       if (event.key === "Escape") { if (editor.panel) editor.set({ panel: "" }); else if (editor.selected) editor.set({ selected: null }); else editor.choose("edit"); return; }
+      const stop = document.activeElement!.closest<HTMLElement>(".stop");
+      if (stop && (event.key === "Delete" || event.key === "Backspace")) {
+        event.preventDefault();
+        if (event.repeat) return; // one press, one object
+        const place = { page: Number(stop.closest<HTMLElement>(".sheet")!.dataset.page), id: stop.dataset.stop! };
+        const before = [...scroller.current!.querySelectorAll<HTMLElement>(".text-end")].findLast((end) => end.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING);
+        (before ?? scroller.current!).focus({ preventScroll: true }); // Tab goes on from there
+        editor.set({ selected: place });
+        editor.remove();
+        return;
+      }
       if (!onPage()) return;
       if (!editor.selected) { if (event.key === "Enter" && editor.keys) { event.preventDefault(); put(); } return; }
       if (command && letter === "d") { event.preventDefault(); void editor.duplicate(); }
