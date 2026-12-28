@@ -615,7 +615,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
   }
   while (index < rows.length) {
     const start = index++;
-    if (rows[start]!.length < 2) continue;
+    if (!between(rows[start]!).length) continue;
     let { group, gutters } = grown(start);
     // The lines above a table, like an address in two parts, may stand in the wrong columns: the table starts where there are more.
     for (let next = start + 1; next < start + Math.min(group.length, 8); next++) {
@@ -716,7 +716,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
   /** The texts of a total stand under the last columns, but its title goes across the space between two of them. */
   function isTotal(row: Item[], gutters: [number, number][]): boolean {
     const [title] = row;
-    if (row.length !== 2 || title!.box[0] < gutters[0]![0] - 60 || !VALUE.test(textOf(row[1]!.piece!)) || VALUE.test(textOf(title!.piece!))) return false;
+    if (row.length !== 2 || !gutters.length || title!.box[0] < gutters[0]![0] - 60 || !VALUE.test(textOf(row[1]!.piece!)) || VALUE.test(textOf(title!.piece!))) return false;
     return gutters.some(([from, to]) => title!.box[0] < from - 1 && title!.box[2] > to + 1);
   }
 
@@ -753,7 +753,9 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
   const own = grow(union(group.flat().map((item) => item.box)), 3, 3);
   const box: Box = known ? [known[0]!, own[1], known.at(-1)!, own[3]] : own;
   const edges = [box[0], ...gutters.map(([from, to]) => (from + to) / 2), box[2]];
-  const split = group.map((row) => edges.slice(1).map((edge, column) => row.flatMap((item) => cutAt(item.piece!, [edges[column]!, -Infinity, edge, Infinity]))));
+  // A text a little outside the table is in its first or its last column.
+  const limits = [-Infinity, ...edges.slice(1, -1), Infinity];
+  const split = group.map((row) => limits.slice(1).map((limit, column) => row.flatMap((item) => cutAt(item.piece!, [limits[column]!, -Infinity, limit, Infinity]))));
   const filled = (row: Piece[][]): number => row.filter((cell) => cell.length).length;
 
   // Lines of one cell are closer to each other than rows are.

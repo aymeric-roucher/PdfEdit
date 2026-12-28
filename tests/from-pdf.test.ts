@@ -279,7 +279,7 @@ function justified(x: number, y: number): Placed[] {
 }
 
 const PRICES = (x: number, y: number): Placed[] => ["Tea", "Coffee", "Fresh juice", "Water"].flatMap((name, row): Placed[] => [[x, y + 16 * row, name], [x + 200, y + 16 * row, `${row + 2}.50`, "right"]]);
-test.each<[text: string, texts: Placed[], expected: string, grid?: Grid]>([
+test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: Placed[]]>([
   ["an address above a table", [
     [40, 50, "Mr John Example"], [390, 50, "Account 00012345"], [40, 62, "12 Lilac Street"], [390, 62, "March 2026"], [40, 95, "Date"], [90, 95, "Label"], [410, 95, "Debit"], [490, 95, "Credit"], [90, 111, "Opening balance"], [555, 111, "1204.55", "right"],
     ...[["12.30", 479], ["30.07", 555], ["47.84", 479], ["65.61", 479]].flatMap(([amount, x], row): Placed[] => [[40, 127 + 16 * row, "01/03"], [90, 127 + 16 * row, "Card payment at the bakery on the main street of town"], [Number(x), 127 + 16 * row, String(amount), "right"]]),
@@ -303,9 +303,11 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid]>([
   ], "Door\t120.50\t220.50\n\tSubtotal\t660.50\n\tTax\t661.50\n\tDue\t662.50\n"],
   ["a word that goes over the edge of its cell", [[42, 110, "Name"], [122, 110, "Date"], [42, 130, "Long names, Leni"], [125, 130, "20/05/2026"]], "Long names, Leni\t20/05/2026\n", [[40, 98], [80, 80], [18, 20]]],
   ["two justified columns", [...justified(40, 100), ...justified(301, 106)], `${PROSE}\n\n${PROSE}\n`],
+  ["rows under two texts drawn over each other", [[40, 100, "Contract for the year 2026"], [60, 100, "DRAFT"], ...["1.50", "2.50", "4.50"].flatMap((amount, row): Placed[] => [[40, 116 + 16 * row, `Item number ${row + 1}`], [400, 116 + 16 * row, amount, "right"]])], "Item number 1\t1.50\nItem number 2\t2.50\n"],
+  ["a table that goes on with a mark beside it", PRICES(40, 700), "Water\t5.50\n-\t\nTea\t2.50\n", undefined, [[31.5, 40, "-"], ...PRICES(40, 56)]],
   ["a numbered list", ["1.", "2.", "3.", "4."].flatMap((marker, row): Placed[] => [[60, 100 + 14 * row, marker], [80, 100 + 14 * row, "The seller delivers the goods"]]), "1. The seller delivers the goods\n2. The seller delivers the goods\n3."],
-])("the columns of %s are kept apart", async (_, texts, expected, grid) => {
-  expect(inside((await convert("pdf-to-text", "file", place([texts], grid))).files[0]!)).toContain(expected);
+])("the columns of %s are kept apart", async (_, texts, expected, grid, next) => {
+  expect(inside((await convert("pdf-to-text", "file", place(next ? [texts, next] : [texts], grid))).files[0]!)).toContain(expected);
 });
 
 test("Arabic is read from right to left, with its numbers, its brackets and its direction in Word", async () => {
