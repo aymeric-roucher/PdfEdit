@@ -1,5 +1,5 @@
 // Writes one page per tool, so that search engines and slow connections get its text at once.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { renderToString } from "react-dom/server";
 import { SITE } from "../src/site";
 import { TOOLS } from "../src/tools";
@@ -15,8 +15,7 @@ function write(path: string, description: string, file: string): void {
 }
 
 for (const tool of TOOLS) {
-  mkdirSync(`dist/${tool.id}`, { recursive: true });
-  write(`/${tool.id}`, `${tool.blurb} Free, with no account, no limits and no watermark. Your files stay on your device.`, `dist/${tool.id}/index.html`);
+  write(`/${tool.id}`, `${tool.blurb} Free, with no account, no limits and no watermark. Your files stay on your device.`, `dist/${tool.id}.html`);
 }
 write("/not-found", "This page does not exist", "dist/404.html");
 write("/", `${TOOLS.length} free PDF tools: merge, split, compress, edit, sign, convert. No account, no limits, no watermark.`, "dist/index.html");
