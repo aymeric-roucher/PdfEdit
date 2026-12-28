@@ -231,11 +231,13 @@ export async function sheets(file: InputFile): Promise<Flow> {
   const notes = new Set<string>();
   const book = await readBook(file, { cellStyles: true, cellNF: true, cellDates: false });
   // Some programs write formulas without their result, and wait for Excel to compute it.
-  const waits = Object.values(book.Sheets).some((sheet) => Object.entries(sheet).some(([key, cell]) => !key.startsWith("!") && isWaiting(cell as CellObject)));
-  if (waits) {
+  const waiting = Object.entries(book.Sheets).flatMap(([name, sheet]) => Object.entries(sheet).filter(([key, cell]) => !key.startsWith("!") && isWaiting(cell as CellObject)).map(([key]) => `${name}!${key}`));
+  if (waiting.length) {
     const left = (await import("./formulas")).compute(book);
-    notes.add("The file holds formulas without their result: it was computed here, so check the figures that matter.");
-    if (left.length) notes.add(`${left.length === 1 ? "One formula" : `${left.length} formulas`} could not be computed here, and ${left.length === 1 ? "is" : "are"} left empty: ${left.slice(0, 8).join(", ")}${left.length > 8 ? "..." : ""}. Open the file in your spreadsheet program and save it, then convert it again.`);
+    const found = waiting.filter((place) => !left.includes(place));
+    const list = (places: string[]): string => `${places.slice(0, 8).join(", ")}${places.length > 8 ? ` and ${places.length - 8} more in ${[...new Set(places.slice(8).map((place) => `"${place.slice(0, place.lastIndexOf("!"))}"`))].join(", ")}` : ""}`;
+    if (found.length) notes.add(`${found.length === 1 ? "One formula has" : `${found.length} formulas have`} no result in the file, and ${found.length === 1 ? "was" : "were"} computed here. Check ${found.length === 1 ? "this cell" : "these cells"}: ${list(found)}.`);
+    if (left.length) notes.add(`${left.length === 1 ? "One formula" : `${left.length} formulas`} could not be computed here as Excel does, and ${left.length === 1 ? "is" : "are"} left empty: ${list(left)}. Open the file in your spreadsheet program and save it, then convert it again.`);
   }
   /** The values that a chart takes from the sheets, such as 'My sales'!$B$2:$B$9. */
   const cells = (reference: string): (string | undefined)[] => {

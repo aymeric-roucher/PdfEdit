@@ -97,7 +97,7 @@ const cases: Case[] = [
   { tool: "convert-to-pdf", name: "good.txt", content: "Good", pages: [], others: { "bad.docx": "PK\x03\x04 cut", "none.pdf": "" }, note: /bad\.docx is damaged/ },
   { tool: "convert-to-pdf", name: "none.pdf", content: "", others: { "bad.docx": "PK\x03\x04 cut" }, pages: [], refused: /None of these files.*none\.pdf: This file is empty.*bad\.docx is damaged/ },
   { tool: "convert-to-pdf", name: "cut.xlsx", content: sheet("xlsx").slice(0, 3000), pages: [], refused: /cut\.xlsx is damaged/ },
-  { tool: "excel-to-pdf", name: "plan.xlsx", content: await planned(), pages: [/^Budget Plan Page 1 of 2 Rent 1200 Food 300\.5 1500\.5 Too much$/, /^1000/], note: /could not be computed here, and is left empty: Plan!B5/ },
+  { tool: "excel-to-pdf", name: "plan.xlsx", content: await planned(), pages: [/^Budget Plan Page 1 of 2 Rent 1200 Food 300\.5 1500\.5 Too much$/, /^1000/], note: /formulas have no result in the file, and were computed here\. Check these cells: Plan!B3, Plan!B4\./ },
   {
     tool: "rtf-to-pdf", name: "world.rtf", pages: [/🌍 हिन्दी नमूना ไทย ตัวอย่าง End/],
     content: `{\\rtf1\\ansi ${[..."🌍 हिन्दी नमूना ไทย ตัวอย่าง"].map((letter) => (letter === " " ? "{ }" : Array.from({ length: letter.length }, (_, at) => `\\u${letter.charCodeAt(at)}?`).join(""))).join("")} {\\deleted gone}End\\par}`, note: /tracked changes are shown as accepted/,
