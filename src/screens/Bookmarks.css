@@ -1,0 +1,18 @@
+.bookmarks-work { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+.bookmarks-work .stage { display: grid; justify-items: center; gap: 12px; position: sticky; top: 16px; }
+.bookmarks-work .shown { width: 100%; display: grid; justify-items: center; }
+.outline { position: static; gap: 12px; }
+.outline .edit-row { gap: 2px; justify-content: space-between; }
+.outline .edit-row .tool-button { min-width: 0; flex: 1; padding: 4px; }
+.rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: 60vh; overflow: auto; }
+.rows li { display: flex; align-items: center; gap: 8px; border-radius: 8px; }
+.rows li.current { background: var(--soft); }
+.rows li > input { flex: 1; min-width: 0; }
+.rows label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 0.9rem; padding-right: 4px; }
+.rows label input { width: 64px; padding: 8px 6px; text-align: center; }
+@media (max-width: 860px) {
+  .bookmarks-work { grid-template-columns: minmax(0, 1fr); }
+  .bookmarks-work .stage { position: static; }
+  .rows { max-height: none; }
+  .outline { padding: 12px; }
+}

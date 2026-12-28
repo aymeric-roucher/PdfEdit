@@ -143,7 +143,7 @@ export default function Organize({ tool }: { tool: Tool }) {
   const placed = useRef(new Set<string>()); // the files whose pages are already in the grid
   const insertAt = useRef<string | null>(null); // new pages go after this one
   const picker = useRef<HTMLInputElement>(null);
-  const [grid, gridWidth] = useWidth<HTMLUListElement>();
+  const [attach, gridWidth, grid] = useWidth<HTMLUListElement>();
   const run = useRun();
 
   const latest = useRef(items);
@@ -176,6 +176,10 @@ export default function Organize({ tool }: { tool: Tool }) {
     });
   }
 
+  function pick(after: string | null): void {
+    insertAt.current = after;
+    picker.current!.click();
+  }
   function choose(ids: string[]): void {
     setChosen(new Set(ids));
     setRange("");
@@ -306,13 +310,13 @@ export default function Organize({ tool }: { tool: Tool }) {
           <div className="acts">
             <ToolButton icon={RotateCcw} label={count ? "Turn left" : "All left"} onClick={() => turn(-90)} />
             <ToolButton icon={RotateCw} label={count ? "Turn right" : "All right"} onClick={() => turn(90)} />
-            <ToolButton icon={FileUp} label="Add files" title={count ? "After the selection" : "At the end"} onClick={() => { insertAt.current = items[lastChosen]?.id ?? null; picker.current!.click(); }} />
+            <ToolButton icon={Trash2} label="Delete" title="Delete the selected pages" disabled={!count} onClick={remove} />
             <ToolButton icon={Undo2} label="Undo" disabled={!past.length} onClick={undo} />
             <ToolButton icon={Ellipsis} label="More" pressed={more} onClick={() => setMore(!more)} />
           </div>
-          {(more || count > 0) && (
+          {more && (
             <div className="acts wide">
-              <ToolButton icon={Trash2} label="Delete" disabled={!count} onClick={remove} />
+              <ToolButton icon={FileUp} label="Insert files" title={count ? "After the selection" : "At the end"} onClick={() => pick(items[lastChosen]?.id ?? null)} />
               <ToolButton icon={Copy} label="Duplicate" disabled={!count} onClick={duplicate} />
               <ToolButton icon={ArrowLeft} label="Earlier" disabled={!count} onClick={() => step(-1)} />
               <ToolButton icon={ArrowRight} label="Later" disabled={!count} onClick={() => step(1)} />
@@ -332,11 +336,12 @@ export default function Organize({ tool }: { tool: Tool }) {
         </div>
         <input ref={picker} type="file" hidden multiple accept={tool.accept.join(",")} data-testid="insert-input" onChange={async (event) => { const added = await readFiles(event.target.files!); event.target.value = ""; await addFiles(added); }} />
         <p className="muted hint" aria-live="polite">{rangeProblem ? <span className="error">{rangeProblem}</span> : count ? `${count} of ${plural(items.length, "page")} selected.` : HINTS[click]}</p>
-        <ul ref={grid} className={`tiles ${drag ? "dragging" : ""}`} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} onPointerDown={start} onContextMenu={(event) => { if (drag) event.preventDefault(); }}>
+        <ul ref={attach} className={`tiles ${drag ? "dragging" : ""}`} style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }} onPointerDown={start} onContextMenu={(event) => { if (drag) event.preventDefault(); }}>
           {width > 0 && items.map((item, index) => (
             <Tile key={item.id} item={item} index={index} width={width} click={click} chosen={isChosen(item)} onPress={press}
               drop={!drag ? null : drag.place === index ? "before" : drag.place === items.length && index === items.length - 1 ? "after" : null} />
           ))}
+          {width > 0 && <li className="add"><button type="button" style={{ minHeight: width * 1.35 }} onClick={() => pick(null)}><FileUp aria-hidden /> Add files</button></li>}
         </ul>
         <p className="muted keys">With the keyboard: arrows go from page to page, Space selects, Alt and an arrow moves, R turns, Delete deletes.</p>
         <ActionBar run={run} label={extracting ? (selected.length ? `Extract ${plural(selected.length, "page")}` : "Choose pages to extract") : removed ? `Save without ${plural(removed, "page")}` : tool.action}

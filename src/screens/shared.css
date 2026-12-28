@@ -9,12 +9,25 @@
 .tool-button[aria-pressed="true"] { background: var(--soft); border-color: var(--accent); }
 
 .action-bar { position: sticky; bottom: 0; z-index: 5; margin-top: 16px; padding: 12px 12px max(12px, env(safe-area-inset-bottom)); background: var(--card); border: 1px solid var(--line); border-radius: 14px; text-align: center; box-shadow: 0 -4px 20px #0001; }
+.panel .action-bar { position: static; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.panel .action-bar .primary { flex: 1; }
 .action-bar .error { margin-bottom: 8px; }
 .action-bar .progress { max-width: 420px; margin: 0 auto; }
+.pager { display: flex; align-items: center; gap: 4px; }
+.pager label { white-space: nowrap; }
+.pager input { width: 62px; min-height: 40px; text-align: center; padding: 4px; }
+.pager .icon { width: 44px; height: 44px; }
 .back { margin-bottom: 16px; }
 .center-text { text-align: center; }
 
 @media (max-width: 860px) {
   .action-bar { margin: 16px -8px 0; }
   .action-bar .button.primary { flex: 1; }
+  .panel .action-bar { position: fixed; inset: auto 0 0; padding: 12px 16px max(12px, env(safe-area-inset-bottom)); background: var(--card); border-top: 1px solid var(--line); border-radius: 0; }
+  #root:has(.panel .action-bar) { padding-bottom: 84px; }
 }
+
+.panel details { display: grid; }
+.panel summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 550; }
+.panel summary::before { content: "+"; width: 1.2em; }
+.panel details[open] summary::before { content: "\2212"; }

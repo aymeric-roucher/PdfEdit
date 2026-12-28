@@ -1,5 +1,5 @@
-import { ArrowLeft, type LucideIcon } from "lucide-react";
-import { memo, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, type LucideIcon } from "lucide-react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { engine, isUserError } from "../engine/client";
 import type { Result, Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
@@ -27,7 +27,7 @@ export const LivePage = memo(function LivePage({ pdf, page, size, width, label, 
   const height = (width * size.height) / size.width;
 
   useEffect(() => {
-    const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), { rootMargin: "600px" });
+    const observer = new IntersectionObserver((entries) => setNear(entries.at(-1)!.isIntersecting), { root: frame.current!.closest("[data-scroller]"), rootMargin: "600px" });
     observer.observe(frame.current!);
     return () => observer.disconnect();
   }, []);
@@ -39,11 +39,12 @@ export const LivePage = memo(function LivePage({ pdf, page, size, width, label, 
     const timer = setTimeout(async () => {
       const scale = Math.min((width * devicePixelRatio) / size.width, Math.sqrt(LARGEST_CANVAS / (size.width * size.height)));
       const bitmap = await engine().render(pdf, page, scale);
-      if (!alive) return bitmap.close();
-      canvas.current!.width = bitmap.width;
-      canvas.current!.height = bitmap.height;
-      canvas.current!.getContext("bitmaprenderer")!.transferFromImageBitmap(bitmap);
-      canvas.current!.dataset.drawn = "true";
+      const target = canvas.current;
+      if (!alive || !target) return bitmap.close();
+      target.width = bitmap.width;
+      target.height = bitmap.height;
+      target.getContext("bitmaprenderer")!.transferFromImageBitmap(bitmap);
+      target.dataset.drawn = "true";
     }, 60);
     return () => { alive = false; clearTimeout(timer); };
   }, [near, pdf, page, width, size.width, size.height]);
@@ -56,17 +57,17 @@ export const LivePage = memo(function LivePage({ pdf, page, size, width, label, 
   );
 });
 
-/** The width of an element, kept up to date. */
+/** The width of an element, kept up to date. The first value goes in its `ref`. */
 export function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+  const element = useRef<T>(null);
   const [width, setWidth] = useState(0);
-  useEffect(() => {
-    if (!ref.current) return;
+  const attach = useCallback((attached: T) => {
+    element.current = attached;
     const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry!.contentRect.width)));
-    observer.observe(ref.current);
+    observer.observe(attached);
     return () => observer.disconnect();
   }, []);
-  return [ref, width] as const;
+  return [attach, width, element] as const;
 }
 
 type Report = (fraction: number, label?: string) => void;
@@ -131,6 +132,17 @@ export function Done({ run, onAgain }: { run: Run; onAgain: () => void }) {
 /** An icon with its word below. */
 export function ToolButton({ icon: Icon, label, title, onClick, disabled, pressed }: { icon: LucideIcon; label: string; title?: string; onClick: () => void; disabled?: boolean; pressed?: boolean }) {
   return <button type="button" className="tool-button" title={title} disabled={disabled} aria-pressed={pressed} onClick={onClick}><Icon aria-hidden /><span>{label}</span></button>;
+}
+
+/** Go from page to page. */
+export function Pager({ page, count, onPage }: { page: number; count: number; onPage: (page: number) => void }) {
+  return (
+    <nav className="pager" aria-label="Page">
+      <button type="button" className="icon" aria-label="Previous page" disabled={page <= 0} onClick={() => onPage(page - 1)}><ArrowLeft /></button>
+      <label>Page <input type="number" min={1} max={count} value={page + 1} onChange={(event) => { const next = event.target.valueAsNumber; if (next >= 1 && next <= count) onPage(Math.floor(next) - 1); }} /> of {count}</label>
+      <button type="button" className="icon" aria-label="Next page" disabled={page >= count - 1} onClick={() => onPage(page + 1)}><ArrowRight /></button>
+    </nav>
+  );
 }
 
 /** A file that cannot be shown yet: it needs its password, or it is damaged. */

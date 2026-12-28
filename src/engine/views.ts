@@ -37,7 +37,7 @@ export interface Difference {
 }
 export interface Comparison {
   differences: Difference[];
-  pairs: number[]; // for each page of the first PDF, the page of the second that looks most like it
+  pairs: number[]; // for each page of the first PDF, the page of the second that has most of its words, or -1
 }
 
 const PDF_DATES = { created: "CreationDate", modified: "ModDate" } as const;
@@ -102,11 +102,12 @@ export function compareWords(first: Pdf, second: Pdf): Comparison {
     const vote = votes[a[i]!.page]!;
     vote.set(b[j]!.page, (vote.get(b[j]!.page) ?? 0) + 1);
   }
-  const pairs: number[] = [];
-  for (const [page, vote] of votes.entries()) {
-    const best = [...vote].sort((x, y) => y[1] - x[1])[0]?.[0] ?? (page ? pairs[page - 1]! + 1 : 0);
-    pairs.push(Math.min(best, second.countPages() - 1));
-  }
+  const written = new Set(a.map(({ page }) => page));
+  const pairs = votes.map((vote, page) => {
+    const best = [...vote].sort((x, y) => y[1] - x[1])[0];
+    // A page without words, like a scan, goes with the page of the same number.
+    return best ? best[0] : !written.has(page) && page < second.countPages() ? page : -1;
+  });
   return { differences: changes.map(({ before, after }) => ({ before: gather(a.slice(...before)), after: gather(b.slice(...after)) })), pairs };
 }
 
@@ -148,7 +149,7 @@ export function headings(document: Pdf): Bookmark[] {
   return root;
 }
 
-/** The part of a page that is not white, in points, or null when it is all white. */
+/** The part of a page that is not white or has form fields, in points, or null when there is nothing. */
 export function inkBox(document: Pdf, page: number): Box | null {
   const scale = 1.5;
   const loaded = document.loadPage(page);
@@ -164,7 +165,9 @@ export function inkBox(document: Pdf, page: number): Box | null {
   }
   const shift = [pixmap.getX() / scale - left, pixmap.getY() / scale - top] as const;
   pixmap.destroy();
-  return x1 ? [x0 / scale + shift[0], y0 / scale + shift[1], x1 / scale + shift[0], y1 / scale + shift[1]] : null;
+  const boxes = loaded.getWidgets().map((widget) => widget.getBounds()).map(([a, b, c, d]): Box => [a - left, b - top, c - left, d - top]);
+  if (x1) boxes.push([x0 / scale + shift[0], y0 / scale + shift[1], x1 / scale + shift[0], y1 / scale + shift[1]]);
+  return boxes.length ? [0, 1, 2, 3].map((side) => (side < 2 ? Math.min : Math.max)(...boxes.map((box) => box[side]!))) as Box : null;
 }
 
 function readProperties(document: Pdf): Properties {
@@ -175,11 +178,12 @@ function readProperties(document: Pdf): Properties {
   return { ...all, language: document.getTrailer().get("Root", "Lang").isString() ? document.getTrailer().get("Root", "Lang").asString() : "", xmp: xmp.isStream() ? new TextDecoder().decode(xmp.readStream().asUint8Array()) : "" } as Properties;
 }
 
-function gray(document: Pdf, page: number, scale: number) {
+function picture(document: Pdf, page: number, scale: number) {
+  if (page < 0) return { width: 1, height: 1, stride: 3, pixels: new Uint8ClampedArray([255, 255, 255]) };
   const pixmap = document.loadPage(page).toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, false);
-  const picture = { width: pixmap.getWidth(), height: pixmap.getHeight(), stride: pixmap.getStride(), pixels: pixmap.getPixels().slice() };
+  const copy = { width: pixmap.getWidth(), height: pixmap.getHeight(), stride: pixmap.getStride(), pixels: pixmap.getPixels().slice() };
   pixmap.destroy();
-  return picture;
+  return copy;
 }
 
 /** What the screens ask about an open PDF, besides the picture of its pages. */
@@ -200,17 +204,17 @@ export const viewsApi = (get: (key: string) => Pdf) => ({
   inkBox: (key: string, page: number): Box | null => inkBox(get(key), page),
   properties: (key: string): Properties => readProperties(get(key)),
   compare: (first: string, second: string): Comparison => compareWords(get(first), get(second)),
-  /** Two pages on top of each other: what only the first has in red, what only the second has in green, the rest in light gray. */
+  /** Two pages on top of each other, -1 being an empty one: what only the first has in red, what only the second has in green, the rest in light gray. */
   overlay(first: string, firstPage: number, second: string, secondPage: number, scale: number): { image: ImageBitmap; changed: number } {
-    const [a, b] = [gray(get(first), firstPage, scale), gray(get(second), secondPage, scale)];
+    const [a, b] = [picture(get(first), firstPage, scale), picture(get(second), secondPage, scale)];
     const [width, height] = [Math.max(a.width, b.width), Math.max(a.height, b.height)];
     const image = new ImageData(width, height);
     let changed = 0;
-    const at = (picture: typeof a, x: number, y: number, channel: number) => (x < picture.width && y < picture.height ? picture.pixels[y * picture.stride + x * 3 + channel]! : 255);
-    const light = (picture: typeof a, x: number, y: number) => 0.3 * at(picture, x, y, 0) + 0.59 * at(picture, x, y, 1) + 0.11 * at(picture, x, y, 2);
+    const at = (from: typeof a, x: number, y: number, channel: number) => (x < from.width && y < from.height ? from.pixels[y * from.stride + x * 3 + channel]! : 255);
+    const light = (from: typeof a, x: number, y: number) => 0.3 * at(from, x, y, 0) + 0.59 * at(from, x, y, 1) + 0.11 * at(from, x, y, 2);
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
-        const difference = Math.max(...[0, 1, 2].map((channel) => Math.abs(at(a, x, y, channel) - at(b, x, y, channel))));
+        const difference = Math.max(Math.abs(at(a, x, y, 0) - at(b, x, y, 0)), Math.abs(at(a, x, y, 1) - at(b, x, y, 1)), Math.abs(at(a, x, y, 2) - at(b, x, y, 2)));
         const [before, after] = [light(a, x, y), light(b, x, y)];
         let color: [number, number, number];
         if (difference > 40) {
@@ -220,7 +224,8 @@ export const viewsApi = (get: (key: string) => Pdf) => ({
           const pale = 175 + (after * 80) / 255;
           color = [pale, pale, pale];
         }
-        image.data.set([...color, 255], (y * width + x) * 4);
+        const place = (y * width + x) * 4;
+        [image.data[place], image.data[place + 1], image.data[place + 2], image.data[place + 3]] = [...color, 255];
       }
     }
     const canvas = new OffscreenCanvas(width, height);
