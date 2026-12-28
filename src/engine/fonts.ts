@@ -21,8 +21,8 @@ const HAN = /\p{Script=Han}|[\u3000-\u303f\uff01-\uff5e]/u;
 export const SCRIPT_FONTS: ScriptFont[] = [
   cjk("JP", /[\p{Script=Hiragana}\p{Script=Katakana}]/u),
   cjk("KR", /\p{Script=Hangul}/u),
-  cjk("TC", /[這國們為說時會來對個過還後學發現開與]/),
-  cjk("SC", HAN),
+  cjk("TC", /[這國們說會來對學發嗎沒]/), // letters that only one of the two Chinese writings has, and Japanese has not
+  cjk("SC", /[这们为说时对过还发现开问题经长见车东业吗试]/),
   office("Noto Sans Arabic", "NotoSansArabic-Regular.ttf", /\p{Script=Arabic}/u),
   office("Noto Sans Hebrew", "NotoSansHebrew-Regular.ttf", /\p{Script=Hebrew}/u),
   office("Noto Sans Armenian", "NotoSansArmenian-Regular.ttf", /\p{Script=Armenian}/u),
@@ -45,11 +45,11 @@ export const SCRIPT_FONTS: ScriptFont[] = [
   { family: "Noto Emoji", file: "NotoEmoji.ttf", letters: /\p{Extended_Pictographic}/u, from: "https://raw.githubusercontent.com/google/fonts/main/ofl/notoemoji/NotoEmoji%5Bwght%5D.ttf" },
 ];
 
-/** The fonts that a text needs besides the usual ones. Chinese characters take the font of the language written around them. */
+/** The fonts that a text needs besides the usual ones. */
 export function fontsFor(text: string): ScriptFont[] {
   const needed = SCRIPT_FONTS.filter(({ letters }) => letters.test(text));
-  const asian = needed.filter(({ file }) => /(JP|KR|TC|SC)-/.test(file));
-  return needed.filter((font) => !asian.includes(font) || font === asian[0]);
+  const asian = needed.some(({ file }) => /(JP|KR|TC|SC)-/.test(file));
+  return HAN.test(text) && !asian ? [...needed, SCRIPT_FONTS.find(({ file }) => file.startsWith("NotoSansSC"))!] : needed;
 }
 
 /** The bytes of a font served by the site. The browser keeps them. */
