@@ -98,7 +98,7 @@ html.editing { overflow: hidden; }
 .sheet .field-box.signature { color: var(--accent); font-family: inherit; cursor: pointer; }
 .sheet textarea.field-box { resize: none; }
 .sheet select.field-box { appearance: none; }
-.field-outline { position: absolute; display: grid; align-items: center; border: 1.5px solid var(--accent); background: var(--accent)1f; color: #0b3bc4; font-size: 12px; cursor: move; overflow: hidden; }
+.field-outline { position: absolute; display: grid; align-items: center; border: 1.5px solid var(--accent); background: #1a56ff1f; color: #0b3bc4; font-size: 12px; cursor: move; overflow: hidden; }
 .field-outline span { padding: 0 4px; white-space: nowrap; }
 
 .frame { position: absolute; cursor: move; touch-action: none; outline: 1.5px solid var(--accent); outline-offset: 3px; }
@@ -193,7 +193,11 @@ html.editing { overflow: hidden; }
   .find-panel { position: absolute; z-index: 2; inset: auto 0 0; width: auto; max-height: 75%; overflow-y: auto; border: 0; border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; box-shadow: 0 -8px 30px #0003; }
 }
 
-.redact-review ul { max-height: 40dvh; overflow-y: auto; border-block: 1px solid var(--line); }
+.redact-review[open] { display: flex; flex-direction: column; }
+.redact-review > * { flex: none; }
+.redact-review .places { flex: 0 1 auto; min-height: 120px; display: flex; flex-direction: column; border-block: 1px solid var(--line); }
+.redact-review ul { min-height: 0; overflow-y: auto; }
+.redact-review .more { flex: none; justify-content: center; border-top: 1px solid var(--line); border-radius: 0; background: var(--soft); color: var(--accent); font-weight: 600; }
 .redact-review li .ticked { padding: 8px 0; align-items: flex-start; }
 .redact-review li span { min-width: 0; overflow-wrap: anywhere; }
 .redact-review li small { display: block; }

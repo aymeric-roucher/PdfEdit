@@ -38,6 +38,6 @@ export const editApi = {
   editFont: (key: string, id: string, letters: string): Promise<BrowserFont> => get(key).fonts.forBrowser(id, letters),
   editFontInfo: (key: string, id: string): FontInfo => get(key).fonts.info(id),
   editVariant: (key: string, id: string, bold: boolean, italic: boolean): string => get(key).fonts.variant(id, bold, italic),
-  editSave: (key: string, changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[] }> => get(key).save(changes, images, chosen),
+  editSave: (key: string, changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[] }> => get(key).save(changes, images, chosen),
   editTraces: (key: string, changes: Changes, images: Record<string, Uint8Array>): Promise<Trace[]> => get(key).traces(changes, images),
 };

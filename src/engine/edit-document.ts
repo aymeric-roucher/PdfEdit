@@ -129,11 +129,11 @@ export class EditDocument {
   }
 
   /** The PDF with its changes, and what the person should know about it. */
-  async save(changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[] }> {
+  async save(changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[] }> {
     const { document, redaction, count } = await this.make(changes, images, chosen);
     const bytes = savePdf(document, "garbage=3,compress=yes");
     document.destroy();
-    return { bytes, notes: redaction ? check(bytes, redaction, count) : [] };
+    return { bytes, ...(redaction ? check(bytes, redaction, count) : { notes: [], warnings: [] }) };
   }
 
   /** The other places of the file with the words that the changes redact. */

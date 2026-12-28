@@ -23,14 +23,24 @@ export interface Words {
 const EDGES = /^[\s.,;:!?()[\]{}"'«»“”‘’<>*•-]+|[\s.,;:!?()[\]{}"'«»“”‘’<>*•-]+$/gu;
 const clean = (text: string): string => text.normalize("NFKC").replace(/\s+/g, " ").replace(EDGES, "");
 
+const NUMBER = /(?<![\p{L}\p{N}])(?:\p{Lu}{2}\d{2}(?:\s?[\p{Lu}\d]{4}){2,}(?:\s?(?:\d[\p{Lu}\d]{0,2}|[\p{Lu}\d]{1,2}\d))?|\+?\(?\d(?:[\s.\-/()]{0,2}\d){5,})(?![\p{L}\p{N}])/gu; // of a bank account, a card, a phone or a day
+
 /** What to look for elsewhere, from the lines that were removed. */
 export function wordsOf(lines: string[], chosen: string[]): Words {
-  const sure = new Set<string>(), maybe = new Set<string>();
-  for (const line of [...chosen, ...lines].map(clean)) {
+  const sure = new Set<string>(), maybe = new Set<string>(), all = [...chosen, ...lines].map((line) => line.normalize("NFKC"));
+  const telling = (word: string) => /^\p{Lu}|\d/u.test(word) ? sure : maybe;
+  all.forEach((line, index) => { // a word cut by a hyphen at the end of a line
+    const start = /[\p{L}\p{N}]+(?=[-‐\u00ad]\s*$)/u.exec(line)?.[0], end = /^\s*([\p{L}\p{N}]+)/u.exec(all[index + 1] ?? "")?.[1];
+    if (start && end) telling(start).add(start + end).add(`${start}-${end}`);
+  });
+  for (const line of all.map(clean)) {
+    const numbers = [...line.matchAll(NUMBER)].map(([number]) => clean(number)), pieces = new Set(numbers.flatMap((number) => number.split(" ")));
+    for (const number of numbers) sure.add(number);
     if (line.length > 1) (/^\p{Ll}{1,3}$/u.test(line) && !chosen.some((word) => clean(word) === line) ? maybe : sure).add(line); // “of” alone says nothing
     const parts = line.split(" ").map((part) => clean(part));
     if (parts.length > 1) parts.forEach((part, index) => {
-      if (/\d/.test(part) ? part.length > 3 : part.includes("@")) sure.add(part);
+      if (/\d/.test(part)) { if (part.length > 3) (pieces.has(part) && !numbers.includes(part) || /^\d{4}$/.test(part) ? maybe : sure).add(part); }
+      else if (part.includes("@")) sure.add(part);
       else if (part.length > 1 && /^\p{Lu}/u.test(part)) (index && !/[.!?:]$/.test(line.split(" ")[index - 1]!) ? sure : maybe).add(part);
     });
   }
@@ -38,9 +48,27 @@ export function wordsOf(lines: string[], chosen: string[]): Words {
   return { sure: [...sure], maybe: [...maybe] };
 }
 
-function patternOf(words: string[]): RegExp | null {
+/** The letters of a word, to compare it whatever its separators are. */
+const same = (word: string): string => word.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").toLowerCase();
+
+/** The words worth looking for inside longer ones. */
+const LONG = 5, MOST = 12; // letters, and places before they are only counted
+const inLonger = (word: string): boolean => !/\s/.test(word) && same(word).length >= LONG || isNumber(word);
+const isNumber = (word: string): boolean => (word.match(/\d/g)?.length ?? 0) >= 6 && /^[\p{L}\p{N}\s.\-/()+]+$/u.test(word);
+
+/** `whole` words, or the ones that are also inside longer words. A number has any separators, and a word can be cut at the end of a line. */
+function patternOf(words: string[], whole = true): RegExp | null {
   if (!words.length) return null;
-  const letter = "[\\p{L}\\p{N}]", one = (word: string) => `${/^[\p{L}\p{N}]/u.test(word) ? `(?<!${letter})` : ""}${word.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&").replaceAll(" ", "\\s*")}${/[\p{L}\p{N}]$/u.test(word) ? `(?!${letter})` : ""}`;
+  const letter = "[\\p{L}\\p{N}]", isLetter = (text = "") => /^[\p{L}\p{N}]$/u.test(text);
+  const one = (word: string) => {
+    const letters = [...(isNumber(word) ? same(word) : word)];
+    const body = letters.map((text, index) => {
+      if (/\s/.test(text)) return "\\s*";
+      if (text === "-") return "[-‐‑‒–]\\n?";
+      return text.replace(/[.*+?^${}()|[\]\\/]/, "\\$&") + (isNumber(word) && index < letters.length - 1 ? "[\\s.\\-‐‑‒–/()]{0,3}" : isLetter(text) && isLetter(letters[index + 1]) ? "(?:[-‐]\\n)?" : "");
+    }).join("");
+    return `${whole && isLetter(letters[0]) ? `(?<!${letter})` : ""}${body}${whole && isLetter(letters.at(-1)) ? `(?!${letter})` : ""}`;
+  };
   return new RegExp(words.toSorted((a, b) => b.length - a.length).map(one).join("|"), "giu");
 }
 
@@ -54,10 +82,22 @@ function find(raw: string, pattern: RegExp | null, xml = false): [start: number,
   for (const { 0: unit, 1: number, 2: name, index } of raw.matchAll(xml ? /&(?:#(x?[0-9a-f]+)|(\w+));|\P{M}\p{M}*|\p{M}/giu : /\P{M}\p{M}*|\p{M}()()/gu)) {
     const code = number ? Number(/^x/i.test(number) ? `0${number}` : number) : 0;
     const letters = number ? (code <= 0x10ffff ? String.fromCodePoint(code) : "") : name ? (ENTITIES[name] ?? unit) : unit;
-    for (const letter of letters.normalize("NFKC").replace(/[\u00ad\u200b-\u200d\ufeff]/g, "")) for (let part = 0; part < letter.length; part++) { text += letter[part]; starts.push(index); }
+    for (const letter of letters.normalize("NFKC").replace(/\u00ad/g, raw[index + 1] === "\n" ? "-" : "").replace(/[\u200b-\u200d\ufeff]/g, "")) for (let part = 0; part < letter.length; part++) { text += letter[part]; starts.push(index); }
   }
   starts.push(raw.length);
   return [...text.matchAll(pattern)].filter(({ 0: hit }) => hit).map(({ 0: hit, index }) => [starts[index]!, starts[index + hit.length]!]);
+}
+
+/** The words that contain one that is searched, without the ones that are in `taken`. */
+function findLonger(raw: string, pattern: RegExp | null, taken: [number, number][], xml = false): [number, number][] {
+  const found = new Map<number, [number, number]>();
+  for (let [start, end] of find(raw, pattern, xml)) {
+    if (taken.some(([from, to]) => start < to && from < end)) continue;
+    for (let left = 40; left && /[\p{L}\p{N}\p{M}]/u.test(raw[start - 1] ?? ""); left--) start--;
+    for (let left = 40; left && /[\p{L}\p{N}\p{M}]/u.test(raw[end] ?? ""); left--) end++;
+    found.set(start, [start, Math.max(end, found.get(start)?.[1] ?? 0)]);
+  }
+  return [...found.values()];
 }
 
 const without = (raw: string, ranges: [number, number][], instead: string): string => ranges.reduceRight((text, [start, end]) => text.slice(0, start) + instead + text.slice(end), raw);
@@ -66,33 +106,58 @@ const without = (raw: string, ranges: [number, number][], instead: string): stri
 
 interface Letter { text: string; quad: mupdf.Quad; size: number }
 
-/** The letters of a page, with a space or a new line where there is a gap, even when each one was placed alone. */
-export function lettersOf(page: mupdf.PDFPage): Letter[] {
+/** The letters of a page, in the order they are drawn, with a space or a new line where there is a gap, even when each one was placed alone. */
+export function lettersOf(page: Pick<mupdf.PDFPage, "toStructuredText">): Letter[] {
+  const drawn: Letter[] = [];
+  page.toStructuredText("preserve-whitespace,ignore-actualtext").walk({ onChar(text, _origin, _font, size, quad) { drawn.push({ text, quad, size }); } });
+  return spaced(drawn);
+}
+
+/** The same letters from left to right and from top to bottom, whatever the order they are drawn in. */
+export function inOrder(letters: Letter[]): Letter[] {
+  const placed = letters.filter(({ text }) => text.trim()).map((letter) => {
+    const { quad, size } = letter, angle = Math.round((Math.atan2(quad[7] - quad[5], quad[6] - quad[4]) * 180) / Math.PI), cos = Math.cos((angle * Math.PI) / 180), sin = Math.sin((angle * Math.PI) / 180);
+    return { letter, size, angle, along: quad[4] * cos + quad[5] * sin, down: quad[5] * cos - quad[4] * sin };
+  }).sort((a, b) => a.angle - b.angle || a.down - b.down);
+  const lines: (typeof placed)[] = [];
+  for (const one of placed) { const last = lines.at(-1), first = last?.[0]; if (first && first.angle === one.angle && one.down - first.down < 0.3 * first.size) last!.push(one); else lines.push([one]); }
+  return spaced(lines.flatMap((line) => line.sort((a, b) => a.along - b.along)).map(({ letter }) => letter));
+}
+
+function spaced(drawn: Letter[]): Letter[] {
   const letters: Letter[] = [];
   let last: Letter | null = null;
   const gap = (text: string, { quad, size }: Letter) => letters.push({ text, quad, size });
-  page.toStructuredText("preserve-whitespace,ignore-actualtext").walk({
-    onChar(text, _origin, _font, size, quad) {
-      if (last) {
-        const [ax, ay] = [(last.quad[2] + last.quad[6]) / 2, (last.quad[3] + last.quad[7]) / 2], [bx, by] = [(quad[0] + quad[4]) / 2, (quad[1] + quad[5]) / 2];
-        const [ux, uy] = [last.quad[6] - last.quad[4], last.quad[7] - last.quad[5]], length = Math.hypot(ux, uy) || 1, along = ((bx - ax) * ux + (by - ay) * uy) / length, aside = Math.abs((bx - ax) * uy - (by - ay) * ux) / length;
-        if (aside > 0.5 * size || along > 2 * size || along < -size) gap("\n", last); else if (along > 0.25 * size) gap(" ", last);
-      }
-      letters.push((last = { text, quad, size }));
-    },
-  });
+  for (const { text, quad, size } of drawn) {
+    if (last) {
+      const [ax, ay] = [(last.quad[2] + last.quad[6]) / 2, (last.quad[3] + last.quad[7]) / 2], [bx, by] = [(quad[0] + quad[4]) / 2, (quad[1] + quad[5]) / 2];
+      const [ux, uy] = [last.quad[6] - last.quad[4], last.quad[7] - last.quad[5]], length = Math.hypot(ux, uy) || 1, along = ((bx - ax) * ux + (by - ay) * uy) / length, aside = Math.abs((bx - ax) * uy - (by - ay) * ux) / length;
+      if (aside > 0.5 * size || along > 2 * size || along < -size) gap("\n", last); else if (along > 0.25 * size) gap(" ", last);
+    }
+    letters.push((last = { text, quad, size }));
+  }
   return letters;
 }
 
 const boxOf = ({ quad }: Letter): Rect => { const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]]; return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
 
 /** Some words on a page, with their zones, slightly smaller than their letters so that the ones around stay. */
-function onPage(page: mupdf.PDFPage, pattern: RegExp | null): { word: string; text: string; areas: Rect[] }[] {
-  const letters = lettersOf(page), places: number[] = [];
+function onPage(page: mupdf.PDFPage, whole: RegExp | null, longer: RegExp | null): Hit[] {
+  const letters = lettersOf(page), hits = readIn(letters, whole, longer), known = new Set(hits.flatMap((hit) => hit.letters));
+  return [...hits, ...readIn(inOrder(letters), whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
+}
+
+interface Hit { word: string; isLonger: boolean; text: string; areas: Rect[]; letters: string[] }
+
+function readIn(letters: Letter[], whole: RegExp | null, longer: RegExp | null): Hit[] {
+  const places: number[] = [];
   letters.forEach(({ text }, index) => { for (let at = 0; at < text.length; at++) places.push(index); });
   const text = letters.map((letter) => letter.text).join("");
-  return find(text, pattern).map(([start, end]) => ({
+  const exact = find(text, whole), hits = [...exact.map((range) => ({ range, isLonger: false })), ...findLonger(text, longer, exact).map((range) => ({ range, isLonger: true }))];
+  return hits.map(({ range: [start, end], isLonger }) => ({
+    isLonger,
     word: text.slice(start, end),
+    letters: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => letters[index]!.quad.join()),
     text: text.slice(Math.max(0, start - 30), end + 30).replace(/\s+/g, " ").trim(),
     areas: [...new Set(places.slice(start, end))].filter((index) => letters[index]!.text.trim()).map((index) => { const [x0, y0, x1, y1] = boxOf(letters[index]!), w = 0.1 * (x1 - x0), h = 0.15 * (y1 - y0); return [x0 + w, y0 + h, x1 - w, y1 - h]; }),
   }));
@@ -150,6 +215,7 @@ function roles(document: Pdf): { information: number; scripts: Set<number>; form
 
 export interface Search {
   traces: Trace[];
+  crowded: Map<string, number>; // the words that are inside too many longer ones to list them, with how many
   unread: string[]; // the attached files: what is packed inside them cannot be read
   common: Map<string, number[]>; // the words that say little, and the pages where they are read: they are only told
   more: { page: number; areas: Rect[] }[]; // the zones of the chosen words on the pages
@@ -157,13 +223,13 @@ export interface Search {
 
 /** Find words everywhere in a PDF, and take out the ones that are chosen. `deep` also looks in parts that nothing can be taken out of. */
 export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Trace) => boolean, deep = false): Search {
-  const all = patternOf([...sure, ...maybe]), certain = patternOf(sure), traces = new Map<string, Trace>(), answers = new Map<string, boolean>();
+  const all = patternOf([...sure, ...maybe]), certain = patternOf(sure), inner = [...sure, ...maybe].filter(inLonger), longer = patternOf(inner, false), traces = new Map<string, Trace>(), answers = new Map<string, boolean>();
   const { information, scripts, forms, files, drawn } = roles(document), changedFields = new Set<number>(), gone: Obj[] = [], unread = new Set<string>(), more: Search["more"] = [], drawnWords: [string, [number, number][]][] = [], common: Search["common"] = new Map(), read = new Map<string, number>();
-  const same = (word: string): string => word.normalize("NFKC").replace(/[\s\u00ad]+/g, "").toLowerCase();
+  const counted = new Map<string, Set<string>>();
 
   /** Whether the person wants these words out of this place. */
-  function wants(where: string, text: string, ranges: [number, number][], isUsual: boolean, xml = false): boolean {
-    const [start, end] = ranges[0]!, excerpt = `${start > 40 ? "…" : ""}${text.slice(Math.max(0, start - 40), end + 40).replace(/[\s\0]+/g, " ").trim()}${text.length > end + 40 ? "…" : ""}`, id = `${where}: ${excerpt}`;
+  function wants(where: string, text: string, ranges: [number, number][], isUsual: boolean, xml = false, longer = ""): boolean {
+    const [start, end] = ranges[0]!, excerpt = `${start > 40 ? "…" : ""}${text.slice(Math.max(0, start - 40), end + 40).replace(/[\s\0]+/g, " ").trim()}${text.length > end + 40 ? "…" : ""}`, id = `${where}: ${excerpt}${longer && ` (${longer})`}`;
     if (!traces.has(id)) {
       const trace = { id, where, text: excerpt, effect: EFFECTS[where] ?? "", usual: isUsual && !(where in EFFECTS) && find(text, certain, xml).length > 0 };
       traces.set(id, trace);
@@ -172,15 +238,31 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
     return answers.get(id)!;
   }
 
+  /** The same for words that contain one of the searched ones. */
+  function wantsLonger(where: string, text: string, ranges: [number, number][]): boolean {
+    const found = text.slice(...ranges[0]!).replace(/-?\s+/g, ""), core = inner.find((word) => same(found).includes(same(word)))!, before = new Set(traces.keys()), isWanted = wants(where, text, ranges, false, false, found);
+    for (const [id, trace] of traces) if (!before.has(id)) {
+      trace.effect = [`“${found}” contains “${core}”.`, trace.effect].filter(Boolean).join(" ");
+      counted.set(core, (counted.get(core) ?? new Set()).add(id));
+    }
+    return isWanted;
+  }
+
+  /** What to take out of a text, or null when it has none of the words. */
+  function cutOf(where: string, text: string, isUsual: boolean, xml = false): [number, number][] | null {
+    const exact = find(text, all, xml), inside = findLonger(text, longer, exact, xml);
+    if (!exact.length && !inside.length) return null;
+    return [...(exact.length && wants(where, text, exact, isUsual, xml) ? exact : []), ...(inside.length && wantsLonger(where, text, inside) ? inside : [])].sort(([a], [b]) => a - b);
+  }
+
   function visit(value: Obj, put: (text: Obj) => void, holder: Obj, key: string, owner: number): void {
     if (value.isIndirect()) return;
     if (value.isString()) {
       if (key === "ID") return;
       for (const text of readingsOf(value)) {
-        const ranges = find(text, all);
-        if (!ranges.length) continue;
-        const where = describe(holder, key, owner === information);
-        if (wants(where, text, ranges, true)) {
+        const where = describe(holder, key, owner === information), ranges = cutOf(where, text, true);
+        if (!ranges) continue;
+        if (ranges.length) {
           if (where === FILE) gone.push(holder);
           else put(document.newString(where === ADDRESS || where === SCRIPT ? "" : without(text, ranges, where in EFFECTS ? "hidden" : "")));
           if (where === "A form field") changedFields.add(owner);
@@ -205,9 +287,9 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
     const isFile = type === "EmbeddedFile" || files.has(number), where = isFile ? FILE : scripts.has(number) ? SCRIPT : COPY;
     if (!xml && !isFile && !scripts.has(number) && !deep) return;
     for (const [index, text] of readings(bytes).entries()) {
-      const ranges = find(text, all, xml || isFile);
-      if (!ranges.length) continue;
-      if (wants(xml || isFile || scripts.has(number) ? where : "A hidden part of the file", text, ranges, xml, xml || isFile)) {
+      const ranges = cutOf(xml || isFile || scripts.has(number) ? where : "A hidden part of the file", text, xml, xml || isFile);
+      if (!ranges) continue;
+      if (ranges.length) {
         if (isFile) gone.push(files.get(number) ?? object, object);
         else object.writeStream(xml && !index ? without(text, ranges, "") : ""); // what is not in the usual writing goes away whole
       }
@@ -219,7 +301,7 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
   function content(object: Obj, bytes: Uint8Array): void {
     const pieces: Uint8Array[] = [];
     let at = 0, shown = "";
-    const strings = (arg: Arg | undefined): string => (arg instanceof Uint8Array ? latin.decode(arg) : Array.isArray(arg) ? arg.map(strings).join("") : arg instanceof Map ? [...arg.values()].map(strings).join(" ") : "");
+    const strings = (arg: Arg | undefined): string => (arg instanceof Uint8Array ? latin.decode(arg) : Array.isArray(arg) ? arg.map((part) => (typeof part === "number" && part < -180 ? " " : strings(part))).join("") : arg instanceof Map ? [...arg.values()].map(strings).join(" ") : "");
     const encoder = new TextEncoder();
     for (const { name, args, start, end } of parse(bytes)) {
       if (/^(Tj|TJ|'|")$/.test(name)) shown += strings(args.at(-1));
@@ -228,8 +310,8 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
       let changed = false;
       const kept = new Map([...args[1]].map(([key, value]): [string, Arg] => {
         if (!(value instanceof Uint8Array)) return [key, value];
-        const text = document.newByteString(value), hit = readingsOf(text).map((reading) => ({ reading, ranges: find(reading, all) })).find(({ ranges }) => ranges.length);
-        if (!hit || !wants(DESCRIPTION, hit.reading, hit.ranges, true)) return [key, value];
+        const text = document.newByteString(value), hit = readingsOf(text).map((reading) => ({ reading, ranges: cutOf(DESCRIPTION, reading, true) })).find(({ ranges }) => ranges);
+        if (!hit?.ranges?.length) return [key, value];
         changed = true;
         return [key, document.newString(without(hit.reading, hit.ranges, "")).asByteString()];
       }));
@@ -257,21 +339,26 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
   }
   for (let index = 0; index < document.countPages(); index++) {
     const page = document.loadPage(index);
-    for (const { text, areas } of onPage(page, certain)) if (wants(`The text of page ${index + 1}`, text, [[0, text.length]], false)) more.push({ page: index, areas });
-    for (const { word } of deep ? onPage(page, all) : []) {
-      read.set(same(word), (read.get(same(word)) ?? 0) + 1);
-      const name = maybe.find((other) => same(other) === same(word));
+    for (const { word, isLonger, text, areas } of onPage(page, certain, patternOf(sure.filter(inLonger), false))) {
+      const where = `The text of page ${index + 1}`, start = Math.max(0, text.indexOf(word));
+      if (isLonger ? wantsLonger(where, text, [[start, start + word.length]]) : wants(where, text, [[0, text.length]], false)) more.push({ page: index, areas });
+    }
+    for (const { word, isLonger } of deep ? onPage(page, all, longer) : []) {
+      if (!isLonger) read.set(same(word), (read.get(same(word)) ?? 0) + 1);
+      const name = isLonger ? (sure.some((other) => inLonger(other) && same(word).includes(same(other))) ? null : word) : maybe.find((other) => same(other) === same(word));
       if (name && common.get(name)?.at(-1) !== index + 1) common.set(name, [...(common.get(name) ?? []), index + 1]);
     }
     page.destroy();
   }
-  // The words of a page are drawn once. The ones drawn more often than they are read are out of sight.
+  // The words of a page are drawn once. The ones drawn more often than they are read are in a stamp, a mask or something hidden.
   const drawnTimes = Map.groupBy(drawnWords.flatMap(([text, ranges]) => ranges.map((range) => ({ text, range }))), ({ text, range }) => same(text.slice(...range)));
-  for (const [word, places] of drawnTimes) if (places.length > (read.get(word) ?? 0)) for (const { text, range } of places) wants("Words drawn out of sight", text, [range], false);
+  for (const [word, places] of drawnTimes) if (places.length > (read.get(word) ?? 0)) for (const { text, range } of places) wants("Words drawn outside the text of the pages", text, [range], false);
+  const crowded = new Map<string, number>();
+  for (const [word, ids] of counted) if (ids.size > MOST) { crowded.set(word, ids.size); for (const id of ids) traces.delete(id); }
   for (const [, file] of files) unread.add([file.get("UF"), file.get("F")].find((name) => name.isString())?.asString() ?? "without a name");
   if (gone.length) removeFiles(document, gone);
   if (changedFields.size) redraw(document, changedFields);
-  return { traces: [...traces.values()], unread: [...unread], common, more };
+  return { traces: [...traces.values()], crowded, unread: [...unread], common, more };
 }
 
 /** Empty some objects, so that nothing that still leads to them shows what they were. */

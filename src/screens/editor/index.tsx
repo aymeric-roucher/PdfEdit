@@ -65,10 +65,10 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     setTraces(null);
     await (chosen ? Promise.resolve([]) : editor.traces()).then(async (found) => {
       if (found.length) { setTraces(found); return; }
-      const { bytes, notes } = await editor.save(chosen);
+      const { bytes, notes, warnings } = await editor.save(chosen);
       const saved = { name: file.name.replace(/(\.pdf)?$/i, "-edited.pdf"), bytes, type: "application/pdf" };
       download(saved);
-      onSaved({ files: [saved], notes });
+      onSaved({ files: [saved], notes, warnings });
     }, (error: Error) => { setProblem(`The PDF could not be saved: ${error.message}`); throw error; }).finally(() => setSaving(false));
   }
 

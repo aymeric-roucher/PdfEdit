@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
-import { countLines, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock } from "../src/engine/edit-types";
+import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 
 const SAMPLES = ["chrome", "latex", "libreoffice", "macos"];
@@ -17,7 +17,7 @@ const find = (pdf: EditDocument, start: string, page = 0): [string, TextBlock] =
   if (!found) throw new Error(`No text starts with ${start} among ${texts(pdf, page).map(([, block]) => textOf(block).slice(0, 30)).join(" | ")}`);
   return found;
 };
-const save = async (pdf: EditDocument, objects: PageChanges, values: Changes["values"] = {}, images = {}): Promise<{ bytes: Uint8Array; notes: string[]; after: EditDocument }> => {
+const save = async (pdf: EditDocument, objects: PageChanges, values: Changes["values"] = {}, images = {}): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[]; after: EditDocument }> => {
   const saved = await pdf.save({ pages: { 0: objects }, values }, images);
   return { ...saved, after: new EditDocument(saved.bytes) };
 };
@@ -232,7 +232,7 @@ test.each([["a word", "Durand"], ["a turned page", "Durand"]])("removes %s from 
   const start = block.fragments[0]!.xs["Camille ".length]!, corners = [rotate(start - 0.5, y + 2, block.angle), rotate(x + w, y + block.leading - 3, block.angle)];
   const area = { x: Math.min(corners[0]![0], corners[1]![0]), y: Math.min(corners[0]![1], corners[1]![1]), w: Math.abs(corners[1]![0] - corners[0]![0]), h: Math.abs(corners[1]![1] - corners[0]![1]) };
   const { bytes, notes, after } = await save(pdf, { zone: { kind: "redact", areas: [area], term: word } });
-  expect(notes.join(" ")).toContain("They are nowhere else.");
+  expect(notes.join(" ")).toContain("found no other copy there");
   expect(textOf(find(after, "Camille")[1])).toContain("12 rue de la République");
   const open = openPdf(bytes);
   for (let number = 1; number < open.countObjects(); number++) {
@@ -274,7 +274,7 @@ function everything(bytes: Uint8Array): string {
 const TREE = "/StructTreeRoot 6 0 R/MarkInfo<</Marked true>>", element = (keys: string): Record<number, Part> => ({ 6: "<</Type/StructTreeRoot/K 7 0 R/ParentTree<</Nums[0[7 0 R]]>>>>", 7: `<</Type/StructElem/P 6 0 R/Pg 3 0 R ${keys}>>` });
 const look: Part = [`/Type/XObject/Subtype/Form/BBox[0 0 200 20]/Resources ${HELVETICA}`, `BT /F1 12 Tf (${SECRET}) Tj ET`], tile: Part = [`/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 200 40]/XStep 200/YStep 40/Resources ${HELVETICA}`, `BT /F1 20 Tf 10 10 Td (${SECRET}) Tj ET`];
 const drawing = "0 0 1 rg 50 700 400 15 re f ", covered = "/Rect[50 695 250 715]";
-const REDACTED: [string, Uint8Array, string?][] = [
+const REDACTED: [string, Uint8Array, string?, Box[]?][] = [
   ["words said by a mark", written(`/Span <</ActualText(Mr ${SECRET})/Alt(${SECRET})/E(${SECRET})>> BDC ${line(SECRET)}EMC `)],
   ["words said by a mark of a drawing that is partly covered", written(`/Figure <</Alt(${SECRET})>> BDC ${drawing}EMC `)],
   ["words said by listed properties", written(`/Span /M0 BDC ${line(SECRET)}EMC `, { 6: `<</ActualText(${SECRET})>>` }, { resources: "/Properties<</M0 6 0 R>>" })],
@@ -292,15 +292,21 @@ const REDACTED: [string, Uint8Array, string?][] = [
   ["information written with codes", written(line("R&D O'Hara Dupr\\351"), { 6: ["/Type/Metadata/Subtype/XML", "<x>R&amp;D O&apos;Hara Dupr&#233;</x>"] }, { root: "/Metadata 6 0 R" }), "Hara"],
   ["a pattern under the zone", written("/Pattern cs /P1 scn 50 695 180 20 re f ", { 6: tile }, { resources: "/Pattern<</P1 6 0 R>>" })],
   ["a pattern that crosses the zone", written("/Pattern cs /P1 scn 50 695 400 20 re f ", { 6: tile }, { resources: "/Pattern<</P1 6 0 R>>" })],
+  ["the title of a word cut by a hyphen", written(line("Xav-") + line("Ier742", 676), {}, { info: "/Title(About XavIer742)" }), "XavIer742", [ZONE, { ...ZONE, y: 105 }]],
+  ["the title of a text drawn from its last letter", written([..."Kowalczyk"].map((letter, index) => line(letter, 700, 50 + 16 * index)).reverse().join(""), {}, { info: "/Title(About Kowalczyk)" }), "Kowalczyk"],
+  ["a number written with other separators", written(line("Tel 06 12 34 56 78"), {}, { info: "/Title(0612345678)/Subject(06.12.34.56.78)/Keywords(06-12-34-56-78)" }), "0?6[ .-]?12[ .-]?34[ .-]?56[ .-]?78"],
+  ["a bank number written in one piece", written(line("FR76 3000 6000 01"), {}, { info: "/Title(IBAN FR7630006000 01)" }), "FR76 ?3000"],
+  ["the choices of a list and the tooltip of its group", written("", { 8: `<</Type/Annot/Subtype/Widget/FT/Ch/Ff 2097152/T(f)/V[(k1)(b)]/Opt[[(k1)(${SECRET})](b)]${covered}/Parent 9 0 R>>`, 9: `<</Kids[8 0 R 10 0 R]/T(g)/TU(${SECRET} tip)>>`, 10: "<</Type/Annot/Subtype/Widget/FT/Tx/T(h)/V(ok)/DA(/F1 12 Tf 0 g)/Parent 9 0 R/Rect[50 500 250 520]>>" }, { page: "/Annots[8 0 R 10 0 R]", root: "/AcroForm<</Fields[9 0 R]/DR<</Font<</F1 5 0 R>>>>>>", info: `/Title(${SECRET})` })],
+  ["the words of a stamp under the zone", written("", { 8: `<</Type/Annot/Subtype/Stamp${covered}/AP<</N 9 0 R>>>>`, 9: look }, { page: "/Annots[8 0 R]", info: `/Title(${SECRET})` })],
   ["the limits of a list of places", written(line(SECRET), { 6: `<</Kids[7 0 R]>>`, 7: `<</Limits[(${SECRET})(${SECRET})]/Names[(other)[3 0 R/Fit]]>>` }, { root: "/Names<</Dests 6 0 R>>" })],
   ["the second copy of a form", written(line(SECRET), { 6: ["", `<v>${SECRET}</v>`] }, { root: "/AcroForm<</Fields[]/XFA 6 0 R>>" })],
 ];
 
-test.each(REDACTED)("redacts %s", async (_, bytes, secret = SECRET) => {
+test.each(REDACTED)("redacts %s", async (_, bytes, secret = SECRET, areas = [ZONE]) => {
   expect(everything(bytes)).toMatch(new RegExp(secret === "Kowalczyk" ? `About ${secret}` : secret));
-  const { bytes: saved, notes, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
-  expect(everything(saved)).not.toContain(secret);
-  expect(notes.join(" ")).not.toContain("Still there");
+  const { bytes: saved, warnings, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas, term: "" } });
+  expect(everything(saved)).not.toMatch(new RegExp(secret));
+  expect(warnings.join(" ")).not.toContain("Still there");
   expect(texts(after).map(([, block]) => textOf(block))).toContain("NEIGHBOR");
 });
 
@@ -312,29 +318,35 @@ test("the same words elsewhere are only taken out where the person agrees", asyn
   const pdf = new EditDocument(bytes), changes: Changes = { pages: { 0: { zone: { kind: "redact", areas: [ZONE], term: "" } } }, values: {} };
   const traces = await pdf.traces(changes, {});
   expect(traces.filter(({ usual }) => usual).map(({ where }) => where)).toEqual(["The title of the document"]);
-  expect(traces.filter(({ usual }) => !usual).map(({ where }) => where).sort()).toEqual(["A script", "An attached file", "The address of a link", "The name of a form field", "The text of page 2"]);
+  expect(traces.filter(({ usual }) => !usual).map(({ where }) => where).sort()).toEqual(["A script", "An attached file", "The address of a link", "A form field", "The name of a form field", "The text of page 2"].sort());
+  expect(traces.find(({ where }) => where === "A form field")).toMatchObject({ text: "my invoices", effect: expect.stringContaining("“invoices” contains “invoice”") });
 
   const few = await pdf.save(changes, {}), left = everything(few.bytes);
   for (const kept of ["https://example.com/invoice/123", "invoice_number", "my invoices", "the invoice", "Another invoice"]) expect(left).toContain(kept);
   expect(left).not.toContain("One invoice");
-  for (const place of ["a script", "an attached file", "the address of a link", "the name of a form field", "the text of page 2"]) expect(few.notes.join("\n")).toContain(`Still there: ${place}`);
-  expect(few.notes.join(" ")).toContain("a.txt");
+  for (const place of ["a script", "a form field", "an attached file", "the address of a link", "the name of a form field", "the text of page 2"]) expect(few.warnings.join("\n")).toContain(`Still there: ${place}`);
+  expect(few.warnings.join(" ")).toContain("a.txt");
 
   const all = await pdf.save(changes, {}, traces.map(({ id }) => id)), clean = everything(all.bytes);
-  expect(clean).not.toMatch(/invoice(?!s)/);
-  expect(clean).toContain("my invoices");
-  expect(all.notes.join(" ")).toContain("They are nowhere else.");
+  expect(clean).not.toContain("invoice");
+  expect(all.notes.join(" ")).toContain("found no other copy there");
 });
 
 const second = (content: string): Record<number, Part> => ({ 2: "<</Type/Pages/Kids[3 0 R 11 0 R]/Count 2>>", 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>>>/Contents 12 0 R>>", 12: ["", content] });
 test.each<[string, Uint8Array, RegExp]>([
   ["a short word on another page", written(line("of"), second(line("One of them"))), /“of” \(page 2\)/],
   ["a word that starts the zone on another page", written(line("Kim wrote"), second(line("Ask Kim"))), /“Kim” \(page 2\)/],
-  ["words in a mask, when the same ones are read twice on a page", written(`/G0 gs ${line(SECRET)}`, { ...second(line(SECRET) + line(`Again ${SECRET}`, 500)), 6: [`/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Group<</S/Transparency/CS/DeviceGray>>/Resources ${HELVETICA}`, line(SECRET, 100)] }, { resources: "/ExtGState<</G0<</SMask<</S/Luminosity/G 6 0 R>>>>>>" }), /Still there: words drawn out of sight/],
+  ["words in a mask, when the same ones are read twice on a page", written(`/G0 gs ${line(SECRET)}`, { ...second(line(SECRET) + line(`Again ${SECRET}`, 500)), 6: [`/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Group<</S/Transparency/CS/DeviceGray>>/Resources ${HELVETICA}`, line(SECRET, 100)] }, { resources: "/ExtGState<</G0<</SMask<</S/Luminosity/G 6 0 R>>>>>>" }), /Still there: words drawn outside the text of the pages/],
+  ["a stamp on another place", written(line(SECRET), { 8: "<</Type/Annot/Subtype/Stamp/Rect[50 500 250 520]/AP<</N 9 0 R>>>>", 9: look }, { page: "/Annots[8 0 R]" }), /Still there: words drawn outside the text of the pages/],
+  ["a longer word on another page", written(line("Zorgblatt"), second(line("Two Zorgblatts"))), /Still there: the text of page 2 \(Two Zorgblatts\)/],
+  ["a longer word made from a name that starts the zone", written(line("DUPONT Marie"), {}, { info: "/Keywords(dupont-marie, mdupont)" }), /Still there: the keywords of the document \(.*mdupont\)/],
+  ["a word that is in many longer ones", written(line("Total"), second(Array.from({ length: 30 }, (_, index) => line(`Totals${index}x`, 780 - 20 * index)).join(""))), /“Total” is also inside longer words in 30 places/],
+  ["single letters", written(line("A")), /only single letters/i],
+  ["a simple shape across the zone", written("50 700 400 15 re f "), /1 simple shape .* stays whole/],
 ])("never says that nothing is left with %s", async (_, bytes, told) => {
-  const { notes } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
-  expect(notes.join("\n")).toMatch(told);
-  expect(notes.join("\n")).not.toContain("nowhere else");
+  const { notes, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas: [ZONE], term: "" } });
+  expect([...warnings, ...notes].join("\n")).toMatch(told);
+  expect(notes.join("\n")).not.toContain("found no other copy there");
 });
 
 test("a page that shares its fonts and drawings with another one leaves it whole", async () => {
@@ -346,7 +358,7 @@ test("a page that shares its fonts and drawings with another one leaves it whole
 
 test("says when a drawing stays whole under the black", async () => {
   const curve = `50 700 m ${Array.from({ length: 20 }, (_, index) => `${60 + 20 * index} ${700 + 10 * (index % 2)} l`).join(" ")} S `;
-  const { notes } = await save(new EditDocument(written(curve)), { zone: { kind: "redact", areas: [ZONE], term: "" } });
-  expect(notes.join(" ")).toContain("A drawing crosses the edge of a zone");
+  const { notes, warnings } = await save(new EditDocument(written(curve)), { zone: { kind: "redact", areas: [ZONE], term: "" } });
+  expect(warnings.join(" ")).toContain("A drawing crosses the edge of a zone");
   expect(notes.join(" ")).toContain("nothing else was searched");
 });

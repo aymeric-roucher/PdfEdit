@@ -385,7 +385,7 @@ export class Editor {
   }
 
   /** `chosen` are the places where the redacted words go away too. */
-  async save(chosen: string[] = []): Promise<{ bytes: Uint8Array; notes: string[] }> {
+  async save(chosen: string[] = []): Promise<{ bytes: Uint8Array; notes: string[]; warnings: string[] }> {
     const { changes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
     this.notify();

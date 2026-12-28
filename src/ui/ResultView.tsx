@@ -1,4 +1,4 @@
-import { Check, Download, RotateCcw, Share2 } from "lucide-react";
+import { Check, Download, RotateCcw, Share2, TriangleAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { TOOLS } from "../tools";
 import type { OutputFile, Result } from "../types";
@@ -19,7 +19,7 @@ function Preview({ file }: { file: OutputFile }) {
 
 /** The end of every tool: download, share, or go on with another tool. */
 export function ResultView({ result, before = 0, onAgain }: { result: Result; before?: number; onAgain: () => void }) {
-  const { files, notes, report } = result;
+  const { files, notes, warnings, report } = result;
   const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
   const pdfs = files.filter((file) => extension(file.name) === ".pdf");
   const shareable = files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type }));
@@ -35,6 +35,9 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
             {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
           </div>
         </>
+      )}
+      {warnings && warnings.length > 0 && (
+        <div className="warning" role="alert"><h3><TriangleAlert aria-hidden /> Check before you share</h3><ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>
       )}
       {notes?.map((note) => <p key={note} className="note">{note}</p>)}
       {report?.map(({ title, rows }) => (

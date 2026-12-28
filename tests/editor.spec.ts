@@ -270,17 +270,23 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
 test("redacted words that are elsewhere are listed before saving", async ({ page }) => {
   const document = openPdf(new Uint8Array(sample("macos")));
   document.setMetaData("info:Title", "Réunion d’équipe");
-  document.loadPage(0).createLink([80, 500, 200, 520], "https://example.com/Réunion/1");
+  for (let index = 1; index < 10; index++) document.loadPage(0).createLink([80, 400 + 20 * index, 200, 415 + 20 * index], `https://example.com/Réunion/${index}`);
   const sheet = await open(page, "/redact-pdf", Buffer.from(savePdf(document))), { left, baseline } = starting(pdfOf(sample("macos")), "Réunion");
   await drag(page, sheet, [left - 4, baseline - 16], [left + 220, baseline + 2]);
   await page.getByRole("button", { name: /^Save/ }).first().click();
   const review = page.getByRole("dialog");
   await expect(review.getByRole("checkbox", { name: "The title of the document" })).toBeChecked();
-  await expect(review.getByRole("checkbox", { name: "The address of a link" })).not.toBeChecked();
+  await expect(review.getByRole("checkbox", { name: "The address of a link" }).first()).not.toBeChecked();
+  const more = review.getByRole("button", { name: /more below/ });
+  await expect(more).toBeInViewport();
   await page.screenshot({ path: `tmp/editor/review-${test.info().project.name}.png` });
+  await review.getByRole("checkbox").last().scrollIntoViewIfNeeded();
+  await expect(more).toHaveCount(0);
   const [download] = await Promise.all([page.waitForEvent("download"), review.getByRole("button", { name: /^Clean/ }).click()]), after = openPdf(new Uint8Array(readFileSync(await download.path())));
   expect(after.getMetaData("info:Title") ?? "").not.toContain("quipe");
-  await expect(page.getByText("Still there: the address of a link")).toBeVisible();
+  const warning = page.getByRole("alert").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good");
+  await expect(warning).toBeVisible();
+  expect((await warning.boundingBox())!.y).toBeLessThan((await done.boundingBox())!.y);
   await page.screenshot({ path: `tmp/editor/result-${test.info().project.name}.png` });
 });
 
