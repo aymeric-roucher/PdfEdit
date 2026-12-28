@@ -386,3 +386,19 @@ test("a drawing on the left of all the texts is kept, with its words", async () 
   });
   expect(inside((await convert("pdf-to-text", "chart", pdf)).files[0]!).split(/\s+/)).toContain("30");
 });
+
+test("a slide keeps its drawings one over the other, its thin lines and its texts on cards", async () => {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const round = (x: number, y: number, w: number, h: number): string => `${x} ${y + h / 2} m ${x} ${y + h} ${x + w} ${y + h} ${x + w} ${y + h / 2} c ${x + w} ${y} ${x} ${y} ${x} ${y + h / 2} c f`;
+  const write = (x: number, y: number, size: number, text: string): string => `BT /F ${size} Tf ${x} ${y} Td (${text}) Tj ET`;
+  const cards = ["Faster", "Fewer", "Fair"].map((word, index) => `0.8 0.9 1 rg ${round(40 + 300 * index, 200, 260, 260)} 0 g ${write(160 + 300 * index, 380, 20, String(index + 1))} ${write(140 + 300 * index, 330, 20, word)}`);
+  const box = `0.9 g 40 40 400 120 re f 1 0 0 rg ${round(60, 80, 40, 40)} 0 g ${write(120, 110, 10, "A plain text that is long enough to be the text of this page")} ${write(120, 90, 10, "and that goes on a second line in the same box")}`;
+  pdf.insertPage(-1, pdf.addPage([0, 0, 960, 540], 0, { Font: { F: font } }, `${cards.join(" ")} ${box} q 600 0 0 0.5 40 180 cm 4 w 0 0 1 RG 0 0 m 1 0 l S Q`));
+  const { files } = await convert("pdf-to-powerpoint", "slide", pdf.saveToBuffer("").asUint8Array().slice());
+  const slide = strFromU8(unzipSync(files[0]!.bytes)["ppt/slides/slide1.xml"]!);
+  const shapes = slide.match(/<p:(sp|pic|graphicFrame)>.*?<\/p:\1>/gs)!;
+  expect(slide.includes("<a:tbl>")).toBe(false);
+  expect(shapes.findIndex((shape) => shape.includes("E5E5E5"))).toBeLessThan(shapes.findLastIndex((shape) => shape.startsWith("<p:pic>")));
+  expect(Number(/cy="(\d+)"/.exec(shapes.find((shape) => shape.includes("0000FF"))!)![1])).toBeLessThan(3 * 12700);
+});

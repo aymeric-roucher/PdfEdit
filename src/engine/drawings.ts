@@ -30,6 +30,7 @@ export interface Drawings {
   panels: Panel[];
   arts: Art[];
   images: Box[];
+  order: Map<Box, number>; // from back to front, for the panels, the arts and the images
   hiddenText: boolean; // text under a scan
   beyond: Map<string, string>; // the characters above U+FFFF, by their place
 }
@@ -108,13 +109,14 @@ function rectangle(outline: Outline, box: Box): number | undefined {
 
 /** The lines, boxes, drawings and pictures of a page. */
 export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
-  const drawings: Drawings = { rules: [], panels: [], arts: [], images: [], hiddenText: false, beyond: new Map() };
+  const drawings: Drawings = { rules: [], panels: [], arts: [], images: [], order: new Map(), hiddenText: false, beyond: new Map() };
   const clips: Box[] = [area];
   let masks = 0, tiles = 0;
   const seen = (box: Box): Box | undefined => {
     const shown = overlap(box, clips.at(-1)!);
     return masks || tiles || wide(shown) < -0.01 || tall(shown) < -0.01 ? undefined : shown;
   };
+  const drawn = (box: Box): Box => { drawings.order.set(box, drawings.order.size); return box; };
   const clip = (box: Box) => { clips.push(overlap(box, clips.at(-1)!)); };
   const clipPath = (path: mupdf.Path, matrix: mupdf.Matrix) => clip(boundsOf(outlines(path, matrix).flatMap((outline) => outline.points)));
   const unit = ([a, b, c, d, e, f]: mupdf.Matrix): Box => boundsOf([[e, f], [a + e, b + f], [c + e, d + f], [a + c + e, b + d + f]]);
@@ -125,7 +127,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
       const rectangles = parts.map((outline) => ({ whole: boundsOf(outline.points), radius: rectangle(outline, boundsOf(outline.points)) }));
       if (rectangles.some(({ radius }) => radius === undefined)) {
         const box = seen(boundsOf(parts.flatMap((outline) => outline.points)));
-        if (box && paint !== "#ffffff") drawings.arts.push({ box, filled: true });
+        if (box && paint !== "#ffffff") drawings.arts.push({ box: drawn(box), filled: true });
         return;
       }
       for (const { whole, radius } of rectangles) {
@@ -133,7 +135,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
         if (!box) continue;
         if (tall(box) < THIN && wide(box) > 2 * tall(box)) drawings.rules.push({ flat: true, at: (box[1] + box[3]) / 2, from: box[0], to: box[2], width: tall(box), color: paint });
         else if (wide(box) < THIN && tall(box) > 2 * wide(box)) drawings.rules.push({ flat: false, at: (box[0] + box[2]) / 2, from: box[1], to: box[3], width: wide(box), color: paint });
-        else if (paint !== "#ffffff") drawings.panels.push({ box, fill: paint, radius: radius! });
+        else if (paint !== "#ffffff") drawings.panels.push({ box: drawn(box), fill: paint, radius: radius! });
       }
     },
     strokePath(path, stroke, matrix, space, color, alpha) {
@@ -148,18 +150,22 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
         if (radius !== undefined && wide(box) > THIN && tall(box) > THIN) {
           const same = drawings.panels.at(-1);
           if (same && !same.border && same.box.every((edge, index) => Math.abs(edge - box[index]!) < 1)) same.border = { color: paint, width };
-          else drawings.panels.push({ box, border: { color: paint, width }, radius });
+          else drawings.panels.push({ box: drawn(box), border: { color: paint, width }, radius });
           continue;
         }
         const straight = !outline.curved && outline.lines.every(([[x0, y0], [x1, y1]]) => Math.abs(x0 - x1) < 0.3 || Math.abs(y0 - y1) < 0.3);
         if (!straight) {
-          drawings.arts.push({ box, filled: false });
+          drawings.arts.push({ box: drawn(box), filled: false });
           continue;
         }
         for (const [start, end] of outline.lines) {
           const line = seen(boundsOf([start, end]));
           if (!line) continue;
           const flat = wide(line) >= tall(line);
+          // A page may be stretched more one way than the other, and show only a part of the thickness.
+          const half = stroke.getLineWidth() * (flat ? Math.hypot(matrix[1], matrix[3]) : Math.hypot(matrix[0], matrix[2])) / 2;
+          const shown = overlap([line[0] - half, line[1] - half, line[2] + half, line[3] + half], clips.at(-1)!);
+          const width = Math.max(0.25, flat ? tall(shown) : wide(shown));
           if (Math.max(wide(line), tall(line)) < width) continue;
           drawings.rules.push(flat ? { flat, at: line[1], from: line[0], to: line[2], width, color: paint } : { flat, at: line[0], from: line[1], to: line[3], width, color: paint });
         }
@@ -168,10 +174,10 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
     fillShade(shade, matrix) {
       const [x0, y0, x1, y1] = shade.getBounds();
       const box = seen(Number.isFinite(x0) && Math.abs(x0) < 1e6 ? boundsOf([[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(([x, y]): Point => [matrix[0] * x! + matrix[2] * y! + matrix[4], matrix[1] * x! + matrix[3] * y! + matrix[5]])) : area);
-      if (box) drawings.panels.push({ box, fill: "shade", radius: 0 });
+      if (box) drawings.panels.push({ box: drawn(box), fill: "shade", radius: 0 });
     },
-    fillImage(_image, matrix) { const box = seen(unit(matrix)); if (box) drawings.images.push(box); },
-    fillImageMask(_image, matrix) { const box = seen(unit(matrix)); if (box) drawings.images.push(box); },
+    fillImage(_image, matrix) { const box = seen(unit(matrix)); if (box) drawings.images.push(drawn(box)); },
+    fillImageMask(_image, matrix) { const box = seen(unit(matrix)); if (box) drawings.images.push(drawn(box)); },
     clipPath(path, _evenOdd, matrix) { clipPath(path, matrix); },
     clipStrokePath(path, _stroke, matrix) { clipPath(path, matrix); },
     clipText() { clip(clips.at(-1)!); },
@@ -180,7 +186,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
     popClip() { clips.pop(); },
     beginMask() { masks++; },
     endMask() { masks--; clip(clips.at(-1)!); },
-    beginTile(box) { const shown = seen(box as Box); if (shown) drawings.arts.push({ box: shown, filled: true }); tiles++; return 0; },
+    beginTile(box) { const shown = seen(box as Box); if (shown) drawings.arts.push({ box: drawn(shown), filled: true }); tiles++; return 0; },
     endTile() { tiles--; },
     ignoreText() { drawings.hiddenText = true; },
     fillText(text, matrix) {

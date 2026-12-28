@@ -77,6 +77,7 @@ export interface Table {
   cells: Cell[]; // row after row, without the places covered by a merged cell
   frame: boolean; // only a box around a text
   radius: number;
+  order?: number; // of the box, from back to front among the drawings
   unsure?: "columns" | "rows"; // no lines show them, and some of its texts do not stand clearly in one
 }
 
@@ -86,6 +87,7 @@ export interface Picture {
   bytes: Uint8Array;
   type: "image/png" | "image/jpeg";
   shape?: { fill: string; radius: number }; // when it is only a plain rectangle
+  order?: number; // from back to front among the drawings
   words?: string; // the texts drawn on it, which are not among the paragraphs
 }
 
@@ -337,6 +339,12 @@ interface Context {
   outline: Map<string, number>; // the depth of each bookmark, from 1
 }
 
+/** What the drawings of a page tell about its texts. */
+interface PageContext extends Context {
+  order: Map<Box, number>; // of the drawings, from back to front
+  cards: Box[]; // the drawings behind texts
+}
+
 /** What lies on a part of a page. */
 interface Content {
   pieces: Piece[];
@@ -345,7 +353,7 @@ interface Content {
   rules: Rule[];
 }
 
-function region(content: Content, area: Box, context: Context): Block[] {
+function region(content: Content, area: Box, context: PageContext): Block[] {
   const { panels, rules } = content;
   let { pieces, blocks } = content;
   const items: Block[] = [];
@@ -385,7 +393,7 @@ function region(content: Content, area: Box, context: Context): Block[] {
       const { box, panel } = container;
       const side = panel.border;
       const cell: Cell = { row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, fill: panel.fill, borders: side ? { top: side, right: side, bottom: side, left: side } : {}, blocks: region(inside(box), box, within) };
-      items.push({ kind: "table", box, columns: [box[0], box[2]], rows: [box[1], box[3]], cells: [cell], frame: true, radius: panel.radius });
+      items.push({ kind: "table", box, columns: [box[0], box[2]], rows: [box[1], box[3]], cells: [cell], frame: true, radius: panel.radius, order: context.order.get(panel.box) });
     }
     take(container.box);
   }
@@ -461,7 +469,7 @@ function isFrame(panel: Panel, panels: Panel[], pieces: Piece[]): boolean {
   return !beside && !(oneRow && within.length > 1 && more);
 }
 
-interface FlowContext extends Context {
+interface FlowContext extends PageContext {
   rules: Rule[];
   panels: Panel[];
 }
@@ -829,6 +837,9 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
   // A text a little outside the table is in its first or its last column.
   const limits = [-Infinity, ...edges.slice(1, -1), Infinity];
   const split = group.map((row) => limits.slice(1).map((limit, column) => row.flatMap((item) => cutAt(item.piece!, [limits[column]!, -Infinity, limit, Infinity]))));
+  // Texts on cards beside each other go with their card.
+  const cards = limits.slice(1).map((_, column) => context.cards.find((card) => split.every((row) => row[column]!.every((piece) => holds(card, middle(piece.box))))));
+  if (!known && !cards.includes(undefined) && new Set(cards).size === count) return undefined;
   const filled = (row: Piece[][]): number => row.filter((cell) => cell.length).length;
 
   // Lines of one cell are closer to each other than rows are.
@@ -1363,7 +1374,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (width(clipped) < 2 || height(clipped) < 2) continue;
     const panel = plainPanels.find((other) => other.box.every((edge, index) => near(edge, box[index]!, 0.5)));
     const shape = panel && { fill: panel.fill!, radius: panel.radius };
-    const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape, words: drawn && labels.length ? labels.map(textOf).join(" ") : undefined };
+    const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape, order: Math.max(...seeds.filter((seed) => holds(box, middle(seed))).map((seed) => drawings.order.get(seed)!)), words: drawn && labels.length ? labels.map(textOf).join(" ") : undefined };
     (drawn ? pictures : backdrop).push(picture);
   }
   function pictureOf(box: Box, text: boolean): Picture {
@@ -1377,7 +1388,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const textArea = pieces.length ? union(pieces.map((piece) => piece.box)) : area;
   const right = Math.max(textArea[2], ...pictures.map((picture) => picture.box[2]));
   const body: Box = [textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
-  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, context);
+  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
   const side = (own: Piece[]): Block[] => {
     const found = stack(own.map((piece) => ({ box: piece.box, piece })), body, context);
     calm(found, true);

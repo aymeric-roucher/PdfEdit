@@ -3,8 +3,8 @@ import { height, union, width, type Block, type Border, type Box, type DocumentL
 /** Something at its place on a slide, in points, from back to front. */
 export type Item =
   | { kind: "text"; box: Box; paragraphs: Paragraph[]; angle: number }
-  | { kind: "shape"; box: Box; fill?: string; border?: Border; radius: number }
-  | { kind: "picture"; box: Box; picture: Picture }
+  | { kind: "shape"; box: Box; fill?: string; border?: Border; radius: number; order?: number }
+  | { kind: "picture"; box: Box; picture: Picture; order?: number }
   | { kind: "table"; box: Box; table: Table };
 
 export interface Slide {
@@ -23,14 +23,22 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
       const scale = Math.min(wide / page.width, tall / page.height);
       return {
         page, scale, left: (wide - page.width * scale) / 2, top: (tall - page.height * scale) / 2,
-        items: [
-          ...page.backdrop.map((picture): Item => (picture.shape ? { kind: "shape", box: picture.box, ...picture.shape } : { kind: "picture", box: picture.box, picture })),
+        items: stacked([
+          ...page.backdrop.map(drawingOf),
           ...itemsOf([...page.header, ...page.blocks, ...page.footer]),
           ...page.turned.map(({ paragraph }): Item => ({ kind: "text", box: paragraph.box, paragraphs: [paragraph], angle: paragraph.angle })),
-        ],
+        ]),
       };
     }),
   };
+}
+
+const drawingOf = (picture: Picture): Item => (picture.shape ? { kind: "shape", box: picture.box, order: picture.order, ...picture.shape } : { kind: "picture", box: picture.box, order: picture.order, picture });
+
+/** The drawings as they are on the page, one over the other, then the texts. */
+function stacked(items: Item[]): Item[] {
+  const orderOf = (item: Item): number | undefined => ("order" in item ? item.order : undefined);
+  return [...items.filter((item) => orderOf(item) !== undefined).toSorted((a, b) => orderOf(a)! - orderOf(b)!), ...items.filter((item) => orderOf(item) === undefined)];
 }
 
 function itemsOf(blocks: Block[]): Item[] {
@@ -47,12 +55,12 @@ function itemsOf(blocks: Block[]): Item[] {
       continue;
     }
     close();
-    if (block.kind === "picture") items.push(block.shape ? { kind: "shape", box: block.box, ...block.shape } : { kind: "picture", box: block.box, picture: block });
+    if (block.kind === "picture") items.push(drawingOf(block));
     else if (block.kind === "separator") items.push({ kind: "shape", box: block.box, fill: block.border.color, radius: 0 });
     else if (block.kind === "columns") items.push(...block.columns.flatMap((column) => itemsOf(column.blocks)));
     else if (block.frame) {
       const [cell] = block.cells as [Table["cells"][number]];
-      items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius }, ...itemsOf(cell.blocks));
+      items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius, order: block.order }, ...itemsOf(cell.blocks));
     } else items.push({ kind: "table", box: block.box, table: block });
   }
   close();
