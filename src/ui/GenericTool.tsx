@@ -34,6 +34,8 @@ export function GenericTool({ tool }: { tool: Tool }) {
   useEffect(() => () => running.current?.abort(), [tool]);
 
   const max = maxFiles(tool);
+  const isAboutFile = files.some(({ name }) => problem.includes(name)) || /^(This|These) (PDF|file)/.test(problem); // the others are about what was written or chosen
+  useEffect(() => { if (problem && !isAboutFile) document.querySelector(".fields")?.scrollIntoView({ block: "nearest" }); }, [problem]);
   const missing = max === 0 ? 0 : Math.max(0, (tool.min ?? 1) - files.length);
   // Pictures go together into one PDF, unless one says otherwise. Documents stay apart.
   const pictures = arePictures(files), given = options.together === null ? { ...options, together: pictures && files.length > 1 } : options;
@@ -80,7 +82,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
         <div className={max > 0 ? "action-bar" : ""}>
           {problem && (
             <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
-              {max > 0 && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
+              {isAboutFile && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
             </div>
           )}
           {progress ? (

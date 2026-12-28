@@ -109,3 +109,18 @@ for (const path of ["/merge-pdf", "/compress-pdf", "/word-to-pdf", "/protect-pdf
   await expect(page.locator(".file-name")).toHaveCount(names.length);
   await expect(page.locator(".panel .button.primary")).toBeInViewport({ ratio: 1 });
 });
+
+test("protect asks for one password, and an empty one says what to do", async ({ page }) => {
+  await page.goto("/protect-pdf");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await expect(page.locator(".field:visible")).toHaveCount(1);
+  await page.getByRole("button", { name: "Protect", exact: true }).click();
+  await expect(page.locator(".problem")).toContainText("Write a password");
+  await expect(page.getByLabel("Password", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Choose another file" })).toHaveCount(0);
+  await page.getByLabel("Password", { exact: true }).fill("lilas");
+  await page.locator("summary").click();
+  await page.getByRole("switch", { name: "Readers may print" }).click();
+  await page.getByRole("button", { name: "Protect", exact: true }).click();
+  await expect(page.locator(".note")).toContainText("Your own password was made for you");
+});

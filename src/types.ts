@@ -32,6 +32,7 @@ interface FieldBase {
   label: string;
   help?: string;
   when?: [field: string, ...values: Value[]]; // only shown when this other field has one of these values
+  more?: boolean; // under "More options"
   many?: boolean; // only shown with several files
 }
 

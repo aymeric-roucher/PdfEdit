@@ -10,7 +10,7 @@ export const protect: Op = async (files, options, { progress }) => {
   const password = options.password as string;
   let owner = options.owner as string;
   const restricted = !options.print || !options.copy || !options.modify;
-  if (!password && !owner && !restricted) throw new UserError("Write a password, or choose something to forbid.");
+  if (!password && !owner && !restricted) throw new UserError("Write a password. To only forbid printing, copying or changes, see More options.");
   if (restricted && owner && owner === password) throw new UserError("Use two different passwords. Otherwise whoever opens the PDF can also change what is allowed.");
   // Readers cut a longer one, each in its own way, so nobody could open the file.
   for (const each of [password, owner]) if (new TextEncoder().encode(each).length > 127) throw new UserError("This password is too long. A PDF takes up to 127 letters, and fewer with accents or other alphabets.");
@@ -18,9 +18,9 @@ export const protect: Op = async (files, options, { progress }) => {
   if (!owner && !restricted) owner = password;
   if (!owner) {
     owner = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
-    notes.push(`The password to change permissions was chosen for you: ${owner} Keep it if you may want to change them later.`);
+    notes.push(`Your own password was made for you: ${owner} Keep it: it opens the PDF without the limits.`);
   }
-  if (!password) notes.push("Anyone can open this PDF. Most readers respect what you forbid, but a few tools can ignore it. Only a password to open really protects the content.");
+  if (!password) notes.push("Anyone can open this PDF. Most readers respect what you forbid, but a few tools can ignore it. Only a password really protects the content.");
   const made = [];
   for (const [index, file] of files.entries()) {
     const bytes = await qpdf(file.bytes, [

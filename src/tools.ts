@@ -185,7 +185,7 @@ export const TOOLS: Tool[] = [
 
   // Security
   { id: "protect-pdf", name: "Protect PDF", group: "Security", popular: true, accept: PDF, action: "Protect", blurb: "Ask for a password to open, print or copy.",
-    fields: [{ id: "password", label: "Password to open", kind: "password", default: "" }, { id: "owner", label: "Password to change permissions", kind: "password", default: "", help: "Optional" }, { id: "print", label: "Allow printing", kind: "toggle", default: true }, { id: "copy", label: "Allow copying", kind: "toggle", default: true }, { id: "modify", label: "Allow changes", kind: "toggle", default: true }] },
+    fields: [{ id: "password", label: "Password", kind: "password", default: "", help: "Asked each time someone opens the PDF" }, { id: "print", label: "Readers may print", kind: "toggle", default: true, more: true }, { id: "copy", label: "Readers may copy the text", kind: "toggle", default: true, more: true }, { id: "modify", label: "Readers may change it", kind: "toggle", default: true, more: true }, { id: "owner", label: "Your own password", kind: "password", default: "", more: true, help: "It opens the PDF without these limits. If you leave it empty, one is made for you." }] },
   { id: "unlock-pdf", name: "Unlock PDF", group: "Security", popular: true, accept: PDF, action: "Unlock", blurb: "Remove the password and the restrictions of a PDF you can open." },
   editor("sign-pdf", "Sign PDF", "sign", "Draw, type or import your signature, and place it.", true),
   { id: "certify-pdf", name: "Digital certificate", group: "Security", accept: PDF, action: "Sign", blurb: "Seal a PDF with your own certificate file, so that any later change shows.",

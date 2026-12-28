@@ -65,7 +65,8 @@ function Control({ field, id, value, onChange }: { field: Field; id: string; val
 export function Fields({ fields, options, onChange }: { fields: Field[]; options: Options; onChange: (options: Options) => void }) {
   const prefix = useId();
   const all = fields.filter(({ when }) => !when || when.slice(1).includes(options[when[0]]!));
-  const first = all.length > 5 ? 3 : all.length; // the usual choices come first in src/tools.ts
+  const usual = all.filter(({ more }) => !more), first = usual.length < all.length || all.length <= 5 ? usual : all.slice(0, 3); // the usual choices come first in src/tools.ts
+  const others = all.filter((field) => !first.includes(field));
   const show = (some: Field[]) => some.map((field) => {
         const id = `${prefix}${field.id}`;
         return (
@@ -78,8 +79,8 @@ export function Fields({ fields, options, onChange }: { fields: Field[]; options
       });
   return (
     <div className="fields">
-      {show(all.slice(0, first))}
-      {all.length > first && <details className="more"><summary>More options</summary><div className="fields">{show(all.slice(first))}</div></details>}
+      {show(first)}
+      {others.length > 0 && <details className="more"><summary>More options</summary><div className="fields">{show(others)}</div></details>}
     </div>
   );
 }

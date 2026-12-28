@@ -4,8 +4,8 @@ export const PROTECT: Record<string, Guide> = {
   "protect-pdf": {
     title: "Password protect a PDF free, without upload",
     description: "Add a password to a PDF with AES 256-bit encryption, or limit printing, copying and changes. The file and the password stay on your device. Free.",
-    steps: ["Choose the PDF.", "Write the password to open it, and choose what is allowed.", "Press Protect."],
-    facts: ["With a password to open, the content is encrypted. It is then as safe as the password is hard to guess, so choose a long one.", "Without a password to open, anyone can read the file. Limits on printing and copying are only a request, which some readers ignore.", "If you forbid something and give no password to change it, one is made for you and shown with the result.", "Many files can get the same password at once."],
+    steps: ["Choose the PDF.", "Write the password. More options let you forbid printing, copying or changes.", "Press Protect."],
+    facts: ["With a password, the content is encrypted. It is then as safe as the password is hard to guess, so choose a long one.", "Without a password, anyone can read the file. Limits on printing and copying are only a request, which some readers ignore.", "Your own password opens the PDF without the limits. If you leave it empty, one is made for you and shown with the result.", "Many files can get the same password at once."],
     questions: [
       ["What if I forget the password?", "Nobody can find it again, and neither can we. Keep it in a password manager."],
       ["How should I send the password?", "Not in the same email as the file. Use the phone or another app."],
