@@ -66,7 +66,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
           {said}
         </div>
       )}
-      <form className="panel" onSubmit={(event) => { event.preventDefault(); void run(); }}>
+      <form className="panel" onSubmit={(event) => { event.preventDefault(); if (!missing) void run(); }}>
         {tool.fields && <Fields fields={tool.fields} options={options} onChange={setOptions} />}
         {problem && (
           <div role="alert" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
@@ -79,8 +79,10 @@ export function GenericTool({ tool }: { tool: Tool }) {
             <span>{progress.label ?? "Working"}</span>
             <button type="button" className="button quiet" onClick={() => running.current!.abort()}>Stop</button>
           </div>
+        ) : missing ? (
+          <p className="row center muted">Add {missing} more file{missing > 1 ? "s" : ""}</p>
         ) : (
-          <button className="button primary large" disabled={missing > 0 || waiting}>{missing ? `Add ${missing} more file${missing > 1 ? "s" : ""}` : tool.action}</button>
+          <button className="button primary large" disabled={waiting}>{tool.action}</button>
         )}
       </form>
     </div>

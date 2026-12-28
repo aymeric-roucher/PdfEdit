@@ -680,8 +680,8 @@ describe("files", () => {
     await expect(run("attach-files", [parts[0]!, parts[0]!])).rejects.toThrow(/PDF/);
   });
 
-  test("a form is filled from a list, and its answers gathered", async () => {
-    const list = { name: "people.csv", bytes: new TextEncoder().encode('field1;field2\nZoé;"a ""b""; c"\n=1+1;-5\n') };
+  test.each(["utf-8", "latin1", "utf16le"] as const)("a form is filled from a list in %s, and its answers gathered", async (encoding) => {
+    const list = { name: "people.csv", bytes: new Uint8Array(Buffer.from(`${encoding === "utf16le" ? "\ufeff" : ""}field1;field2\nZoé;"a ""b""; c"\n=1+1;-5\n`, encoding)) };
     const { files } = await run("fill-from-list", [file(makePdf(2), "form.pdf")], { list });
     expect(files.map(({ name }) => name)).toEqual(["form-1 Zoé.pdf", "form-2 =1+1.pdf"]);
     expect(difference(checked(files[0]!.bytes), makePdf(2))).toBeGreaterThan(0.01); // the answer is drawn

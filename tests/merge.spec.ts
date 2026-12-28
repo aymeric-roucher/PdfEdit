@@ -2,7 +2,10 @@ import { expect, test } from "@playwright/test";
 
 test("merges two PDFs from the page", async ({ page }) => {
   await page.goto("/merge-pdf");
-  await page.getByTestId("file-input").setInputFiles(["tests/fixtures/chrome.pdf", "tests/fixtures/latex.pdf"]);
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await expect(page.getByText("Add 1 more file")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Merge|more file/ })).toHaveCount(0); // a button that does nothing would mislead
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/latex.pdf");
   await expect(page.locator("canvas")).toHaveCount(2);
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   const download = page.waitForEvent("download");

@@ -254,6 +254,14 @@ test("workflow: the certificate and the password are never kept, even by a workf
   expect(kept).not.toMatch(/new\.p12|new-secret/);
 });
 
+test("write: the tools are on one row", async ({ page, isMobile }) => {
+  await page.goto("/create-pdf");
+  for (const width of isMobile ? [360, 412] : [620, 768, 960, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 800 });
+    expect((await page.getByRole("toolbar", { name: "Writing" }).boundingBox())!.height, `${width}`).toBeLessThan(75);
+  }
+});
+
 test("write: the draft is still there after closing the page, and becomes a PDF", async ({ page, isMobile }) => {
   await page.goto("/create-pdf");
   const paper = page.getByRole("textbox", { name: "Your document" });

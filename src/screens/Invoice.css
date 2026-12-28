@@ -15,6 +15,7 @@
   .card.party { padding: 18px; }
   .party legend { padding: 0; margin-bottom: 10px; font-weight: 650; }
   .party .wide { grid-column: 1 / -1; }
+  .invoice-work .panel details .button { justify-self: start; margin-top: 14px; }
   .invoice-form details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 550; }
   .invoice-form summary::before { content: "+"; width: 1.2em; }
   .invoice-form details[open] summary::before { content: "\2212"; }

@@ -35,6 +35,12 @@
     .write .tool-bar > select { width: 120px; }
     .write .tool-button { min-width: 48px; padding-inline: 2px; }
   }
+  /* The rare tools are behind More. On a phone, the usual ones too. */
+  @media (max-width: 960px) {
+    .write .rare:not(.usual) { display: none; }
+    .write .only-small { display: grid; }
+    .write .rare.open { display: contents; }
+  }
   @media (max-width: 860px) {
     .write .tool-bar { margin-inline: -8px; }
     .desk { margin-inline: -8px; padding: 8px; }
@@ -46,9 +52,7 @@
     .write .tool-bar > select { width: 104px; }
     .write .tool-button { flex: 1 0 50px; min-width: 50px; padding: 4px 0; }
     .write .tool-button span { font-size: 0.75rem; }
-    .write .rare { display: none; }
-    .write .rare.open { display: contents; }
-    .write .only-small { display: grid; }
+    .write .rare:not(.open) { display: none; }
     .write .context { justify-content: flex-start; }
     .write .action-bar label { padding: 0; position: relative; }
     .write .action-bar label > span { position: absolute; opacity: 0; pointer-events: none; }

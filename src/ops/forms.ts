@@ -1,3 +1,4 @@
+import { decodeText } from "../engine/decode";
 import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type OutputFile } from "../types";
 import { readCsv, writeCsv } from "./csv";
@@ -67,7 +68,7 @@ function namesOf(looks: Obj): Record<string, true> {
 export const fillFromList: Op = async ([form], options, { progress }) => {
   const list = options.list as InputFile | null;
   if (!list) throw new UserError("Add the list: a CSV file with a line for each PDF to make.");
-  const [heading, ...rows] = readCsv(new TextDecoder().decode(list.bytes)).filter((row) => row.some((cell) => cell.trim()));
+  const [heading, ...rows] = readCsv(decodeText(list.bytes)).filter((row) => row.some((cell) => cell.trim()));
   if (!heading || !rows.length) throw new UserError("The list needs a first line with the names of the fields, then a line for each PDF to make.");
   const pdf = openPdf(form!.bytes);
   const fields = formFields(pdf).filter(({ name, field }) => name && !isPush(field)).map(({ name }) => name);

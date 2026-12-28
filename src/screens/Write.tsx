@@ -172,7 +172,7 @@ export default function Write({ tool }: { tool: Tool }) {
       <div className="tool-bar" role="toolbar" aria-label="Writing" onMouseDown={(event) => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>
         <select aria-label="Style" value={state.block} onChange={(event) => command("formatBlock", event.target.value)}>{BLOCKS.map(([tag, name]) => <option key={tag} value={tag}>{name}</option>)}</select>
         <ToolButton icon={Bold} label="Bold" pressed={state.bold} onClick={() => command("bold")} />
-        <span className={`rare ${more ? "open" : ""}`}>
+        <span className={`rare usual ${more ? "open" : ""}`}>
           <ToolButton icon={Italic} label="Italic" pressed={state.italic} onClick={() => command("italic")} />
           <ToolButton icon={Underline} label="Underline" pressed={state.underline} onClick={() => command("underline")} />
         </span>
@@ -189,7 +189,7 @@ export default function Write({ tool }: { tool: Tool }) {
           <ToolButton icon={SeparatorHorizontal} label="New page" onClick={() => insert(`${BREAK}<p><br></p>`)} />
         </span>
         <ToolButton icon={Undo2} label="Undo" onClick={() => command("undo")} />
-        <span className={`rare ${more ? "open" : ""}`}>
+        <span className={`rare usual ${more ? "open" : ""}`}>
           <ToolButton icon={Redo2} label="Redo" onClick={() => command("redo")} />
         </span>
         <span className="only-small"><ToolButton icon={Ellipsis} label="More" pressed={more} onClick={() => setMore(!more)} /></span>

@@ -99,7 +99,7 @@ export const EDIT: Record<string, Guide> = {
     facts: ["Each file is named after its line number and the first column that is a field of the form.", "A check box is ticked by yes, true, x or 1.", "Columns that match no field are left out, and named."],
     questions: [
       ["How do I know the names of the fields?", "Run Form answers to CSV on the form: it writes a table with all the names, ready to complete."],
-      ["Can I use an Excel file?", "Save it as CSV first. In Excel, choose CSV UTF-8 in the Save as menu, or accents will be wrong."],
+      ["Can I use an Excel file?", "Save it as CSV first, from the Save as menu of Excel. Accents come out right from older versions too."],
     ],
     related: ["form-to-csv", "create-form", "fill-pdf", "merge-pdf"],
   },
