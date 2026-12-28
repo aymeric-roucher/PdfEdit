@@ -761,6 +761,7 @@ describe("security", () => {
     const locked = open(files[0]!.bytes);
     expect(locked.needsPassword()).toBe(Boolean(options.password));
     if (options.password) {
+      expect(notes!.join()).toContain("Open it once with your password before you delete the original.");
       await expect(run("unlock-pdf", files)).rejects.toThrow(/password/);
       return;
     }
