@@ -435,7 +435,7 @@ test("an unexpected failure names its page and keeps its cause", () => {
 });
 
 const LEVELS = [0, 100, 200, 300], VISITS = [120, 250, 180];
-const write = (x: number, y: number, text: number): string => `0 g BT /F 10 Tf ${x} ${y} Td (${text}) Tj ET`;
+const write = (x: number, y: number, text: number | string): string => `0 g BT /F 10 Tf ${x} ${y} Td (${text}) Tj ET`;
 const COLUMNS = [
   "100 400 m 100 700 l S", ...LEVELS.map((value) => `100 ${400 + value} m 500 ${400 + value} l S ${write(80, 397 + value, value)}`),
   ...VISITS.map((value, index) => `0 0 1 rg ${130 + 120 * index} 400 60 ${value} re f ${write(150 + 120 * index, 404 + value, value)}`),
@@ -447,6 +447,13 @@ test.each<[kind: string, drawn: string[], words: string]>([
     "100 400 m 400 400 l S", ...LEVELS.map((value) => `${100 + value} 400 m ${100 + value} 700 l S ${write(95 + value, 385, value)}`),
     ...VISITS.map((value, index) => `0 0 1 rg 100 ${430 + 90 * index} ${value} 50 re f ${write(105 + value, 450 + 90 * index, value)}`),
   ], "0 100 200 300 120 250 180"],
+  ["no line on its side and names under it", [...COLUMNS.slice(1), ...["Jan", "Feb", "Mar"].map((name, index) => write(150 + 120 * index, 385, name))], "0 100 200 300 120 250 180 Jan Feb Mar"],
+  ["bars on others and a legend, without lines", [
+    ...LEVELS.map((value) => write(80, 397 + value, value)), ...VISITS.map((value, index) => `0 0 1 rg ${130 + 120 * index} 400 60 ${value} re f 1 0 0 rg ${130 + 120 * index} ${400 + value} 60 40 re f`),
+    `0 0 1 rg 520 550 7 7 re f ${write(531, 550, "Site")} 1 0 0 rg 520 530 7 7 re f ${write(531, 530, "Shop")}`,
+  ], "0 100 200 300 Site Shop"],
+  ["a curve and a legend, without lines", [...LEVELS.map((value) => write(80, 397 + value, value)), `0 0 1 RG 110 450 m 240 520 l 370 480 l 490 640 l S 510 550 m 526 550 l S ${write(531, 547, "Site")}`], "0 100 200 300 Site"],
+  ["parts of a circle and a legend", [`0 0 1 rg 200 500 m 300 500 l 300 600 200 600 200 600 c h f 1 0 0 rg 200 500 m 200 600 l 100 600 100 500 100 500 c h f 0 0 1 rg 340 550 7 7 re f ${write(351, 550, "Site")} 1 0 0 rg 340 530 7 7 re f ${write(351, 530, "Shop")}`], "Site Shop"],
 ])("a chart with %s is a drawing, not a table", (_, drawn, words) => {
   const pdf = new mupdf.PDFDocument();
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, `${drawn.join(" ")} BT /F 10 Tf 80 300 Td (The visits of each month of the last quarter of the year.) Tj ET`));
@@ -465,4 +472,11 @@ test("a large word across a page is apart from the texts over it, and alone in i
   const pixmap = new mupdf.Image(page!.turned[0]!.picture.bytes).toPixmap(), pixels = pixmap.getPixels(), parts = pixmap.getNumberOfComponents();
   const has = (red: number, blue: number): boolean => pixels.some((_, index) => index % parts === 0 && pixels[index] === red && pixels[index + 2] === blue);
   expect([has(255, 0), has(0, 255)]).toEqual([true, false]);
+});
+
+test("cells with colors and numbers are a table, not a chart", () => {
+  const pdf = new mupdf.PDFDocument();
+  const cells = ["Lyon", "Nantes", "Lille", "Paris"].map((name, row) => `${write(70, 560 - 20 * row, name)} ${[5, 4, 3].map((value, column) => `0.${7 + (row + column) % 3} 1 0.8 rg ${200 + 80 * column} ${554 - 20 * row} 80 20 re f ${write(230 + 80 * column, 560 - 20 * row, 10 * (value - row))}`).join(" ")}`);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, cells.join(" ")));
+  expect(grid(readDocument(pdf))).toContainEqual(["Nantes", "40", "30", "20"]);
 });

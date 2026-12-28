@@ -23,6 +23,7 @@ export interface Panel {
 export interface Art {
   box: Box;
   filled: boolean;
+  color: string;
 }
 
 export interface Drawings {
@@ -127,7 +128,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
       const rectangles = parts.map((outline) => ({ whole: boundsOf(outline.points), radius: rectangle(outline, boundsOf(outline.points)) }));
       if (rectangles.some(({ radius }) => radius === undefined)) {
         const box = seen(boundsOf(parts.flatMap((outline) => outline.points)));
-        if (box && paint !== "#ffffff") drawings.arts.push({ box: drawn(box), filled: true });
+        if (box && paint !== "#ffffff") drawings.arts.push({ box: drawn(box), filled: true, color: paint });
         return;
       }
       for (const { whole, radius } of rectangles) {
@@ -155,7 +156,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
         }
         const straight = !outline.curved && outline.lines.every(([[x0, y0], [x1, y1]]) => Math.abs(x0 - x1) < 0.3 || Math.abs(y0 - y1) < 0.3);
         if (!straight) {
-          drawings.arts.push({ box: drawn(box), filled: false });
+          drawings.arts.push({ box: drawn(box), filled: false, color: paint });
           continue;
         }
         for (const [start, end] of outline.lines) {
@@ -186,7 +187,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
     popClip() { clips.pop(); },
     beginMask() { masks++; },
     endMask() { masks--; clip(clips.at(-1)!); },
-    beginTile(box) { const shown = seen(box as Box); if (shown) drawings.arts.push({ box: drawn(shown), filled: true }); tiles++; return 0; },
+    beginTile(box) { const shown = seen(box as Box); if (shown) drawings.arts.push({ box: drawn(shown), filled: true, color: "" }); tiles++; return 0; },
     endTile() { tiles--; },
     ignoreText() { drawings.hiddenText = true; },
     fillText(text, matrix) {

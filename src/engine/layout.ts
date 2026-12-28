@@ -1,6 +1,7 @@
 /** Reads a page as a person does: paragraphs, headings, lists, tables, columns and pictures, in reading order. A PDF only knows letters and lines at given places. */
 import { asDrawn, FORMS, inOrder, isRtl, RTL } from "./right-to-left";
 import { safeAddress } from "./address";
+import { findCharts } from "./charts";
 import { mupdf, type Pdf } from "./pdf";
 import { gridOf, readDrawings, type Art, type Grid, type Panel, type Rule } from "./drawings";
 import { renderRegion } from "./region";
@@ -1371,12 +1372,15 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   pieces = pieces.filter((piece) => !watermarks.includes(piece));
   const turned = [...raw.turned, ...watermarks.map((piece): Paragraph => ({ kind: "paragraph", box: piece.box, lines: [{ box: piece.box, baseline: piece.baseline, size: piece.size, runs: runsOf(piece.glyphs) }], runs: runsOf(piece.glyphs), align: "left", wraps: false, right: piece.box[2], indent: 0, leading: 1.2 * piece.size, angle: 0, tabs: [], level: 0 }))];
 
+  const charts = findCharts(drawings, pieces.map((piece) => ({ box: piece.box, size: piece.size, text: textOf(piece), piece })), area);
+  const inChart = (box: Box): boolean => charts.some((chart) => holds(chart.box, middle(box)));
+
   // Bullets that are drawn.
   const bullets = new Set<Art>();
   for (const art of drawings.arts) {
     const [x, y] = middle(art.box);
     const piece = pieces.find((other) => x < other.box[0] && other.box[0] - x < 2.5 * other.size && y < other.baseline && y > other.baseline - 0.7 * other.size && height(art.box) < 0.75 * other.size && width(art.box) < 0.75 * other.size && height(art.box) > 0.15 * other.size);
-    if (!piece || !near(width(art.box), height(art.box), 1)) continue;
+    if (!piece || !near(width(art.box), height(art.box), 1) || inChart(art.box)) continue;
     bullets.add(art);
     const style = { ...piece.glyphs[0]!.style, bold: false, italic: false, link: "", underline: false };
     piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style }, { text: "\t", left: art.box[2], right: piece.box[0], style });
@@ -1388,7 +1392,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const hasText = (box: Box): boolean => pieces.some((piece) => holds(box, middle(piece.box)));
   const grids = gridOf(rules).filter((grid) => grid.cells.length > 1);
   // Lines that start from one side only, with short texts, are those of a chart. So are lines with only numbers and bars that end between them.
-  const charts = grids.filter(({ box, columns, rows, cells }) => {
+  const drawnGrids = grids.filter(({ box, columns, rows, cells }) => {
     const texts = pieces.filter((piece) => holds(box, middle(piece.box))).map(textOf);
     const bars = panels.filter((panel) => panel.fill && holds(box, middle(panel.box)));
     const between = (side: 0 | 1, lines: number[]): boolean => lines.some((line) => {
@@ -1398,9 +1402,9 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     return (columns.length === 2 && rows.length > 3 && cells.some(({ borders }) => !borders.left !== !borders.right) && texts.every((text) => text.split(" ").length < 5))
       || (texts.every((text) => VALUE.test(text)) && (between(0, columns) || between(1, rows)));
   });
-  const inTable = (box: Box): boolean => grids.some((grid) => !charts.includes(grid) && holds(grid.box, middle(box)) && hasText(grid.box));
+  const inTable = (box: Box): boolean => grids.some((grid) => !drawnGrids.includes(grid) && !inChart(grid.box) && holds(grid.box, middle(box)) && hasText(grid.box));
   const plainPanels = panels.filter((panel) => panel.fill && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
-  const seeds = [...drawings.arts.filter((art) => !bullets.has(art)).map((art) => art.box), ...drawings.images, ...charts.map((chart) => chart.box), ...plainPanels.map((panel) => panel.box)];
+  const seeds = [...drawings.arts.filter((art) => !bullets.has(art)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...charts.map((chart) => chart.box), ...plainPanels.map((panel) => panel.box)];
   const drawn = cluster(seeds.filter((box) => width(box) > 0.5 && height(box) > 0.5), 3).filter((box) => width(box) > 4 && height(box) > 4);
   // Dozens of drawings and no letters: the words are drawn as shapes.
   const outlined = raw.pieces.length === 0 && drawn.length > 40;
@@ -1411,7 +1415,9 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   for (let box of clusters) {
     if (ocr && wholePage(box)) continue;
     const imaged = drawings.images.some((image) => meet(image, box));
-    const labels = imaged ? [] : pieces.filter((piece) => {
+    const own = charts.filter((chart) => holds(grow(box, 1), middle(chart.box))).flatMap((chart) => chart.texts.map(({ piece }) => piece));
+    const labels = pieces.filter((piece) => {
+      if (own.includes(piece) || imaged) return own.includes(piece);
       const near = width(box) > 100 && height(box) > 60 ? grow(box, 2 * piece.size, 1.5 * piece.size) : box;
       return holds(near, middle(piece.box)) && textOf(piece).split(" ").length < 5 && piece.size <= 1.15 * context.bodySize && width(piece.box) < 0.5 * width(box);
     });
