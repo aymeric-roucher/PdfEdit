@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import react from "@vitejs/plugin-react";
 import { defaultClientConditions, type Plugin } from "vite";
 import { defineConfig } from "vitest/config";
@@ -21,6 +21,7 @@ const relayPlugin: Plugin = {
 
 export default defineConfig({
   plugins: [react(), relayPlugin],
+  define: { "import.meta.env.ENGINE_BYTES": statSync("node_modules/mupdf/dist/mupdf-wasm.wasm").size }, // to tell how much of it has come
   resolve: { conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions] }, // its engine is in public/, packed
   server: { port: 5199, strictPort: true, headers, watch: { ignored: ["**/tmp/**"] } },
   preview: { port: 5198, strictPort: true, headers: published },

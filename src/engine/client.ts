@@ -2,22 +2,28 @@ import * as Comlink from "comlink";
 import { UserError, type InputFile, type Options, type Result } from "../types";
 import type { EngineApi, PdfSummary } from "./api";
 
-const start = () => {
-  const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+const start = (name = "") => {
+  const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module", name });
   const says = (word: string) => new Promise<void>((resolve) => worker.addEventListener("message", ({ data }) => { if (data === word) resolve(); }));
   return { worker, api: Comlink.wrap<EngineApi>(worker), ready: says("ready"), lost: says("lost") };
 };
 
 /** Shows pages. It is apart from the tools, so that thumbnails never wait for a long conversion. */
 let viewer: ReturnType<typeof start> | undefined;
-export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= start()).api;
+export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= watched()).api;
+function watched(): ReturnType<typeof start> {
+  const made = start("viewer");
+  made.worker.addEventListener("message", ({ data }) => { if (typeof data.share === "number" && data.share > download.share + 0.01) tell({ share: data.share }); });
+  return made;
+}
 
 /** What to tell the person who waits for the download of the engine. */
-export type Download = "" | "loading" | "lost";
-let download: Download = "", again = Promise.withResolvers<void>();
+export interface Download { state: "" | "loading" | "lost"; share: number }
+export const NO_DOWNLOAD: Download = { state: "", share: 0 };
+let download = NO_DOWNLOAD, again = Promise.withResolvers<void>();
 const listeners = new Set<() => void>();
-function tell(next: Download): void {
-  download = next;
+function tell(next: Partial<Download>): void {
+  download = { ...download, ...next };
   for (const listener of listeners) listener();
 }
 export const downloadNow = (): Download => download;
@@ -28,7 +34,7 @@ export function onDownload(listener: () => void): () => void {
 /** Download the engine again. The files that waited for it open then. */
 export function retryDownload(): void {
   viewer = undefined;
-  tell("loading");
+  tell({ state: "loading", share: 0 });
   again.resolve();
   again = Promise.withResolvers();
 }
@@ -43,12 +49,12 @@ async function track<T>(file: string, work: Promise<T>): Promise<T> {
 }
 async function open(file: string, bytes: Uint8Array): Promise<PdfSummary> {
   engine();
-  const { api, ready, lost } = viewer!, slow = setTimeout(() => tell("loading"), 1000);
-  void ready.then(() => { clearTimeout(slow); tell(""); });
+  const { api, ready, lost } = viewer!, slow = setTimeout(() => tell({ state: "loading" }), 1000);
+  void ready.then(() => { clearTimeout(slow); tell({ state: "" }); });
   const summary = await Promise.race([api.open(file, bytes), lost]);
   if (summary) return summary;
   clearTimeout(slow);
-  tell("lost");
+  tell({ state: "lost" });
   await again.promise;
   return open(file, bytes);
 }
@@ -61,7 +67,7 @@ export function restartEngine(): void {
   viewer = undefined;
   atWork.length = 0; // stopped work never ends
   again = Promise.withResolvers();
-  tell("");
+  tell(NO_DOWNLOAD);
 }
 
 /** Do something heavy in a worker of its own. Aborting stops it at once, and its memory is freed at the end. */

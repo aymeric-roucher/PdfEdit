@@ -256,7 +256,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 /* It stays in sight, over the editor too. */
 .download-notice { position: fixed; z-index: 50; inset: auto 16px 24px; width: fit-content; max-width: calc(100vw - 32px); margin: 0 auto; padding: 14px 20px; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 16px; border-radius: 16px; background: var(--card); color: var(--ink); box-shadow: 0 2px 6px #0f14201f, 0 12px 32px #0f142033; }
 .download-notice p { margin: 0; }
-.download-notice progress { width: 80px; }
+.download-notice progress { width: 160px; }
 /* For screen readers only. */
 .said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* The page moved the focus after a mouse or a finger: there is nothing to show. */

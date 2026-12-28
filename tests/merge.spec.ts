@@ -65,19 +65,21 @@ test("a tool that could not be downloaded says so, and opens the file on the nex
   await page.route(/mupdf-wasm[^/]*\.wasm/, (route) => route.abort());
   await page.goto("/merge-pdf");
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
-  await expect(page.getByRole("alert")).toContainText("The tool could not be downloaded");
+  await expect(page.locator(".download-notice")).toContainText("The tool could not be downloaded");
   await page.unrouteAll();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("1 page, 89 kB")).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.locator(".download-notice")).toHaveCount(0);
+  await expect(page.locator("#said")).toContainText("The tool is ready");
+  await expect(page.locator(".files")).toBeFocused();
 });
 
 test("the engine loads before a file is chosen, and a slow download is explained", async ({ page }) => {
   const loading = page.waitForRequest(/mupdf-wasm[^/]*\.wasm/);
-  await page.route(/mupdf-wasm[^/]*\.wasm/, async (route) => { await new Promise((done) => setTimeout(done, 5000)); await route.continue(); });
+  await page.route(/mupdf-wasm[^/]*\.wasm/, async (route) => { await new Promise((done) => setTimeout(done, 3000)); await route.continue(); });
   await page.goto("/merge-pdf");
   await loading;
-  const notice = page.getByText("Getting the tool ready");
+  const notice = page.locator(".download-notice").getByText(/Getting the tool ready, only once: \d\.\d of 5 MB/);
   await expect(notice).toHaveCount(0); // nobody waits for it yet
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
   await expect(notice).toBeVisible();
