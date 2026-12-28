@@ -1,7 +1,16 @@
 import { mupdf } from "../engine/pdf";
-import { skewOfPage } from "../engine/skew";
+import { skewOf } from "../engine/skew";
 import { wrapContent } from "./content";
 import { concat, eachPdf, numbers, plural, sizeOf, uprightMatrix } from "./objects";
+
+function skewOfPage(page: mupdf.PDFPage): number {
+  const [left, top, right, bottom] = page.getBounds();
+  const scale = 1200 / Math.max(right - left, bottom - top);
+  const pixmap = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceGray, false);
+  const angle = skewOf(pixmap.getPixels(), pixmap.getWidth(), pixmap.getHeight());
+  pixmap.destroy();
+  return angle;
+}
 
 const LEAST = 0.1; // degrees, below which nobody sees it
 

@@ -1,5 +1,3 @@
-import { mupdf } from "./pdf";
-
 const LARGEST = 12; // degrees
 
 /**
@@ -38,13 +36,4 @@ export function skewOf(gray: Uint8Array | Uint8ClampedArray, width: number, heig
   const angle = best(rough - 0.25, rough + 0.25, 0.05);
   const usual = (score(-LARGEST) + score(LARGEST)) / 2;
   return score(angle) > 1.15 * usual && score(angle) > 1.02 * score(0) ? angle : 0;
-}
-
-export function skewOfPage(page: mupdf.PDFPage): number {
-  const [left, top, right, bottom] = page.getBounds();
-  const scale = 1200 / Math.max(right - left, bottom - top);
-  const pixmap = page.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceGray, false);
-  const angle = skewOf(pixmap.getPixels(), pixmap.getWidth(), pixmap.getHeight());
-  pixmap.destroy();
-  return angle;
 }

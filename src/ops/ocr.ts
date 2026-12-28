@@ -23,6 +23,7 @@ function turned(picture: HTMLCanvasElement, degrees: number): HTMLCanvasElement 
   const context = canvas.getContext("2d")!;
   context.fillStyle = "white";
   context.fillRect(0, 0, canvas.width, canvas.height);
+  context.imageSmoothingQuality = "high";
   context.translate(canvas.width / 2, canvas.height / 2);
   context.rotate(angle);
   context.drawImage(picture, -picture.width / 2, -picture.height / 2);
@@ -112,7 +113,7 @@ export const ocr: Op = async (files, { language, output, skip }, { progress, sig
   const stopped = new Promise<never>((_, reject) => signal?.addEventListener("abort", () => { void stop(); reject(new DOMException("Stopped", "AbortError")); }));
   let next = 0, done = 0;
   const work = async (reader: Worker): Promise<void> => {
-    await reader.setParameters({ tessedit_pageseg_mode: PSM.AUTO, preserve_interword_spaces: "1", user_defined_dpi: String(DPI) });
+    await reader.setParameters({ tessedit_pageseg_mode: PSM.AUTO, preserve_interword_spaces: "1", user_defined_dpi: String(DPI), thresholding_method: "2" });
     for (let job = jobs[next++]; job; job = jobs[next++]) {
       const bitmap = await viewer.render(keys[job.file]!, job.page, job.scale);
       const picture = document.createElement("canvas");

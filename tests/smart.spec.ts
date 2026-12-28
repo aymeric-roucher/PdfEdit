@@ -1,0 +1,82 @@
+import { expect, test } from "@playwright/test";
+import * as mupdf from "mupdf";
+import { readFileSync } from "node:fs";
+import { wordsOf, type PlacedWord } from "../src/engine/text-layer";
+import { makeScan } from "./scan";
+
+const firstPage = (bytes: Uint8Array) => mupdf.Document.openDocument(bytes, "application/pdf").asPDF()!.loadPage(0);
+
+/** Where words go when their page is turned around its center. */
+function turnWords(words: PlacedWord[], degrees: number, [width, height]: number[]): PlacedWord[] {
+  const angle = (degrees * Math.PI) / 180, [cosine, sine] = [Math.cos(angle), Math.sin(angle)];
+  const [wide, high] = Math.round(degrees / 90) % 2 ? [height!, width!] : [width!, height!];
+  return words.map((word) => {
+    const [x, y] = [word.x - width! / 2, word.y - height! / 2];
+    return { ...word, x: x * cosine - y * sine + wide / 2, y: x * sine + y * cosine + high / 2 };
+  });
+}
+
+const scans: [name: string, language: string, damage: Parameters<typeof makeScan>[1], recovered: number][] = [
+  ["chrome", "fra", { tilt: 1.5, shadow: true }, 0.93],
+  ["latex", "eng", { tilt: -2 }, 0.95],
+  ["report", "fra", { turn: 180, tilt: 1 }, 0.95],
+  ["macos", "fra", { turn: 90 }, 0.93],
+];
+for (const [name, language, damage, recovered] of scans) {
+  test(`reads a scan of ${name}.pdf, and puts its words where they are`, async ({ page }) => {
+    test.setTimeout(120_000);
+    const original = readFileSync(`tests/fixtures/${name}.pdf`);
+    await page.goto("/ocr-pdf");
+    await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(makeScan(original, damage)) });
+    await page.getByLabel("Language of the document").selectOption(language);
+    await page.getByRole("button", { name: "Recognize text" }).click();
+    const download = page.waitForEvent("download", { timeout: 100_000 });
+    await page.getByRole("button", { name: /^Download/ }).click({ timeout: 100_000 });
+    const read = wordsOf(firstPage(readFileSync(await (await download).path())));
+
+    const source = firstPage(original);
+    const truth = turnWords(wordsOf(source).filter(({ text, angle }) => angle === 0 && /[\p{L}\d]{2}/u.test(text)), (damage.turn ?? 0) + (damage.tilt ?? 0), source.getBounds().slice(2));
+    const plain = (text: string) => text.normalize("NFKC").replace(/[^\p{L}\d]/gu, "");
+    const distances = truth.flatMap((word) => {
+      const same = read.filter(({ text }) => plain(text) === plain(word.text)).map(({ x, y }) => Math.hypot(x - word.x, y - word.y) / word.size);
+      return same.some((distance) => distance < 1) ? [Math.min(...same)] : [];
+    }).toSorted((a, b) => a - b);
+    const share = distances.length / truth.length;
+    console.log(`${name}: ${Math.round(share * 1000) / 10}% of ${truth.length} words, off by ${distances[distances.length >> 1]!.toFixed(3)} of a line, 95% within ${distances[Math.floor(distances.length * 0.95)]!.toFixed(3)}`);
+    expect(share).toBeGreaterThan(recovered);
+    expect(distances[Math.floor(distances.length * 0.95)]!).toBeLessThan(0.3);
+  });
+}
+
+const SENTENCES: Record<string, string> = {
+  rus: "Сегодня утром мы получили новые документы. Договор вступает в силу первого января, и обе стороны подписали его вчера.",
+  ukr: "Сьогодні вранці ми отримали нові документи. Договір набирає чинності першого січня, і обидві сторони підписали його вчора.",
+  pol: "Dziś rano otrzymaliśmy nowe dokumenty. Umowa wchodzi w życie pierwszego stycznia, a obie strony podpisały ją wczoraj późnym wieczorem.",
+  tur: "Bu sabah yeni belgeleri aldık. Sözleşme ocak ayının birinde yürürlüğe giriyor ve iki taraf da dün akşam imzaladı.",
+  ara: "تلقينا هذا الصباح وثائق جديدة من المكتب. يبدأ العمل بالعقد في أول يناير وقد وقع عليه الطرفان أمس في المدينة.",
+  hin: "आज सुबह हमें नए दस्तावेज़ मिले हैं। यह समझौता पहली जनवरी से लागू होगा और दोनों पक्षों ने कल इस पर हस्ताक्षर किए।",
+  jpn: "今朝、新しい書類を受け取りました。契約は一月一日に始まり、両方の会社が昨日署名しました。詳しい説明は次のページにあります。",
+  kor: "오늘 아침에 새로운 서류를 받았습니다. 계약은 일월 일일에 시작되며 양측이 어제 서명했습니다. 자세한 설명은 다음 쪽에 있습니다.",
+  chi_sim: "今天早上我们收到了新的文件。合同从一月一日开始生效，双方昨天已经签字。详细的说明请看下一页的内容。",
+  chi_tra: "今天早上我們收到了新的文件。合約從一月一日開始生效，雙方昨天已經簽字。詳細的說明請看下一頁的內容。",
+};
+for (const [language, sentence] of Object.entries(SENTENCES)) {
+  test(`reads a scan in ${language}, which can then be searched`, async ({ page, browser }) => {
+    test.setTimeout(120_000);
+    const printer = await browser.newPage();
+    await printer.setContent(`<p style="font: 20px/1.8 sans-serif; margin: 40px" dir="auto">${`${sentence} `.repeat(3)}</p>`);
+    const scan = makeScan(await printer.pdf({ format: "A4" }), { tilt: 1 });
+    await page.goto("/ocr-pdf");
+    await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(scan) });
+    await page.getByLabel("Language of the document").selectOption(language);
+    await page.getByRole("button", { name: "Recognize text" }).click();
+    const download = page.waitForEvent("download", { timeout: 100_000 });
+    await page.getByRole("button", { name: /^Download/ }).click({ timeout: 100_000 });
+    const path = await (await download).path();
+    const result = firstPage(readFileSync(path));
+    const words = /jpn|chi/.test(language) ? sentence.match(/\p{L}{3}/gu)! : sentence.match(/[\p{L}\p{M}]{3,}/gu)!;
+    const found = words.filter((word) => result.search(word, "").length);
+    console.log(`${language}: ${found.length} of ${words.length} words found. Missing: ${words.filter((word) => !found.includes(word)).join(" ")}`);
+    expect(found.length / words.length).toBeGreaterThan(0.75);
+  });
+}
