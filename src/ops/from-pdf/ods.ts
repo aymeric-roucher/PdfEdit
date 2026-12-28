@@ -15,10 +15,10 @@ function dataStyle(file: Package, { value, date }: SheetCell): string | undefine
   return file.named((name) => xml(value.kind === "percent" ? "number:percentage-style" : "number:number-style", { "style:name": name }, literal(value.before) + digits + literal(value.kind === "percent" ? "%" : value.after && ` ${value.after}`)));
 }
 
-export const ods = documentOp({ extension: "ods", type: "application/vnd.oasis.opendocument.spreadsheet", pictures: false, flowing: true }, (layout, options, _file, notes) => {
+export const ods = documentOp({ extension: "ods", type: "application/vnd.oasis.opendocument.spreadsheet", pictures: false, flowing: true }, (layout, options, source, notes) => {
   const file = new Package();
   const paper = file.style("table", xml("style:table-properties", { "table:display": "true" }), { "style:master-page-name": "Default" });
-  const tables = sheetsOf(layout, options, notes).map(({ name, widths, rows }) => {
+  const tables = sheetsOf(layout, options, source, notes).map(({ name, widths, rows }) => {
     const count = Math.max(1, widths.length, ...rows.flatMap((row) => row.cells.map((cell) => cell.column + cell.columnSpan)));
     const columns = Array.from({ length: count }, (_, index) => xml("table:table-column", { "table:style-name": file.style("table-column", xml("style:table-column-properties", { "style:column-width": pt((widths[index] ?? 72) * 1.05) })) }));
     const written = rows.map((row, index) => {

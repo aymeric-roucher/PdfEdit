@@ -17,7 +17,7 @@ export interface Book {
 }
 
 /** The chapters start at the bookmarks of the PDF, or at its largest titles. */
-export function bookOf(layout: DocumentLayout, file: InputFile): Book {
+export function bookOf(layout: DocumentLayout, file: InputFile, notes: string[]): Book {
   const title = layout.title || file.name.replace(/\.[^.]+$/, "");
   const document = openPdf(file.bytes);
   const { width } = layout.pages[0]!;
@@ -29,7 +29,7 @@ export function bookOf(layout: DocumentLayout, file: InputFile): Book {
   const bookmarks = marks.filter((mark) => mark.page !== undefined && mark.page >= 0).map((mark) => ({ title: (mark.title ?? "").trim(), page: mark.page! + 1 }));
   document.destroy();
 
-  const blocks = flowOf(layout.pages);
+  const blocks = flowOf(layout.pages, file, notes);
   const titles = blocks.flatMap((block, at) => (block.kind === "paragraph" && block.level ? [{ at, level: block.level, title: plain(block).replace(/\s+/g, " ") }] : []));
   const starts = bookmarks.length > 1 ? atBookmarks(layout, blocks, bookmarks) : atTitles(titles);
   if (starts[0]?.at !== 0) starts.unshift({ at: 0, title });

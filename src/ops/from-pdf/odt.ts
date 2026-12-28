@@ -175,7 +175,7 @@ class Writer {
   }
 }
 
-export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.opendocument.text", drawsTurned: true }, (layout) => {
+export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.opendocument.text", drawsTurned: true }, (layout, _options, source, notes) => {
   const writer = new Writer(layout);
   const { file, body, titles } = writer;
   const kinds: { layout: string; master: string }[] = [];
@@ -186,7 +186,7 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
     if (open) written.push(xml("text:section", { "text:style-name": open.style, "text:name": `Columns ${written.length + 1}` }, open.content));
     open = undefined;
   };
-  for (const part of partsOf(layout.pages)) {
+  for (const part of partsOf(layout.pages, source, notes)) {
     const { page, frame, columns, key, first, groups } = part;
     const kind = [page.width, page.height, page.background, frame.top, frame.left].map((value) => (typeof value === "number" ? Math.round(value) : value)).join(" ");
     const starts = first && last?.kind !== kind;

@@ -193,12 +193,12 @@ class Writer {
 
 const borderOf = (border: Border | undefined) => (border ? { style: BorderStyle.SINGLE, size: Math.max(2, Math.round(border.width * 8)), color: hex(border.color) } : NONE);
 
-export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", drawsTurned: true }, async (layout) => {
+export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", drawsTurned: true }, async (layout, _options, file, notes) => {
   const writer = new Writer(layout);
   const { pages } = layout;
   const background = pages.every((page) => page.background === pages[0]!.background) ? pages[0]!.background : "";
   const sections: { options: Omit<ISectionOptions, "children">; children: Child[]; key: string }[] = [];
-  for (const { page, frame, columns, key, first, groups } of partsOf(pages)) {
+  for (const { page, frame, columns, key, first, groups } of partsOf(pages, file, notes)) {
     if (!first || sections.at(-1)?.key !== key) {
       const sides = sidesOf(pages, page);
       const edge = (blocks: Block[]): { children: Child[] } => ({ children: writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2 }, { page: sides }) });

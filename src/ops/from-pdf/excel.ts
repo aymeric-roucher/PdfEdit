@@ -7,11 +7,11 @@ import { dateFormat, numberFormat } from "./values";
 const argb = (color: string): { argb: string } => ({ argb: `FF${color.slice(1).toUpperCase()}` });
 const line = (border: Border | undefined) => border && { style: border.width > 1.3 ? ("medium" as const) : ("thin" as const), color: argb(border.color) };
 
-export const excel = documentOp({ extension: "xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pictures: false, flowing: true }, async (layout, options, _file, notes) => {
+export const excel = documentOp({ extension: "xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pictures: false, flowing: true }, async (layout, options, file, notes) => {
   const { default: ExcelJS } = await import("exceljs");
   const book = new ExcelJS.Workbook();
   book.title = layout.title;
-  for (const { name, widths, rows, rtl } of sheetsOf(layout, options, notes)) {
+  for (const { name, widths, rows, rtl } of sheetsOf(layout, options, file, notes)) {
     const sheet = book.addWorksheet(name);
     if (rtl) sheet.views = [{ rightToLeft: true }];
     sheet.pageSetup = { fitToPage: true, fitToWidth: 1, fitToHeight: 0 };

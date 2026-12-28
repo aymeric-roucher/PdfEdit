@@ -1,6 +1,7 @@
 /** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
 import { paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Style, type Table } from "../../engine/layout";
 import { goesOn, joinParagraphs, joinTables, sameTable } from "./shared";
+import type { InputFile } from "../../types";
 
 const NATURAL = 1.17; // the usual height of a line, for a letter size of 1
 
@@ -158,7 +159,7 @@ export interface Part {
 }
 
 /** Cut the pages where the number of columns changes, and join what a page or a column has cut. */
-export function partsOf(pages: PageLayout[]): Part[] {
+export function partsOf(pages: PageLayout[], file: InputFile, notes: string[]): Part[] {
   const sameSize = (a: PageLayout, b: PageLayout): boolean => Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2;
   const parts: Part[] = [];
   for (const page of pages) {
@@ -192,7 +193,7 @@ export function partsOf(pages: PageLayout[]): Part[] {
           group.break = at ? "column" : "page";
           continue;
         }
-        above.blocks[above.blocks.length - 1] = table ? joinTables(last as Table, next as Table) : joinParagraphs(last as Paragraph, next as Paragraph);
+        above.blocks[above.blocks.length - 1] = table ? joinTables(last as Table, next as Table, file, notes) : joinParagraphs(last as Paragraph, next as Paragraph);
         group.blocks = group.blocks.slice(1);
         group.place.y = next!.box[3];
       }

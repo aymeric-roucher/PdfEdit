@@ -12,14 +12,14 @@ function gridOf(table: Table, write: (cell: Table["cells"][number]) => string): 
 
 const indent = ({ list }: Paragraph): string => "  ".repeat(list?.level ?? 0);
 
-export const text = documentOp({ extension: "txt", type: "text/plain", pictures: false, flowing: true, words: true }, (layout) => {
+export const text = documentOp({ extension: "txt", type: "text/plain", pictures: false, flowing: true, words: true }, (layout, _options, file, notes) => {
   let written = "";
   let inList = false;
   const add = (content: string, isItem = false): void => {
     written += `${written && (inList && isItem ? "\n" : "\n\n")}${content}`;
     inList = isItem;
   };
-  for (const block of unboxed(flowOf(layout.pages))) {
+  for (const block of unboxed(flowOf(layout.pages, file, notes))) {
     if (block.kind === "paragraph") add(block.list ? `${indent(block)}${block.list.marker} ${plain(block)}` : plain(block), !!block.list);
     if (block.kind === "picture" && block.words) add(block.words);
     if (block.kind === "table") add(gridOf(block, (cell) => cellText(cell).replace(/\s*\n\s*/g, " ")).map((row) => row.join("\t")).join("\n"));
@@ -54,10 +54,10 @@ function inline(runs: Run[], { bold }: { bold: boolean }): string {
   }).join("").replace(/\t/g, " ");
 }
 
-export const markdown = documentOp({ extension: "md", type: "text/markdown", pictures: false, flowing: true, words: true }, (layout) => {
+export const markdown = documentOp({ extension: "md", type: "text/markdown", pictures: false, flowing: true, words: true }, (layout, _options, file, notes) => {
   const parts: string[] = [];
   let last: Paragraph | undefined;
-  for (const block of unboxed(flowOf(layout.pages))) {
+  for (const block of unboxed(flowOf(layout.pages, file, notes))) {
     const before = last;
     last = block.kind === "paragraph" ? block : undefined;
     if (block.kind === "separator") parts.push("\n---\n");
@@ -97,7 +97,7 @@ export const csv: Op = async (files, options, { progress }) => {
   const notes: string[] = [];
   for (const [index, file] of files.entries()) {
     const layout = readText(file, false, (fraction) => progress((index + fraction) / files.length), notes);
-    const flow = flowOf(layout.pages), tables = tablesOf(flow);
+    const flow = flowOf(layout.pages, file, notes), tables = tablesOf(flow);
     if (!tables.length) throw new UserError(`No table was found in ${file.name}. Use "PDF to text" to get its text.`);
     sayMissing(layout, file, notes, { margins: true, words: true });
     const written = new Set(tables.flatMap((table) => paragraphsOf([table])));

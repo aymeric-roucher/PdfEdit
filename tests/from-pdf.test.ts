@@ -202,13 +202,14 @@ function place(pages: Placed[][], [from, widths, heights]: Grid = [[0, 0], [], [
 }
 
 const KINDS = [["Card payment SHOP 0042", 0], ["Direct debit ENERGY CO", 0], ["Salary ACME LTD", 1], ["Transfer to J. Smith", 0]] as const;
-/** The movements of an account over three pages, with the titles of the columns on the first one only. */
-function statement(): Uint8Array {
+/** The movements of an account over three pages, with the titles of the columns on the first one only or on each. */
+function statement(isTitled = false): Uint8Array {
   let count = 0;
   return place([36, 41, 2].map((rows, page) => [
-    ...(page ? [] : [[47, 50, "BANK STATEMENT"], [47, 105, "Date"], [133, 105, "Description"], [418, 105, "Paid out", "right"], [480, 105, "Paid in", "right"], [549, 105, "Balance", "right"]] as Placed[]),
+    ...(page ? [] : [[47, 50, "BANK STATEMENT"]] as Placed[]),
+    ...(page && !isTitled ? [] : [[47, "Date"], [133, "Description"], [418, "Paid out", "right"], [480, "Paid in", "right"], [549, "Balance", "right"]] as const).map(([x, title, align]): Placed => [x, page ? 48 : 105, title, align]),
     ...Array.from({ length: rows }, (_, row): Placed[] => {
-      const y = (page ? 48 : 123) + 18 * row, [kind, income] = KINDS[count % 4]!;
+      const y = (page ? 48 : 123) + (page && isTitled ? 18 : 0) + 18 * row, [kind, income] = KINDS[count % 4]!;
       const day = String(1 + (count++ % 28)).padStart(2, "0");
       return [[47, y, `${day} Nov 2026`], [133, y, kind], income ? [480, y, "2,450.00", "right"] : [418, y, `${count * 7}.${10 + count % 80}`, "right"], [549, y, `${1 + (count % 9)},${100 + count}.11`, "right"]];
     }).flat(),
@@ -257,8 +258,9 @@ test.each(["chrome", "columns", "invoice", "latex", "report", "slides", "a state
   }
 });
 
-test("a table without lines keeps its rows and its columns from page to page", async () => {
-  const { files } = await convert("pdf-to-csv", "statement", statement());
+test.each([false, true])("a table without lines keeps its rows and its columns from page to page, with titles on each: %s", async (isTitled) => {
+  const { files, notes } = await convert("pdf-to-csv", "statement", statement(isTitled));
+  expect(notes!.filter((note) => note.includes("are written once: “Date”, “Description”, “Paid out”")).length).toBe(isTitled ? 1 : 0);
   expect(files).toHaveLength(1);
   const rows = inside(files[0]!).trim().split("\r\n");
   expect(rows).toHaveLength(80);

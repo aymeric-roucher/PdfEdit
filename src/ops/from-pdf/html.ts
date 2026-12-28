@@ -136,10 +136,10 @@ ${body}
 </html>
 `);
 
-const flowing = documentOp({ extension: "html", type: "text/html", flowing: true }, (layout, _options, file) => {
+const flowing = documentOp({ extension: "html", type: "text/html", flowing: true }, (layout, _options, file, notes) => {
   const writer = new HtmlWriter(layout, { source: ({ bytes, type }) => `src="data:${type};base64,${base64(bytes)}"` });
   const style = `body{max-width:46rem;margin:2rem auto;padding:0 1rem;font:1.05rem/1.6 "${layout.bodyFont}",${isSerif(layout) ? "Georgia,serif" : "system-ui,sans-serif"};color:#222;background:#fff}h1,h2,h3,h4,h5,h6{line-height:1.25;margin:1.6em 0 .5em}${STYLE}.wide{overflow-x:auto}.side{display:flex;flex-wrap:wrap;gap:0 2rem}.side>div{min-width:min(14rem,100%)}`;
-  return page(layout.language, layout.title || file.name.replace(/\.pdf$/i, ""), style, writer.blocks(flowOf(layout.pages)));
+  return page(layout.language, layout.title || file.name.replace(/\.pdf$/i, ""), style, writer.blocks(flowOf(layout.pages, file, notes)));
 });
 
 /** A page as a picture, with its text over it, invisible, to be selected and searched. */

@@ -45,8 +45,8 @@ function join(parts: Uint8Array[]): Uint8Array {
 }
 
 /** A Mobipocket book, version 6, which every Kindle opens. */
-export const mobi = documentOp({ extension: "mobi", type: "application/x-mobipocket-ebook", flowing: true }, (layout, _options, file) => {
-  const { title, chapters, cover } = bookOf(layout, file);
+export const mobi = documentOp({ extension: "mobi", type: "application/x-mobipocket-ebook", flowing: true }, (layout, _options, file, notes) => {
+  const { title, chapters, cover } = bookOf(layout, file, notes);
   const images = [cover];
   const writer = new HtmlWriter(layout, { simple: true, source: (picture) => `recindex="${String(images.push(asJpeg(picture))).padStart(5, "0")}"` });
   // Written with plain letters only, so that a piece never cuts a letter.

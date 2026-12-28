@@ -148,12 +148,12 @@ class Writer {
   }
 }
 
-export const rtf = documentOp({ extension: "rtf", type: "application/rtf", drawsTurned: true }, (layout) => {
+export const rtf = documentOp({ extension: "rtf", type: "application/rtf", drawsTurned: true }, (layout, _options, file, notes) => {
   const writer = new Writer(layout);
   const { pages } = layout;
   const written: string[] = [];
   let last = "";
-  for (const { page, frame, columns, key, first, groups } of partsOf(pages)) {
+  for (const { page, frame, columns, key, first, groups } of partsOf(pages, file, notes)) {
     if (last !== key || !first) {
       const sides = sidesOf(pages, page);
       const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];

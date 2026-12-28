@@ -1,5 +1,5 @@
 import { paragraphsOf, plain, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
-import type { Options } from "../../types";
+import type { InputFile, Options } from "../../types";
 import { cellText, flowOf, isRtl } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
 
@@ -28,13 +28,13 @@ export interface Sheet {
 }
 
 /** What a spreadsheet shows of a PDF: its tables, and each other text on a row of its own. */
-export function sheetsOf(layout: DocumentLayout, options: Options, notes: string[]): Sheet[] {
+export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFile, notes: string[]): Sheet[] {
   if (!layout.pages.some((page) => tablesOf(page.blocks).length)) notes.push("No table was found, so each text is on a row of its own.");
   const every = layout.pages.flatMap((page) => tablesOf(page.blocks).flatMap((table) => table.cells.map(cellText)));
   const conventions = conventionsOf(every, layout.language);
 
   const sheet = (name: string, pages: PageLayout[]): Sheet => {
-    const blocks = flowOf(pages), turned = pages.flatMap((page) => page.turned.map(({ paragraph }) => paragraph));
+    const blocks = flowOf(pages, file, notes), turned = pages.flatMap((page) => page.turned.map(({ paragraph }) => paragraph));
     const widths: number[] = [];
     const rows: Sheet["rows"] = [];
     const text = (block: Block, more: Partial<SheetCell>, content: string): SheetCell => {

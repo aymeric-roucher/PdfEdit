@@ -118,9 +118,12 @@ export const cellText = (cell: Table["cells"][number]): string => paragraphsOf(c
 
 export const rowText = (table: Table, row: number): string => table.cells.filter((cell) => cell.row === row).map(cellText).join("\t");
 
-/** Two parts of a table, without the titles of the columns when the second repeats them. */
-export function joinTables(above: Table, below: Table): Table {
+/** Two parts of a table, without the titles of the columns when the second repeats them. The notes say so, once. */
+export function joinTables(above: Table, below: Table, { name }: InputFile, notes: string[]): Table {
   const skip = rowText(above, 0) === rowText(below, 0) ? 1 : 0;
+  const titles = rowText(above, 0).split("\t").filter(Boolean);
+  const note = `${name}: a table goes on over several pages. The titles of its columns, which come back on each page, are written once: ${quoted(titles.slice(0, 6))}${titles.length > 6 ? ` and ${titles.length - 6} more` : ""}.`;
+  if (skip && !notes.includes(note)) notes.push(note);
   const count = above.rows.length - 1;
   const shift = above.rows.at(-1)! - below.rows[skip]!;
   return {
@@ -157,7 +160,7 @@ const inOrder = (blocks: Block[]): Block[] => blocks.map((block): Block => {
 });
 
 /** The whole text in reading order, without pages: columns one after the other, and paragraphs and tables cut by a page whole again. */
-export function flowOf(pages: PageLayout[]): Block[] {
+export function flowOf(pages: PageLayout[], file: InputFile, notes: string[]): Block[] {
   const flat = (blocks: Block[]): Block[] => blocks.flatMap((block) => (block.kind === "columns" && block.flowing ? block.columns.flatMap((column) => flat(column.blocks)) : [block]));
   const blocks: Block[] = [];
   for (const page of pages) {
@@ -166,7 +169,7 @@ export function flowOf(pages: PageLayout[]): Block[] {
     for (const [index, block] of own.entries()) {
       const place = blocks.findLastIndex((other) => other.kind !== "picture");
       const last = blocks[place];
-      if (last && block !== last && sameTable(last, block) && own.slice(0, index).every((other) => other.kind === "picture")) blocks[place] = joinTables(last as Table, block as Table);
+      if (last && block !== last && sameTable(last, block) && own.slice(0, index).every((other) => other.kind === "picture")) blocks[place] = joinTables(last as Table, block as Table, file, notes);
       else if (goesOn(last, block)) blocks[place] = joinParagraphs(last as Paragraph, block as Paragraph);
       else blocks.push(block);
     }
