@@ -1,10 +1,14 @@
 import { fontsFor } from "./fonts";
+import { paginate, type Layout, type Part } from "./paginate";
+import { setTabs } from "./tabs";
 
 /** What to draw for a web page, in its own pixels, from the top of its first page to the bottom of its last one. */
 export interface Scene {
   paper: Paper; // in points
   scale: number; // points in a pixel
-  tops: number[]; // where each page starts, and where the last one ends
+  pages: Part[][];
+  marks: Record<string, Box>; // where the elements with a `data-mark` are
+  under?: Scene; // drawn first, on the whole sheet: the headers and footers
   items: Item[];
   links: { x: number; y: number; width: number; height: number; to: string | number }[]; // an address, or a height in the document
   headings: { title: string; level: number; y: number }[];
@@ -13,28 +17,31 @@ export interface Scene {
 }
 export type Color = [red: number, green: number, blue: number, opacity: number];
 export interface TextStyle { family: Family; bold: boolean; italic: boolean; size: number; color: Color }
-export type Item = { x: number; y: number; width: number; height: number; clip?: Box } & (
+export type Item = { x: number; y: number; width: number; height: number; clip?: Box; turn?: Matrix } & (
   | { kind: "box"; fill: Color; radius: number }
   | { kind: "text"; text: string; baseline: number; style: TextStyle }
   | { kind: "image"; bytes: Uint8Array; svg: boolean }
 );
+type Matrix = [number, number, number, number, number, number];
 export interface Box { x: number; y: number; width: number; height: number }
-export interface Paper { width: number; height: number; margin: number; turn?: boolean } // `turn` lets a wide page lie on its side
+/** `turn` lets a wide page lie on its side. An `exact` one keeps its size when something sticks out. `margins` are those of each side, when they differ: top, right, bottom, left. */
+export interface Paper { width: number; height: number; margin: number; margins?: [number, number, number, number]; turn?: boolean; exact?: boolean }
+export const marginsOf = ({ margin, margins }: Paper): [number, number, number, number] => margins ?? [margin, margin, margin, margin];
 
 export const PAPERS: Record<string, [number, number]> = { a4: [595.28, 841.89], letter: [612, 792], legal: [612, 1008], a3: [841.89, 1190.55], a5: [419.53, 595.28] };
 
-/** The fonts that every page can use. The first names are those of documents, whose letters have the same width. */
+/** The fonts that every page can use, with the height of a line. The first names are those of documents, whose letters have the same width. */
 export const FAMILIES = {
-  carlito: { names: /calibri|carlito/, file: "Carlito" },
-  caladea: { names: /cambria|caladea/, file: "Caladea" },
-  mono: { names: /mono|courier|consol|menlo|monaco|code/, file: "LiberationMono" },
-  serif: { names: /(?<!sans-)serif|times|georgia|garamond|palatino|roman|baskerville|\bcharter\b/, file: "LiberationSerif" },
-  sans: { names: /./, file: "LiberationSans" },
+  carlito: { names: /calibri|carlito/, file: "Carlito", line: 1.2207 },
+  caladea: { names: /cambria|caladea/, file: "Caladea", line: 1.172 },
+  mono: { names: /mono|courier|consol|menlo|monaco|code/, file: "LiberationMono", line: 1.1328 },
+  serif: { names: /(?<!sans-|sans )serif|times|georgia|garamond|palatino|roman|baskerville|bookman|century schoolbook|minion|book antiqua|didot|bodoni|\bcharter\b/, file: "LiberationSerif", line: 1.149 },
+  sans: { names: /./, file: "LiberationSans", line: 1.149 },
 };
 export type Family = keyof typeof FAMILIES;
 export const faceFile = (family: Family, bold: boolean, italic: boolean): string => `${FAMILIES[family].file}-${bold ? "Bold" : ""}${italic ? "Italic" : ""}${bold || italic ? "" : "Regular"}.ttf`;
 
-function familyOf(css: string): Family {
+export function familyOf(css: string): Family {
   const names = css.toLowerCase().split(",").map((name) => name.trim());
   for (const name of names) for (const family of ["carlito", "caladea", "mono", "serif"] as const) if (FAMILIES[family].names.test(name)) return family;
   return "sans";
@@ -56,7 +63,7 @@ export async function layOut(html: string, paper: Paper): Promise<Scene> {
   frame.setAttribute("sandbox", "allow-same-origin");
   frame.setAttribute("aria-hidden", "true");
   frame.tabIndex = -1;
-  const across = (sheet: Paper): number => Math.round(((sheet.width - 2 * sheet.margin) * 96) / 72);
+  const across = (sheet: Paper): number => ((sheet.width - marginsOf(sheet)[1] - marginsOf(sheet)[3]) * 96) / 72;
   let width = across(paper);
   frame.style.cssText = `position:fixed;left:-20000px;top:0;width:${width}px;height:1000px;border:0;visibility:visible`;
   frame.srcdoc = policy() + html.replace(/\bloading\s*=\s*["']?lazy["']?/gi, ""); // nothing scrolls here, so lazy pictures would never come
@@ -71,10 +78,11 @@ export async function layOut(html: string, paper: Paper): Promise<Scene> {
     frame.style.width = `${width}px`;
   }
   // A page made for a wide screen is laid out at its own width, then made smaller.
-  const wide = Math.min(Math.max(width, page.documentElement.scrollWidth), 2.5 * width);
+  const wide = paper.exact ? width : Math.min(Math.max(width, page.documentElement.scrollWidth - 1), 2.5 * width);
   frame.style.width = `${wide}px`;
-  const scale = (paper.width - 2 * paper.margin) / wide;
-  const scene = await read(page, (paper.height - 2 * paper.margin) / scale);
+  const [top, right, bottom, left] = marginsOf(paper);
+  const scale = (paper.width - left - right) / wide;
+  const scene = await read(page, (paper.height - top - bottom) / scale);
   frame.remove();
   return { ...scene, paper, scale };
 }
@@ -123,6 +131,7 @@ async function prepare(page: Document): Promise<void> {
   await page.fonts.ready;
   // Fonts load when a text needs them, so this waits until the layout asks for no more.
   while ([...page.fonts].some(({ status }) => status === "loading")) await page.fonts.ready;
+  setTabs(page);
 }
 
 function markerOf(item: HTMLElement, type: string): string {
@@ -173,7 +182,9 @@ function showValue(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEle
   field.replaceWith(span);
 }
 
-type Unscaled = Omit<Scene, "paper" | "scale">;
+const matrixOf = ({ a, b, c, d, e, f }: DOMMatrix): Matrix => [a, b, c, d, e, f];
+
+type Unscaled = Omit<Scene, "paper" | "scale" | "under">;
 
 /** Read where the browser has put everything. */
 async function read(page: Document, sheet: number): Promise<Unscaled> {
@@ -181,9 +192,12 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   const items: Item[] = [];
   const links: Scene["links"] = [];
   const headings: Scene["headings"] = [];
-  const whole: [top: number, bottom: number][] = []; // better on one page
-  const lines: [top: number, bottom: number][] = []; // never cut
-  const forced: number[] = [];
+  const layout: Layout = { end: 1, whole: [], lines: [], forced: [], heads: [], notes: [], columns: [] };
+  const { whole, forced, heads, notes, columns } = layout;
+  const marks: Scene["marks"] = {};
+  const calls = new Map<string, number>(); // the footnotes, and where the text calls them
+  const loose: { items: Item[]; down: number; top: number; anchor: number; behind: boolean }[] = []; // placed from the top of a page
+  let lines = layout.lines;
   const pictures: Promise<void>[] = [];
   const range = page.createRange();
   const metrics = new Map<string, number>();
@@ -213,12 +227,13 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
 
   interface State { clip?: Box; opacity: number; lines: { line: string; color: Color }[] }
 
+
   function readText(node: Text, state: State): void {
     const css = view.getComputedStyle(node.parentElement!);
     if (css.visibility !== "visible" || css.fontSize === "0px") return;
     const style: TextStyle = {
       family: /pdf-(\w+)/.exec(css.fontFamily)![1] as Family,
-      bold: Number(css.fontWeight) >= 600, italic: css.fontStyle !== "normal", size: Number.parseFloat(css.fontSize), color: fade(color(css.color), state.opacity),
+      bold: Number(css.fontWeight) >= 600, italic: css.fontStyle !== "normal", size: Number.parseFloat(css.fontSize), color: fade(color(css.backgroundClip === "text" ? /(?:rgba?|color)\([^)]*\)/.exec(css.backgroundImage)?.[0] ?? css.color : css.color), state.opacity),
     };
     const key = `${css.fontStyle} ${css.fontWeight} ${css.fontSize} ${css.fontFamily}`;
     let ascent = metrics.get(key);
@@ -274,16 +289,16 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
 
   function readBox(element: Element, css: CSSStyleDeclaration, state: State): void {
     const rects = css.display === "inline" ? [...element.getClientRects()] : [element.getBoundingClientRect()];
-    // Where the background is a gradient, its first color stands for it.
-    const gradient = /gradient\(.*?((?:rgba?|color|oklch|oklab|hsla?|lab|lch)\([^)]*\))/.exec(css.backgroundImage)?.[1];
-    const fill = fade(color(gradient ?? css.backgroundColor), state.opacity);
+    const gradient = /^(linear|radial)-gradient\(/.test(css.backgroundImage) ? css.backgroundImage : undefined;
+    const fill = fade(color(css.backgroundColor), state.opacity);
     const radius = Number.parseFloat(css.borderTopLeftRadius);
     for (const [index, rect] of rects.entries()) {
       const box = boxOf(rect);
       if (!box.width || !box.height) continue;
       const add = (part: Box, ink: Color, round = 0) => ink[3] > 0 && part.width > 0 && part.height > 0 && items.push({ kind: "box", ...part, fill: ink, radius: round, ...(state.clip && { clip: state.clip }) });
-      if (css.maskImage !== "none") continue; // an icon cut in a color, that would show as a full square
+      if (css.maskImage !== "none" || css.backgroundClip === "text") continue; // an icon or letters cut in a color, that would show as a full square
       add(box, fill, radius);
+      if (gradient) addPicture(gradientSvg(gradient, box, radius), box, state);
       const picture = /^url\("((?:data|blob):[^"]+)"\)/.exec(css.backgroundImage)?.[1];
       if (picture) addBackground(picture, box, css, state);
       const side = (name: "Top" | "Right" | "Bottom" | "Left"): number => (/none|hidden/.test(css[`border${name}Style`]) ? 0 : Number.parseFloat(css[`border${name}Width`]));
@@ -294,6 +309,27 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       if (index === 0) add({ ...box, width: left }, ink("Left"));
       if (index === rects.length - 1) add({ ...box, x: box.x + box.width - right, width: right }, ink("Right"));
     }
+  }
+
+  /** A drawing of a gradient, with its colors in order. */
+  function gradientSvg(css: string, { width, height }: Box, radius: number): string {
+    const parts = css.slice(css.indexOf("(") + 1, css.lastIndexOf(")")).split(/,(?![^(]*\))/).map((part) => part.trim());
+    const round = css.startsWith("radial");
+    const told = !/^(rgba?|color|oklch|oklab|hsla?|lab|lch|#)/.test(parts[0]!);
+    const first = told ? parts.shift()! : "";
+    const toward = { "to top": 0, "to right": 90, "to bottom": 180, "to left": 270, "to top right": 45, "to bottom right": 135, "to bottom left": 225, "to top left": 315 }[first];
+    const angle = ((toward ?? (first.endsWith("deg") ? Number.parseFloat(first) : 180)) * Math.PI) / 180;
+    // As CSS has it, the line is long enough for its ends to be level with the corners.
+    const half = (Math.abs(width * Math.sin(angle)) + Math.abs(height * Math.cos(angle))) / 2;
+    const [x, y] = [Math.sin(angle) * half, -Math.cos(angle) * half];
+    const stops = parts.map((part, index) => {
+      const place = /([\d.]+)%\s*$/.exec(part)?.[1];
+      const [red, green, blue, alpha] = color(part.replace(/\s+[\d.]+(%|px)\s*$/, "").replace(/\s+[\d.]+(%|px)\s*$/, ""));
+      return `<stop offset="${place ?? (index * 100) / Math.max(1, parts.length - 1)}%" stop-color="rgb(${[red, green, blue].map((part) => Math.round(part * 255)).join(",")})" stop-opacity="${alpha}"/>`;
+    }).join("");
+    const area = round ? `<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="${width / 2}" cy="${height / 2}" r="${Math.hypot(width, height) / 2}">${stops}</radialGradient>`
+      : `<linearGradient id="g" gradientUnits="userSpaceOnUse" x1="${width / 2 - x}" y1="${height / 2 - y}" x2="${width / 2 + x}" y2="${height / 2 + y}">${stops}</linearGradient>`;
+    return `data:image/svg+xml;base64,${btoa(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}"><defs>${area}</defs><rect width="${width}" height="${height}" rx="${Math.min(radius, width / 2, height / 2) || 0}" fill="url(#g)"/></svg>`)}`;
   }
 
   /** The picture behind a box, at its size and place, repeated if asked. */
@@ -353,15 +389,60 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     }));
   }
 
+  const moved = (item: Item, down: number): Item => ({
+    ...item, y: item.y + down, ...(item.kind === "text" && { baseline: item.baseline + down }), ...(item.clip && { clip: { ...item.clip, y: item.clip.y + down } }),
+    ...(item.turn && { turn: matrixOf(new DOMMatrix().translate(0, down).multiply(new DOMMatrix(item.turn)).translate(0, -down)) }),
+  });
+
+  /** What is turned or stretched is read straight, and turned when it is drawn. */
+  function visitTurned(element: HTMLElement, turn: DOMMatrix, origin: string, above: State): void {
+    element.style.setProperty("transform", "none", "important");
+    const { x, y } = boxOf(element.getBoundingClientRect());
+    const [across, down] = origin.split(" ").map(Number.parseFloat) as [number, number];
+    const matrix = new DOMMatrix().translate(x + across, y + down).multiply(turn).translate(-x - across, -y - down);
+    const [item, link] = [items.length, links.length];
+    visit(element, { ...above, clip: undefined });
+    for (const one of items.slice(item)) {
+      one.turn = matrixOf(one.turn ? matrix.multiply(new DOMMatrix(one.turn)) : matrix);
+    }
+    for (const one of links.slice(link)) {
+      const corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(([right, low]) => matrix.transformPoint({ x: one.x + right! * one.width, y: one.y + low! * one.height }));
+      const [left, top] = [Math.min(...corners.map((corner) => corner.x)), Math.min(...corners.map((corner) => corner.y))];
+      Object.assign(one, { x: left, y: top, width: Math.max(...corners.map((corner) => corner.x)) - left, height: Math.max(...corners.map((corner) => corner.y)) - top });
+    }
+  }
+
   function visit(element: Element, above: State): void {
     const css = view.getComputedStyle(element);
     if (css.display === "none" || css.opacity === "0") return;
     const box = boxOf(element.getBoundingClientRect());
+    if (css.transform !== "none" && element instanceof view.HTMLElement) {
+      const turn = new DOMMatrix(css.transform);
+      if (turn.b || turn.c || turn.a !== 1 || turn.d !== 1) return visitTurned(element, turn, css.transformOrigin, above);
+    }
+    if (element instanceof view.HTMLElement && element.dataset.pageTop && lines === layout.lines) {
+      const start = items.length;
+      lines = [];
+      visit(element, above);
+      lines = layout.lines;
+      const top = (Number(element.dataset.pageTop) * 96) / 72;
+      loose.push({ items: items.splice(start), down: top - box.y, top, anchor: boxOf(element.parentElement!.getBoundingClientRect()).y, behind: element.dataset.behind === "true" });
+      return;
+    }
     const state: State = { ...above, opacity: above.opacity * Number(css.opacity) };
     const { top, bottom } = { top: box.y, bottom: box.y + box.height };
     if (/page|always|left|right/.test(css.breakBefore) && top > 0) forced.push(top);
     if (/page|always|left|right/.test(css.breakAfter)) forced.push(bottom);
     if (css.breakInside !== "auto" || element.tagName === "TR") whole.push([top + 1, bottom - 1]);
+    if (css.breakAfter === "avoid") whole.push([top, bottom + 2 * Number.parseFloat(css.fontSize)]);
+    if (element instanceof view.HTMLElement) {
+      const { mark, call, note, columns: count, step } = element.dataset;
+      if (mark) marks[mark] = box;
+      if (call) calls.set(call, top + 1);
+      if (note && calls.has(note)) notes.push({ at: calls.get(note)!, from: top, to: bottom });
+      if (count) columns.push({ from: top, to: bottom, count: Number(count), step: (Number(step) * 96) / 72 });
+    }
+    if (element.tagName === "THEAD") heads.push({ from: top, to: bottom, end: boxOf(element.parentElement!.getBoundingClientRect()).y + element.parentElement!.getBoundingClientRect().height });
     const level = /^H([1-6])$/.exec(element.tagName)?.[1];
     const title = level && element.textContent!.replace(/[\s\u200b]+/g, " ").trim();
     if (title) {
@@ -410,32 +491,14 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   visit(page.body, { opacity: 1, lines: [] });
   await Promise.all(pictures);
 
-  const end = Math.max(1, ...items.filter((item) => item.kind !== "text" || item.text.trim()).map(({ y, height }) => y + height));
-  const tops = breakPages(end, sheet, forced, whole.filter(([top, bottom]) => bottom - top < 0.6 * sheet), lines);
-  return { tops, items, links, headings, scripts: fontsFor(page.body.textContent!).map(({ file }) => file).concat("DejaVuSans.ttf"), title: page.title };
-}
-
-/** Choose where each page starts: at the lowest place that cuts nothing. */
-function breakPages(end: number, sheet: number, forced: number[], whole: [number, number][], lines: [number, number][]): number[] {
-  const tops = [0];
-  const clear = (top: number, bottom: number, spans: [number, number][]): number => {
-    let at = bottom;
-    for (;;) {
-      const cut = spans.filter(([start, stop]) => start < at && stop > at).map(([start]) => start);
-      if (!cut.length) return at;
-      at = Math.min(...cut);
-      if (at <= top + 1) return top;
-    }
-  };
-  for (let top = 0; top + sheet < end || forced.some((place) => place > top + 1 && place < end - 1);) {
-    const near = ([start, stop]: [number, number]) => stop > top && start < top + sheet;
-    const next = forced.filter((place) => place > top + 1 && place <= top + sheet && place < end - 1);
-    const bottom = top + sheet;
-    const nearLines = lines.filter(near);
-    const best = next.length ? Math.min(...next) : [clear(top, bottom, [...whole.filter(near), ...nearLines]), clear(top, bottom, nearLines)].find((place) => place > top + 1) ?? bottom;
-    tops.push(best);
-    top = best;
+  const start = Math.min(Infinity, ...notes.map(({ from }) => from));
+  layout.end = Math.max(1, ...items.filter((item) => item.y < start && (item.kind !== "text" || item.text.trim())).map(({ y, height }) => y + height), ...forced.filter((place) => place < start));
+  if (notes.length) layout.end = Math.min(layout.end, start);
+  const pages = paginate(layout, sheet);
+  for (const { items: own, down, top, anchor, behind } of loose) {
+    const page = pages.find((parts) => parts.some(({ from, to }) => from <= anchor + 1 && to > anchor + 1)) ?? pages.at(-1)!;
+    const part: Part = { from: top, to: top, at: top, left: 0, items: own.map((item) => moved(item, down)) };
+    if (behind) page.unshift(part); else page.push(part);
   }
-  return [...tops, end];
+  return { pages, marks, items, links, headings, scripts: fontsFor(page.body.textContent!).map(({ file }) => file).concat("DejaVuSans.ttf"), title: page.title };
 }
-

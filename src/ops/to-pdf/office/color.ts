@@ -1,0 +1,48 @@
+import { attr, kid, kids, number } from "./dom";
+
+export type Theme = Record<string, string>; // the colors of a document by name, as RRGGBB
+
+export function themeOf(root: Element | undefined): Theme {
+  const theme: Theme = {};
+  for (const color of kids(kid(root, "themeElements", "clrScheme"))) theme[color.localName] = attr(color.firstElementChild, "lastClr") ?? attr(color.firstElementChild, "val") ?? "000000";
+  return { ...theme, bg1: theme.lt1 ?? "FFFFFF", tx1: theme.dk1 ?? "000000", bg2: theme.lt2 ?? "FFFFFF", tx2: theme.dk2 ?? "000000" };
+}
+
+const parts = (hex: string): number[] => [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+const hex = (values: number[]): string => values.map((value) => Math.round(Math.min(255, Math.max(0, value))).toString(16).padStart(2, "0")).join("");
+
+/** Change the lightness of a color, in hue, saturation and lightness. */
+export function lighten(color: string, change: (lightness: number) => number): string {
+  const [red, green, blue] = parts(color).map((value) => value / 255) as [number, number, number];
+  const [high, low] = [Math.max(red, green, blue), Math.min(red, green, blue)];
+  const light = (high + low) / 2;
+  const range = high - low;
+  const saturation = range === 0 ? 0 : range / (1 - Math.abs(2 * light - 1));
+  const hue = range === 0 ? 0 : high === red ? ((green - blue) / range + 6) % 6 : high === green ? (blue - red) / range + 2 : (red - green) / range + 4;
+  const next = Math.min(1, Math.max(0, change(light)));
+  const chroma = (1 - Math.abs(2 * next - 1)) * saturation;
+  const second = chroma * (1 - Math.abs((hue % 2) - 1));
+  const base = next - chroma / 2;
+  return hex([[chroma, second, 0], [second, chroma, 0], [0, chroma, second], [0, second, chroma], [second, 0, chroma], [chroma, 0, second]][Math.floor(hue)]!.map((value) => (value + base) * 255));
+}
+
+/** The tint of Excel: lighter when positive, darker when negative. */
+export const tinted = (color: string, tint: number): string => lighten(color, (light) => (tint < 0 ? light * (1 + tint) : light * (1 - tint) + tint));
+
+/** The color inside a fill or a line of a drawing, for CSS. */
+export function drawnColor(holder: Element | undefined, theme: Theme): string | undefined {
+  const color = kids(holder).find(({ localName }) => localName.endsWith("Clr"));
+  if (!color) return undefined;
+  const value = attr(color, "val") ?? "";
+  let found = color.localName === "schemeClr" ? theme[value] ?? "000000" : color.localName === "sysClr" ? attr(color, "lastClr") ?? "000000" : color.localName === "srgbClr" ? value : "808080";
+  let opacity = 1;
+  for (const change of kids(color)) {
+    const amount = number(attr(change, "val")) / 100000;
+    if (change.localName === "lumMod") found = lighten(found, (light) => light * amount);
+    if (change.localName === "lumOff") found = lighten(found, (light) => light + amount);
+    if (change.localName === "shade") found = hex(parts(found).map((part) => part * amount));
+    if (change.localName === "tint") found = hex(parts(found).map((part) => 255 - (255 - part) * amount));
+    if (change.localName === "alpha") opacity = amount;
+  }
+  return opacity === 1 ? `#${found}` : `rgba(${parts(found).join(",")},${opacity})`;
+}

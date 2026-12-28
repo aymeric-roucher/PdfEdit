@@ -1,0 +1,62 @@
+import { buildPresentation, parseZip, RECOMMENDED_ZIP_LIMITS, renderSlide } from "@aiden0z/pptx-renderer";
+import * as echarts from "echarts/core";
+import { SVGRenderer } from "echarts/renderers";
+import { layOut, type Scene } from "../../../engine/html";
+import { UserError, type InputFile } from "../../../types";
+import { Package } from "./dom";
+import { pageOf } from "./flow";
+
+/** Lay out a PowerPoint presentation, a page for each slide. */
+export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
+  const pack = new Package(file); // says when the file is protected or damaged
+  const presentation = buildPresentation(await parseZip(file.bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS));
+  const shown = presentation.slides.filter(({ hidden }) => !hidden);
+  if (!shown.length) throw new UserError(`${file.name} has no slide to show.`);
+  const { width, height } = presentation;
+  const notes = new Set<string>();
+  if (shown.length < presentation.slides.length) notes.add("Hidden slides are left out.");
+  if (pack.has(/vbaproject\.bin$/)) notes.add("The macros are left out.");
+  if (pack.has(/media\/[^/]+\.(mp4|m4v|mov|avi|wmv|mp3|wav|m4a|wma)$/)) notes.add("Films and sounds are shown as their picture.");
+  if (pack.has(/media\/[^/]+\.(emf|wmf)$/)) notes.add("Some pictures in an old Windows format (WMF or EMF) may be missing.");
+
+  echarts.use([SVGRenderer]);
+  const stage = document.createElement("div");
+  stage.style.cssText = `position:fixed;left:-20000px;top:0;width:${width}px;height:${height}px`;
+  stage.setAttribute("aria-hidden", "true");
+  document.body.append(stage);
+  const handles = [];
+  const bodies: string[] = [];
+  const headings: Scene["headings"] = [];
+  for (const [index, slide] of shown.entries()) {
+    const charts = new Set<echarts.EChartsType>();
+    const handle = renderSlide(presentation, slide, { externalMedia: "block", pdfjs: false, chartInstances: charts, onNodeError: () => notes.add(`Something on slide ${slide.index + 1} could not be shown.`) });
+    handles.push(handle);
+    stage.replaceChildren(handle.element);
+    await handle.ready;
+    for (const chart of charts) {
+      // Drawn anew as lines and letters instead of dots.
+      const holder = document.createElement("div");
+      const drawing = echarts.init(holder, null, { renderer: "svg", width: chart.getWidth(), height: chart.getHeight() });
+      drawing.setOption({ ...chart.getOption(), animation: false });
+      drawing.getZr().flush();
+      chart.getDom().replaceChildren(holder.querySelector("svg")!.cloneNode(true));
+      drawing.dispose();
+    }
+    for (const canvas of handle.element.querySelectorAll("canvas")) {
+      const image = document.createElement("img");
+      image.src = canvas.toDataURL();
+      image.style.cssText = canvas.style.cssText;
+      image.style.width ||= `${canvas.width}px`;
+      image.style.height ||= `${canvas.height}px`;
+      canvas.replaceWith(image);
+    }
+    bodies.push(`<div style="position:relative;width:${width}px;height:${height}px;overflow:hidden;${index ? "break-before:page" : ""}">${handle.element.outerHTML}</div>`);
+    const title = slide.nodes.find((node) => /^(title|ctrTitle)$/.test(node.placeholder?.type ?? ""));
+    const words = title && "textBody" in title ? title.textBody?.paragraphs.map(({ runs }) => runs.map(({ text }) => text).join("")).join(" ").trim() : "";
+    headings.push({ title: words || `Slide ${slide.index + 1}`, level: 1, y: index * height });
+  }
+  const scene = await layOut(pageOf(bodies.join("")), { width: width * 0.75, height: height * 0.75, margin: 0, exact: true });
+  for (const handle of handles) handle.dispose();
+  stage.remove();
+  return { scenes: [{ ...scene, headings }], notes: [...notes] };
+}

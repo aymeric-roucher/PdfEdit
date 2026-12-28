@@ -33,7 +33,7 @@
     "dicom-parser": "^1.8.21",
     "djvujs-dist": "^0.5.4",
     "docx": "^9.21.0",
-    "docx-preview": "^0.4.1",
+    "echarts": "^6.1.0",
     "exceljs": "^4.4.0",
     "fflate": "^0.8.4",
     "gifenc": "^1.0.3",

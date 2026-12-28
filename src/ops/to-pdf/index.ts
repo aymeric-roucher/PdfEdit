@@ -5,6 +5,7 @@ import { inWorker } from "../../engine/client";
 import { layOut, type Scene } from "../../engine/html";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../../types";
 import { extension } from "../../ui/files";
+import type { Flow } from "./office/flow";
 import type { Web } from "./web";
 
 type Engine = Remote<EngineApi>;
@@ -23,6 +24,17 @@ const WEB: Record<string, (file: InputFile, options: Options, api: Engine) => Pr
   ".fb2": async (file, options) => (await web()).fictionBook(file, options),
   ".chm": async (file, options, api) => (await web()).help(file, options, (archive) => api.unpack(archive)),
 };
+/** The Office documents, read here and laid out by the browser. */
+const OFFICE: Record<string, (file: InputFile) => Promise<{ scenes: Scene[]; notes: string[] }>> = {
+  ...every([".docx", ".docm", ".dotx", ".dotm"], async (file) => flowing((await import("./office/docx")).docx(file))),
+  ...every([".xlsx", ".xlsm", ".xltx", ".xls", ".xlsb", ".ods", ".fods", ".ots", ".numbers"], async (file) => flowing(await (await import("./office/sheets")).sheets(file))),
+  ...every([".pptx", ".ppsx", ".pptm", ".potx", ".ppsm"], async (file) => (await import("./office/slides")).slides(file)),
+  ...every([".odt", ".ott", ".fodt"], async (file) => flowing((await import("./office/odf")).odt(file))),
+  ".rtf": async (file) => flowing((await import("./office/rtf")).rtf(file)),
+  ...every([".odp", ".otp", ".fodp", ".odg", ".fodg"], async (file) => (await import("./office/odf")).odp(file)),
+};
+const flowing = async (flow: Flow): Promise<{ scenes: Scene[]; notes: string[] }> => ({ scenes: await (await import("./office/flow")).flowScenes(flow), notes: flow.notes });
+
 /** The files that MuPDF, Ghostscript and others draw in a worker. */
 const DRAWN = [
   ".pdf", ".jpg", ".jpeg", ".jfif", ".png", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".svg", ".psd", ".epub",
@@ -46,6 +58,12 @@ async function drawWeb({ pages, paper }: Web, api: Engine): Promise<Uint8Array> 
 async function convert(file: InputFile, options: Options, api: Engine, notes: string[]): Promise<Uint8Array> {
   const kind = extension(file.name);
   if (DRAWN.includes(kind)) return api.toPdf(file, options);
+  const office = OFFICE[kind];
+  if (office) {
+    const { scenes, notes: own } = await office(file);
+    notes.push(...own);
+    return api.drawScenes(scenes);
+  }
   const read = WEB[kind];
   if (!read) throw new UserError(`${file.name} cannot be turned into PDF: ${kind ? `${kind} files are` : "a file without an extension is"} not known here.`);
   const made = await read(file, options, api);
@@ -65,7 +83,7 @@ async function join(pdfs: OutputFile[], name: string, api: Engine, outline: bool
 async function archive(file: InputFile, options: Options, api: Engine, notes: string[]): Promise<OutputFile> {
   const inside = Object.entries(unzipSync(file.bytes)).map(([name, bytes]) => ({ name, bytes }))
     .filter(({ name }) => !name.endsWith("/") && !/(^|\/)(\.|__MACOSX|Thumbs\.db)/i.test(name)).sort((one, other) => one.name.localeCompare(other.name, undefined, { numeric: true }));
-  const known = inside.filter(({ name }) => DRAWN.includes(extension(name)) || extension(name) in WEB);
+  const known = inside.filter(({ name }) => [...DRAWN, ...Object.keys(WEB), ...Object.keys(OFFICE)].includes(extension(name)));
   const others = inside.filter((one) => !known.includes(one));
   if (!known.length) throw new UserError(`${file.name} has no file that can be turned into PDF.`);
   if (others.length) notes.push(`Left out, since they cannot be turned into PDF here: ${others.map(({ name }) => name).join(", ")}.`);

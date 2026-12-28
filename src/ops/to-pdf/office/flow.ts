@@ -1,0 +1,101 @@
+import { FAMILIES, familyOf, layOut, marginsOf, type Paper, type Scene } from "../../../engine/html";
+
+/** What is written at the top or bottom of the pages, by kind of page. What is `loose` is placed on the sheet. */
+export type Running = Partial<Record<"first" | "even" | "default", { html: string; loose: string }>>;
+/** A part of a document whose pages are alike. */
+export interface Section {
+  body: string;
+  paper: Paper;
+  header: Running;
+  footer: Running;
+  headerAt: number; // from the edge of the sheet, in points
+  footerAt: number;
+  titlePage: boolean; // the first page has its own header
+  firstPage?: number; // the number of its first page, when it does not follow
+  numbers?: string; // how pages are numbered
+  heading?: string; // its name in the outline
+}
+/** A document of flowing text, as Word, OpenDocument and RTF have. Footnotes are `data-note` boxes after the body, called by `data-call`. */
+export interface Flow { sections: Section[]; evenAndOdd: boolean; title: string; notes: string[] }
+
+export const escape = (text: string): string => text.replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]!);
+
+const STYLE = `
+  body { font: 10pt "Times New Roman"; color: #000; overflow-wrap: break-word; }
+  .p { white-space: pre-wrap; } h1, h2, h3, h4, h5, h6 { margin: 0; font-size: inherit; font-weight: inherit; white-space: pre-wrap; }
+  table { border-collapse: collapse; border-spacing: 0; } td { padding: 0; vertical-align: top; text-align: start; font-weight: normal; }
+  a { color: inherit; text-decoration: none; } img, svg { max-width: none; } sup, sub { line-height: 0; }
+  .pdf-tab { display: inline-block; white-space: pre; height: 1em; line-height: 1em; vertical-align: baseline; }`;
+
+export const pageOf = (body: string, title = ""): string => `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
+
+/** The fields that change with the page are written as these marks, then filled. */
+export const PAGE = "\ue000";
+export const PAGES = "\ue001";
+
+export const letters = (number: number): string => (number > 0 ? String.fromCharCode(97 + ((number - 1) % 26)).repeat(Math.ceil(number / 26)) : "");
+export const roman = (number: number): string => {
+  let rest = number;
+  return ([["m", 1000], ["cm", 900], ["d", 500], ["cd", 400], ["c", 100], ["xc", 90], ["l", 50], ["xl", 40], ["x", 10], ["ix", 9], ["v", 5], ["iv", 4], ["i", 1]] as const)
+    .map(([letter, value]) => { const times = Math.floor(rest / value); rest -= times * value; return letter.repeat(times); }).join("");
+};
+/** A number written as Word names its formats. */
+export function numbered(number: number, format = "decimal"): string {
+  if (format === "none") return "";
+  if (format === "lowerLetter") return letters(number);
+  if (format === "upperLetter") return letters(number).toUpperCase();
+  if (format === "lowerRoman") return roman(number);
+  if (format === "upperRoman") return roman(number).toUpperCase();
+  if (format === "decimalZero") return String(number).padStart(2, "0");
+  if (format === "ordinal") return `${number}.`;
+  return String(number);
+}
+
+/** The height of lines that are `times` as high as the font asks. */
+export const lineHeight = (times: number, font: string): string => (Math.abs(times - 1) < 0.01 ? "normal" : (times * FAMILIES[familyOf(font)].line).toFixed(3));
+
+/** Lay out the body, then the headers and footers, that need to know how many pages there are. */
+export async function flowScenes({ sections, evenAndOdd, title }: Flow): Promise<Scene[]> {
+  type Sides = { html: string; loose: string }[]; // top and bottom
+  const none = { html: "", loose: "" };
+  const running = (section: Section, index: number, number: number): Sides => {
+    const kind = section.titlePage && index === 0 ? "first" : evenAndOdd && number % 2 === 0 ? "even" : "default";
+    return [section.header[kind] ?? none, section.footer[kind] ?? none];
+  };
+  const sheets = (section: Section, contents: Sides[]): Promise<Scene> => {
+    const { width, height } = section.paper;
+    const [, right, , left] = marginsOf(section.paper);
+    const place = `position:absolute;left:${left}pt;width:${width - left - right}pt`;
+    return layOut(pageOf(contents.map(([top, bottom], index) => `<div style="position:relative;height:${height}pt;overflow:hidden;${index ? "break-before:page" : ""}">
+      ${top!.loose}${bottom!.loose}<div data-mark="top${index}" style="${place};top:${section.headerAt}pt">${top!.html}</div><div data-mark="bottom${index}" style="${place};bottom:${section.footerAt}pt">${bottom!.html}</div></div>`).join("")), { width, height, margin: 0, exact: true });
+  };
+  const scenes: Scene[] = [];
+  for (const section of sections) {
+    // A header higher than the margin pushes the text down, and a footer pushes it up.
+    const kinds = [...new Set([section.titlePage ? "first" : "default", "default", ...(evenAndOdd ? ["even"] : [])])] as (keyof Running)[];
+    const contents = kinds.map((kind): Sides => [section.header[kind] ?? none, section.footer[kind] ?? none]);
+    const used = contents.flat().some(({ html, loose }) => html || loose);
+    if (used) {
+      const { marks } = await sheets(section, contents);
+      const [top, right, bottom, left] = marginsOf(section.paper);
+      const height = (name: string): number => Math.max(...kinds.map((_, index) => marks[`${name}${index}`]!.height * 0.75));
+      section.paper = { ...section.paper, margins: [Math.max(top, section.headerAt + height("top")), right, Math.max(bottom, section.footerAt + height("bottom")), left] };
+    }
+    const scene = await layOut(pageOf(section.body, title), section.paper);
+    if (section.heading) scene.headings = [{ title: section.heading, level: 1, y: 0 }];
+    scenes.push(scene);
+  }
+  const total = scenes.reduce((sum, { pages }) => sum + pages.length, 0);
+  let number = 0;
+  for (const [at, section] of sections.entries()) {
+    const scene = scenes[at]!;
+    if (section.firstPage !== undefined) number = section.firstPage - 1;
+    const contents = scene.pages.map((_, index): Sides => {
+      number++;
+      const fill = (text: string): string => text.replaceAll(PAGE, numbered(number, section.numbers)).replaceAll(PAGES, String(total));
+      return running(section, index, number).map(({ html, loose }) => ({ html: fill(html), loose: fill(loose) }));
+    });
+    if (contents.flat().some(({ html, loose }) => html || loose)) scene.under = await sheets(section, contents);
+  }
+  return scenes;
+}

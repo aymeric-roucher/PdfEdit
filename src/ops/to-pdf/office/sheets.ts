@@ -1,0 +1,313 @@
+import type { Paper } from "../../../engine/html";
+import { UserError, type InputFile } from "../../../types";
+import { extension } from "../../../ui/files";
+import { chart, type Values } from "./chart";
+import { themeOf, tinted, type Theme } from "./color";
+import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
+import { escape, type Flow, type Section } from "./flow";
+
+interface Look { css: string; font: string; size: number; wrap: boolean; align?: string; turn: number }
+interface Drawn { html: string; row: number; column: number; x: number; y: number; width: number; height: number }
+/** What the values do not tell: how cells look, and how the sheet is printed. */
+interface Looks {
+  cell(row: number, column: number): Look | undefined;
+  widths: Map<number, number>; // in points
+  heights: Map<number, number>;
+  usualWidth: number;
+  usualHeight: number;
+  hiddenColumns: Set<number>;
+  hiddenRows: Set<number>;
+  drawings: Drawn[];
+  landscape?: boolean;
+  paper?: [number, number];
+  scale?: number;
+  gridlines: boolean;
+  right: boolean;
+  breaks: Set<number>; // a page starts at these rows
+}
+
+const PLAIN: Look = { css: "", font: "Calibri", size: 11, wrap: false, turn: 0 };
+const SIZES: Record<string, [number, number]> = { 1: [612, 792], 3: [792, 1224], 5: [612, 1008], 8: [841.89, 1190.55], 9: [595.28, 841.89], 11: [419.53, 595.28] };
+const usualPaper = (): [number, number] => (/-(US|CA|MX|PH)$/.test(navigator.language) ? [612, 792] : [595.28, 841.89]);
+/** The width of a column is told in digits of the usual font. */
+const digits = (width: number): number => Math.trunc(width * 7 + 5) * 0.75;
+
+/** The looks of an .xlsx or .xlsm file, read from its XML. */
+function readLooks(file: InputFile, notes: Set<string>, values: Values): Map<string, Looks> {
+  const pack = new Package(file);
+  const main = [...pack.links("").values()].find(({ type }) => type === "officeDocument")!.target;
+  const [book, links] = [pack.xml(main)!, pack.links(main)];
+  const part = (type: string): Element | undefined => { const found = [...links.values()].find((link) => link.type === type); return found && pack.xml(found.target); };
+  const theme = themeOf(part("theme"));
+  const styles = part("styles");
+  const palette = kids(kid(styles, "colors", "indexedColors"), "rgbColor").map((color) => attr(color, "rgb")!.slice(-6));
+  const colorOf = (color: Element | undefined): string | undefined => {
+    if (!color) return undefined;
+    const [rgb, themed, indexed] = [attr(color, "rgb"), attr(color, "theme"), attr(color, "indexed")];
+    const base = rgb ? rgb.slice(-6) : themed ? theme[["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"][Number(themed)]!] : indexed ? (palette[Number(indexed)] ?? INDEXED[Number(indexed)]) : undefined;
+    return base && `#${tinted(base, number(attr(color, "tint")))}`;
+  };
+  const fontCss = (font: Element | undefined): string[] => {
+    const css: string[] = [];
+    const on = (name: string): boolean => { const found = kid(font, name); return found !== undefined && !/^(0|false|none)$/.test(attr(found, "val") ?? "1"); };
+    if (kid(font, "b")) css.push(`font-weight:${on("b") ? 700 : 400}`);
+    if (on("i")) css.push("font-style:italic");
+    const lines = [on("u") && "underline", on("strike") && "line-through"].filter(Boolean);
+    if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
+    const color = colorOf(kid(font, "color"));
+    if (color) css.push(`color:${color}`);
+    return css;
+  };
+  const fillCss = (fill: Element | undefined): string[] => {
+    const pattern = kid(fill, "patternFill");
+    const kind = attr(pattern, "patternType");
+    // In the formats that depend on values, a plain fill has its color behind.
+    const color = kid(fill, "gradientFill") ? colorOf(kid(fill, "gradientFill", "stop", "color")) : kind === "none" ? undefined : colorOf(kind === "solid" ? kid(pattern, "fgColor") ?? kid(pattern, "bgColor") : kid(pattern, "bgColor") ?? kid(pattern, "fgColor"));
+    return color ? [`background:${color}`] : [];
+  };
+  const borderCss = (border: Element | undefined): string[] => ["left", "right", "top", "bottom"].flatMap((side) => {
+    const found = kid(border, side) ?? kid(border, side === "left" ? "start" : "end");
+    const kind = attr(found, "style");
+    if (!kind || kind === "none" || !found) return [];
+    const width = /thick|double/.test(kind) ? 2 : /medium/i.test(kind) ? 1.5 : kind === "hair" ? 0.4 : 0.75;
+    return [`border-${side}:${width}pt ${kind === "double" ? "double" : /dash/i.test(kind) ? "dashed" : kind === "dotted" ? "dotted" : "solid"} ${colorOf(kid(found, "color")) ?? "#000"}`];
+  });
+  const [fonts, fills, borders] = ["fonts", "fills", "borders"].map((name) => kids(kid(styles, name))) as [Element[], Element[], Element[]];
+  const looks = kids(kid(styles, "cellXfs"), "xf").map((format): Look => {
+    const font = fonts[number(attr(format, "fontId"))];
+    const place = kid(format, "alignment");
+    const align = attr(place, "horizontal");
+    const turn = number(attr(place, "textRotation"));
+    const css = [...fontCss(font), ...fillCss(fills[number(attr(format, "fillId"))]), ...borderCss(borders[number(attr(format, "borderId"))])];
+    css.push(`vertical-align:${{ top: "top", center: "middle", justify: "top" }[attr(place, "vertical") ?? ""] ?? "bottom"}`);
+    if (number(attr(place, "indent"))) css.push(`padding-${align === "right" ? "right" : "left"}:${2 + number(attr(place, "indent")) * 7}pt`);
+    const wrap = /^(1|true)$/.test(attr(place, "wrapText") ?? "") || align === "justify";
+    return { css: css.join(";"), font: attr(kid(font, "name"), "val") ?? "Calibri", size: number(attr(kid(font, "sz"), "val")) || 11, wrap, turn: turn > 90 && turn !== 255 ? 90 - turn : turn === 255 ? 0 : turn, ...(align && align !== "general" && { align: { centerContinuous: "center", distributed: "center", fill: "left" }[align] ?? align }) };
+  });
+  const tables = new Map<string, Looks>();
+  for (const sheet of kids(kid(book, "sheets"), "sheet")) {
+    const target = links.get(attr(sheet, "id")!)!.target;
+    const root = pack.xml(target)!;
+    if (root.localName !== "worksheet") continue;
+    const own = pack.links(target);
+    const cells = new Map<string, Look>();
+    const [widths, heights, hiddenColumns, hiddenRows, columnLooks, rowLooks] = [new Map<number, number>(), new Map<number, number>(), new Set<number>(), new Set<number>(), new Map<number, Look>(), new Map<number, Look>()];
+    for (const column of kids(kid(root, "cols"), "col")) for (let at = number(attr(column, "min")); at <= Math.min(number(attr(column, "max")), 2000); at++) {
+      if (attr(column, "width")) widths.set(at, digits(number(attr(column, "width"))));
+      if (/^(1|true)$/.test(attr(column, "hidden") ?? "")) hiddenColumns.add(at);
+      if (attr(column, "style")) columnLooks.set(at, looks[number(attr(column, "style"))]!);
+    }
+    let rowAt = 0;
+    for (const row of kids(kid(root, "sheetData"), "row")) {
+      rowAt = number(attr(row, "r")) || rowAt + 1;
+      if (attr(row, "ht")) heights.set(rowAt, number(attr(row, "ht")));
+      if (/^(1|true)$/.test(attr(row, "hidden") ?? "")) hiddenRows.add(rowAt);
+      if (/^(1|true)$/.test(attr(row, "customFormat") ?? "")) rowLooks.set(rowAt, looks[number(attr(row, "s"))]!);
+      let columnAt = 0;
+      for (const cell of kids(row, "c")) {
+        const letters = /^[A-Z]+/.exec(attr(cell, "r") ?? "")?.[0];
+        columnAt = letters ? [...letters].reduce((sum, letter) => sum * 26 + letter.charCodeAt(0) - 64, 0) : columnAt + 1;
+        const look = looks[number(attr(cell, "s"))];
+        if (look) cells.set(`${rowAt} ${columnAt}`, look);
+      }
+    }
+    if (kids(root, "conditionalFormatting").length) notes.add("Colors that depend on the value of cells are not shown.");
+    const [format, setup] = [kid(root, "sheetFormatPr"), kid(root, "pageSetup")];
+    const view = kid(root, "sheetViews", "sheetView");
+    const drawingLink = own.get(attr(kid(root, "drawing"), "id") ?? "")?.target;
+    const fits = /^(1|true)$/.test(attr(kid(root, "sheetPr", "pageSetUpPr"), "fitToPage") ?? "");
+    tables.set(attr(sheet, "name")!, {
+      cell: (row, column) => cells.get(`${row} ${column}`) ?? rowLooks.get(row) ?? columnLooks.get(column) ?? looks[0],
+      widths, heights, hiddenColumns, hiddenRows, usualWidth: digits(number(attr(format, "defaultColWidth")) || number(attr(format, "baseColWidth") ?? "8") + 0.43), usualHeight: number(attr(format, "defaultRowHeight")) || 15,
+      drawings: drawingLink ? readDrawings(pack, drawingLink, theme, notes, values) : [],
+      ...(attr(setup, "orientation") && { landscape: attr(setup, "orientation") === "landscape" }), ...(SIZES[attr(setup, "paperSize") ?? ""] && { paper: SIZES[attr(setup, "paperSize")!]! }),
+      ...(attr(setup, "scale") && !fits && { scale: number(attr(setup, "scale")) / 100 }),
+      gridlines: /^(1|true)$/.test(attr(kid(root, "printOptions"), "gridLines") ?? ""), right: /^(1|true)$/.test(attr(view, "rightToLeft") ?? ""),
+      breaks: new Set(kids(kid(root, "rowBreaks"), "brk").map((one) => number(attr(one, "id")) + 1)),
+    });
+  }
+  return tables;
+}
+
+/** The pictures and charts over the cells. */
+function readDrawings(pack: Package, name: string, theme: Theme, notes: Set<string>, values: Values): Drawn[] {
+  const links = pack.links(name);
+  const points = (element: Element | undefined): number => number(element?.textContent ?? "0") / 12700;
+  return kids(pack.xml(name)).flatMap((holder): Drawn[] => {
+    const [from, to] = [kid(holder, "from"), kid(holder, "to")];
+    const place = { row: number(kid(from, "row")?.textContent ?? "0") + 1, column: number(kid(from, "col")?.textContent ?? "0") + 1, x: points(kid(from, "colOff")), y: points(kid(from, "rowOff")) };
+    const size = kid(holder, "ext");
+    // The end is told as a cell: its place is found once the widths are known.
+    const end = to ? { width: -(number(kid(to, "col")!.textContent!) + 1), height: -(number(kid(to, "row")!.textContent!) + 1) } : { width: number(attr(size, "cx")) / 12700, height: number(attr(size, "cy")) / 12700 };
+    const picture = kid(holder, "pic");
+    if (picture) {
+      const target = links.get(attr(kid(picture, "blipFill", "blip"), "embed") ?? "")?.target;
+      const bytes = target && pack.bytes(target);
+      const url = bytes && pictureUrl(target, bytes);
+      if (url) return [{ html: `<img src="${url}" style="width:100%;height:100%;display:block">`, ...place, ...end }];
+      notes.add("A picture in an old format is not shown.");
+      return [];
+    }
+    const drawn = kid(holder, "graphicFrame", "graphic", "graphicData", "chart");
+    if (drawn) return [{ html: `chart:${links.get(attr(drawn, "id")!)!.target}`, ...place, ...end }];
+    if (holder.localName.endsWith("Anchor")) notes.add("Shapes drawn over the cells are not shown.");
+    return [];
+  }).map((one) => (one.html.startsWith("chart:") ? { ...one, html: chart(pack.xml(one.html.slice(6))!, 480, 288, theme, values) ?? (notes.add("A chart of a rare kind is not shown."), "") } : one));
+}
+
+const INDEXED = "000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333".split(" ");
+
+/** Read a workbook as pages: a section for each sheet, with its values as the program shows them. */
+export async function sheets(file: InputFile): Promise<Flow> {
+  const { read, utils, set_cptable } = await import("xlsx");
+  set_cptable(await import("xlsx/dist/cpexcel.full.mjs")); // the letters of old files
+  const notes = new Set<string>();
+  let book;
+  try {
+    book = read(file.bytes, { cellStyles: true, cellNF: true, cellDates: false });
+  } catch (error) {
+    if (error instanceof Error && /password|encrypt/i.test(error.message)) throw new UserError(`${file.name} is protected with a password. Open it, take the password off, then save it again.`);
+    throw error;
+  }
+  /** The values that a chart takes from the sheets, such as 'My sales'!$B$2:$B$9. */
+  const cells = (reference: string): (string | undefined)[] => {
+    const [, name, area] = /^\(?'?(.*?)'?!([^,!]+)/.exec(reference) ?? [];
+    const sheet = book.Sheets[name?.replaceAll("''", "'") ?? ""];
+    if (!sheet || !area) return [];
+    const { s, e } = utils.decode_range(area.replaceAll("$", ""));
+    return Array.from({ length: Math.min(5000, (e.r - s.r + 1) * (e.c - s.c + 1)) }, (_, at) => { const wide = e.c - s.c + 1; const cell = sheet[utils.encode_cell({ r: s.r + Math.floor(at / wide), c: s.c + (at % wide) })]; return cell?.v === undefined ? undefined : String(cell.v); });
+  };
+  const looks = /^\.xls[mx]$|^\.xlt[mx]$/.test(extension(file.name)) && file.bytes[0] === 0x50 ? readLooks(file, notes, cells) : new Map<string, Looks>();
+  if (!looks.size) notes.add("Only the values, widths and merged cells of this format are read: fonts, colors and borders are left out.");
+  const sections: Section[] = [];
+  const context = document.createElement("canvas").getContext("2d")!;
+  const defined = (name: string, index: number): string | undefined => book.Workbook?.Names?.find((one) => one.Name === `_xlnm.${name}` && one.Sheet === index)?.Ref;
+
+  for (const [index, name] of book.SheetNames.entries()) {
+    const sheet = book.Sheets[name]!;
+    if (book.Workbook?.Sheets?.[index]?.Hidden) { notes.add("Hidden sheets are left out."); continue; }
+    if (!sheet["!ref"] && !looks.get(name)?.drawings.length) continue;
+    const own: Looks = looks.get(name) ?? {
+      cell: () => undefined, drawings: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
+      widths: new Map((sheet["!cols"] ?? []).flatMap((column, at) => (column?.wpx ? [[at + 1, column.wpx * 0.75] as [number, number]] : []))),
+      hiddenColumns: new Set((sheet["!cols"] ?? []).flatMap((column, at) => (column?.hidden ? [at + 1] : []))), hiddenRows: new Set((sheet["!rows"] ?? []).flatMap((row, at) => (row?.hidden ? [at + 1] : []))),
+    };
+    const whole = utils.decode_range(sheet["!ref"] ?? "A1");
+    const area = defined("Print_Area", index)?.split(",").map((one) => utils.decode_range(one.replace(/^.*!/, "").replace(/\$/g, "")))[0];
+    const range = area ?? whole;
+    // Without a print area, the empty rows and columns around the values are left out.
+    if (!area) {
+      const used = Object.keys(sheet).filter((key) => key[0] !== "!" && (sheet[key].w ?? sheet[key].v) !== undefined && String(sheet[key].w ?? sheet[key].v) !== "").map((key) => utils.decode_cell(key));
+      const merges = sheet["!merges"] ?? [];
+      const styled = (row: number, column: number): boolean => /background|border/.test(own.cell(row + 1, column + 1)?.css ?? "");
+      let [lastRow, lastColumn] = [0, 0];
+      for (const { r, c } of used) [lastRow, lastColumn] = [Math.max(lastRow, r), Math.max(lastColumn, c)];
+      for (const { s, e } of merges) if (s.r <= lastRow && s.c <= lastColumn) [lastRow, lastColumn] = [Math.max(lastRow, e.r), Math.max(lastColumn, e.c)];
+      while (lastColumn < Math.min(whole.e.c, lastColumn + 1) && styled(used[0]?.r ?? 0, lastColumn + 1)) lastColumn++;
+      range.s = { r: 0, c: 0 };
+      range.e = { r: lastRow, c: lastColumn };
+    }
+    const columns = Array.from({ length: range.e.c - range.s.c + 1 }, (_, at) => range.s.c + at).filter((column) => !own.hiddenColumns.has(column + 1));
+    const rows = Array.from({ length: range.e.r - range.s.r + 1 }, (_, at) => range.s.r + at).filter((row) => !own.hiddenRows.has(row + 1));
+    const widthOf = (column: number): number => own.widths.get(column + 1) ?? own.usualWidth;
+    const heightOf = (row: number): number => own.heights.get(row + 1) ?? own.usualHeight;
+
+    // Formats without widths get columns as wide as what they hold.
+    const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; return cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); };
+    if (!own.widths.size) {
+      context.font = "11px Calibri, Carlito, sans-serif";
+      for (const column of columns) own.widths.set(column + 1, Math.min(260, Math.max(36, ...rows.slice(0, 400).map((row) => context.measureText(textOf(row, column)).width * 1.08 + 8))));
+    }
+
+    const merged = new Map<string, { across: number; down: number } | undefined>();
+    for (const { s, e } of sheet["!merges"] ?? []) {
+      for (let row = s.r; row <= e.r; row++) for (let column = s.c; column <= e.c; column++) merged.set(`${row} ${column}`, undefined);
+      const [first, head] = [columns.find((column) => column >= s.c && column <= e.c), rows.find((row) => row >= s.r && row <= e.r)];
+      if (first !== undefined && head !== undefined) merged.set(`${head} ${first}`, { across: columns.filter((column) => column >= s.c && column <= e.c).length, down: rows.filter((row) => row >= s.r && row <= e.r).length });
+      if (first !== undefined && head !== undefined && (first !== s.c || head !== s.r)) sheet[utils.encode_cell({ r: head, c: first })] = sheet[utils.encode_cell(s)];
+    }
+
+    // The sheet lies on its side when it is wide. When it is wider still, it is made smaller, then cut between two columns.
+    const drawnEnd = Math.max(0, ...own.drawings.map((one) => (one.width < 0 ? -one.width : one.column + Math.ceil(one.width / own.usualWidth))));
+    if (!area) while (columns.length && columns.at(-1)! + 1 < drawnEnd) columns.push(columns.at(-1)! + 1);
+    const lowest = Math.max(0, ...own.drawings.map((one) => (one.height < 0 ? -one.height : one.row + Math.ceil(one.height / own.usualHeight))));
+    if (!area) while (rows.at(-1)! + 1 < lowest) rows.push(rows.at(-1)! + 1);
+    const total = columns.reduce((sum, column) => sum + widthOf(column), 0);
+    const [short, long] = own.paper ?? usualPaper();
+    const margin = 36;
+    const landscape = own.landscape ?? total > (short - 2 * margin) / 0.8;
+    const paper: Paper = { width: landscape ? long : short, height: landscape ? short : long, margin, exact: true };
+    const room = paper.width - 2 * margin;
+    const scale = Math.min(own.scale ?? 1, Math.max(own.scale ?? 0.55, room / total));
+    const groups: number[][] = [[]];
+    let filled = 0;
+    for (const column of columns) {
+      const width = Math.min(widthOf(column) * scale, room);
+      if (filled + width > room + 1 && groups.at(-1)!.length) { groups.push([]); filled = 0; }
+      groups.at(-1)!.push(column);
+      filled += width;
+    }
+
+    const titles = /\$?(\d+):\$?(\d+)$/.exec(defined("Print_Titles", index) ?? "");
+    const [titleFrom, titleTo] = titles ? [Number(titles[1]) - 1, Number(titles[2]) - 1] : [-1, -1];
+    const size = (points: number): string => `${Number((points * scale).toFixed(2))}pt`;
+    const tables = groups.map((group, groupAt) => {
+      const place = (row: number, column: number): { x: number; y: number } => ({ x: group.filter((one) => one < column).reduce((sum, one) => sum + widthOf(one), 0), y: rows.filter((one) => one < row).reduce((sum, one) => sum + heightOf(one), 0) });
+      const line = (row: number): string => {
+        let html = "";
+        for (const [at, column] of group.entries()) {
+          const key = `${row} ${column}`;
+          const joined = merged.get(key);
+          if (merged.has(key) && !joined) continue;
+          const cell = sheet[utils.encode_cell({ r: row, c: column })];
+          const look = own.cell(row + 1, column + 1) ?? PLAIN;
+          const text = textOf(row, column);
+          const across = Math.min(joined?.across ?? 1, group.length - at);
+          const css = [look.css.replace(/([\d.]+)pt/g, (_, points: string) => size(Number(points)))];
+          const align = look.align ?? (cell?.t === "n" ? "right" : cell?.t === "b" || cell?.t === "e" ? "center" : "start");
+          css.push(`text-align:${align}`, `font-family:'${look.font.replace(/['";<>]/g, "")}'`, `font-size:${size(look.size)}`);
+          if (own.gridlines && !/border/.test(look.css)) css.push("border:0.5pt solid #d4d4d4");
+          let inner = escape(text).replace(/\r?\n/g, "<br>");
+          const width = group.slice(at, at + across).reduce((sum, one) => sum + widthOf(one), 0);
+          if (text && !look.wrap && !look.turn) {
+            context.font = `${/font-weight:700/.test(look.css) ? "bold " : ""}${look.size}px '${look.font}', Carlito, Arial, sans-serif`;
+            const needed = Math.max(...text.split(/\r?\n/).map((one) => context.measureText(one).width)) + 4;
+            // Numbers never stick out. When they do not fit, their letters get smaller instead of the ##### of Excel.
+            if (needed > width && cell?.t === "n") inner = `<span style="font-size:${size((look.size * (width - 4)) / needed)}">${inner}</span>`;
+            else if (needed > width) {
+              // Text goes over the empty cells beside it, and stops at the next one that is filled.
+              let free = width;
+              for (let next = at + across; next < group.length && free < needed && !joined && textOf(row, group[next]!) === "" && !merged.has(`${row} ${group[next]!}`); next++) free += widthOf(group[next]!);
+              inner = `<div style="width:${size(width - 4)};overflow:visible;white-space:pre"><div style="overflow:hidden;width:${size(Math.min(needed, free) - 3)};${align === "right" ? `margin-left:${size(width - Math.min(needed, free))}` : align === "center" && free === width ? "" : ""}">${inner}</div></div>`;
+            }
+          }
+          if (look.turn && text) inner = `<div style="position:relative;height:${size(Math.min(150, text.length * look.size * 0.55 + 4))};width:${size(look.size * 1.3)};margin:auto"><div style="position:absolute;bottom:0;left:${size(look.size * 1.2)};white-space:pre;line-height:1;transform-origin:0 100%;transform:rotate(${-look.turn}deg)">${inner}</div></div>`;
+          const link = cell?.l?.Target;
+          if (link && /^(https?|mailto):/i.test(link)) inner = `<a href="${escape(link)}">${inner}</a>`;
+          html += `<td${across > 1 ? ` colspan="${across}"` : ""}${(joined?.down ?? 1) > 1 ? ` rowspan="${joined!.down}"` : ""} style="${css.join(";")};white-space:${look.wrap ? "pre-wrap" : "pre"}">${inner}</td>`;
+        }
+        return `<tr style="height:${size(heightOf(row))}${own.breaks.has(row + 1) && row > range.s.r ? ";break-before:page" : ""}">${html}</tr>`;
+      };
+      const head = rows.filter((row) => row >= titleFrom && row <= titleTo);
+      const before = rows.filter((row) => row < titleFrom);
+      const [first, rest] = head.length && before.length ? [before, rows.filter((row) => row > titleTo)] : [[], rows.filter((row) => !head.includes(row))];
+      const widths = `<colgroup>${group.map((column) => `<col style="width:${size(widthOf(column))}">`).join("")}</colgroup>`;
+      const table = (body: number[], heading: number[] = []): string => `<table style="table-layout:fixed;width:${size(group.reduce((sum, column) => sum + widthOf(column), 0))};${own.right ? "direction:rtl" : ""}">${widths}${heading.length ? `<thead>${heading.map(line).join("")}</thead>` : ""}<tbody>${body.map(line).join("")}</tbody></table>`;
+      const drawings = own.drawings.filter((one) => one.html && group.includes(one.column - 1)).map((one) => {
+        const at = place(one.row - 1, one.column - 1);
+        const [x, y] = [at.x + one.x, at.y + one.y];
+        const end = place(-one.height - 1, -one.width - 1);
+        const [width, height] = [one.width < 0 ? end.x - x : one.width, one.height < 0 ? end.y - y : one.height];
+        const inner = one.html.startsWith("<svg") ? one.html.replace(/width="[^"]*" height="[^"]*"/, `width="${size(width)}" height="${size(height)}" preserveAspectRatio="none"`) : one.html;
+        return `<div style="position:absolute;left:${size(x)};top:${size(y)};width:${size(width)};height:${size(height)}">${inner}</div>`;
+      }).join("");
+      const deep = Math.max(0, ...own.drawings.map((one) => (one.height < 0 ? place(-one.height - 1, 0).y : place(one.row - 1, 0).y + one.y + one.height)));
+      return `<div style="position:relative;${groupAt ? "break-before:page;" : ""}min-height:${size(deep)}">${first.length ? table(first) : ""}${table(rest, head)}${drawings}</div>`;
+    });
+    if (groups.length > 1) notes.add(`The sheet "${name}" is wider than a page: its columns go on over several pages.`);
+    sections.push({ body: `<style>td{padding:0 ${size(2)};line-height:1.15}</style>${tables.join("")}`, paper, header: {}, footer: {}, headerAt: 0, footerAt: 0, titlePage: false, heading: name });
+  }
+  if (!sections.length) throw new UserError(`${file.name} has nothing to print: its sheets are empty or hidden.`);
+  if (extension(file.name) === ".xlsm") notes.add("The macros are left out.");
+  return { sections, evenAndOdd: false, title: "", notes: [...notes] };
+}
