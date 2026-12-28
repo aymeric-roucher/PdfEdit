@@ -2,7 +2,7 @@ import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check
 import { useEffect, useRef, type ReactNode } from "react";
 import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
 import { useSaid } from "../../ui/live";
-import type { Editor, ToolName } from "./store";
+import { FILLING, type Editor, type ToolName } from "./store";
 
 interface Entry {
   tool: ToolName;
@@ -11,19 +11,29 @@ interface Entry {
   group: ToolName[]; // the tools that it stands for
 }
 
-const MARKERS: ToolName[] = ["highlight", "underline", "strike"], SHAPES: ToolName[] = ["rectangle", "ellipse", "line", "arrow"], FILLING: ToolName[] = ["fill", "check", "cross", "dot", "date"];
+const MARKERS: ToolName[] = ["highlight", "underline", "strike"], SHAPES: ToolName[] = ["rectangle", "ellipse", "line", "arrow"];
 const FORMS: ToolName[] = ["form-text", "form-check", "form-radio", "form-combo", "form-list", "form-date", "form-signature"];
 const MAIN: Entry[] = [
   { tool: "edit", name: "Edit", icon: MousePointer2, group: ["edit"] },
   { tool: "text", name: "Text", icon: Type, group: ["text"] },
   { tool: "image", name: "Image", icon: ImageIcon, group: ["image"] },
   { tool: "sign", name: "Sign", icon: Signature, group: ["sign", "place"] },
+  { tool: "date", name: "Date", icon: Calendar, group: ["date"] },
   { tool: "highlight", name: "Highlight", icon: Highlighter, group: MARKERS },
   { tool: "pen", name: "Draw", icon: PenLine, group: ["pen"] },
   { tool: "rectangle", name: "Shapes", icon: Shapes, group: SHAPES },
 ];
+/** The same bar while a form is filled. */
+const FORM: Entry[] = [
+  { tool: "fill", name: "Text", icon: Type, group: ["fill"] },
+  { tool: "check", name: "Check", icon: Check, group: ["check"] },
+  ...MAIN.filter(({ tool }) => tool === "date" || tool === "sign").reverse(),
+  { tool: "cross", name: "Cross", icon: X, group: ["cross"] },
+  { tool: "dot", name: "Dot", icon: CircleDot, group: ["dot"] },
+  { tool: "edit", name: "Edit", icon: MousePointer2, group: ["edit"] },
+];
 const MORE: Entry[] = [
-  { tool: "fill", name: "Check marks and dates", icon: CheckSquare, group: FILLING },
+  { tool: "fill", name: "Fill a form", icon: CheckSquare, group: [] },
   { tool: "cover", name: "Whiteout", icon: Eraser, group: ["cover"] },
   { tool: "note", name: "Note", icon: StickyNote, group: ["note"] },
   { tool: "stamp", name: "Stamp", icon: Stamp, group: ["stamp"] },
@@ -36,7 +46,7 @@ const MORE: Entry[] = [
 const keepFocus = (event: React.PointerEvent | React.MouseEvent) => event.preventDefault();
 
 export function ToolBar({ editor }: { editor: Editor }) {
-  const bar = useRef<HTMLElement>(null), { tool, panel } = editor, hidden = MORE.find(({ group }) => group.includes(tool));
+  const bar = useRef<HTMLElement>(null), { tool, panel, filling } = editor, hidden = MORE.find(({ group }) => group.includes(tool));
   useEffect(() => { bar.current!.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tool]); // on a phone the bar scrolls sideways
   const button = ({ tool: name, name: words, icon: Icon, group }: Entry) => (
     <button key={name} type="button" className="tool-button" aria-pressed={group.includes(tool)} onClick={() => editor.choose(name)}><Icon aria-hidden /><span>{words}</span></button>
@@ -44,8 +54,8 @@ export function ToolBar({ editor }: { editor: Editor }) {
   return (
     <nav ref={bar} className="tool-bar" aria-label="Tools">
       <div className="tool-strip">
-        {MAIN.map(button)}
-        {hidden && button(hidden.tool === "fill" ? { ...hidden, name: "Fill" } : hidden)}
+        {(filling ? FORM : MAIN).map(button)}
+        {hidden && button(hidden)}
       </div>
       <button type="button" className="tool-button" aria-expanded={panel === "more"} aria-haspopup="menu" onClick={() => editor.set({ panel: panel === "more" ? "" : "more" })}><MoreHorizontal aria-hidden /><span>More</span></button>
     </nav>
@@ -68,7 +78,7 @@ export function MoreMenu({ editor }: { editor: Editor }) {
     <>
       <div className="backdrop" onClick={() => editor.set({ panel: "" })} />
       <div ref={menu} className="more-menu" role="menu" aria-label="More tools" onKeyDown={key}>
-        {MORE.map(({ tool, name, icon: Icon }) => <button key={tool} type="button" role="menuitem" tabIndex={-1} onClick={() => editor.choose(tool)}><Icon aria-hidden /> {name}</button>)}
+        {(editor.filling ? [...MAIN.filter(({ tool }) => !FILLING.includes(tool) && tool !== "edit" && tool !== "text"), ...MORE.slice(1)] : MORE).map(({ tool, name, icon: Icon }) => <button key={tool} type="button" role="menuitem" tabIndex={-1} onClick={() => editor.choose(tool)}><Icon aria-hidden /> {name}</button>)}
         <button type="button" role="menuitem" tabIndex={-1} onClick={() => editor.set({ panel: "find" })}><Search aria-hidden /> Find and replace</button>
       </div>
     </>
@@ -170,7 +180,7 @@ function TextOptions({ editor, block }: { editor: Editor; block: TextBlock | nul
 /** What does not fit in the bar. The page is not dimmed, to see what changes. */
 export function StyleSheet({ editor }: { editor: Editor }) {
   const object = editor.object(editor.selected ?? editor.typing), block = object?.kind === "text" ? object : null;
-  if (!block && editor.tool !== "text") return null;
+  if (!block && editor.tool !== "text" && editor.tool !== "fill") return null;
   const { weight, underlined, colors, font, alignment, background } = textParts(editor, block);
   return (
     <>
@@ -256,7 +266,8 @@ export function KeyHint({ editor }: { editor: Editor }) {
   const { tool, keys, typing } = editor, object = editor.object(editor.selected);
   const hint = !keys ? "" : typing ? "Press Escape, then the arrows move this text."
     : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
-      : tool === "edit" || tool === "fill" ? "Tab goes to the next text, field or object."
+      : tool === "edit" ? "Tab goes to the next text, field or object."
+      : tool === "fill" ? "Tab goes to the next field or text. Enter writes in the middle of the page you see."
         : tool === "pen" ? "Drawing needs a mouse or a finger."
           : [...MARKERS, "redact-text"].includes(tool) ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
             : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";
@@ -270,6 +281,7 @@ const STAMPS = ["APPROVED", "DRAFT", "CONFIDENTIAL", "PAID", "FINAL", "COPY", "V
 function ToolOptions({ editor }: { editor: Editor }) {
   const { tool, look } = editor, fingers = matchMedia("(pointer: coarse)").matches, click = fingers ? "Tap" : "Click";
   if (tool === "edit") return <span className="hint">{click} any text to change it, or a field to fill it.</span>;
+  if (tool === "fill") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} a line to write on it, or a field to fill it.</span></>;
   if (tool === "text") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} where to write.</span></>;
   if (tool === "image") return <><PictureInput primary label="Choose a picture" onFile={(file) => void editor.addPicture(file)} /><span className="hint">{fingers ? "It goes on the page you see." : "Or paste it, or drop it on a page."}</span></>;
   if (tool === "place") return <span className="hint">{click} where to put it.</span>;
@@ -277,7 +289,8 @@ function ToolOptions({ editor }: { editor: Editor }) {
   if (tool === "pen") return <><Colors value={look.ink} onChange={(ink) => editor.setLook({ ink })} /><Width value={look.width} onChange={(width) => editor.setLook({ width })} /></>;
   if (MARKERS.includes(tool)) return <><Choices editor={editor} tools={[["highlight", "Highlight", Highlighter], ["underline", "Underline", Underline], ["strike", "Strike out", Strikethrough]]} /><Colors colors={tool === "highlight" ? MARKER_COLORS : COLORS} value={tool === "highlight" ? look.marker : look.shape} onChange={(color) => editor.setLook(tool === "highlight" ? { marker: color } : { shape: color })} /></>;
   if (SHAPES.includes(tool)) return <><Choices editor={editor} tools={[["rectangle", "Rectangle", Square], ["ellipse", "Ellipse", Circle], ["line", "Line", Minus], ["arrow", "Arrow", MoveUpRight]]} /><Colors value={look.shape} onChange={(shape) => editor.setLook({ shape, fill: look.fill && shape })} /><Width value={look.width} onChange={(width) => editor.setLook({ width })} />{(tool === "rectangle" || tool === "ellipse") && <label className="ticked"><input type="checkbox" checked={Boolean(look.fill)} onChange={(event) => editor.setLook({ fill: event.target.checked ? look.shape : "" })} /> Filled</label>}</>;
-  if (FILLING.includes(tool)) return <><Choices editor={editor} tools={[["fill", "Fields", FormInput], ["text", "Text", Type], ["check", "Check", Check], ["cross", "Cross", X], ["dot", "Dot", CircleDot], ["date", "Date", Calendar], ["sign", "Sign", Signature]]} />{tool === "fill" && <span className="hint">{click} a field to fill it. If there are none, write anywhere.</span>}</>;
+  if (tool === "date") return <span className="hint">{click} where to write the date of today.</span>;
+  if (FILLING.includes(tool)) return <><Colors value={look.text.color} onChange={(color) => editor.setLook({ text: { ...look.text, color } })} /><span className="hint">{click} each place to mark.</span></>;
   if (tool === "cover") return <span className="hint">Drag over what to cover. To really remove it from the file, <button type="button" className="as-link" onClick={() => editor.choose("redact")}>redact it</button>.</span>;
   if (tool === "note") return <><Colors colors={MARKER_COLORS} value={look.note} onChange={(note) => editor.setLook({ note })} /><span className="hint">{click} where to leave a note.</span></>;
   if (tool === "stamp") return <><label className="named">Stamp <input type="text" list="stamps" value={look.stamp} onChange={(event) => editor.setLook({ stamp: event.target.value })} /><datalist id="stamps">{STAMPS.map((stamp) => <option key={stamp} value={stamp} />)}</datalist></label><Colors value={look.shape} onChange={(shape) => editor.setLook({ shape })} /><span className="hint">{click} where to stamp.</span></>;

@@ -169,14 +169,41 @@ test("new text, shapes, drawing, marks, notes and stamps", async ({ page }) => {
   await clickAt(sheet, 450, 560);
   await choose(page, "Whiteout");
   await drag(page, sheet, [50, 600], [90, 640]);
-  await choose(page, "Check marks and dates");
-  await page.getByRole("button", { name: "Check", exact: true }).click();
+  await choose(page, "Fill a form");
+  await choose(page, "Check");
   await clickAt(sheet, 150, 620);
   await expect(page.locator(".document-name")).toContainText("8 changes");
   const after = await save(page);
   expect(words(after)).toContain("Bonjour à tous");
   expect(objects(after, "annotation").map(({ type }) => type).sort()).toEqual(["Highlight", "Ink", "Square", "Stamp", "Text"]);
   expect(objects(after, "annotation").find(({ type }) => type === "Text")!.text).toBe("À vérifier");
+});
+
+for (const address of ["/fill-pdf", "/add-text"]) test(`each click writes on another line: ${address}`, async ({ page }) => {
+  const sheet = await open(page, address, sample("macos")), tools = page.getByRole("navigation", { name: "Tools" }), today = new Date().toLocaleDateString(), isForm = address === "/fill-pdf";
+  await expect(tools.getByRole("button", { name: "Text", exact: true })).toHaveAttribute("aria-pressed", "true");
+  for (const [index, line] of ["Ada Lovelace", "", "12 rue des Lilas", "Lyon"].entries()) { // nothing is left of the empty one
+    await clickAt(sheet, 100, 500 + 30 * index);
+    await page.keyboard.type(line);
+  }
+  if (isForm) {
+    await choose(page, "Check");
+    for (const x of [300, 340, 340]) await clickAt(sheet, x, 640); // the last one takes the mark that is there
+    await expect(page.locator(".object.symbol")).toHaveCount(2);
+    await expect(page.locator("[data-frame]")).toBeVisible();
+  }
+  await choose(page, "Date");
+  await clickAt(sheet, 100, 680);
+  await expect(page.locator("[data-frame]")).toBeVisible();
+  if (isForm) {
+    await clickAt(sheet, 300, 700);
+    await page.keyboard.type("After the date");
+    for (const name of ["Text", "Check", "Date", "Sign"]) await expect(tools.getByRole("button", { name, exact: true })).toBeInViewport();
+  }
+  await page.screenshot({ path: `tmp/editor/fill-${test.info().project.name}.png` });
+  await expect(page.locator(".document-name")).toContainText(isForm ? "7 changes" : "4 changes");
+  const after = words(await save(page));
+  for (const line of ["Ada Lovelace", "12 rue des Lilas", "Lyon", today, ...(isForm ? ["After the date"] : [])]) expect(after).toContain(line);
 });
 
 for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`, async ({ page }) => {
@@ -410,17 +437,17 @@ async function chooseByKeys(page: Page, name: string, choice = ""): Promise<void
   else {
     await page.getByRole("button", { name: "More", exact: true }).focus();
     await page.keyboard.press("Enter");
-    await expect.poll(() => focused(page)).toContain("Check marks");
+    await expect.poll(() => focused(page)).toMatch(/Fill a form|Image/);
     while (!(await focused(page)).includes(name)) await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
   }
-  if (choice) { await page.getByRole("toolbar").getByRole("button", { name: choice, exact: true }).focus(); await page.keyboard.press("Enter"); }
+  if (choice) { await page.getByRole(name === "Fill a form" ? "navigation" : "toolbar", { name: name === "Fill a form" ? "Tools" : undefined }).getByRole("button", { name: choice, exact: true }).focus(); await page.keyboard.press("Enter"); }
   await expect.poll(() => focused(page)).toContain("sheets");
 }
 
 test("without a pointer, every tool puts its object on the page, where the arrows move it and change its size", async ({ page }) => {
   await open(page, "/edit-pdf", sample("macos"));
-  for (const [name, choice, kind] of [["Shapes", "", "shape"], ["Shapes", "Arrow", "shape"], ["Check marks and dates", "Check", "symbol"], ["Stamp", "", "stamp"], ["Whiteout", "", "cover"], ["Redact", "", "redact"], ["Links", "", "link"], ["Note", "", "note"], ["Form fields", "", "field"]] as const) {
+  for (const [name, choice, kind] of [["Shapes", "", "shape"], ["Shapes", "Arrow", "shape"], ["Fill a form", "Check", "symbol"], ["Stamp", "", "stamp"], ["Whiteout", "", "cover"], ["Redact", "", "redact"], ["Links", "", "link"], ["Note", "", "note"], ["Form fields", "", "field"]] as const) {
     await chooseByKeys(page, name, choice);
     await expect(page.locator(".key-hint")).toContainText("Enter puts");
     await page.keyboard.press("Enter");
@@ -526,7 +553,7 @@ test("the focus stays in the editor, and its menu follows the arrows", async ({ 
   await expect.poll(() => focused(page)).toMatch(/^input .*Find/);
   const more = page.getByRole("button", { name: "More", exact: true });
   await more.press("Enter");
-  await expect.poll(() => focused(page)).toContain("Check marks");
+  await expect.poll(() => focused(page)).toContain("Fill a form");
   await page.keyboard.press("ArrowUp");
   expect(await focused(page)).toContain("Find and replace");
   await page.keyboard.press("Escape");
