@@ -81,8 +81,10 @@ export class EditDocument {
   }
 
   private model(number: number): PageModel {
-    let model = this.pages.get(number);
-    if (!model) this.pages.set(number, (model = readPage(this.document, this.fonts, number)));
+    const model = this.pages.get(number) ?? readPage(this.document, this.fonts, number);
+    this.pages.delete(number);
+    this.pages.set(number, model); // the last ones used stay: a whole long file would not fit in the memory of a phone
+    if (this.pages.size > 12) this.pages.delete(this.pages.keys().next().value!);
     return model;
   }
 
