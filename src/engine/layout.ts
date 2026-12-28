@@ -115,7 +115,7 @@ export interface PageLayout {
   header: Block[];
   footer: Block[];
   turned: Turned[];
-  scanned: boolean; // a picture without text
+  scanned: boolean; // a picture without text, or words drawn as shapes
 }
 
 export interface DocumentLayout {
@@ -965,7 +965,10 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const inTable = (box: Box): boolean => gridOf(rules).some((grid) => grid.cells.length > 1 && holds(grid.box, middle(box)) && hasText(grid.box));
   const plainPanels = panels.filter((panel) => panel.fill && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
   const seeds = [...drawings.arts.filter((art) => !bullets.has(art)).map((art) => art.box), ...drawings.images, ...plainPanels.map((panel) => panel.box)];
-  const clusters = cluster(seeds.filter((box) => width(box) > 0.5 && height(box) > 0.5), 3).filter((box) => width(box) > 4 && height(box) > 4);
+  const drawn = cluster(seeds.filter((box) => width(box) > 0.5 && height(box) > 0.5), 3).filter((box) => width(box) > 4 && height(box) > 4);
+  // Dozens of drawings and no letters: the words are drawn as shapes.
+  const outlined = raw.pieces.length === 0 && drawn.length > 40;
+  const clusters = outlined ? [union(drawn)] : drawn;
   const backdrop: Picture[] = [];
   const pictures: Picture[] = [];
   const ocr = drawings.hiddenText;
@@ -1008,7 +1011,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   };
   calm(blocks);
   const ink = raw.pieces.reduce((sum, piece) => sum + inkOf(piece), 0);
-  return { number, width: x1 - x0, height: y1 - y0, background, backdrop, blocks, header: side(header), footer: side(footer), turned: raw.turned.map((paragraph) => ({ paragraph, picture: pictureOf(paragraph.box, true) })), scanned: ink < 10 && drawings.images.some((image) => width(image) * height(image) > 0.4 * width(area) * height(area)) };
+  return { number, width: x1 - x0, height: y1 - y0, background, backdrop, blocks, header: side(header), footer: side(footer), turned: raw.turned.map((paragraph) => ({ paragraph, picture: pictureOf(paragraph.box, true) })), scanned: outlined || (ink < 10 && drawings.images.some((image) => width(image) * height(image) > 0.4 * width(area) * height(area))) };
 }
 
 /** Boxes that touch, together. */
