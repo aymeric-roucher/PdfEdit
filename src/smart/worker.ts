@@ -1,4 +1,4 @@
-import { AutoModelForCausalLM, AutoTokenizer, env, InterruptableStoppingCriteria, pipeline, Tensor, TextStreamer, type AutomaticSpeechRecognitionPipeline, type PreTrainedModel, type PreTrainedTokenizer, type ProgressInfo, type TranslationPipeline } from "@huggingface/transformers";
+import { AutoModelForCausalLM, AutoTokenizer, env, pipeline, StoppingCriteria, Tensor, TextStreamer, type AutomaticSpeechRecognitionPipeline, type PreTrainedModel, type PreTrainedTokenizer, type ProgressInfo, type TranslationPipeline } from "@huggingface/transformers";
 import * as Comlink from "comlink";
 import type { Model } from "./models";
 
@@ -23,10 +23,16 @@ const options = ({ revision, parts, webgpu, file }: Model, report: Report) => ({
 let writer: { tokenizer: PreTrainedTokenizer; model: PreTrainedModel } | undefined;
 const translators: { translate: TranslationPipeline; prefix: string }[] = []; // each one takes what the one before wrote
 let listener: AutomaticSpeechRecognitionPipeline | undefined;
-const stopping = new InterruptableStoppingCriteria();
+let stop: Int32Array; // shared with the page, because a worker that computes receives no message
+const stopping = new (class extends StoppingCriteria {
+  override _call(ids: number[][]): boolean[] {
+    return ids.map(() => Atomics.load(stop, 0) === 1);
+  }
+})();
 
 const api = {
-  async loadWriter(model: Model, report: Report): Promise<void> {
+  async loadWriter(model: Model, report: Report, shared: Int32Array): Promise<void> {
+    stop = shared;
     const settings = options(model, report);
     const [tokenizer, loaded] = await Promise.all([AutoTokenizer.from_pretrained(model.repository, { revision: model.revision }), AutoModelForCausalLM.from_pretrained(model.repository, settings)]);
     writer = { tokenizer, model: loaded };
@@ -34,7 +40,7 @@ const api = {
   /** Writes an answer, giving each piece as it comes. */
   async write(messages: Message[], longest: number, onText: (text: string) => void): Promise<string> {
     const { tokenizer, model } = writer!;
-    stopping.reset();
+    Atomics.store(stop, 0, 0);
     const inputs = tokenizer.apply_chat_template(messages as never, { add_generation_prompt: true, return_dict: true, enable_thinking: false } as never) as unknown as { input_ids: Tensor };
     const output = (await model.generate({
       ...inputs, max_new_tokens: longest, do_sample: false, repetition_penalty: 1.05, stopping_criteria: stopping,
@@ -42,9 +48,6 @@ const api = {
       streamer: new TextStreamer(tokenizer, { skip_prompt: true, skip_special_tokens: true, callback_function: onText }),
     } as never)) as Tensor;
     return tokenizer.batch_decode(output.slice(null, [inputs.input_ids.dims[1]!, output.dims[1]!]), { skip_special_tokens: true })[0]!.trim();
-  },
-  interrupt(): void {
-    stopping.interrupt();
   },
   async loadTranslator(model: Model, report: Report): Promise<void> {
     translators.push({ translate: await pipeline("translation", model.repository, options(model, report)), prefix: model.prefix ?? "" });

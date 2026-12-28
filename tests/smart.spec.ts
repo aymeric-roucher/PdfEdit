@@ -109,14 +109,19 @@ test("reads aloud one sentence after the other, and shows it on the page", async
     Object.assign(window, { said });
     speechSynthesis.getVoices = () => [{ name: "Cloud", lang: "en-GB", voiceURI: "cloud", localService: false, default: true }, { name: "Local", lang: "en-GB", voiceURI: "local", localService: true, default: false }];
     window.SpeechSynthesisUtterance = class { constructor(readonly text: string) {} } as never;
-    speechSynthesis.speak = (words) => { said.push(`${words.voice!.name}: ${words.text}`); setTimeout(() => words.onend?.(new Event("end") as SpeechSynthesisEvent), 300); };
+    speechSynthesis.speak = (words) => { said.push(`${words.voice!.name}: ${words.text}`); Object.assign(window, { finish: () => words.onend?.(new Event("end") as SpeechSynthesisEvent) }); };
     speechSynthesis.cancel = () => {};
   });
   const buffer = await printed(page, "<p>The first sentence is here. The second one is not far.</p>");
   await page.goto("/pdf-to-speech");
   await page.getByTestId("file-input").setInputFiles({ name: "note.pdf", mimeType: "application/pdf", buffer });
   await page.getByRole("button", { name: "Listen" }).click();
+  const finish = () => page.evaluate(() => (window as unknown as { finish: () => void }).finish());
+  await expect(page.locator("[aria-current]", { hasText: "The first sentence" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
+  await finish();
   await expect(page.locator("[aria-current]", { hasText: "The second one" })).toBeVisible();
+  await finish();
   await expect(page.getByRole("button", { name: "Listen" })).toBeVisible();
   // A voice of the cloud would send the text away.
   expect(await page.evaluate(() => (window as unknown as { said: string[] }).said)).toEqual(["Local: The first sentence is here.", "Local: The second one is not far."]);

@@ -1,6 +1,9 @@
 import * as Comlink from "comlink";
 import type { SmartApi } from "./worker";
 
+/** Set to 1 to stop the model that writes. */
+export const stopFlag = new Int32Array(new SharedArrayBuffer(4));
+
 let running: { worker: Worker; api: Comlink.Remote<SmartApi> } | undefined;
 
 /** The worker of the models. It listens once its engine is loaded. */

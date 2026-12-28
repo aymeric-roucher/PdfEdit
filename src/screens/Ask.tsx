@@ -2,6 +2,7 @@ import * as Comlink from "comlink";
 import { Copy, Download, RotateCcw, Send, Square } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { engine, runTool } from "../engine/client";
+import { stopFlag } from "../smart/client";
 import { languageName, languageOf } from "../smart/language";
 import { alone, WRITERS } from "../smart/models";
 import { partsOf, passagesOf, relevant, searcher, type Passage } from "../smart/passages";
@@ -301,7 +302,7 @@ function Work({ file, passages, language, loaded: { api, size }, start }: { file
         <nav className="segments" role="tablist" aria-label="What to do">{MODES.map(([id, label]) => <button key={id} type="button" role="tab" aria-selected={mode === id} onClick={() => setMode(id)}>{label}</button>)}</nav>
         {MODES.map(([id, label]) => <div key={id} role="tabpanel" aria-label={label} hidden={mode !== id}>{views[id]}</div>)}
         {problem && <p role="alert" className="error">{problem}</p>}
-        {busy && <div className="row center"><button type="button" className="button" onClick={() => { stop.current = true; void api.interrupt(); }}><Square aria-hidden /> Stop</button></div>}
+        {busy && <div className="row center"><button type="button" className="button" onClick={() => { stop.current = true; Atomics.store(stopFlag, 0, 1); }}><Square aria-hidden /> Stop</button></div>}
         <small className="warning">{size === "large" ? "Answers can be wrong. Check what matters on the page." : "This small model makes things up when it does not know. Check every answer on the page."}</small>
       </div>
       <SidePage file={file} page={page} onPage={setPage} onClose={() => setPage(null)} />
@@ -326,7 +327,7 @@ function Reading({ file, start }: { file: OpenFile; start: Mode }) {
   if (!pages) return <p role="status" className="muted center-text">Reading {file.name}</p>;
   if (!passages.length) return <NoText file={file} />;
   return (
-    <WithModel models={alone(WRITERS)} load={(api, model, report) => api.loadWriter(model, Comlink.proxy(report))}>
+    <WithModel models={alone(WRITERS)} load={(api, model, report) => api.loadWriter(model, Comlink.proxy(report), stopFlag)}>
       {(loaded) => <Work file={file} passages={passages} language={language} loaded={loaded} start={start} />}
     </WithModel>
   );
