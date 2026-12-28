@@ -533,3 +533,11 @@ test.each([true, false])("bars beside their numbers stay in the table, behind th
   expect(grid(layout)).toContainEqual(["Shop", "35 %", "11/03"]);
   expect(layout.pages[0]!.backdrop.map(({ shape }) => shape?.fill)).toEqual(Array(4).fill("#009900"));
 });
+
+test("the squares of a color key are signs of their color before their names", () => {
+  const pdf = new mupdf.PDFDocument();
+  const key = [["Paid", "0 1 0"], ["Late", "1 0 0"]].map(([name, color], index) => `${color} rg ${60 + 80 * index} 500 7 7 re f ${write(71 + 80 * index, 500, name!)}`);
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, key.join(" ")));
+  const [page] = readDocument(pdf).pages;
+  expect(page!.blocks.map((block) => (block.kind === "paragraph" ? block.runs.map(({ text, style }) => [text.trim(), style.color]).filter(([text]) => text) : block.kind))).toEqual([[["■", "#00ff00"], ["Paid", "#000000"], ["■", "#ff0000"], ["Late", "#000000"]]]);
+});

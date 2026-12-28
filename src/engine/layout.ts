@@ -681,9 +681,11 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
   const taken = new Set<Item>();
   const between = (row: Item[]): [number, number][] => gaps(row.map((item) => item.box), 0);
   const baseline = (row: Item[]): number => row[0]!.piece!.baseline;
+  const hasKey = (row: Item[]): boolean => row.some((item) => isKey(item.piece!));
   const boxes = (row: Item[]): Box[] => row.flatMap((item) => words(item.piece!).map((word) => word.box));
   /** Whether a row is too far below the last one of a group, or beyond something else. */
   const isApart = (row: Item[], above: Item[], pitches: number[], covered: Box[]): boolean => {
+    if (hasKey(row) !== hasKey(above)) return true;
     const pitch = baseline(row) - baseline(above);
     return pitch > Math.max(3.4 * Math.max(...row.map((item) => item.piece!.size)), 2 * median([...pitches, 0]))
       || others.some((other) => other.box[1] < baseline(row) && other.box[3] > baseline(above) && meet(other.box, grow(union(covered), 2, 50)));
@@ -700,7 +702,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
   }
   while (index < rows.length) {
     const start = index++;
-    if (!between(rows[start]!).length) continue;
+    if (!between(rows[start]!).length || hasKey(rows[start]!)) continue;
     let { group, gutters } = grown(start);
     let strip = betweenColumns(group);
     // The lines above a table, like an address in two parts, may stand in the wrong columns: the table starts where there are more.
@@ -1036,12 +1038,19 @@ function paragraphsIn(lines: Piece[], blocks: Block[], area: Box, context: Conte
   return paragraphs;
 }
 
+/** Whether a text starts with the sign of a color key: its color says something, so it is no mark of a list. */
+function isKey({ glyphs }: Piece): boolean {
+  const first = glyphs.findIndex((glyph) => glyph.text.trim());
+  return glyphs[first]!.text === "■" && glyphs.slice(first + 1).some((glyph) => glyph.text.trim() && glyph.style.color !== glyphs[first]!.style.color);
+}
+
 /** The marker at the start of a list item, and how many glyphs it takes with the space after it. */
 function markerOf(piece: Piece): { text: string; length: number } | undefined {
   const text = textOf(piece);
   const match = /^(\S+?)([\s\u00a0]+)\S/.exec(text);
   if (!match || match[2]!.length === 0) return undefined;
   const marker = match[1]!;
+  if (isKey(piece)) return undefined;
   if (BULLET.test(marker)) return { text: marker, length: [...match[0]].length - 1 };
   return NUMBERED.test(marker) && /[.)°]$/.test(marker) && !/^\d+\.\d/.test(marker) ? { text: marker, length: [...match[0]].length - 1 } : undefined;
 }
@@ -1417,6 +1426,18 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
 
   // Bullets that are drawn.
   const bullets = new Set<Box>();
+  // The squares of a color key become signs of their color, before their names.
+  const keys = panels.flatMap((panel) => {
+    const { box, fill } = panel;
+    const name = pieces.find((piece) => piece.box[0] > box[2] && piece.box[0] - box[2] < 1.2 * piece.size && near(middle(piece.box)[1], middle(box)[1], 0.4 * piece.size) && height(box) > 0.4 * piece.size && height(box) < 1.2 * piece.size);
+    return fill && name && near(width(box), height(box), 1) && !inChart(box) && fill !== name.glyphs[0]!.style.color ? [{ box, fill, name }] : [];
+  });
+  if (new Set(keys.map(({ fill }) => fill)).size > 1) for (const { box, fill, name } of keys) {
+    bullets.add(box);
+    const style: Style = { ...name.glyphs[0]!.style, color: fill, bold: false, italic: false, link: "", underline: false };
+    name.glyphs.unshift({ text: "■", left: box[0], right: box[2], style }, { text: " ", left: box[2], right: name.box[0], style });
+    name.box = [box[0], name.box[1], name.box[2], name.box[3]];
+  }
   const squares = panels.filter(({ box, fill }) => fill && width(box) < 6 && near(width(box), height(box), 0.5));
   for (const art of [...drawings.arts, ...squares.map(({ box, fill }) => ({ box, filled: true, color: fill! }))]) {
     const [x, y] = middle(art.box);
