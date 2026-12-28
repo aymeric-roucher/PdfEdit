@@ -1,6 +1,5 @@
 import { openPdf, pdfFile, savePdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op } from "../types";
-import { metadataOf, toArchive } from "./archive";
 import { checkElectronic, totals, toXml, UNITS, type Invoice, type Party } from "./invoice-model";
 import { printInvoice } from "./invoice-pdf";
 
@@ -26,7 +25,7 @@ function attach(bytes: Uint8Array, xml: string): Uint8Array {
   const root = document.getTrailer().get("Root");
   root.put("AF", [file]);
   root.put("Names", { EmbeddedFiles: { Names: [document.newString("factur-x.xml"), file] } });
-  const metadata = metadataOf(document);
+  const metadata = root.get("Metadata").readStream().asString();
   if (!metadata.includes("</rdf:RDF>")) throw new Error("The PDF/A has no metadata to complete");
   root.put("Metadata", document.addRawStream(metadata.replace("</rdf:RDF>", `${FACTUR_X}</rdf:RDF>`), { Type: name("Metadata"), Subtype: name("XML") }));
   return savePdf(document, "compress=yes,compress-images=no,compress-fonts=no,garbage=no");
@@ -71,6 +70,7 @@ export const createInvoice: Op = async (_, options, context) => {
   if (!options.electronic) return { files: [pdfFile(`${name}.pdf`, bytes)] };
 
   const xml = toXml(invoice);
+  const { toArchive } = await import("./archive"); // heavy, so only now
   const archived = await toArchive([{ name: "invoice.pdf", bytes }], { level: "3" }, context);
   return {
     files: [pdfFile(`${name}.pdf`, attach(archived.files[0]!.bytes, xml))],

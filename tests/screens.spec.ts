@@ -1,0 +1,217 @@
+import { readFile } from "node:fs/promises";
+import { expect, test, type Page } from "@playwright/test";
+import * as mupdf from "mupdf";
+import { makePdf } from "./make-pdf";
+
+const pdf = (name: string, bytes: Uint8Array) => ({ name, mimeType: "application/pdf", buffer: Buffer.from(bytes) });
+const give = (page: Page, ...files: ReturnType<typeof pdf>[]) => page.getByTestId("file-input").setInputFiles(files);
+const press = (page: Page, name: string) => page.getByRole("button", { name, exact: true }).click();
+const drawn = (page: Page) => page.locator("canvas[data-drawn]").first().waitFor();
+
+async function result(page: Page): Promise<mupdf.PDFDocument> {
+  const download = page.waitForEvent("download");
+  await press(page, "Download");
+  return mupdf.Document.openDocument(await readFile(await (await download).path()), "application/pdf").asPDF()!;
+}
+const text = (document: mupdf.PDFDocument, page: number) => document.loadPage(page).toStructuredText("").asText();
+const titles = (document: mupdf.PDFDocument) => Array.from({ length: document.countPages() }, (_, page) => text(document, page).trim().split("\n")[0]);
+
+test("organize: drag, delete, turn, and keep links, fields and bookmarks", async ({ page, isMobile }) => {
+  await page.goto("/organize-pdf");
+  await give(page, pdf("a.pdf", makePdf(4)), pdf("b.pdf", makePdf(1, "Other")));
+  await expect(page.locator(".tile")).toHaveCount(5);
+  await drawn(page);
+  const [from, to] = [(await page.locator(".tile").nth(0).boundingBox())!, (await page.locator(".tile").nth(1).boundingBox())!];
+  const [start, end] = [[from.x + 40, from.y + 60], [to.x + to.width - 15, to.y + 60]] as [[number, number], [number, number]];
+  if (isMobile) {
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: start[0], y: start[1] }] });
+    await expect(page.locator(".ghost")).toBeVisible(); // after a long press
+    await touch.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: end[0], y: end[1] }] });
+    await expect(page.locator(".drop-before")).toHaveAttribute("data-index", "2");
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  } else {
+    await page.mouse.move(...start);
+    await page.mouse.down();
+    await page.mouse.move(...end, { steps: 5 });
+    await expect(page.locator(".drop-before")).toHaveAttribute("data-index", "2");
+    await page.mouse.up();
+  }
+  await page.getByText("Delete", { exact: true }).first().click();
+  await page.getByRole("button", { name: "Page 3" }).click();
+  await page.getByText("Turn", { exact: true }).click();
+  await page.getByRole("button", { name: "Page 1" }).click();
+  await press(page, "Save without 1 page");
+  const made = await result(page);
+  expect(titles(made)).toEqual(["Page 2", "Page 1", "Page 4", "Other 1"]);
+  expect(made.findPage(0).get("Rotate").asNumber()).toBe(90);
+  expect(made.loadOutline()!.map(({ title, page: at }) => [title, at])).toEqual([["Chapter 1", 1], ["Chapter 2", 0], ["Chapter 4", 2], ["Chapter 1", 3]]);
+  expect(made.resolveLink(made.loadPage(1).getLinks()[0]!)).toBe(2);
+  expect([0, 1, 2, 3].flatMap((at) => made.loadPage(at).getWidgets().map((field) => `${field.getName()}: ${field.getValue()}`))).toEqual(["field2: value 2", "field1: value 1", "field4: value 4", "field1 (2): value 1"]);
+});
+
+test("extract: the pages written, one file each", async ({ page }) => {
+  await page.goto("/extract-pages");
+  await give(page, pdf("a.pdf", makePdf(4)));
+  await page.getByLabel("Pages to select").fill("2-3");
+  await page.getByLabel("One file per page").check();
+  await press(page, "Extract 2 pages");
+  await expect(page.getByText("Your 2 files are ready")).toBeVisible();
+  await expect(page.locator(".outputs .file-name")).toHaveText(["a-1.pdf", "a-2.pdf"]);
+});
+
+test("crop: what is outside is really removed", async ({ page }) => {
+  await page.goto("/crop-pdf");
+  await give(page, pdf("a.pdf", makePdf(2)));
+  await page.getByText("More", { exact: true }).click();
+  await page.getByLabel("Unit").selectOption("pt");
+  await page.getByLabel("Top", { exact: true }).fill("150");
+  await page.getByLabel("Really delete").check();
+  await page.getByRole("button", { name: "Bottom right corner" }).press("ArrowLeft");
+  await press(page, "Crop");
+  const made = await result(page);
+  expect(made.loadPage(1).getBounds()).toEqual([0, 0, 594, 692]);
+  made.findPage(1).delete("CropBox");
+  made.findPage(1).put("MediaBox", [0, 0, 595, 842]);
+  expect(text(made, 1)).not.toContain("Page 2");
+  expect(made.loadPage(1).getWidgets()).toHaveLength(1);
+});
+
+test("bookmarks: rename, nest and add", async ({ page }) => {
+  await page.goto("/bookmarks");
+  await give(page, pdf("a.pdf", makePdf(3)));
+  await page.getByLabel("Title").nth(1).fill("Inside");
+  await press(page, "Inner");
+  await page.getByLabel("Title").nth(2).click();
+  await press(page, "Add");
+  await expect(page.getByLabel("Title").nth(3)).toBeFocused();
+  await page.getByLabel("Title").nth(3).fill("Last");
+  await press(page, "Save PDF");
+  const outline = (await result(page)).loadOutline()!;
+  expect(outline.map(({ title, page: at }) => [title, at])).toEqual([["Chapter 1", 0], ["Chapter 3", 2], ["Last", 2]]);
+  expect(outline[0]!.down!.map(({ title, page: at }) => [title, at])).toEqual([["Inside", 1]]);
+});
+
+test("metadata: the same in both places", async ({ page }) => {
+  await page.goto("/edit-metadata");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/latex.pdf");
+  await page.getByLabel("Title").fill("Été & <hiver>");
+  await page.getByText("More", { exact: true }).click();
+  await page.getByLabel("Language").selectOption("fr");
+  await press(page, "Save PDF");
+  const made = await result(page);
+  expect(made.getMetaData("info:Title")).toBe("Été & <hiver>");
+  expect(made.getTrailer().get("Root", "Lang").asString()).toBe("fr");
+  const xmp = made.getTrailer().get("Root", "Metadata").readStream().asString();
+  expect(xmp).toContain("Été &amp; &lt;hiver&gt;");
+  expect(xmp).not.toContain("MindShift");
+  expect(xmp).toContain("arXiv"); // what the form does not show stays
+});
+
+test("reader: password, search and links in 500 pages", async ({ page }) => {
+  const document = mupdf.Document.openDocument(makePdf(500, "Page", (at) => (at % 100 === 7 ? "a haystack" : "nothing")), "application/pdf").asPDF()!;
+  await page.goto("/pdf-reader");
+  await give(page, pdf("a.pdf", document.saveToBuffer("encrypt=aes-256,user-password=secret,owner-password=secret").asUint8Array().slice()));
+  await page.getByPlaceholder("Password").fill("wrong");
+  await press(page, "Open");
+  await expect(page.getByText("Wrong password")).toBeVisible();
+  await page.getByPlaceholder("Password").fill("secret");
+  await press(page, "Open");
+  await drawn(page);
+  await press(page, "Search");
+  await page.getByLabel("Text to find").fill("HAYSTACK");
+  await press(page, "Find");
+  await expect(page.getByText("1 of 5", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await press(page, "Next result");
+  await expect(page.locator('.scroller canvas[aria-label="Page 108"][data-drawn]')).toBeVisible();
+  await expect(page.locator(".hit.current")).toBeInViewport();
+  expect(await page.locator(".scroller canvas").count()).toBeLessThan(12);
+  await press(page, "Contents");
+  await page.getByRole("button", { name: "Chapter 1 1", exact: true }).click();
+  await page.locator(".scroller").getByRole("button", { name: "Go to page 500" }).click();
+  await expect(page.locator('.scroller canvas[aria-label="Page 500"][data-drawn]')).toBeVisible();
+});
+
+test("compare: the words that changed, on both sides", async ({ page, isMobile }) => {
+  const version = (years: number, end: string) => makePdf(3, "Page", (at) => (at === 1 ? `It lasts ${years} years${end}` : "Same text"));
+  await page.goto("/compare-pdf");
+  await give(page, pdf("old.pdf", version(4, "")), pdf("new.pdf", version(9, " plus tax")));
+  await expect(page.getByText("2 changes")).toBeVisible();
+  await press(page, "Next change");
+  await expect(page.locator(isMobile ? ".mark-after.current" : ".mark-before.current")).toBeInViewport();
+  if (isMobile) await press(page, "List");
+  await expect(page.locator(".changes li button")).toHaveText(["Page 249", "Page 2plus tax"]);
+  await press(page, "Overlay");
+  await expect(page.getByText("No visible change.")).toBeVisible();
+  await press(page, "Next page with changes");
+  await expect(page.getByLabel("Page", { exact: false }).locator("input")).toHaveValue("2");
+});
+
+test("scan: a photo of a sheet becomes an A4 page", async ({ page }) => {
+  await page.goto("/scan-to-pdf");
+  // A light sheet at an angle on a brown table.
+  const photo = await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 900, height: 1200 });
+    const context = canvas.getContext("2d")!;
+    context.fillStyle = "#6b4428";
+    context.fillRect(0, 0, 900, 1200);
+    context.fillStyle = "#e9e5da";
+    context.beginPath();
+    for (const [x, y] of [[190, 150], [760, 210], [820, 1010], [90, 960]] as const) context.lineTo(x, y);
+    context.fill();
+    context.fillStyle = "#222";
+    context.fillRect(300, 400, 300, 30);
+    return canvas.toDataURL("image/jpeg", 0.9).split(",")[1]!;
+  });
+  await page.getByTestId("file-input").setInputFiles({ name: "photo.jpg", mimeType: "image/jpeg", buffer: Buffer.from(photo, "base64") });
+  await drawn(page);
+  await page.getByText("Gray", { exact: true }).click();
+  await page.getByLabel("Paper").selectOption("a4");
+  await press(page, "Create PDF");
+  const made = await result(page);
+  expect(made.loadPage(0).getBounds().map(Math.round)).toEqual([0, 0, 595, 842]);
+  const picture = made.loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray);
+  (await import("node:fs")).writeFileSync("tmp/screens/scan-out.png", picture.asPNG());
+  const at = (x: number, y: number) => picture.getPixels()[y * picture.getStride() + x]!;
+  for (const [x, y] of [[6, 6], [588, 6], [588, 835], [6, 835]] as const) expect(at(x, y)).toBeGreaterThan(240); // no table left
+  expect(at(250, 240)).toBeLessThan(60); // the ink
+});
+
+test("invoice: right sums, and the next one has the next number", async ({ page }) => {
+  await page.goto("/create-invoice");
+  await page.getByLabel("Invoice number").fill("F-009");
+  await page.getByRole("group", { name: "You" }).getByLabel("Name", { exact: true }).fill("Dupont");
+  await page.getByRole("group", { name: "Client" }).getByLabel("Name", { exact: true }).fill("Martin");
+  await page.getByLabel("Currency").selectOption("EUR");
+  await page.getByLabel("Description").first().fill("Chairs");
+  await page.getByLabel("Quantity").first().fill("3");
+  await page.getByLabel("Unit price").first().fill("33.335");
+  await page.getByLabel("Tax, in percent").first().fill("20");
+  await expect(page.locator(".sums .total")).toContainText("120.01");
+  await page.getByLabel("Electronic invoice").check();
+  await press(page, "Create invoice");
+  await expect(page.getByRole("alert")).toContainText("your tax number");
+  await page.getByLabel("Electronic invoice").uncheck();
+  await press(page, "Create invoice");
+  const made = text(await result(page), 0);
+  for (const part of ["F-009", "Dupont", "Martin", "Chairs", "€120.01"]) expect(made).toContain(part);
+  await press(page, "Start over");
+  await expect(page.getByLabel("Invoice number")).toHaveValue("F-010");
+});
+
+test("workflow: two tools in a row, kept for next time", async ({ page }) => {
+  await page.goto("/workflow");
+  await page.getByRole("button", { name: /^Draft to share/ }).click();
+  await page.getByText("Options").first().click();
+  await page.getByRole("textbox", { name: "Text", exact: true }).fill("COPY");
+  await page.getByLabel("Name of this workflow").fill("Mine");
+  await press(page, "Save");
+  await expect(page.getByText("Saved on this device")).toBeVisible();
+  await page.reload();
+  await page.getByRole("button", { name: /^Mine/ }).click();
+  await give(page, pdf("a.pdf", makePdf(2)));
+  await press(page, "Run");
+  const made = await result(page);
+  expect(text(made, 1)).toContain("COPY");
+  expect(made.loadPage(1).getWidgets()).toHaveLength(0);
+});
