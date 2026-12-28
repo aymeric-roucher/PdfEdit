@@ -477,6 +477,9 @@ test("a large word across a page is apart from the texts over it, and alone in i
 
 test.each<[kind: string, drawn: string[], texts: string[]]>([
   ["a table with colors", ["Lyon", "Nantes", "Lille", "Paris"].flatMap((name, row) => [write(70, 560 - 20 * row, name), ...[5, 4, 3].map((value, column) => `0.${7 + (row + column) % 3} 1 0.8 rg ${200 + 80 * column} ${554 - 20 * row} 80 20 re f ${write(230 + 80 * column, 560 - 20 * row, 10 * (value - row))}`)]), ["Nantes", "40", "30", "20"]],
+  ["a table with colors in one column", ["Baker", "Mill", "Orchard", "Vale"].flatMap((name, row) => [
+    ...(row % 2 ? [] : [`1 0.8 0.5 rg 200 ${554 - 20 * row} 80 20 re f`]), write(70, 560 - 20 * row, name), write(150, 560 - 20 * row, 340 + row), write(255, 560 - 20 * row, 12 + row),
+  ]), ["Orchard", "342", "14"]],
   ["a calendar with a key", [
     ...Array.from({ length: 20 }, (_, day) => `${day % 5 > 2 ? "1 0.7 0.5" : "0.8 0.9 1"} rg ${100 + 50 * (day % 5)} ${560 - 22 * Math.floor(day / 5)} 50 22 re f ${write(120 + 50 * (day % 5), 567 - 22 * Math.floor(day / 5), day + 1)}`),
     `1 0.7 0.5 rg 100 470 7 7 re f ${write(111, 470, "Holidays")} 0.8 0.9 1 rg 180 470 7 7 re f ${write(191, 470, "Work days")}`,

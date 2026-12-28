@@ -473,7 +473,10 @@ function isFrame(panel: Panel, panels: Panel[], pieces: Piece[]): boolean {
   const beside = panels.some((other) => other !== panel && near(other.box[1], box[1], 2) && near(other.box[3], box[3], 2) && Math.min(Math.abs(other.box[0] - box[2]), Math.abs(box[0] - other.box[2])) < 6);
   const oneRow = spread(within.map((piece) => piece.baseline)) < 2;
   const more = pieces.some((piece) => !holds(box, middle(piece.box)) && piece.box[1] > box[1] - 3 * piece.size && piece.box[3] < box[3] + 3 * piece.size && within.some((own) => near(own.box[0], piece.box[0], 1) || near(own.box[2], piece.box[2], 1)));
-  return !beside && !(oneRow && within.length > 1 && more);
+  // Texts beside it and colors that touch it above or below, as wide as it is, tell a cell of a column.
+  const inRow = pieces.some((piece) => !holds(box, middle(piece.box)) && near(piece.baseline, within[0]!.baseline, 1));
+  const stacked = panels.some((other) => other !== panel && near(other.box[0], box[0], 1) && near(other.box[2], box[2], 1) && (near(other.box[1], box[3], 2) || near(other.box[3], box[1], 2)));
+  return !beside && !(oneRow && ((within.length > 1 && more) || (inRow && (more || stacked))));
 }
 
 interface FlowContext extends PageContext {
