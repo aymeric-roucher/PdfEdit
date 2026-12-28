@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
+import type { Rect } from "../src/engine/edit-content";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock } from "../src/engine/edit-types";
@@ -383,6 +384,29 @@ test.each([["Together", "sent to get here"], ["Zorg", "Zo rg"], ["Сара", "Ca
   const { sure, maybe } = wordsOf([term], [], () => false);
   const document = openPdf(written(line("X"), {}, { info: `/Title(${other})` }));
   expect([...search(document, { sure, maybe, hasOrdinary: false }, () => false).traces]).toEqual([]);
+});
+
+/** Where some words are drawn, whatever the order of their letters: a zone on each line. */
+function placesOf(page: mupdf.PDFPage, words: string): Box[] {
+  const letters: [string, Rect][] = [], key = (text: string) => [...text.normalize("NFKD").replace(/[^\p{L}]/gu, "")].sort().join(""), zones: Rect[] = [];
+  page.toStructuredText("preserve-whitespace").walk({ onChar(letter, _origin, _font, _size, [x0, y0, x1, y1, x2, y2, x3, y3]) { if (/\p{L}|\p{M}/u.test(letter)) letters.push([letter, [Math.min(x0, x1, x2, x3), Math.min(y0, y1, y2, y3), Math.max(x0, x1, x2, x3), Math.max(y0, y1, y2, y3)]]); } });
+  for (let from = 0; from < letters.length && !zones.length; from++) for (let to = from + 1; to <= Math.min(letters.length, from + words.length + 3) && !zones.length; to++) {
+    if (key(letters.slice(from, to).map(([letter]) => letter).join("")) !== key(words)) continue;
+    for (const [, [x0, y0, x1, y1]] of letters.slice(from, to)) {
+      const line = zones.find((zone) => y0 < zone[3] - 2 && zone[1] < y1 - 2);
+      if (line) line.splice(0, 4, Math.min(line[0], x0), Math.min(line[1], y0), Math.max(line[2], x1), Math.max(line[3], y1)); else zones.push([x0, y0, x1, y1]);
+    }
+  }
+  if (!zones.length) throw new Error(`${words} is not on the page`);
+  return zones.map(([x0, y0, x1, y1]) => ({ x: x0 + 0.2, y: y0 + 0.15 * (y1 - y0), w: x1 - x0 - 0.4, h: 0.7 * (y1 - y0) }));
+}
+
+const SCRIPTS: [string, string][] = [["hebrew", "משה כהן"], ["hebrewpoints", "שָׂרָה לֵוִי"], ["arabicjust", "عبد الرحمن"], ["arabic", "محمد الخطيب"], ["hindi", "प्रिया शर्मा"], ["urdu", "احمد علی"], ["thai", "สมชาย ใจดี"]];
+test.each(SCRIPTS)("%s: a name that may be read wrongly is never said to be nowhere else", async (name, words) => {
+  const bytes = sample(`scripts/${name}`), areas = placesOf(openPdf(bytes).loadPage(0), words);
+  const { warnings, notes } = await save(new EditDocument(bytes), { zone: { kind: "redact", areas, term: "" } });
+  expect(warnings.join("\n")).toMatch(/could not be read for certain[^]*Find words[^]*title[^]*Remove metadata/);
+  expect(notes.join("\n")).not.toMatch(/no other copy|only single letters/);
 });
 
 const FIXTURES = ["chrome", "columns", "invoice", "latex", "libreoffice", "macos", "report", "slides"];

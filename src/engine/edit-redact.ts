@@ -18,6 +18,7 @@ export interface Redaction {
   traces: Trace[]; // the same words, in other places
   notes: string[];
   hadText: boolean; // whether something could be read under the zones
+  isDoubtful: boolean; // whether what was read there may be wrong
   zones: { page: number; areas: Rect[] }[];
 }
 
@@ -30,9 +31,20 @@ export function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
   return [...read.filter((line) => !/[\u0590-\u08ff]/.test(line)), ...linesIn(letters, areas).filter((line) => /[\u0590-\u08ff]/.test(line) || !isKnown(line))];
 }
 
+/** Letters without a known code, and the ones that change with their neighbors or go to the left: programs write them in ways that are easily read wrongly. */
+const DOUBTFUL = /[\p{Co}\p{Cc}\ufffd\u0590-\u109f\u1780-\u18af\ufb1d-\ufdff\ufe70-\ufefc]/u;
+
+/** Whether the letters under these zones may be read wrongly: they have no sure code, or the file says that they stand for others. */
+function isDoubtfulUnder(page: mupdf.PDFPage, areas: Rect[]): boolean {
+  const letters = lettersOf(page).filter((letter) => letter.text.trim() && areas.some((area) => isIn(letter, area))), said: string[] = [];
+  page.toStructuredText("preserve-whitespace").walk({ onChar(text, _origin, _font, _size, quad) { if (areas.some((area) => isIn({ quad }, area))) said.push(text); } });
+  const sorted = (texts: string[]) => texts.join("").normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "").split("").sort().join("");
+  return letters.some(({ text }) => DOUBTFUL.test(text)) || sorted(letters.map(({ text }) => text)) !== sorted(said);
+}
+
 type Letter = ReturnType<typeof lettersOf>[number];
 
-function isIn({ quad }: Letter, [x0, y0, x1, y1]: Rect): boolean {
+function isIn({ quad }: Pick<Letter, "quad">, [x0, y0, x1, y1]: Rect): boolean {
   const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4;
   return x > x0 && x < x1 && y > y0 && y < y1;
 }
@@ -64,12 +76,14 @@ function hasContent(pattern: mupdf.PDFObject): boolean {
 }
 
 /** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */
-function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): { lines: string[]; notes: string[] } {
+function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): { lines: string[]; notes: string[]; isDoubtful: boolean } {
   const dead = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>();
   const pages = zones.map(({ page }) => document.findPage(page)), memory = remember(pages);
+  let isDoubtful = false;
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform(), under = lettersOf(page).filter((letter) => areas.some((area) => isIn(letter, area)));
     lines.push(...linesUnder(page, areas));
+    isDoubtful ||= isDoubtfulUnder(page, areas);
     const shown = [...page.getAnnotations(), ...page.getWidgets()], taken = takeCovered(document, object, areas, transform);
     covered.push(...taken);
     for (const annotation of shown) if (taken.some((other) => numberOf(other) && numberOf(other) === numberOf(annotation.getObject())) && annotation.getObject().get("AP", "N").isIndirect()) lines.push(...lettersOf(annotation.toDisplayList()).map(({ text }) => text).join("").split("\n").filter((line) => line.trim()));
@@ -102,7 +116,7 @@ function removeZones(document: Pdf, zones: { page: number; areas: Rect[] }[]): {
   for (const { page: number } of zones) keepUsed(document, number, dead);
   prune(document, undefined, memory);
   removeAnnotations(document, covered, notes);
-  return { lines, notes: [...notes] };
+  return { lines, notes: [...notes], isDoubtful };
 }
 
 /** Take the comments, links and fields that a zone touches out of the page, with the ones that answer them. */
@@ -185,17 +199,17 @@ function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
 export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redaction | null {
   if (!zones.length) return null;
   const first = [...Map.groupBy(zones, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ object }) => object.areas.map(toRect)) }));
-  const { lines, notes } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
+  const { lines, notes, isDoubtful } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) notes.push(...removeZones(document, second).notes);
-  return { words, traces, notes, hadText: lines.length > 0, zones: [...first, ...second] };
+  return { words, traces, notes, hadText: lines.length > 0, isDoubtful: isDoubtful || [...words.sure, ...words.maybe].some((word) => DOUBTFUL.test(word)), zones: [...first, ...second] };
 }
 
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
-export function check(bytes: Uint8Array, { words, zones, notes, hadText }: Redaction, count: number): { warnings: string[]; notes: string[] } {
+export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubtful }: Redaction, count: number): { warnings: string[]; notes: string[] } {
   const document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
@@ -218,6 +232,7 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText }: Redac
   const isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
   return {
     warnings: [
+      ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so their copies elsewhere were not checked. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),
       ...traces.slice(0, 12).map(({ where, text }) => `Still there: ${where.charAt(0).toLowerCase()}${where.slice(1)} (${text})`),
       ...(traces.length > 12 ? [`Still there: ${traces.length - 12} other places.`] : []),
@@ -229,7 +244,8 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText }: Redac
       `Removed for good: the text, the parts of pictures and the drawings inside the ${count === 1 ? "zone" : `${count} zones`}, with the comments, links, fields and descriptions attached to them.`,
       ...notes,
       ...(shapes.size ? [`${shapes.size} simple shape${shapes.size === 1 ? "" : "s"} (a line, a frame or a background) that go${shapes.size === 1 ? "es" : ""} past the edge of a zone stay${shapes.size === 1 ? "s" : ""} whole under the black.`] : []),
-      looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy written this way."}`
+      isDoubtful ? (looked.length ? `We searched the saved file for ${list(looked, 4)}, but this may not be what was under the ${count === 1 ? "zone" : "zones"}${isLeft ? ". The copies found are listed above" : ""}.` : "Nothing else was searched in the file.")
+        : looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy written this way."}`
         : words.hasOrdinary ? "There were only ordinary words under the zone, so nothing else was searched in the file. Use “Find words” to look for them."
         : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
         : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
