@@ -222,3 +222,4 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 @media (min-width: 500px) and (max-width: 860px) { .files:not(.single) { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); } }
 @media (max-height: 560px) { :root { --header: 0px; } .top { position: static; } }
 .home > section:first-child { margin-top: 0; }
+@media (min-width: 620px) and (max-width: 860px) { .hero { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 28px; } .picture-hero { height: 400px; } }
