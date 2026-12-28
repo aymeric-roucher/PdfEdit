@@ -11,6 +11,7 @@ import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
 import { pdfOps } from "../src/ops/pdf";
 import { cadToSvg } from "../src/ops/to-pdf/cad";
+import { compute } from "../src/ops/to-pdf/office/formulas";
 import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
 import { writePdf } from "./make-pdf";
@@ -96,7 +97,7 @@ test("books start their chapters at the bookmarks", async () => {
 });
 
 test.each<[text: string, language: string, number: number | undefined]>([
-  ["1 234,50 €", "fr", 1234.5], ["$1,234.50", "en", 1234.5], ["1.234,50", "de", 1234.5], ["-8 %", "fr", -0.08], ["(120.00)", "en", -120], ["1,234", "en", 1234], ["FA-1033", "fr", undefined], ["01 42 68 53 00", "fr", undefined],
+  ["1 234,50 €", "fr", 1234.5], ["15,90 €", "", 15.9], ["$1,234.50", "en", 1234.5], ["1.234,50", "de", 1234.5], ["-8 %", "fr", -0.08], ["(120.00)", "en", -120], ["1,234", "en", 1234], ["FA-1033", "fr", undefined], ["01 42 68 53 00", "fr", undefined],
 ])("reads the number %s in %s", (text, language, number) => {
   const value = readNumber(text, conventionsOf([text], language));
   number === undefined ? expect(value).toBeUndefined() : expect(value!.number).toBeCloseTo(number);
@@ -152,6 +153,22 @@ test("old Excel files keep their values, formulas, formats and merged cells", as
   expect(["A3", "D3", "I3"].map((name) => sheet.getCell(name).value)).toEqual(["FSH-PWS1.72", 46.4, { formula: 'IF(E3="*","",IF(E3="","",1))', result: 1 }]);
   expect(["C1", "J2"].map((name) => sheet.getCell(name).numFmt)).toEqual(["0", "@"]);
   expect(sheet.getCell("A2").master.address).toBe("A1");
+});
+
+test("the formulas of a workbook without results are computed as Excel does, or left empty and named", () => {
+  const sheet = XLSX.utils.aoa_to_sheet([[1, "Été", "1000", 46023], [2, "", "1,5", 46054], [3, "alpha", "x"]]);
+  const expected: [formula: string, shown: string | undefined][] = [
+    ["INT(-3.7)", "-4"], ["INT(-0.5)", "-1"], ["ROUND(1.005,2)", "1.01"], ["ROUND(9.995,2)", "10"], ["ROUND(-17.025,2)", "-17.03"], ["ROUND(1250,-2)", "1300"], ["ROUNDUP(2.2*100,0)", "220"], ["ROUNDDOWN(4.35*100,0)", "435"], ["FLOOR(0.3,0.1)", "0.3"], ["ISEVEN(2.5)", "TRUE"],
+    ["SUMPRODUCT(A1:A3,C1:C3)", "0"], ["SUMPRODUCT((A1:A3>1)*A1:A3)", "5"], ["SUM({1,2,3}*2)", "12"], ["MAX({1,2,3}+1)", "4"], ["SUM(COUNTIF(A1:A3,{1,2}))", "2"], ["SUM(A1:A3*2)", undefined],
+    ['COUNTIF(B1:B3,"")', undefined], ["COUNTBLANK(B1:B4)", "2"], ['COUNTIF(B1:B3,"ete")', "0"], ['VLOOKUP("ete",B1:D3,3,FALSE)', undefined], ['MATCH("al*",B1:B3,0)', undefined],
+    ["DATE(2026,3,1)-DATE(2026,2,1)", "28"], ["D2-D1", "31"], ["DATE(2026,3,1)", "3/1/26"], ['TEXT(D1,"jj/mm/aaaa")', undefined], ['TEXT(0.256,"0.0%")', "25.6%"], ['1/3&""', "0.333333333333333"], ["RATE*2", "0.4"], ["1/0", "#DIV/0!"],
+    // What catches errors does not hide what could not be computed.
+    ['WEBSERVICE("x")', undefined], ["IFERROR(F30,0)", undefined], ["IFERROR(C2+1,0)", undefined], ["IFERROR(C3+1,0)", "0"],
+  ];
+  for (const [at, [formula]] of expected.entries()) sheet[`F${at + 1}`] = { t: "n", f: formula };
+  sheet["!ref"] = `A1:F${expected.length}`;
+  const left = compute({ SheetNames: ["S"], Sheets: { S: sheet }, Workbook: { Names: [{ Name: "RATE", Ref: "0.1+0.1" }] } });
+  expect(expected.map(([formula], at) => [formula, left.includes(`S!F${at + 1}`) ? undefined : (sheet[`F${at + 1}`] as XLSX.CellObject).w])).toEqual(expected);
 });
 
 test("drawings keep their old lines and turned texts, and say what is missing", async () => {
@@ -300,4 +317,13 @@ test("reading pages with gradients leaves the memory of MuPDF whole", async () =
     collect();
     await new Promise((done) => setTimeout(done, 2)); // what was collected is freed now
   }
+});
+
+test.each<[text: string, good: boolean]>([["the others", true], ["nothing", false]])("a batch with an empty and a damaged PDF converts %s, and names them", async (_, good) => {
+  const files = [{ name: "empty.pdf", bytes: new Uint8Array() }, { name: "damaged.pdf", bytes: strToU8("%PDF-1.7 nothing here") }, ...(good ? [{ name: "invoice.pdf", bytes: fixture("invoice") }] : [])];
+  const work = (await convertOps["pdf-to-text"]!())(files, {}, { progress: () => {} });
+  if (!good) return expect(work).rejects.toThrow(/^None of these files could be converted\. empty\.pdf: This file is empty\. damaged\.pdf: This PDF is damaged/);
+  const { files: made, warnings } = await work;
+  expect(made.map(({ name }) => name)).toEqual(["invoice.txt"]);
+  expect(warnings).toEqual(["empty.pdf: This file is empty.", expect.stringMatching(/^damaged\.pdf: This PDF is damaged/)]);
 });

@@ -34,4 +34,5 @@ const imageOps: Record<string, () => Promise<Op>> = {
   "csv-to-excel": async () => (await import("./csv-to-excel")).csvToExcel,
 };
 
-export const convertOps: Record<string, () => Promise<Op>> = { ...fromPdfOps, ...imageOps, "read-einvoice": async () => (await import("./einvoice")).readEinvoice };
+const alone = Object.fromEntries(Object.entries(fromPdfOps).map(([id, load]) => [id, async () => (await import("./from-pdf/batch")).eachAlone(await load())]));
+export const convertOps: Record<string, () => Promise<Op>> = { ...alone, ...imageOps, "read-einvoice": async () => (await import("./einvoice")).readEinvoice };

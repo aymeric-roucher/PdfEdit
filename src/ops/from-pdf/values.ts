@@ -28,7 +28,7 @@ export function conventionsOf(texts: string[], language: string): Conventions {
       if (Number(date[2]) > 12) month++;
       continue;
     }
-    const number = NUMBER.exec(text.trim())?.[5];
+    const number = NUMBER.exec(text.trim())?.[5]?.trim();
     if (!number) continue;
     if (/,\d{1,2}$|,\d{4,}$|\.\d{3},|\s\d{3},/.test(number)) comma++;
     if (/\.\d{1,2}$|\.\d{4,}$|,\d{3}\.|,\d{3},/.test(number)) point++;

@@ -279,5 +279,5 @@ export const svg: Op = async (files, options, { progress }) => {
     }
     document.destroy();
   }
-  return { files: made };
+  return { files: made, notes: ["The letters are drawn as shapes, so that they look the same everywhere: their text cannot be searched or copied."] };
 };
