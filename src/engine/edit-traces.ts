@@ -290,8 +290,24 @@ function onPage(page: mupdf.PDFPage, whole: RegExp | null, longer: RegExp | null
   return [...hits, ...readIn(inOrder(letters), whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
 }
 
-/** Where a page has some words, read as they are for a redaction, and whether other words of the page may be read wrongly. One Latin letter is everywhere: the paragraphs are enough for it. */
-export function findOnPage(document: Pdf, index: number, words: string): { found: { word: string; text: string; areas: Rect[] }[]; isUnsure: boolean } {
+/** Whether a page shows large pictures with few letters over them, like a scan, or only drawings: their words are not text. */
+function isPictured(page: mupdf.PDFPage, letters: Letter[]): boolean {
+  const [left, top, right, bottom] = page.getBounds(), pictures: Rect[] = [];
+  let isDrawn = false;
+  const draw = (): void => { isDrawn = true; };
+  const place = (_image: mupdf.Image, [a, b, c, d, e, f]: mupdf.Matrix): void => { pictures.push([Math.max(left, e + Math.min(0, a, c, a + c)), Math.max(top, f + Math.min(0, b, d, b + d)), Math.min(right, e + Math.max(0, a, c, a + c)), Math.min(bottom, f + Math.max(0, b, d, b + d))]); };
+  const device = new mupdf.Device({ fillImage: place, fillImageMask: place, fillPath: draw, strokePath: draw });
+  page.run(device, mupdf.Matrix.identity);
+  device.close();
+  const shown = letters.filter(({ text }) => text.trim());
+  if (!shown.length && isDrawn) return true;
+  const share = pictures.reduce((sum, [x0, y0, x1, y1]) => sum + Math.max(0, x1 - x0) * Math.max(0, y1 - y0), 0) / ((right - left) * (bottom - top));
+  const over = shown.filter((letter) => { const [x0, y0, x1, y1] = boxOf(letter), x = (x0 + x1) / 2, y = (y0 + y1) / 2; return pictures.some((box) => x > box[0] && x < box[2] && y > box[1] && y < box[3]); });
+  return share > 0.2 && over.length < 300 * Math.min(1, share);
+}
+
+/** Where a page has some words, read as they are for a redaction, whether other words of the page may be read wrongly, and whether pictures may show some. One Latin letter is everywhere: the paragraphs are enough for it. */
+export function findOnPage(document: Pdf, index: number, words: string): { found: { word: string; text: string; areas: Rect[] }[]; isUnsure: boolean; isPicture: boolean } {
   const page = document.loadPage(index), wanted = [clean(words)].filter((word) => word && !/^[a-z]$/i.test(word)), letters = lettersOf(page), text = letters.map((letter) => letter.text).join("");
   const hits = onPage(page, patternOf(wanted), null), known = new Set(hits.flatMap((hit) => hit.letters));
   if (same(words).length > 1) hits.push(...onPage(page, patternOf(wanted, false), null).filter((hit) => !hit.letters.some((letter) => known.has(letter)))); // the start of a word is enough
@@ -300,8 +316,9 @@ export function findOnPage(document: Pdf, index: number, words: string): { found
     const isDoubtful = doubtsOn(page), doubts = letters.map((letter) => letter.text.trim() !== "" && isDoubtful(letter));
     isUnsure = doubts.some((doubt, at) => doubt && (!UNKNOWN.test(letters[at]!.text) || doubts[at + 1])); // one sign alone is a bullet or an icon
   }
+  const isPicture = isPictured(page, letters);
   page.destroy();
-  return { found: hits.map(({ word, text: around, areas }) => ({ word, text: around, areas })), isUnsure };
+  return { found: hits.map(({ word, text: around, areas }) => ({ word, text: around, areas })), isUnsure, isPicture };
 }
 
 interface Hit { word: string; isLonger: boolean; text: string; areas: Rect[]; letters: string[] }

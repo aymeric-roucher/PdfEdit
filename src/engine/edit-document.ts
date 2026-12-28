@@ -138,8 +138,8 @@ export class EditDocument {
 
   /** Where a page has some words. */
   find(page: number, words: string): Found {
-    const { found, isUnsure } = findOnPage(this.document, page, words);
-    return { found: found.map((hit) => ({ ...hit, areas: hit.areas.map(toBox) })), isUnsure };
+    const { found, ...doubts } = findOnPage(this.document, page, words);
+    return { found: found.map((hit) => ({ ...hit, areas: hit.areas.map(toBox) })), ...doubts };
   }
 
   /** The other places of the file with the words that the changes redact. */

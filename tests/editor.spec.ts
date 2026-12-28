@@ -336,8 +336,29 @@ test("find words finds a name on both pages, or says which pages cannot be read 
     await expect(status, name).toHaveText(query === "Zorgblatt" ? "0 found" : sure ? "2 found" : /^\d found$/);
     if (sure) await expect(unsure, name).toHaveCount(0);
     else await expect(unsure, name).toHaveText("Some words of pages 1 and 2 cannot be read for certain: look at them yourself.");
+    await expect(page.locator(".find-panel .pictures"), name).toHaveCount(0);
     if (name !== "scripts/hebrew") continue;
     await page.getByRole("button", { name: "Redact 2" }).click();
     await expect(page.locator(".find-panel .note")).toContainText("covered in black");
   }
+});
+
+test("find words names the pages whose words are only pictures", async ({ page }) => {
+  // The first page becomes a scan with a typed stamp, the second keeps its text, the third is drawn as shapes.
+  const document = openPdf(new Uint8Array(sample("chrome"))), picture = new mupdf.Image(document.loadPage(0).toPixmap(mupdf.Matrix.scale(1.5, 1.5), mupdf.ColorSpace.DeviceRGB, false));
+  const scan = document.addPage([0, 0, 595, 842], 0, { XObject: { Scan: document.addImage(picture) }, Font: { F: document.addSimpleFont(new mupdf.Font("Helvetica")) } }, "q 595 0 0 842 0 0 cm /Scan Do Q BT /F 12 Tf 40 800 Td (Received on 12 March 2027 by the office) Tj ET");
+  document.insertPage(0, scan);
+  document.insertPage(2, document.addPage([0, 0, 595, 842], 0, {}, "100 100 m 200 300 l 300 100 l f"));
+  while (document.countPages() > 3) document.deletePage(3);
+  await page.goto("/redact-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(savePdf(document)) });
+  await page.getByRole("button", { name: "Find words" }).click();
+  const notice = page.locator(".find-panel .pictures"), said = "Words inside the pictures of pages 1 and 3 cannot be found: cover them yourself, or use OCR PDF first.";
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("Zorgblatt");
+  await expect(notice).toHaveText(said);
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("");
+  await expect(notice).toHaveCount(0);
+  await page.getByText("Other things to find").click();
+  await page.getByLabel("Email addresses").check();
+  await expect(notice).toHaveText(said);
 });

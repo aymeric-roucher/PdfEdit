@@ -346,4 +346,5 @@ export function withLinks(objects: Objects, before: TextBlock | undefined, after
 export interface Found {
   found: { word: string; text: string; areas: Box[] }[]; // with the text around them
   isUnsure: boolean; // whether other words of the page may be read wrongly
+  isPicture: boolean; // whether it may show words that are not text
 }
