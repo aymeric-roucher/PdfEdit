@@ -13,7 +13,7 @@ export const imageKind = (name: string): string => name.split(".").at(-1)!.toLow
 /** The pixels of a picture that is not a drawing. */
 export async function decode(file: InputFile): Promise<ImageBitmap> {
   const blob = new Blob([file.bytes as BlobPart]);
-  if (/^hei[cf]$/.test(imageKind(file.name))) return (await import("heic-to/next")).heicTo({ blob, type: "bitmap" });
+  if (/^hei[cf]$/.test(imageKind(file.name))) return (await import("heic-to/csp")).heicTo({ blob, type: "bitmap" });
   return createImageBitmap(blob).catch(() => { throw new UserError(`${file.name} is damaged, or is not a picture.`); });
 }
 
