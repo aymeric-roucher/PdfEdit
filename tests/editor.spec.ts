@@ -321,11 +321,23 @@ for (const rotation of [90, 180]) test(`a page turned by ${rotation}, with a shi
   expect(words(after)).toContain("Facture de prestation");
 });
 
-test("find words finds a name written from right to left", async ({ page }) => {
-  await open(page, "/redact-pdf", sample("scripts/hebrew"));
-  await page.getByRole("button", { name: "Find words" }).click();
-  await page.getByRole("textbox", { name: "Find", exact: true }).fill("משה כהן");
-  await expect(page.locator(".find-panel mark").first()).toHaveText("משה כהן");
-  await page.getByRole("button", { name: /^Redact \d+$/ }).click();
-  await expect(page.locator(".find-panel .note")).toContainText("covered in black");
+test("find words finds a name on both pages, or says which pages cannot be read for certain", async ({ page }) => {
+  test.setTimeout(90_000);
+  const status = page.locator(".find-panel .found [role=status]"), unsure = page.locator(".find-panel .unsure");
+  for (const [name, query, sure] of [
+    ["scripts/hebrew", "משה כהן", true], ["scripts/chinese", "王小明", true], ["scripts/japanese", "田中 太郎", true], ["scripts/onlywide", "Helene Marchetti", true], ["scripts/dropcap", "Helene Marchetti", true],
+    ["scripts/hi-KohinoorDevanagari", "श्री कृष्ण द्विवेदी", false], ["scripts/ar-Baghdad", "ليلى الأحمد", false], ["scripts/ta-TamilSangamMN", "கார்த்திக் ஸ்ரீனிவாசன்", false],
+    ["report", "Zorgblatt", true], ["libreoffice", "Zorgblatt", true],
+  ] as const) {
+    await page.goto("/redact-pdf");
+    await page.getByTestId("file-input").setInputFiles({ name: "sample.pdf", mimeType: "application/pdf", buffer: sample(name) });
+    await page.getByRole("button", { name: "Find words" }).click();
+    await page.getByRole("textbox", { name: "Find", exact: true }).fill(query);
+    await expect(status, name).toHaveText(query === "Zorgblatt" ? "0 found" : sure ? "2 found" : /^\d found$/);
+    if (sure) await expect(unsure, name).toHaveCount(0);
+    else await expect(unsure, name).toHaveText("Some words of pages 1 and 2 cannot be read for certain: look at them yourself.");
+    if (name !== "scripts/hebrew") continue;
+    await page.getByRole("button", { name: "Redact 2" }).click();
+    await expect(page.locator(".find-panel .note")).toContainText("covered in black");
+  }
 });

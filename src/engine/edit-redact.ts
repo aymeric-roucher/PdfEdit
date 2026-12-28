@@ -246,7 +246,7 @@ export function check(bytes: Uint8Array, { words, zones, notes, hadText, isDoubt
   const isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
   return {
     warnings: [
-      ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so their copies elsewhere were not checked. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
+      ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),
       ...traces.slice(0, 12).map(({ where, text }) => `Still there: ${where.charAt(0).toLowerCase()}${where.slice(1)} (${text})`),
       ...(traces.length > 12 ? [`Still there: ${traces.length - 12} other places.`] : []),

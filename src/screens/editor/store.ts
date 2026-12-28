@@ -379,8 +379,13 @@ export class Editor {
     return Object.fromEntries([...used].map((name) => [name, this.pictures[name]!.bytes]));
   }
 
-  /** Some words of the PDF in a script that joins its letters or goes to the left: its paragraphs are not enough to find them. */
-  find(words: string): Promise<Found[]> { return this.engine.editFind(this.key, words); }
+  /** Where a page of the file has some words, as it was opened. */
+  find(page: number, words: string): Promise<Found> { return this.engine.editFind(this.key, page, words); }
+
+  /** Where the paragraphs that were changed since were. */
+  changedOn(page: number): Box[] {
+    return Object.keys(this.changes.pages[page] ?? {}).flatMap((id) => { const before = this.contents.get(page)?.objects[id]; return before?.kind === "text" ? [extentOf(before)] : []; });
+  }
 
   /** The other places of the file with the words that are redacted, for the person to decide. */
   async traces(): Promise<Trace[]> {

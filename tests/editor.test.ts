@@ -414,10 +414,10 @@ test.each(SCRIPTS)("%s: a name under a zone is read, and found on the other page
   expect(warnings.join("\n")).toMatch(/Still there: the text of page 2/);
   expect(warnings.join("\n")).not.toContain("could not be read for certain");
   // The same words, typed by the person.
-  const typed = new EditDocument(bytes).find(words);
+  const found = (file: Uint8Array) => { const pdf = new EditDocument(file); return pdf.sizes.flatMap((_, page) => pdf.find(page, words).found.map(({ areas: own }) => ({ page, areas: own }))); }, typed = found(bytes);
   expect(new Set(typed.map(({ page }) => page))).toEqual(new Set([0, 1]));
   const again = await new EditDocument(bytes).save({ pages: Object.fromEntries(typed.map(({ page, areas: own }, index) => [page, { [`zone${index}`]: { kind: "redact" as const, areas: own, term: words } }])), values: {} }, {});
-  expect(new EditDocument(again.bytes).find(words)).toEqual([]);
+  expect(found(again.bytes)).toEqual([]);
   const pages = search(openPdf(bytes), wordsOf([], [words], () => false), () => false).traces.map(({ where }) => where);
   expect(pages).toEqual(expect.arrayContaining(["The title of the document", "The text of page 1", "The text of page 2"]));
 });
@@ -430,7 +430,7 @@ const coded = (codes: string, info: string): Uint8Array => written(`BT /F2 20 Tf
 }, { info });
 test.each([["without a code", "FFFD FFFD FFFD FFFD FFFD"], ["with a private code", "E001 E002 E003 E004 E005"], ["in a script that joins, without what they stand for", "092A 094D 0930 093F 092F"]])("letters %s are never said to be nowhere else", async (_, codes) => {
   const { warnings, notes } = await save(new EditDocument(coded(codes, "/Title(Kowalczyk)")), { zone: { kind: "redact", areas: [ZONE], term: "" } });
-  expect(warnings.join("\n")).toMatch(/could not be read for certain[^]*Find words[^]*title[^]*Remove metadata/);
+  expect(warnings.join("\n")).toMatch(/could not be read for certain[^]*may have been missed[^]*Find words[^]*title[^]*Remove metadata/);
   expect(notes.join("\n")).not.toMatch(/no other copy|only single letters/);
 });
 

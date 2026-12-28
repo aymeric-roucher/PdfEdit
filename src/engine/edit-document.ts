@@ -3,7 +3,7 @@ import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
 import { check, redact } from "./edit-redact";
-import { findOnPages, type Trace } from "./edit-traces";
+import { findOnPage, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
 import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock } from "./edit-types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
@@ -136,9 +136,10 @@ export class EditDocument {
     return { bytes, ...(redaction ? check(bytes, redaction, count) : { notes: [], warnings: [] }) };
   }
 
-  /** Where the pages have some words. */
-  find(words: string): Found[] {
-    return findOnPages(this.document, words).map(({ areas, ...found }) => ({ ...found, areas: areas.map(toBox) }));
+  /** Where a page has some words. */
+  find(page: number, words: string): Found {
+    const { found, isUnsure } = findOnPage(this.document, page, words);
+    return { found: found.map((hit) => ({ ...hit, areas: hit.areas.map(toBox) })), isUnsure };
   }
 
   /** The other places of the file with the words that the changes redact. */

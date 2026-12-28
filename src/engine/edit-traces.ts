@@ -290,15 +290,18 @@ function onPage(page: mupdf.PDFPage, whole: RegExp | null, longer: RegExp | null
   return [...hits, ...readIn(inOrder(letters), whole, longer).filter((hit) => !hit.letters.some((letter) => known.has(letter)))];
 }
 
-/** Where the pages have some words, read as they are for a redaction. */
-export function findOnPages(document: Pdf, words: string): { page: number; word: string; text: string; areas: Rect[] }[] {
-  const pattern = patternOf([clean(words)].filter(Boolean));
-  if (!pattern) return [];
-  return Array.from({ length: document.countPages() }, (_, index) => index).flatMap((index) => {
-    const page = document.loadPage(index), hits = onPage(page, pattern, null);
-    page.destroy();
-    return hits.map(({ word, text, areas }) => ({ page: index, word, text, areas }));
-  });
+/** Where a page has some words, read as they are for a redaction, and whether other words of the page may be read wrongly. One Latin letter is everywhere: the paragraphs are enough for it. */
+export function findOnPage(document: Pdf, index: number, words: string): { found: { word: string; text: string; areas: Rect[] }[]; isUnsure: boolean } {
+  const page = document.loadPage(index), wanted = [clean(words)].filter((word) => word && !/^[a-z]$/i.test(word)), letters = lettersOf(page), text = letters.map((letter) => letter.text).join("");
+  const hits = onPage(page, patternOf(wanted), null), known = new Set(hits.flatMap((hit) => hit.letters));
+  if (same(words).length > 1) hits.push(...onPage(page, patternOf(wanted, false), null).filter((hit) => !hit.letters.some((letter) => known.has(letter)))); // the start of a word is enough
+  let isUnsure = false;
+  if (RTL.test(text) || FORMS.test(text) || JOINED.test(text) || UNKNOWN.test(text.replaceAll("\n", ""))) {
+    const isDoubtful = doubtsOn(page), doubts = letters.map((letter) => letter.text.trim() !== "" && isDoubtful(letter));
+    isUnsure = doubts.some((doubt, at) => doubt && (!UNKNOWN.test(letters[at]!.text) || doubts[at + 1])); // one sign alone is a bullet or an icon
+  }
+  page.destroy();
+  return { found: hits.map(({ word, text: around, areas }) => ({ word, text: around, areas })), isUnsure };
 }
 
 interface Hit { word: string; isLonger: boolean; text: string; areas: Rect[]; letters: string[] }

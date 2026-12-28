@@ -342,10 +342,8 @@ export function withLinks(objects: Objects, before: TextBlock | undefined, after
   return changes;
 }
 
-/** Some words read on a page. */
+/** Where a page has some words. */
 export interface Found {
-  page: number;
-  word: string;
-  text: string; // around it
-  areas: Box[];
+  found: { word: string; text: string; areas: Box[] }[]; // with the text around them
+  isUnsure: boolean; // whether other words of the page may be read wrongly
 }
