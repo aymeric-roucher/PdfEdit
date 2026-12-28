@@ -3,7 +3,7 @@
   "name": "everypdf",
   "main": "worker.ts",
   "compatibility_date": "2026-12-17",
-  "routes": [{ "pattern": "everypdf.io", "custom_domain": true }],
+  "routes": [{ "pattern": "everypdf.io", "custom_domain": true }, { "pattern": "www.everypdf.io", "custom_domain": true }], // the pages name the first one as their address
   "workers_dev": false,
   "preview_urls": false,
   "assets": { "directory": "./dist", "html_handling": "drop-trailing-slash", "not_found_handling": "404-page", "run_worker_first": ["/relay"] }

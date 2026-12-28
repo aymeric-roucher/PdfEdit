@@ -15,7 +15,7 @@ export function GuideText({ tool }: { tool: Tool }) {
       <section><h2>In three steps</h2><ol>{steps.map((step) => <li key={step}>{step}</li>)}</ol></section>
       <section><h2>Good to know</h2><ul>{facts.map((fact) => <li key={fact}>{fact}</li>)}</ul></section>
       <section className="questions"><h2>Questions</h2><div>{questions.map(([question, answer]) => <article key={question}><h3>{question}</h3><p>{answer}</p></article>)}</div></section>
-      <section className="related"><h2>Related tools</h2><Links items={related.map((id) => { const { name, blurb } = toolById.get(id)!, { icon, color } = entryOf.get(id)!; return { href: `/${id}`, name, blurb, icon, color }; })} /></section>
+      <section className="related"><h2>Related tools</h2><Links items={related.slice(0, 4).map((id) => { const { name, blurb } = toolById.get(id)!, { icon, color } = entryOf.get(id)!; return { href: `/${id}`, name, blurb, icon, color }; })} /></section>
     </div>
   );
 }
