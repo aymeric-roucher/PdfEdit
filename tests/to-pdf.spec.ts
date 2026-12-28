@@ -190,6 +190,7 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[616, 223], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
   { tool: "excel-to-pdf", name: "debt.xlsx", content: sheet("xlsx"), pages: [/-5/, /^Second/], colors: [["-5", "f00"], ["1,234", "000"]] },
   { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
+  { tool: "word-to-pdf", name: "parts.docx", content: word('<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:spacing w:before="480"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>'), pages: [/^One$/, /^Two$/] },
   { tool: "email-to-pdf", name: "remote.eml", content: 'From: a@b.c\nSubject: S\nContent-Type: text/html\n\nHello <img src="https://example.com/x.png">', pages: [/Hello/], note: /one picture is on the web and not in the file/ },
 ];
 

@@ -505,6 +505,14 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     return most;
   }
 
+  /** Whether nothing comes before an element, not even an empty line: it is on a new page already, below its own margin. */
+  function isFirst(element: Element): boolean {
+    for (let one = element; one !== page.body; one = one.parentElement!) {
+      for (let before = one.previousElementSibling; before; before = before.previousElementSibling) if (before.getBoundingClientRect().height) return false;
+    }
+    return true;
+  }
+
   function visit(element: Element, above: State): void {
     const css = view.getComputedStyle(element);
     if (css.display === "none" || css.opacity === "0") return;
@@ -524,7 +532,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
     }
     const state: State = { ...above, opacity: above.opacity * Number(css.opacity) };
     const { top, bottom } = { top: box.y, bottom: box.y + box.height };
-    if (/page|always|left|right/.test(css.breakBefore) && top > 0) forced.push(top);
+    if (/page|always|left|right/.test(css.breakBefore) && top > 0 && !(box.height && isFirst(element))) forced.push(top);
     if (/page|always|left|right/.test(css.breakAfter)) forced.push(bottom);
     if (css.breakInside !== "auto" || element.tagName === "TR") whole.push([top + 1, bottom - 1]);
     if (css.breakAfter === "avoid") whole.push([top, bottom + 2 * Number.parseFloat(css.fontSize)]);
