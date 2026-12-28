@@ -67,7 +67,7 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .style-sheet select.font { width: 100%; min-height: 44px; }
   .swatch { position: relative; display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; }
   .swatch::before { content: ""; width: 22px; height: 22px; border-radius: 50%; background: var(--swatch); border: 1px solid #0003; }
-  .swatch[aria-pressed="true"]::before { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .swatch:is([aria-pressed="true"], [data-chosen="true"])::before { outline: 2px solid var(--accent); outline-offset: 2px; }
   .swatch.other svg { position: absolute; width: 14px; height: 14px; color: #fff; mix-blend-mode: difference; }
   .swatch.other input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 
@@ -75,7 +75,6 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .sheets { flex: 1; min-width: 0; overflow: auto; background: var(--desk); outline: none; padding: 20px 0; overscroll-behavior: contain; touch-action: pan-x pan-y; }
   &.keys .sheets:focus { box-shadow: inset 0 0 0 2px var(--accent); }
   .key-hint { position: absolute; z-index: 2; bottom: 12px; left: 50%; translate: -50% 0; width: max-content; max-width: 92%; margin: 0; padding: 8px 16px; border-radius: 12px; background: var(--ink); color: #fff; font-size: 0.9rem; pointer-events: none; }
-  .key-hint:empty { display: none; }
   &.keys .editor-message { bottom: 76px; }
   .sheet-place { position: relative; width: max-content; margin: 0 auto 20px; padding: 0 8px; }
 

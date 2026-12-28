@@ -340,7 +340,7 @@ for (const rotation of [90, 180]) test(`a page turned by ${rotation}, with a shi
 
 test("find words finds a name on both pages, or says which pages cannot be read for certain", async ({ page }) => {
   test.setTimeout(90_000);
-  const status = page.locator(".find-panel .found [role=status]"), unsure = page.locator(".find-panel .unsure");
+  const status = page.locator(".find-panel .found .status"), unsure = page.locator(".find-panel .unsure");
   for (const [name, query, sure] of [
     ["scripts/hebrew", "משה כהן", true], ["scripts/chinese", "王小明", true], ["scripts/japanese", "田中 太郎", true], ["scripts/onlywide", "Helene Marchetti", true], ["scripts/dropcap", "Helene Marchetti", true],
     ["scripts/hi-KohinoorDevanagari", "श्री कृष्ण द्विवेदी", false], ["scripts/ar-Baghdad", "ليلى الأحمد", false], ["scripts/ta-TamilSangamMN", "கார்த்திக் ஸ்ரீனிவாசன்", false],
@@ -402,6 +402,7 @@ test("without a pointer, every tool puts its object on the page, where the arrow
     await chooseByKeys(page, name, choice);
     await expect(page.locator(".key-hint")).toContainText("Enter puts");
     await page.keyboard.press("Enter");
+    await expect(page.locator("#said")).toContainText("The arrows move it");
     const frame = page.locator("[data-frame]"), size = async () => (await frame.boundingBox())!, before = await size();
     if (kind === "link" || kind === "note") { await expect.poll(() => focused(page)).toMatch(/^(input|textarea)/); await page.keyboard.press("Escape"); } // they ask for their words first
     for (const key of ["ArrowRight", "ArrowRight", "Shift+ArrowRight"]) await page.keyboard.press(key);

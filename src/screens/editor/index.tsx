@@ -7,6 +7,7 @@ import type { Result, Tool } from "../../types";
 import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
 import { save as download } from "../../ui/files";
+import { useSaid } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
@@ -62,8 +63,8 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
 
   const startOver = () => { setResult(null); for (const { key } of files) remove(key); setFiles([]); };
   if (!file) return <DropZone accept={tool.accept} multiple={false} onFiles={add} />;
-  if (file.state === "broken") return <div className="panel narrow"><p role="alert" className="error">This PDF is damaged and cannot be opened here. The tool <a href="/repair-pdf">Repair PDF</a> may save it.</p><button type="button" className="button" onClick={startOver}>Choose another file</button></div>;
-  if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p role="status" className="muted opening">Opening {file.name}</p>;
+  if (file.state === "broken") return <div className="panel narrow"><p className="error">This PDF is damaged and cannot be opened here. The tool <a href="/repair-pdf">Repair PDF</a> may save it.</p><button type="button" className="button" onClick={startOver}>Choose another file</button></div>;
+  if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p className="muted opening">Opening {file.name}</p>;
   return (
     <>
       {result && <><ResultView result={result} onAgain={startOver} /><p className="row center keep-editing"><button type="button" className="button" onClick={() => setResult(null)}><FilePen aria-hidden /> Keep editing</button></p></>}
@@ -76,7 +77,10 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   const version = useSyncExternalStore(editor.subscribe, () => editor.version);
   const shell = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), anchor = useRef<{ x: number; y: number; from: number } | null>(null);
   const [near, setNear] = useState<Set<number>>(new Set([0])), [saving, setSaving] = useState(false), [problem, setProblem] = useState(""), [traces, setTraces] = useState<Trace[] | null>(null);
-  const { sizes, zoom, count, message } = editor, open = editor.object(editor.selected ?? editor.typing);
+  const { sizes, zoom, count, message } = editor, changed = count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "", open = editor.object(editor.selected ?? editor.typing);
+
+  useSaid(changed);
+  useSaid(problem || message);
 
   async function save(chosen?: string[]): Promise<void> {
     if (saving) return;
@@ -342,7 +346,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       onMouseDown={(event) => { if (!editor.typing && document.activeElement?.matches("body, .sheets") && (event.target as Element).closest("button")) event.preventDefault(); /* a mouse leaves the keys to the selected object */ }}>
       <header className="editor-top">
         <button type="button" className="icon" aria-label="Close the editor" title="Close" onClick={() => { if (leave()) onClose(); }}><X aria-hidden /></button>
-        <span className="document-name"><b role="heading" aria-level={1}>{editor.name}</b><small role="status">{count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "No changes yet"}</small></span>
+        <span className="document-name"><b role="heading" aria-level={1}>{editor.name}</b><small>{changed || "No changes yet"}</small></span>
         <span className="group">
           <button type="button" className="icon" aria-label="Undo" title="Undo" disabled={!editor.canUndo} onPointerDown={(event) => event.preventDefault()} onClick={() => editor.undo()}><Undo2 aria-hidden /></button>
           <button type="button" className="icon" aria-label="Redo" title="Redo" disabled={!editor.canRedo} onPointerDown={(event) => event.preventDefault()} onClick={() => editor.redo()}><Redo2 aria-hidden /></button>
@@ -367,7 +371,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
         <KeyHint editor={editor} />
       </div>
       {sizes.length > 1 && <label className="page-number">Page <input key={editor.page} type="number" min={1} max={sizes.length} defaultValue={editor.page + 1} aria-label="Go to page" onChange={(event) => { const page = Number(event.target.value) - 1; if (sizes[page]) goTo(page); }} /> of {sizes.length}</label>}
-      {(message || problem) && <p className={`editor-message ${problem ? "error" : ""}`} role="status"><span>{problem || message}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.set({ message: "" }); }}><X aria-hidden /></button></p>}
+      {(message || problem) && <p className={`editor-message ${problem ? "error" : ""}`}><span>{problem || message}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.set({ message: "" }); }}><X aria-hidden /></button></p>}
       {traces && <RedactReview traces={traces} onClose={() => setTraces(null)} onSave={(chosen) => void save(chosen)} />}
       {editor.panel === "sign" && <SignDialog editor={editor} />}
     </div>

@@ -1,6 +1,7 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check, CheckSquare, Circle, CircleDot, Copy, CopyPlus, Droplet, Eraser, FormInput, Highlighter, Image as ImageIcon, Italic, Link2, List, ListChecks, Minus, MoreHorizontal, MousePointer2, MoveUpRight, Palette, PenLine, Plus, Search, Shapes, ShieldOff, Signature, Square, Stamp, StickyNote, Strikethrough, TextSelect, Trash2, Type, Underline, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
+import { useSaid } from "../../ui/live";
 import type { Editor, ToolName } from "./store";
 
 interface Entry {
@@ -78,10 +79,11 @@ const COLORS: [string, string][] = [["#0f1420", "Black"], ["#1f4e8c", "Blue"], [
 const MARKER_COLORS: [string, string][] = [["#ffd84d", "Yellow"], ["#9be39b", "Green"], ["#8fd3ff", "Blue"], ["#ffb3b8", "Pink"], ["#ffc48a", "Orange"]];
 
 function Colors({ value, onChange, colors = COLORS, label = "Color" }: { value: string; onChange: (color: string) => void; colors?: [string, string][]; label?: string }) {
+  const isOther = value !== "" && !colors.some(([color]) => color === value);
   return (
     <span className="colors" role="group" aria-label={label}>
       {colors.map(([color, name]) => <button key={color} type="button" className="swatch" aria-label={name} title={name} aria-pressed={value === color} style={{ "--swatch": color } as React.CSSProperties} onMouseDown={keepFocus} onClick={() => onChange(color)} />)}
-      <label className="swatch other" title="Another color" aria-pressed={!colors.some(([color]) => color === value)} style={{ "--swatch": value || "transparent" } as React.CSSProperties}><Plus aria-hidden /><input type="color" aria-label="Another color" value={value || "#ffffff"} onChange={(event) => onChange(event.target.value)} /></label>
+      <label className="swatch other" title="Another color" data-chosen={isOther} style={{ "--swatch": value || "transparent" } as React.CSSProperties}><Plus aria-hidden /><input type="color" aria-label={isOther ? "Another color, chosen" : "Another color"} value={value || "#ffffff"} onChange={(event) => onChange(event.target.value)} /></label>
     </span>
   );
 }
@@ -252,14 +254,14 @@ function Choices({ editor, tools }: { editor: Editor; tools: [ToolName, string, 
 /** What the keys do now, for the person who uses them. */
 export function KeyHint({ editor }: { editor: Editor }) {
   const { tool, keys, typing } = editor, object = editor.object(editor.selected);
-  if (!keys) return null;
-  const hint = typing ? "Press Escape, then the arrows move this text."
+  const hint = !keys ? "" : typing ? "Press Escape, then the arrows move this text."
     : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
       : tool === "edit" || tool === "fill" ? "Tab goes to the next text or field."
         : tool === "pen" ? "Drawing needs a mouse or a finger."
           : [...MARKERS, "redact-text"].includes(tool) ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
             : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";
-  return <p id="key-hint" className="key-hint" role="status">{hint}</p>;
+  useSaid(hint);
+  return hint && <p id="key-hint" className="key-hint">{hint}</p>;
 }
 
 const STAMPS = ["APPROVED", "DRAFT", "CONFIDENTIAL", "PAID", "FINAL", "COPY", "VOID", "URGENT"];

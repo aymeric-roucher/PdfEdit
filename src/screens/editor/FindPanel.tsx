@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { areaOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
+import { useSaid } from "../../ui/live";
 import type { Editor, Place } from "./store";
 import { layOut, replaceIn, spansOf } from "./text";
 
@@ -129,6 +130,13 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
     return all;
   }, [onPages, query, matchCase, kinds, read, editor.changes, redacting]);
   const searched = redacting && isAsked ? Math.min(read, onPages.count) : read;
+  const status = searched < count ? `Reading page ${searched + 1} of ${count}` : isAsked ? `${matches.length} found` : "";
+  const unsure = onPages.unsure.length > 0 && `Some words of page${onPages.unsure.length === 1 ? "" : "s"} ${listed(onPages.unsure)} cannot be read for certain: look at ${onPages.unsure.length === 1 ? "it" : "them"} yourself.`;
+  const pictures = onPages.pictures.length > 0 && `Words inside the pictures of page${onPages.pictures.length === 1 ? "" : "s"} ${listed(onPages.pictures)} cannot be found: cover them yourself, or use OCR PDF first.`;
+  useSaid(searched === count && status);
+  useSaid(searched === count && unsure);
+  useSaid(searched === count && pictures);
+  useSaid(done);
   const keyOf = ({ page, id, start }: Match) => `${page} ${id} ${start}`, chosen = matches.filter((match) => !out.has(keyOf(match)));
 
   const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end);
@@ -170,12 +178,12 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
         {redacting && <details className="kinds"><summary><ChevronDown aria-hidden /> Other things to find{kinds.length > 0 && ` (${kinds.length} chosen)`}</summary>{KINDS.map(([id, name]) => <label key={id} className="ticked"><input type="checkbox" checked={kinds.includes(id)} onChange={(event) => { setKinds(event.target.checked ? [...kinds, id] : kinds.filter((other) => other !== id)); setDone(""); }} /> {name}</label>)}</details>}
         <label className="ticked"><input type="checkbox" checked={matchCase} onChange={(event) => setMatchCase(event.target.checked)} /> Same capital letters</label>
         <div className="row found">
-          <span role="status">{searched < count ? `Reading page ${searched + 1} of ${count}` : isAsked ? `${matches.length} found` : ""}</span>
+          <span className="status">{status}</span>
           <button type="button" className="icon" aria-label="Previous" disabled={!matches.length} onClick={() => show(current - 1)}><ChevronUp aria-hidden /></button>
           <button type="submit" className="icon" aria-label="Next" disabled={!matches.length}><ChevronDown aria-hidden /></button>
         </div>
-        {onPages.unsure.length > 0 && <p role="status" className="unsure note">Some words of page{onPages.unsure.length === 1 ? "" : "s"} {listed(onPages.unsure)} cannot be read for certain: look at {onPages.unsure.length === 1 ? "it" : "them"} yourself.</p>}
-        {onPages.pictures.length > 0 && <p role="status" className="pictures note">Words inside the pictures of page{onPages.pictures.length === 1 ? "" : "s"} {listed(onPages.pictures)} cannot be found: cover them yourself, or use OCR PDF first.</p>}
+        {unsure && <p className="unsure note">{unsure}</p>}
+        {pictures && <p className="pictures note">{pictures}</p>}
       </form>
       <ul>
         {matches.slice(0, 500).map((match, index) => (
@@ -186,7 +194,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
         ))}
       </ul>
       <div className="panel-end">
-        {done && <p role="status" className="note">{done}</p>}
+        {done && <p className="note">{done}</p>}
         <button type="button" className="button primary" disabled={!chosen.length || busy || searched < count} onClick={() => (redacting ? redact(chosen) : void replace(chosen))}>{redacting ? "Redact" : "Replace"} {chosen.length || ""}</button>
       </div>
     </aside>
