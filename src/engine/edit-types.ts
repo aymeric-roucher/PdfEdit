@@ -139,6 +139,27 @@ export interface RedactObject {
   term: string; // the text found, also removed from the hidden parts of the file
 }
 
+/** The part of the box of a line where the middles of its letters are, away from the lines above and below. */
+export const coreOf = ({ x, y, w, h }: Box): Box => ({ x, y: y + 0.15 * h, w, h: 0.7 * h });
+
+/** What is drawn over the cores of some words: a solid bar for each line, a little taller than the letters, that tells neither how many they are nor how wide. */
+export function barsOf(areas: Box[]): Box[] {
+  const bars: Box[] = [];
+  /** Whether a box goes on along the line of another, in `along`, without getting much larger across. */
+  const isNext = (a: Box, b: Box, along: "x" | "y", most: number): boolean => {
+    const across = along === "x" ? "y" : "x", [long, wide] = along === "x" ? ["w", "h"] as const : ["h", "w"] as const, size = Math.min(a[wide], b[wide]);
+    return Math.max(a[across] + a[wide], b[across] + b[wide]) - Math.min(a[across], b[across]) <= most * size && Math.max(a[along], b[along]) - Math.min(a[along] + a[long], b[along] + b[long]) < 1.5 * size;
+  };
+  for (const area of areas) {
+    const last = bars.at(-1);
+    if (last && (isNext(last, area, "x", 1.3) || (Math.max(last.w, area.w) < 2 * area.h && isNext(last, area, "y", 1.05)))) {
+      const x = Math.min(last.x, area.x), y = Math.min(last.y, area.y);
+      bars[bars.length - 1] = { x, y, w: Math.max(last.x + last.w, area.x + area.w) - x, h: Math.max(last.y + last.h, area.y + area.h) - y };
+    } else bars.push(area);
+  }
+  return bars.map(({ x, y, w, h }) => { const size = Math.min(w, h), [side, more] = w >= h ? [0.12 * size, 0.18 * size] : [0.18 * size, 0.12 * size]; return { x: x - side, y: y - more, w: w + 2 * side, h: h + 2 * more }; });
+}
+
 /** An annotation that another program made. */
 export interface AnnotationObject {
   kind: "annotation";

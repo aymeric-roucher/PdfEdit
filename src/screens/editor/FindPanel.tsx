@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checksum, isOther, luhn, type Kind } from "../../engine/edit-kinds";
-import { areaOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
+import { areaOf, coreOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
 import { say } from "../../ui/live";
 import { useTold } from "./Bars";
 import { escape, mayHold } from "./objects";
@@ -150,7 +150,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   }, [query, matchCase, kinds, searched === count, status, unsure, pictures, recognized, other]);
   useTold(done);
 
-  const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end);
+  const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end).map((area) => (redacting ? coreOf(area) : area));
 
   function show(index: number): void {
     const match = matches[(index + matches.length) % matches.length];

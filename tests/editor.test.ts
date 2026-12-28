@@ -633,7 +633,8 @@ test.each<[string, number, boolean]>([["over a picture", 22, true], ["over a pic
     const pdf = new EditDocument(bytes), { bytes: saved } = await save(pdf, { zone: { kind: "redact", areas: pdf.find(0, words, kinds).found.flatMap(({ areas }) => areas), term: PHONE } });
     expect(plain(openPdf(saved).loadPage(0).toStructuredText("").asText())).toBe(plain(`${all.join("").replace(PHONE, "")}NEIGHBOR`));
     const shown = openPdf(saved).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false);
-    expect(shown.getPixels()[Math.round(100 + leading - 6) * shown.getStride() + 200]).toBeLessThan(60); // black in the middle of the words
+    const row = (y: number) => shown.getPixels().slice(Math.round(y) * shown.getStride(), Math.round(y + 1) * shown.getStride());
+    for (const y of [-14, -6, 1]) expect(Math.max(...row(100 + leading + y).slice(116, 246)), `one solid bar at ${y}`).toBeLessThan(20);
   }
 });
 

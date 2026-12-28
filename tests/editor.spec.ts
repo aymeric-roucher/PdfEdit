@@ -235,7 +235,8 @@ for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`
   await dialog.getByRole("button", { name: "Place it on the page" }).click();
   const place = page.locator("[data-frame]"), middle = async (locator: Locator) => { const { x, y, width, height } = (await locator.boundingBox())!; return [x + width / 2, y + height / 2] as const; };
   if (isMobile) { // it goes where the finger taps, which moves it then
-    await expect(page.locator(".editor-message")).toContainText("Tap where to put your signature");
+    await expect(page.getByText("Tap where to put your signature").and(page.locator(".hint"))).toBeInViewport();
+    await expect(page.locator(".editor-message")).toHaveCount(0);
     await expect(place).toHaveCount(0);
     await sheet.tap({ position: { x: 150, y: 200 } });
     const [x, y] = await middle(place);

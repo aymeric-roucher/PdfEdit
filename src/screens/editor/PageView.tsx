@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { arrowPath, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
+import { arrowPath, barsOf, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
 import { areasOf } from "./FindPanel";
 import { canMove, canResize, frameOf, keepsShape, move, nameOf, reframe, selectText } from "./objects";
 import { FILLING, nameOfPlace, type Editor, type Place, type ToolName } from "./store";
@@ -66,7 +66,7 @@ export function Shown({ editor, place, object }: { editor: Editor; place: Place;
       const { box: { x, y, w, h }, color } = object, line = 0.07 * h, words = stampText(object);
       return <g><rect x={x + line} y={y + line} width={w - 2 * line} height={h - 2 * line} fill="none" stroke={color} strokeWidth={line} strokeLinejoin="round" /><Letters editor={editor} block={words} fragments={words.fragments} /></g>;
     }
-    case "redact": return <>{object.areas.map(({ x, y, w, h }, index) => <rect key={index} x={x} y={y} width={w} height={h} className="zone" />)}</>;
+    case "redact": return <>{(object.term ? barsOf(object.areas) : object.areas).map(({ x, y, w, h }, index) => <rect key={index} x={x} y={y} width={w} height={h} className="zone" />)}</>;
     case "link": return <>{object.areas.map(({ x, y, w, h }, index) => <rect key={index} x={x} y={y} width={w} height={h} className="link-zone" />)}</>;
     case "annotation": { const { x, y, w, h } = object.box; return <rect x={x} y={y} width={w} height={h} fill="transparent" />; }
     case "field": return null;

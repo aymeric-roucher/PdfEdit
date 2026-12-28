@@ -143,7 +143,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   // A key has no pointer to follow: the signature goes to the middle of the page on screen, ready to be moved. A finger says where.
   useEffect(() => {
     if (editor.tool !== "place") return;
-    if (editor.keys) put(); else if (matchMedia("(pointer: coarse)").matches) editor.set({ message: "Tap where to put your signature, on any page." });
+    if (editor.keys) put(); else if (matchMedia("(pointer: coarse)").matches) say("Tap where to put your signature, on any page"); // the bar shows it
   }, [editor.tool]);
 
   const leave = () => !editor.unsaved || confirm("Leave without saving your changes?");

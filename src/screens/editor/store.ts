@@ -1,6 +1,6 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
-import { countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
+import { coreOf, countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
 import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
@@ -401,7 +401,9 @@ export class Editor {
     if (tool === "place" && this.pending) {
       const place = this.add(page, this.pending(x, y, page));
       this.signatures.add(place.id);
-      this.set({ selected: place, tool: "edit", pending: null, message: matchMedia("(pointer: coarse)").matches ? "Drag it to move it, also to another page. Pull a corner to change its size." : "" });
+      const message = matchMedia("(pointer: coarse)").matches ? "Drag it to move it, also to another page. Pull a corner to change its size." : "";
+      this.set({ selected: place, tool: "edit", pending: null, message });
+      if (message) setTimeout(() => { if (this.message === message) this.set({ message: "" }); }, 6000); // it hides the foot of the page
     }
     if (tool === "text" || (tool === "fill" && this.filling)) { const place = this.startText(page, x, y); this.set({ typing: place, selected: place }); } // at once: a phone shows its keyboard only during a tap
     if (tool === "check" || tool === "cross" || tool === "dot") { const place = this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color }); if (this.keys) this.set({ selected: place }); }
@@ -430,7 +432,7 @@ export class Editor {
   /** What the tool in hand makes of some words. */
   marked(areas: Box[], text: string): EditorObject {
     const { tool, look } = this;
-    return tool === "redact-text" ? { kind: "redact", areas, term: text } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
+    return tool === "redact-text" ? { kind: "redact", areas: text ? areas.map(coreOf) : areas, term: text } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
   }
 
   stamp(text: string, color: string, x: number, y: number, size: number): EditorObject {

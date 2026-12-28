@@ -1,7 +1,7 @@
-import type { RedactObject, Told } from "./edit-types";
+import { barsOf, type RedactObject, type Told } from "./edit-types";
 import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
-import { toRect } from "./edit-draw";
+import { toBox, toRect } from "./edit-draw";
 import { bandsOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { named, removeField } from "./edit-fields";
 import { doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
@@ -21,6 +21,7 @@ export interface Redaction {
   hadText: boolean; // whether something could be read under the zones
   isDoubtful: boolean; // whether what was read there may be wrong
   zones: Zones;
+  bars: Zones; // the black that is drawn at the end
   ink: Zones; // around the letters under the zones that are seen in a picture or a drawing
 }
 
@@ -136,7 +137,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
   for (const { page: number, areas } of ink) {
     const page = document.loadPage(number);
     for (const area of areas) page.createAnnotation("Redact").setRect(area);
-    page.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_NONE); // no black, which would hide the lines above and below: it comes next
+    page.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_NONE);
     page.update();
     page.destroy();
   }
@@ -146,7 +147,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
     for (const area of group) page.createAnnotation("Redact").setRect(area);
     // MuPDF also removes the letters that a zone only touches, as in the lines above and below, and other letters of a turned line, where it moves the next ones. There, what was removed above is enough.
     const letters = lettersOf(page), isDone = (group !== drawn || letters.some(({ quad }) => Math.abs(quad[7] - quad[5]) > 0.01)) && !lettersUnder(letters, group).some(({ text }) => text.trim());
-    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, isDone ? mupdf.PDFPage.REDACT_TEXT_NONE : mupdf.PDFPage.REDACT_TEXT_REMOVE);
+    page.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, isDone ? mupdf.PDFPage.REDACT_TEXT_NONE : mupdf.PDFPage.REDACT_TEXT_REMOVE);
     page.update();
     page.destroy();
   }
@@ -244,7 +245,20 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redacti
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); }
-  return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], ink };
+  const bars = [...zones.map(({ page, object }) => ({ page, areas: (object.term ? barsOf(object.areas) : object.areas).map(toRect) })), ...more.map(({ page, areas }) => ({ page, areas: barsOf(areas.map(toBox)).map(toRect) }))];
+  cover(document, bars);
+  return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, ink };
+}
+
+/** Draw the black over what was removed: it hides, and removes nothing. */
+function cover(document: Pdf, bars: Zones): void {
+  for (const [number, group] of Map.groupBy(bars, ({ page }) => page)) {
+    const page = document.loadPage(number);
+    for (const { areas } of group) for (const area of areas) page.createAnnotation("Redact").setRect(area);
+    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_NONE, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_NONE);
+    page.update();
+    page.destroy();
+  }
 }
 
 /** What went away, in the words of the person when they searched for them. */
@@ -258,7 +272,7 @@ function removed(objects: RedactObject[]): string {
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
-export function check(bytes: Uint8Array, { words, zones, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[]): Told {
+export function check(bytes: Uint8Array, { words, zones, bars, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[]): Told {
   const count = objects.length, document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
@@ -268,12 +282,12 @@ export function check(bytes: Uint8Array, { words, zones, ink, notes, hadText, is
       const rect = transformRect(transform, [0, 1, 2, 3].map((index) => annotation.get("Rect", index).asNumber()) as Rect);
       if (areas.some((area) => overlap(area, rect))) throw new Error(`A comment, link or field is still under a zone of page ${number + 1}.`);
     });
-    const covered = [...areas, ...ink.filter(({ page: other }) => other === number).flatMap(({ areas: more }) => more)];
+    const here = (all: Zones): Rect[] => all.filter(({ page: other }) => other === number).flatMap(({ areas: more }) => more), covered = [...areas, ...here(ink)], black = [...covered, ...here(bars)];
     for (const paint of readContent(document, page).paints) {
       const { box, points } = paint, inside = covered.map(([x0, y0, x1, y1]): Rect => [x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5]);
       if (points.length > 5 && points.some(([x, y]) => inside.some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1))) drawings.add(paint);
       // The black of the zones is a shape too.
-      else if (inside.some((area) => overlap(area, box)) && !covered.some(([x0, y0, x1, y1]) => box[0] > x0 - 1 && box[1] > y0 - 1 && box[2] < x1 + 1 && box[3] < y1 + 1)) shapes.add(paint);
+      else if (inside.some((area) => overlap(area, box)) && !black.some(([x0, y0, x1, y1]) => box[0] > x0 - 1 && box[1] > y0 - 1 && box[2] < x1 + 1 && box[3] < y1 + 1)) shapes.add(paint);
     }
     page.destroy();
   }
