@@ -1,4 +1,4 @@
-import { entries, formFields, items } from "../ops/objects";
+import { entries } from "../ops/objects";
 import { readLabels, writeLabels, type Label } from "./labels";
 import { unshared, type Pdf } from "./pdf";
 import { cutShared, dropUnused, sharedStreams } from "./leftovers";
@@ -167,12 +167,7 @@ export function keepPages(document: Pdf, order: number[], labels: (Label | undef
 
 /** What belongs to the whole document, and so stays with the pages that are kept. */
 export function wholeNote(document: Pdf): string | undefined {
-  const root = document.getTrailer().get("Root"), names = root.get("Names");
+  const names = document.getTrailer().get("Root", "Names");
   const parts = [names.get("EmbeddedFiles").isNull() ? "" : "attached files", names.get("JavaScript").isNull() ? "" : "scripts"].filter(Boolean);
-  const hasScripts = formFields(document).some(({ field }) => [field, ...items(field.get("Kids"))].some((part) => !part.getInheritable("AA").isNull() || part.get("A", "S").toString() === "/JavaScript"));
-  return [
-    parts.length && `The ${parts.join(" and ")} of the document stay with the pages that are kept, since they belong to no page.`,
-    hasScripts && "The scripts of the fields that are kept can name fields of the other pages.",
-    (parts.length || hasScripts) && "Remove metadata takes them out.",
-  ].filter(Boolean).join(" ") || undefined;
+  return parts.length ? `The ${parts.join(" and ")} of the document stay with the pages that are kept, since they belong to no page. Remove metadata takes them out.` : undefined;
 }
