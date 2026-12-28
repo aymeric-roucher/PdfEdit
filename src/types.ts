@@ -54,7 +54,6 @@ export interface Tool {
   name: string;
   group: Group;
   blurb: string; // one sentence, under its name
-  also?: string[]; // other words people search for
   accept: string[]; // extensions, like ".pdf". Empty when the tool starts from nothing
   min?: number; // files needed, 1 by default
   max?: number; // files taken at once, unlimited by default

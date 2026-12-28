@@ -363,3 +363,27 @@ test("organize tells each change, and the name of a page says what became of it"
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(said(page)).toHaveText("Undone");
 });
+
+test("home: the search opens its first tool with Enter, proposes others when nothing matches, and keeps to what the chosen file can do", async ({ page }) => {
+  await page.goto("/");
+  const box = page.getByRole("searchbox"), cards = page.locator(".tools a");
+  await box.fill("zzzz");
+  await expect(page.getByRole("heading", { name: "No tool has these words" })).toBeVisible();
+  await expect(cards).toHaveCount(6);
+  await box.press("Enter");
+  await expect(page).toHaveURL("/");
+  await box.fill("fusioner");
+  await expect(cards.first()).toHaveAttribute("href", "/merge-pdf");
+  await box.press("Enter");
+  await expect(page).toHaveURL("/merge-pdf");
+
+  await page.goto("/");
+  await give(page, pdf("a.pdf", makePdf(2)));
+  await box.fill("word");
+  await expect(cards.first()).toHaveAttribute("href", "/pdf-to-word");
+  await expect(page.locator('.tools a[href="/word-to-pdf"]')).toHaveCount(0);
+  await box.fill("tourner");
+  await box.press("Enter");
+  await expect(page).toHaveURL("/rotate-pdf");
+  await expect(page.locator(".drop:not(.compact)")).toHaveCount(0); // the file came along
+});

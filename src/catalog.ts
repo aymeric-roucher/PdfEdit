@@ -67,19 +67,3 @@ export const CATALOG: Entry[] = [
 ];
 
 export const entryOf = new Map(CATALOG.flatMap((entry) => entry.tools.map((tool) => [tool.id, entry])));
-
-/** The entries that match, each with its variant that matches best, and matches in names first: "heic" finds "Convert to PDF" and opens HEIC to PDF. */
-export function search(query: string): { entry: Entry; tool: Tool }[] {
-  const wanted = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const has = (...texts: string[]) => wanted.every((word) => ` ${texts.join(" ").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ")}`.includes(` ${word.replace(/^\./, "")}`)); // at the start of a word
-  return CATALOG.flatMap((entry) => {
-    const [main] = entry.tools;
-    const ways = [
-      has(entry.name) ? main : entry.tools.find((one) => has(one.name)),
-      entry.tools.find((one) => has(one.name, ...(one.also ?? []), ...one.accept)),
-      has(entry.name, entry.blurb) ? main : entry.tools.find((one) => has(one.name, one.blurb)),
-    ];
-    const rank = ways.findIndex(Boolean);
-    return rank < 0 ? [] : [{ entry, tool: ways[rank]!, rank }];
-  }).sort((one, other) => one.rank - other.rank);
-}

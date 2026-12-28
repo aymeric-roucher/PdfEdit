@@ -1,8 +1,8 @@
-import { Check, Search } from "lucide-react";
+import { Check } from "lucide-react";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { SCREENS } from "../screens";
 import { SITE } from "../site";
-import { CATALOG, search, entryOf, SECTIONS, type Entry } from "../catalog";
+import { CATALOG, entryOf, SECTIONS, type Entry } from "../catalog";
 import { HEADINGS } from "../headings";
 import { GROUPS, maxFiles, toolById, TOOLS } from "../tools";
 import type { InputFile, Tool } from "../types";
@@ -17,6 +17,7 @@ import { Badge, Links, tint } from "./Links";
 import { focusOn, keepFocus } from "./live";
 import { go, usePath, useVisits } from "./router";
 import { PdfImage } from "./Thumbnail";
+import { ToolSearch } from "./ToolSearch";
 
 const COMMON = ["Edit PDF", "Merge PDF", "Compress PDF", "Sign PDF", "Convert a PDF"];
 const address = (entry: Entry) => `/${entry.tools[0]!.id}`;
@@ -30,51 +31,41 @@ const QUESTIONS = [
 
 const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon, color: entry.color }));
 
-/** The entries that can take these files. One that takes anything is only for files that are not PDFs. */
-function fitting(files: InputFile[]): Entry[] {
-  const pdfs = files.every((file) => accepts([".pdf"], file.name));
-  return CATALOG.filter(({ tools: [first] }) => first!.max !== 0 && (first!.accept.length ? files.every((file) => accepts(first!.accept, file.name)) : !pdfs) && files.length <= (first!.max ?? Infinity));
+/** Whether a tool can take these files. One that takes anything is only for files that are not PDFs. */
+function takes({ accept, max = Infinity }: Tool, files: InputFile[]): boolean {
+  return max !== 0 && (accept.length ? files.every((file) => accepts(accept, file.name)) : !files.every((file) => accepts([".pdf"], file.name))) && files.length <= max;
 }
 
 function Home() {
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<InputFile[]>([]);
-  const found = search(query);
   const searching = query.trim() !== "";
   useEffect(() => { if (searching) scrollTo(0, 0); }, [searching]); // the picture above goes away, which would push the search out of sight
   if (files.length) {
-    const fit = fitting(files);
+    const fit = CATALOG.filter(({ tools: [first] }) => takes(first!, files));
     return (
       <main className="home chosen">
-        {files.length === 1 && accepts([".pdf"], files[0]!.name) && <PdfImage file={files[0]!} width={200} />}
+        {!searching && files.length === 1 && accepts([".pdf"], files[0]!.name) && <PdfImage file={files[0]!} width={200} />}
         <h1>What do you want to do?</h1>
-        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. <button type="button" className="link" onClick={() => setFiles([])}>Choose another file</button></p>
-        <Links items={entryLinks(fit.slice(0, 8))} files={files} />
-        {fit.length > 8 && <section><h2>Other tools</h2><Links items={entryLinks(fit.slice(8))} files={files} /></section>}
+        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. <button type="button" className="link" onClick={() => { setFiles([]); setQuery(""); }}>Choose another file</button></p>
+        <ToolSearch title="Suggested" query={query} onQuery={setQuery} files={files} fits={(tool) => takes(tool, files)}><Links items={entryLinks(fit.slice(0, 8))} files={files} /></ToolSearch>
+        {fit.length > 8 && !searching && <section><h2>Other tools</h2><Links items={entryLinks(fit.slice(8))} files={files} /></section>}
       </main>
     );
   }
   return (
     <main className="home">
-      {!query.trim() && <div className="hero">
+      {!searching && <div className="hero">
         <div>
           <h1>Every PDF tool. Free.</h1>
           <p className="lead">Edit, sign, convert and organize your PDFs, right in your browser.</p>
-          <DropZone accept={[]} multiple onFiles={setFiles} />
+          <DropZone accept={[]} multiple onFiles={(added) => { setFiles(added); setQuery(""); }} />
           <ul className="promises">{["No account", "No limits", "No watermark", "Files stay on your device"].map((text) => <li key={text}><Check aria-hidden /> {text}</li>)}</ul>
         </div>
         <HeroPicture />
       </div>}
-      <section id="tools">
-        <div className="section-head">
-          <h2>{query.trim() ? (found.length ? "Tools found" : "No tool found") : "Everyday"}</h2>
-          <label className="search"><Search aria-hidden /><input type="search" placeholder="Search all the tools" aria-label="Search all the tools" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
-        </div>
-        {query.trim()
-          ? <><Links items={found.map(({ entry, tool }) => ({ href: `/${tool.id}`, name: tool === entry.tools[0] ? entry.name : tool.name, blurb: tool === entry.tools[0] ? entry.blurb : tool.blurb, icon: entry.icon, color: entry.color }))} />{!found.length && <p>Try a simpler word, like "sign" or "word".</p>}</>
-          : <Links items={entryLinks(CATALOG.filter((entry) => entry.section === "Everyday"))} />}
-      </section>
-      {!query.trim() && SECTIONS.slice(1).map((section) => <section key={section}><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
+      <ToolSearch id="tools" title="Everyday" query={query} onQuery={setQuery}><Links items={entryLinks(CATALOG.filter((entry) => entry.section === "Everyday"))} /></ToolSearch>
+      {!searching && SECTIONS.slice(1).map((section) => <section key={section}><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
       {!searching && <section className="index"><h2>All {TOOLS.length} tools</h2>{GROUPS.map((group) => <div key={group}><h3>{group}</h3><ul>{TOOLS.filter((tool) => tool.group === group).map(({ id, name }) => <li key={id}><a href={`/${id}`}>{name}</a></li>)}</ul></div>)}</section>}
       {!searching && <section className="guide"><div className="questions"><h2>Questions</h2><div>{QUESTIONS.map(([question, answer]) => <article key={question}><h3>{question}</h3><p>{answer}</p></article>)}</div></div></section>}
     </main>
