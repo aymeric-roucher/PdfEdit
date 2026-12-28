@@ -11,6 +11,13 @@ export function themeOf(root: Element | undefined): Theme {
 const parts = (hex: string): number[] => [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
 const hex = (values: number[]): string => values.map((value) => Math.round(Math.min(255, Math.max(0, value))).toString(16).padStart(2, "0")).join("");
 
+/** The color of a text that has none of its own, over a background: Word and OpenOffice write it in white on a dark one. */
+export function contrast(back: string): string {
+  const color = back.replace(/^#(.)(.)(.)$/, "#$1$1$2$2$3$3");
+  const [red, green, blue] = (/^#[\da-f]{6}$/i.test(color) ? parts(color.slice(1)) : (color.match(/\d+/g) ?? [255, 255, 255]).map(Number)) as [number, number, number];
+  return 0.3 * red + 0.59 * green + 0.11 * blue < 96 ? "#fff" : "#000";
+}
+
 /** Change the lightness of a color, in hue, saturation and lightness. */
 export function lighten(color: string, change: (lightness: number) => number): string {
   const [red, green, blue] = parts(color).map((value) => value / 255) as [number, number, number];

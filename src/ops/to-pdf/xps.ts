@@ -1,14 +1,14 @@
-import { unzipSync } from "fflate";
 import { mupdf } from "../../engine/pdf";
 import { UserError, type InputFile } from "../../types";
 import { all, one, parseXml, type Xml } from "../xml";
+import { unzip } from "./unzip";
 
 const { concat } = mupdf.Matrix;
 type Paint = { color: mupdf.Color; alpha: number };
 
 /** Draw the pages of an XPS, which are sheets of glyphs, shapes and pictures at fixed places. */
 export function xps(file: InputFile): Uint8Array {
-  const files = new Map(Object.entries(unzipSync(file.bytes)).map(([name, bytes]) => [name.toLowerCase(), bytes]));
+  const files = new Map(Object.entries(unzip(file)).map(([name, bytes]) => [name.toLowerCase(), bytes]));
   const resolve = (reference: string, from: string): string => decodeURIComponent(new URL(reference, `http://file.invalid/${from}`).pathname.slice(1)).toLowerCase();
   const read = (path: string): Xml => {
     const bytes = files.get(path);

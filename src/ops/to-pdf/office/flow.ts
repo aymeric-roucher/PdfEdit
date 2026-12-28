@@ -27,13 +27,19 @@ const STYLE = `
   a { color: inherit; text-decoration: none; } img, svg { max-width: none; } sup, sub { line-height: 0; }
   .pdf-tab { display: inline-block; white-space: pre; height: 1em; line-height: 1em; vertical-align: baseline; }`;
 
-export const pageOf = (body: string, title = ""): string => `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)}</title><style>${STYLE}</style></head><body>${body}</body></html>`;
+/** Texts that follow each other with the same look become one: letters that change with those beside them need it. */
+const joined = (html: string): string => html.replace(/<span style="([^"]*)">[^<]*<\/span>(?:<span style="\1">[^<]*<\/span>)+/g, (runs, style: string) => (/display|position|float/.test(style) ? runs : `<span style="${style}">${runs.replace(/<[^>]*>/g, "")}</span>`));
+
+export const pageOf = (body: string, title = ""): string => `<!doctype html><html><head><meta charset="utf-8"><title>${escape(title)}</title><style>${STYLE}</style></head><body>${joined(body)}</body></html>`;
 
 /** The short line above the first footnote of a page. */
 export const RULE = `<div style="width:30%;border-top:0.5pt solid #000;margin-bottom:2pt"></div>`;
 /** The fields that change with the page are written as these marks, then filled. */
 export const PAGE = "\ue000";
 export const PAGES = "\ue001";
+
+/** The parts of a header at the left, in the middle and at the right, each on the whole width. */
+export const runningOf = (parts: [side: string, html: string][]): string => (parts.length ? `<div style="display:grid;align-items:end">${parts.map(([side, html]) => `<div style="grid-area:1/1;text-align:${side}">${html}</div>`).join("")}</div>` : "");
 
 /** The signs of Wingdings that lists use. */
 const SIGNS: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf0d8": "➢", "\uf0fc": "✓", "\uf0fb": "✗", "\uf076": "❖", "\uf0a8": "◻", "\uf06f": "☐", "\uf0fe": "☑", "\uf0e0": "→", "\uf0e8": "➔", "\uf02d": "−", "\uf06e": "■", "\uf06c": "●", "\uf071": "❑", "\uf04a": "☺" };

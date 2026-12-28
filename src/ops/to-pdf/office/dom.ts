@@ -1,5 +1,5 @@
-import { unzipSync } from "fflate";
 import { UserError, type InputFile } from "../../../types";
+import { unzip } from "../unzip";
 
 /** The files inside an Office document. Names are found whatever their case. */
 export class Package {
@@ -8,7 +8,7 @@ export class Package {
     const [first, second] = file.bytes;
     if (first === 0xd0 && second === 0xcf) throw new UserError(`${file.name} is protected with a password, or was saved in an old format under a new name. Open it, take the password off, then save it again.`);
     if (first !== 0x50 || second !== 0x4b) throw new UserError(`${file.name} is damaged, or is not what its extension says.`);
-    this.parts = new Map(Object.entries(unzipSync(file.bytes)).map(([name, bytes]) => [name.replace(/\\/g, "/").toLowerCase(), bytes]));
+    this.parts = new Map(Object.entries(unzip(file)).map(([name, bytes]) => [name.replace(/\\/g, "/").toLowerCase(), bytes]));
   }
   bytes(name: string): Uint8Array | undefined { return this.parts.get(name.toLowerCase()); }
   xml(name: string): Element | undefined {

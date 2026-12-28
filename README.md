@@ -21,4 +21,4 @@ npx playwright test
 
 ## License
 
-GNU Affero General Public License, version 3 or later: see [LICENSE](LICENSE). It is the license of MuPDF, the engine that reads and writes the PDFs. The models keep their own licenses.
+GNU Affero General Public License, version 3 or later: see [LICENSE](LICENSE). It is the license of MuPDF, the engine that reads and writes the PDFs. Formulas of spreadsheets are computed by [HyperFormula](https://github.com/handsontable/hyperformula) 3.5.0, under the GNU General Public License, version 3. Do not update it to version 4, which is not free software. The models keep their own licenses.

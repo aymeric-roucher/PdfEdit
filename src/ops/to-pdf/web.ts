@@ -1,8 +1,8 @@
-import { unzipSync } from "fflate";
 import { decodeText } from "../../engine/decode";
 import { PAPERS, type Paper } from "../../engine/html";
 import { UserError, type InputFile, type Options } from "../../types";
 import { extension } from "../../ui/files";
+import { unzip } from "./unzip";
 
 /** A file told as web pages, for the browser to lay out. Each one starts on a new sheet. */
 export interface Web { pages: { html: string; title?: string }[]; paper: Paper; notes?: string[] }
@@ -107,35 +107,84 @@ export function reader(files: Map<string, Uint8Array>): Read {
 export const localAddress = (path: string): string => LOCAL + path.split("/").map(encodeURIComponent).join("/");
 
 const LENGTHS: Record<string, number> = { cm: 28.35, mm: 2.835, in: 72, pt: 1, px: 0.75 };
+const USUAL_MARGIN = 50;
+
+/** A page is printed with the styles that it keeps for paper, and without those for screens. */
+const forPrint = (media: string): string => media.replace(/\bnot\s+(only\s+)?screen\b/gi, "all").replace(/\b(only\s+)?screen\b/gi, "not all").replace(/\b(only\s+)?print\b/gi, "all").replace(/\bnot\s+not all\b/gi, "all");
+function asPrinted(document: Document): void {
+  for (const style of document.querySelectorAll("style")) {
+    if (style.media) style.media = forPrint(style.media);
+    style.textContent = style.textContent!.replace(/@media\s+([^{]*)\{/gi, (_, media: string) => `@media ${forPrint(media)}{`);
+  }
+}
+/** The paper that the page asks for. What the person chose wins over it. */
+function ownPaper(document: Document, { paper, orientation, margin }: Options): Paper {
+  const rules = [...document.querySelectorAll("style")].flatMap((style) => [...style.textContent!.matchAll(/@page\s*\{([^}]*)\}/gi)].map(([, rule]) => rule!)).join(";");
+  const said = (name: string): string | undefined => [...rules.matchAll(new RegExp(`(?<![-\\w])${name}\\s*:([^;]*)`, "gi"))].at(-1)?.[1]!.replace(/!important/i, "").trim().toLowerCase();
+  const lengths = (text = ""): number[] => [...text.matchAll(/([\d.]+)(cm|mm|in|pt|px)?(?![\w.])/g)].map(([, value, unit]) => Number(value) * (LENGTHS[unit ?? ""] ?? 0));
+  const size = said("size") ?? "";
+  const [wide, high = wide] = lengths(size);
+  const chosen = { ...(paper !== "auto" && paper !== undefined && { paper }), ...(orientation !== "auto" && orientation !== undefined && { orientation }) };
+  const sheet = paperOf({ ...(/^(a3|a4|a5|letter|legal)\b/.test(size) && { paper: size.split(/\s/)[0]! }), ...(/landscape/.test(size) && { orientation: "landscape" }), ...chosen, margin: margin ?? USUAL_MARGIN });
+  if (wide && high && !chosen.paper && !chosen.orientation) Object.assign(sheet, { width: wide, height: high });
+  if (margin !== undefined && margin !== USUAL_MARGIN) return sheet;
+  const [top, right = top, bottom = top, left = right] = lengths(said("margin"));
+  const each = [["top", top], ["right", right], ["bottom", bottom], ["left", left]].map(([side, usual]) => lengths(said(`margin-${side}`))[0] ?? (usual as number | undefined) ?? sheet.margin);
+  return { ...sheet, margins: each as [number, number, number, number] };
+}
+
+/** What the page calls and does not carry. */
+function missingNotes(document: Document): string[] {
+  const calls = [...document.images].map((image) => image.getAttribute("src") ?? "").filter((address) => address && !/^(data|blob):/i.test(address));
+  const web = calls.filter((address) => /^(https?:)?\/\//i.test(address)).length;
+  const local = [...new Set(calls.filter((address) => !/^(https?:)?\/\//i.test(address)))];
+  const styles = [...document.querySelectorAll("link[rel~=stylesheet][href]")].map((link) => link.getAttribute("href")!);
+  return [
+    ...(web ? [`${web === 1 ? "one picture is" : `${web} pictures are`} on the web and not in the file, so ${web === 1 ? "it is" : "they are"} left out.`] : []),
+    ...(local.length ? [`${local.length === 1 ? "A picture is" : `${local.length} pictures are`} not in the file, and left out: ${local.slice(0, 6).join(", ")}${local.length > 6 ? "..." : ""}. Put the page and its pictures in one ZIP, then convert it as HTML.`] : []),
+    ...(styles.length ? [`The styles of the page are not in the file, so it looks plainer: ${styles.slice(0, 4).join(", ")}${styles.length > 4 ? "..." : ""}.`] : []),
+  ];
+}
 
 export async function html(file: InputFile, options: Options): Promise<Web> {
   let source = file.bytes;
   let files = new Map<string, Uint8Array>();
   let path = file.name;
   if (extension(file.name) === ".zip") {
-    files = new Map(Object.entries(unzipSync(file.bytes)));
+    files = new Map(Object.entries(unzip(file)));
     const pages = [...files.keys()].filter((name) => /\.x?html?$/i.test(name) && !name.startsWith("__MACOSX")).sort((one, other) => one.split("/").length - other.split("/").length || Number(/index\.\w+$/i.test(other)) - Number(/index\.\w+$/i.test(one)) || one.localeCompare(other));
     if (!pages.length) throw new UserError(`${file.name} has no web page inside.`);
     path = pages[0]!;
     source = files.get(path)!;
   }
-  const text = decodeHtml(source);
-  const rule = /@page\s*\{([^}]*)\}/.exec(text)?.[1] ?? "";
-  const [, value, unit] = /margin:\s*([\d.]+)(cm|mm|in|pt|px)/.exec(rule) ?? [];
-  const size = /size:\s*(a3|a4|a5|letter|legal)/i.exec(rule)?.[1]?.toLowerCase();
-  const document = await embed(text, localAddress(path), reader(files));
-  const missing = [...document.images].filter((image) => /^(https?:)?\/\//i.test(image.getAttribute("src") ?? "")).length;
-  return {
-    pages: [{ html: written(document) }],
-    paper: paperOf({ ...(size && { paper: size }), ...options }, value ? Number(value) * LENGTHS[unit!]! : undefined),
-    notes: missing ? [`${file.name}: ${missing === 1 ? "one picture is" : `${missing} pictures are`} on the web and not in the file, so ${missing === 1 ? "it is" : "they are"} left out.`] : [],
-  };
+  const document = await embed(decodeHtml(source), localAddress(path), reader(files));
+  asPrinted(document);
+  return { pages: [{ html: written(document) }], paper: ownPaper(document, options), notes: missingNotes(document) };
+}
+
+/** Footnotes, that Markdown writes as [^name] in the text and "[^name]: words" further down. */
+function footnotes(text: string): { text: string; notes: Map<string, string> } {
+  const notes = new Map<string, string>();
+  const rest = text.replace(/^\[\^([^\]\s]+)\]:[ \t]*(.*(?:\n(?:[ \t]+.*|(?=\n[ \t]+\S)))*)\n?/gm, (_, name: string, words: string) => { notes.set(name, words.replace(/^[ \t]+/gm, "")); return ""; });
+  return { text: rest, notes };
 }
 
 export async function markdown(file: InputFile, options: Options): Promise<Web> {
-  const { marked } = await import("marked");
-  const text = decodeText(file.bytes).replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, ""); // the settings that some programs put first
-  return { pages: [{ html: page(await marked.parse(text)) }], paper: paperOf(options, 57) };
+  const { Marked } = await import("marked");
+  const source = decodeText(file.bytes).replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, ""); // the settings that some programs put first
+  const { text, notes } = footnotes(source);
+  const called: string[] = [];
+  const marked = new Marked({ extensions: [{
+    name: "footnote", level: "inline", start: (rest) => rest.indexOf("[^"),
+    tokenizer(rest) { const [raw, name] = /^\[\^([^\]\s]+)\]/.exec(rest) ?? []; return raw && notes.has(name!) ? { type: "footnote", raw, name } : undefined; },
+    renderer({ name }) { if (!called.includes(name as string)) called.push(name as string); const number = called.indexOf(name as string) + 1; return `<sup><a href="#note-${number}">${number}</a></sup>`; },
+  }] });
+  let html = await marked.parse(text);
+  let list = "";
+  for (let at = 0; at < called.length; at++) list += `<li id="note-${at + 1}">${await marked.parseInline(notes.get(called[at]!)!)}</li>`; // a note can call another one
+  if (list) html += `<hr><ol style="font-size:9pt">${list}</ol>`;
+  const document = await embed(page(html), LOCAL, () => undefined);
+  return { pages: [{ html: written(document) }], paper: paperOf(options, 57), notes: missingNotes(document) };
 }
 
 export async function text(file: InputFile, options: Options): Promise<Web> {
@@ -148,8 +197,8 @@ export async function csv(file: InputFile, options: Options): Promise<Web> {
   const { isNumber, readCsv } = await import("../csv");
   const [head = [], ...rows] = readCsv(decodeText(file.bytes));
   const cells = (row: string[], tag: string) => `<tr>${row.map((cell) => `<${tag}${isNumber(cell) ? ' class="number"' : ""}>${escape(cell)}</${tag}>`).join("")}</tr>`;
-  const style = `${STYLE} body { font-size: 9pt; line-height: 1.35; } table { min-width: 100%; } td, th { max-width: 260pt; } .number { text-align: right; white-space: nowrap; }`;
-  return { pages: [{ html: page(`<table>${cells(head, "th")}${rows.map((row) => cells(row, "td")).join("")}</table>`, style) }], paper: { ...paperOf(options, 36), turn: true } };
+  const style = `${STYLE} body { font-size: 9pt; line-height: 1.35; overflow-wrap: break-word; } table { min-width: 100%; } td, th { max-width: 260pt; } .number { text-align: right; white-space: nowrap; }`;
+  return { pages: [{ html: page(`<table><thead>${cells(head, "th")}</thead><tbody>${rows.map((row) => cells(row, "td")).join("")}</tbody></table>`, style) }], paper: { ...paperOf(options, 36), turn: true } };
 }
 
 export async function xml(file: InputFile, options: Options): Promise<Web> {

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import ExcelJS from "exceljs";
 import { strToU8, zipSync } from "fflate";
 import * as mupdf from "mupdf";
 import { CFB, utils, write } from "xlsx";
@@ -17,7 +18,7 @@ async function download(page: Page): Promise<mupdf.PDFDocument> {
 }
 const textOf = (document: mupdf.PDFDocument, page: number) => document.loadPage(page).toStructuredText("").asText().replace(/\s+/g, " ");
 
-function sheet(bookType: "xls" | "xlsx" | "xlsm" | "ods" | "numbers"): Uint8Array {
+function sheet(bookType: "xls" | "xlsx" | "xlsm" | "ods" | "fods" | "numbers"): Uint8Array {
   const book = utils.book_new();
   const prices = utils.aoa_to_sheet([["Name", "Price"], ["Été", 1234.5]]);
   prices.B2.z = "#,##0.00 €";
@@ -25,6 +26,26 @@ function sheet(bookType: "xls" | "xlsx" | "xlsm" | "ods" | "numbers"): Uint8Arra
   utils.book_append_sheet(book, utils.aoa_to_sheet([["Second"]]), "Other");
   return new Uint8Array(write(book, { type: "array", bookType, numbers: ZAHL }) as ArrayBuffer);
 }
+
+/** A workbook as programs that compute nothing write it, with a header and a footer. */
+async function planned(): Promise<Uint8Array> {
+  const book = new ExcelJS.Workbook();
+  const plan = book.addWorksheet("Plan");
+  plan.addRows([["Rent", 1200], ["Food", 300.5]]);
+  plan.getCell("B3").value = { formula: "SUM(B1:B2)" } as ExcelJS.CellFormulaValue;
+  plan.getCell("B4").value = { formula: 'IF(B3>Rates!A1,"Too much",0/0)' } as ExcelJS.CellFormulaValue;
+  plan.getCell("B5").value = { formula: 'WEBSERVICE("x")' } as ExcelJS.CellFormulaValue;
+  plan.headerFooter = { oddHeader: '&L&"Arial,Bold"Budget&R&A', oddFooter: "&CPage &P of &N" };
+  book.addWorksheet("Rates").addRow([1000]);
+  return new Uint8Array(await book.xlsx.writeBuffer() as ArrayBuffer);
+}
+/** A Word document with these paragraphs and tables. */
+const word = (body: string): Uint8Array => zipSync({
+  "_rels/.rels": strToU8('<Relationships><Relationship Id="a" Type="x/officeDocument" Target="word/document.xml"/></Relationships>'),
+  "word/document.xml": strToU8(`<w:document xmlns:w="w"><w:body>${body}</w:body></w:document>`),
+});
+/** An animated picture: a red point, then a blue one. */
+const TWO_FRAMES = Buffer.from("R0lGODlhAQABAIAAAP8AAAAA/yH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7", "base64");
 
 /** The first bytes of a Word document: its version, and whether it has a password. */
 function oldWord(version: number, flags: number): Uint8Array {
@@ -35,7 +56,7 @@ function oldWord(version: number, flags: number): Uint8Array {
   return Uint8Array.from(CFB.write(box, { type: "array" }) as number[]);
 }
 
-interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp }
+interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number] }
 
 const cases: Case[] = [
   {
@@ -43,7 +64,7 @@ const cases: Case[] = [
     content: `<!doctype html><script>document.body.textContent = "ran"</script><h1>Report</h1><ol start="3"><li>Efficient</li></ol><p style="text-transform:uppercase">loud</p><p>日本語 한국어 Ελληνικά</p><a href="https://example.com/a">Site</a> <a href="#end">End</a><img src="https://example.com/x.png"><div style="break-after:page"></div><p id="end">Second</p>`,
     pages: [/Report 3\. Efficient LOUD 日本語 한국어 Ελληνικά Site End/, /^Second/], note: /one picture is on the web/,
   },
-  { tool: "markdown-to-pdf", name: "a.md", content: "# One\n\n- [x] done\n\n| A | B |\n|--|--|\n| x | 1 |\n\n## Two", pages: [/One.*✓ done.*A B x 1 Two/], outline: ["One"] },
+  { tool: "markdown-to-pdf", name: "a.md", content: "# One\n\n- [x] done\n\n| A | B |\n|--|--|\n| x | 1 |\n\n## Two", pages: [/One.*☑ done.*A B x 1 Two/], outline: ["One"] },
   { tool: "text-to-pdf", name: "a.txt", content: Uint8Array.from([0x43, 0x61, 0x66, 0xe9, 0x0c, 0x80]), pages: [/^Café/, /^€/] },
   { tool: "csv-to-pdf", name: "a.csv", content: 'Name;Price\n"Pen; ""blue""";1,50', pages: [/Name Price Pen; "blue" 1,50/] },
   { tool: "xml-to-pdf", name: "a.xml", content: '<a id="1"><b>Text</b><c/></a>', pages: [/<a id="1"> <b>Text<\/b> <c\/> <\/a>/] },
@@ -66,25 +87,45 @@ const cases: Case[] = [
   },
   { tool: "word-to-pdf", name: "word-95.doc", content: oldWord(104, 0), pages: [], refused: /older than Word 97.*save it as \.docx/ },
   { tool: "word-to-pdf", name: "locked.doc", content: oldWord(193, 0x100), pages: [], refused: /protected with a password/ },
-  ...([["excel-to-pdf", "xls", "xls", /pictures and charts/], ["excel-to-pdf", "xlsx", "xlsx"], ["excel-to-pdf", "xltm", "xlsm", /macros are left out/], ["ods-to-pdf", "ods", "ods"], ["convert-to-pdf", "numbers", "numbers"]] as const).map(([tool, kind, format, note]): Case =>
+  ...([["excel-to-pdf", "xls", "xls", /pictures and charts/], ["excel-to-pdf", "xlsx", "xlsx"], ["excel-to-pdf", "xltm", "xlsm", /macros are left out/], ["ods-to-pdf", "ods", "ods"], ["convert-to-pdf", "fods", "fods"], ["convert-to-pdf", "numbers", "numbers"]] as const).map(([tool, kind, format, note]): Case =>
     ({ tool, name: `old.${kind}`, content: sheet(format), pages: [/^xl/.test(kind) ? /Name Price Été 1,234\.50 ?€/ : /Name Price Été 1234\.5/, /^Second/], outline: ["Prices", "Other"], note })),
   { tool: "powerpoint-to-pdf", name: "old.ppt", content: readFileSync("tests/fixtures/slides.ppt"), pages: [/^This is a test title/, /^This is the title on page 2/] },
   {
     tool: "odg-to-pdf", name: "a.fodg", pages: [/Inside/], note: /shapes are shown as rectangles/,
     content: `<o:document xmlns:o="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:s="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:t="urn:oasis:names:tc:opendocument:xmlns:text:1.0"><o:body><o:drawing><d:page><d:custom-shape s:x="2cm" s:y="2cm" s:width="5cm" s:height="3cm"><t:p>Inside</t:p><d:enhanced-geometry d:type="cloud"/></d:custom-shape></d:page></o:drawing></o:body></o:document>`,
   },
+  { tool: "convert-to-pdf", name: "good.txt", content: "Good", pages: [], others: { "bad.docx": "PK\x03\x04 cut", "none.pdf": "" }, note: /bad\.docx is damaged/ },
+  { tool: "convert-to-pdf", name: "none.pdf", content: "", others: { "bad.docx": "PK\x03\x04 cut" }, pages: [], refused: /None of these files.*none\.pdf: This file is empty.*bad\.docx is damaged/ },
+  { tool: "convert-to-pdf", name: "cut.xlsx", content: sheet("xlsx").slice(0, 3000), pages: [], refused: /cut\.xlsx is damaged/ },
+  { tool: "excel-to-pdf", name: "plan.xlsx", content: await planned(), pages: [/^Budget Plan Page 1 of 2 Rent 1200 Food 300\.5 1500\.5 Too much$/, /^1000/], note: /could not be computed here, and is left empty: Plan!B5/ },
+  {
+    tool: "rtf-to-pdf", name: "world.rtf", pages: [/🌍 हिन्दी नमूना ไทย ตัวอย่าง End/],
+    content: `{\\rtf1\\ansi ${[..."🌍 हिन्दी नमूना ไทย ตัวอย่าง"].map((letter) => (letter === " " ? "{ }" : Array.from({ length: letter.length }, (_, at) => `\\u${letter.charCodeAt(at)}?`).join(""))).join("")} {\\deleted gone}End\\par}`, note: /tracked changes are shown as accepted/,
+  },
+  { tool: "word-to-pdf", name: "asia.docx", content: word("<w:p><w:r><w:t>合同编号 ご確認</w:t></w:r></w:p>"), pages: [/合同编号 ご確認/] },
+  { tool: "gif-to-pdf", name: "two.gif", content: TWO_FRAMES, pages: [/^$/], note: /two\.gif is animated: the PDF shows its first picture/ },
+  { tool: "jpg-to-pdf", name: "lying.jpg", content: Buffer.from(PIXEL, "base64"), pages: [/^$/] },
+  {
+    tool: "html-to-pdf", name: "print.html", pages: [/^Paper$/], size: [842, 595], note: /not in the file, and left out: plan\.png/,
+    content: '<style>@page { size: A4 landscape } .paper { display: none } @media print { .paper { display: block } } @media screen { .paper { color: red } }</style><p class="paper">Paper</p><p style="display:none">Screen</p><img src="plan.png">',
+  },
+  { tool: "markdown-to-pdf", name: "note.md", content: "A fact[^1].\n\n- [ ] later\n\n[^1]: Its source.", pages: [/A fact1 ?\. .*☐ later 1\. Its source\./] },
+  { tool: "csv-to-pdf", name: "long.csv", content: `Name;Price\n${"Pen;1,50\n".repeat(60)}`, pages: [/^Name Price/, /^Name Price/] },
+  { tool: "text-to-pdf", name: "a.json", content: '{"a": 1}', pages: [/\{"a": 1\}/] },
   { tool: "zip-to-pdf", name: "a.zip", content: zipSync({ "10.pdf": makePdf(1, "Last"), "2.txt": strToU8("First"), "x.odd": strToU8("?") }), pages: [/^First/, /Last/], outline: ["2", "10"], note: /x\.odd/ },
 ];
 
 test("every kind of file becomes a PDF with its text", async ({ page }) => {
   test.slow(); // one page for each format
-  for (const { tool, name, content, pages, links, outline, note, refused } of cases) await test.step(tool, async () => {
+  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size } of cases) await test.step(`${tool} ${name}`, async () => {
     await page.goto(`/${tool}`);
-    await page.getByTestId("file-input").setInputFiles({ name, mimeType: "application/octet-stream", buffer: Buffer.from(content) });
+    await page.getByTestId("file-input").setInputFiles(Object.entries({ [name]: content, ...others }).map(([name, bytes]) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(bytes) })));
     await page.getByRole("button", { name: "Convert to PDF" }).click();
     if (refused) return expect(page.getByText(refused)).toBeVisible();
     if (note) await expect(page.getByText(note)).toBeVisible();
+    if (!pages.length) return;
     const pdf = await download(page);
+    if (size) expect(pdf.loadPage(0).getBounds().slice(2).map(Math.round)).toEqual(size);
     expect(pdf.countPages()).toBe(pages.length);
     for (const [index, words] of pages.entries()) expect(textOf(pdf, index).trim()).toMatch(words);
     if (links) expect(pdf.loadPage(0).getLinks().map((link) => link.getURI())).toEqual(expect.arrayContaining(links.map((link) => expect.stringContaining(link))));

@@ -1,10 +1,11 @@
 import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
-import { extension } from "../../../ui/files";
+import { kindOf } from "../../../engine/kind";
+import type { CellObject } from "xlsx";
 import { chart, type Values } from "./chart";
-import { drawnColor, themeOf, tinted, type Theme } from "./color";
+import { contrast, drawnColor, themeOf, tinted, type Theme } from "./color";
 import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
-import { escape, type Flow, type Section } from "./flow";
+import { escape, PAGE, PAGES, runningOf, type Flow, type Running, type Section } from "./flow";
 import { readOds } from "./odf";
 import { readBook } from "../../xls-to-xlsx";
 
@@ -26,19 +27,63 @@ export interface Looks {
   gridlines: boolean;
   right: boolean;
   breaks: Set<number>; // a page starts at these rows
+  header?: Running;
+  footer?: Running;
+  headerAt?: number; // from the edge of the sheet, in points
+  footerAt?: number;
+  titlePage?: boolean;
+  firstPage?: number;
 }
 
-const dark = (color: string): boolean => 0.3 * parseInt(color.slice(0, 2), 16) + 0.6 * parseInt(color.slice(2, 4), 16) + 0.1 * parseInt(color.slice(4), 16) < 110;
 const PLAIN: Look = { css: "", font: "Calibri", size: 11, wrap: false, turn: 0 };
 const SIZES: Record<string, [number, number]> = { 1: [612, 792], 3: [792, 1224], 5: [612, 1008], 8: [841.89, 1190.55], 9: [595.28, 841.89], 11: [419.53, 595.28] };
 const usualPaper = (): [number, number] => (/-(US|CA|MX|PH)$/.test(navigator.language) ? [612, 792] : [595.28, 841.89]);
 /** The width of a column is told in digits of the usual font. */
 const digits = (width: number): number => Math.trunc(width * 7 + 5) * 0.75;
 
+/** The header or footer of a sheet: its three parts, with codes for the page, the date, the look... */
+function runningHtml(text: string, name: string, file: string, notes: Set<string>): string {
+  const parts: Record<string, string> = {};
+  let [side, look, words] = ["center", { font: "Calibri", size: 11, on: new Set<string>(), color: "" }, ""];
+  const put = (): void => {
+    if (!words) return;
+    const css = [`font-family:'${look.font.replace(/['";<>&]/g, "")}'`, `font-size:${look.size}pt`, look.on.has("B") && "font-weight:700", look.on.has("I") && "font-style:italic", (look.on.has("U") || look.on.has("E") || look.on.has("S")) && `text-decoration:${look.on.has("U") || look.on.has("E") ? "underline" : ""} ${look.on.has("S") ? "line-through" : ""}`, look.on.has("X") ? "vertical-align:super" : look.on.has("Y") && "vertical-align:sub", look.color && `color:#${look.color}`].filter(Boolean).join(";");
+    parts[side] = `${parts[side] ?? ""}<span style="${css}">${escape(words).replace(/\r?\n/g, "<br>")}</span>`;
+    words = "";
+  };
+  for (const [whole, plain, font, size, color, code] of text.matchAll(/([^&]+)|&(?:"([^"]*)"|(\d+)|K([\da-fA-F]{6}|\d\d[+-]\d{3})|(&|[A-Za-z]))|&/g)) {
+    if (plain ?? (whole === "&" || code === "&")) { words += plain ?? "&"; continue; }
+    const said = ({ P: PAGE, N: PAGES, D: new Date().toLocaleDateString(), T: new Date().toLocaleTimeString([], { timeStyle: "short" }), F: file, A: name, Z: "" } as Record<string, string>)[code ?? ""];
+    if (said !== undefined) { words += said; continue; }
+    put();
+    if (font !== undefined) {
+      const [family, style = ""] = font.split(",");
+      if (family && family !== "-") look.font = family;
+      for (const [sign, pattern] of [["B", /bold|gras|fett|negrita|grassetto/i], ["I", /ital|kursiv|obli|cursiva|corsivo/i]] as const) if (pattern.test(style)) look.on.add(sign); else look.on.delete(sign);
+    } else if (size) look.size = Number(size);
+    else if (color) look.color = color.length === 6 ? color : "";
+    else if (code === "L" || code === "C" || code === "R") { side = { L: "left", C: "center", R: "right" }[code]; look = { font: "Calibri", size: 11, on: new Set(), color: "" }; }
+    else if (code === "G") notes.add("The pictures in the headers and footers of sheets are not shown.");
+    else if (code && "BIUESXY".includes(code)) { if (look.on.has(code)) look.on.delete(code); else look.on.add(code); }
+  }
+  put();
+  return runningOf(Object.entries(parts));
+}
+
+/** Numbers and dates as the reader writes them, since a workbook leaves it to the computer it is opened on. The library writes them as in the United States. */
+const marks = (): { group: string; decimal: string } => { const parts = new Intl.NumberFormat(navigator.language).formatToParts(12345.6); const of = (type: string): string => parts.find((part) => part.type === type)!.value.replace("\u202f", "\u00a0"); return { group: of("group"), decimal: of("decimal") }; };
+export function localized(text: string, format: string, value: number, date1904: boolean): string {
+  if (format === "m/d/yy") return new Intl.DateTimeFormat(navigator.language, { dateStyle: "short", timeZone: "UTC" }).format(Math.round((value - (date1904 ? 24107 : 25569)) * 86400000));
+  const { group, decimal } = marks();
+  if (decimal === "." && group === ",") return text;
+  // Signs written in the format itself, as in "dd.mm.yyyy", stay as they are.
+  return /[dmyhs]/i.test(format.replace(/"[^"]*"|\[[^\]]*\]|\\./g, "")) && !/general/i.test(format) ? text : text.replace(/\d[\d,]*(\.\d+)?|\.\d+/g, (number) => number.replace(/[,.]/g, (sign) => (sign === "," ? group : decimal)));
+}
+
 /** The looks of an .xlsx or .xlsm file, read from its XML. */
 function readLooks(file: InputFile, notes: Set<string>, values: Values): Map<string, Looks> {
   const pack = new Package(file);
-  const main = [...pack.links("").values()].find(({ type }) => type === "officeDocument")!.target;
+  const main = [...pack.links("").values()].find(({ type }) => type === "officeDocument")?.target ?? "xl/workbook.xml";
   const [book, links] = [pack.xml(main)!, pack.links(main)];
   const part = (type: string): Element | undefined => { const found = [...links.values()].find((link) => link.type === type); return found && pack.xml(found.target); };
   const theme = themeOf(part("theme"));
@@ -119,7 +164,16 @@ function readLooks(file: InputFile, notes: Set<string>, values: Values): Map<str
     const view = kid(root, "sheetViews", "sheetView");
     const drawingLink = own.get(attr(kid(root, "drawing"), "id") ?? "")?.target;
     const fits = /^(1|true)$/.test(attr(kid(root, "sheetPr", "pageSetUpPr"), "fitToPage") ?? "");
+    const [written, margins] = [kid(root, "headerFooter"), kid(root, "pageMargins")];
+    const isSet = (name: string): boolean => /^(1|true)$/.test(attr(written, name) ?? "");
+    const running = (kind: "Header" | "Footer"): Running => Object.fromEntries((["default", "first", "even"] as const).flatMap((which) => {
+      if ((which === "first" && !isSet("differentFirst")) || (which === "even" && !isSet("differentOddEven"))) return [];
+      const text = kid(written, `${which === "default" ? "odd" : which}${kind}`)?.textContent;
+      return [[which, { html: text ? runningHtml(text, attr(sheet, "name")!, file.name, notes) : "", loose: "" }]];
+    }));
     tables.set(attr(sheet, "name")!, {
+      header: running("Header"), footer: running("Footer"), headerAt: number(attr(margins, "header") ?? "0.3") * 72, footerAt: number(attr(margins, "footer") ?? "0.3") * 72, titlePage: isSet("differentFirst"),
+      ...(/^(1|true)$/.test(attr(setup, "useFirstPageNumber") ?? "") && { firstPage: number(attr(setup, "firstPageNumber") ?? "1") }),
       cell: (row, column) => cells.get(`${row} ${column}`) ?? rowLooks.get(row) ?? columnLooks.get(column) ?? looks[0],
       widths, heights, hiddenColumns, hiddenRows, usualWidth: digits(number(attr(format, "defaultColWidth")) || number(attr(format, "baseColWidth") ?? "8") + 0.43), usualHeight: number(attr(format, "defaultRowHeight")) || 15,
       drawings: drawingLink ? readDrawings(pack, drawingLink, theme, notes, values) : [],
@@ -168,11 +222,21 @@ function readDrawings(pack: Package, name: string, theme: Theme, notes: Set<stri
 
 const INDEXED = "000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 000000 FFFFFF FF0000 00FF00 0000FF FFFF00 FF00FF 00FFFF 800000 008000 000080 808000 800080 008080 C0C0C0 808080 9999FF 993366 FFFFCC CCFFFF 660066 FF8080 0066CC CCCCFF 000080 FF00FF FFFF00 00FFFF 800080 800000 008080 0000FF 00CCFF CCFFFF CCFFCC FFFF99 99CCFF FF99CC CC99FF FFCC99 3366FF 33CCCC 99CC00 FFCC00 FF9900 FF6600 666699 969696 003366 339966 003300 333300 993300 993366 333399 333333".split(" ");
 
+/** Whether a formula has no result in the file. */
+export const isWaiting = (cell: CellObject): boolean => Boolean(cell.f) && (cell.v === undefined || cell.t === "z");
+
 /** Read a workbook as pages: a section for each sheet, with its values as the program shows them. */
 export async function sheets(file: InputFile): Promise<Flow> {
   const { utils } = await import("xlsx");
   const notes = new Set<string>();
   const book = await readBook(file, { cellStyles: true, cellNF: true, cellDates: false });
+  // Some programs write formulas without their result, and wait for Excel to compute it.
+  const waits = Object.values(book.Sheets).some((sheet) => Object.entries(sheet).some(([key, cell]) => !key.startsWith("!") && isWaiting(cell as CellObject)));
+  if (waits) {
+    const left = (await import("./formulas")).compute(book);
+    notes.add("The file holds formulas without their result: it was computed here, so check the figures that matter.");
+    if (left.length) notes.add(`${left.length === 1 ? "One formula" : `${left.length} formulas`} could not be computed here, and ${left.length === 1 ? "is" : "are"} left empty: ${left.slice(0, 8).join(", ")}${left.length > 8 ? "..." : ""}. Open the file in your spreadsheet program and save it, then convert it again.`);
+  }
   /** The values that a chart takes from the sheets, such as 'My sales'!$B$2:$B$9. */
   const cells = (reference: string): (string | undefined)[] => {
     const [, name, area] = /^\(?'?(.*?)'?!([^,!]+)/.exec(reference) ?? [];
@@ -181,11 +245,10 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const { s, e } = utils.decode_range(area.replaceAll("$", ""));
     return Array.from({ length: Math.min(5000, (e.r - s.r + 1) * (e.c - s.c + 1)) }, (_, at) => { const wide = e.c - s.c + 1; const cell = sheet[utils.encode_cell({ r: s.r + Math.floor(at / wide), c: s.c + (at % wide) })]; return cell?.v === undefined ? undefined : String(cell.v); });
   };
-  const kind = extension(file.name);
-  const looks = /^\.o[dt]s$/.test(kind) ? new Map(readOds(file, notes)) : /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? readLooks(file, notes, cells) : new Map<string, Looks>();
-  if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts, borders, pictures and charts, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors, borders, pictures and charts, save the file as .xlsx first.`);
+  const kind = kindOf(file);
+  const looks = /^\.(o[dt]s|fods)$/.test(kind) ? new Map(readOds(file, notes)) : /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? readLooks(file, notes, cells) : new Map<string, Looks>();
+  if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts, borders, headers, footers, pictures and charts, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors, borders, headers, footers, pictures and charts, save the file as .xlsx first.`);
   const sections: Section[] = [];
-  let uncounted = false;
   const context = document.createElement("canvas").getContext("2d")!;
   const defined = (name: string, index: number): string | undefined => book.Workbook?.Names?.find((one) => one.Name === `_xlnm.${name}` && one.Sheet === index)?.Ref;
 
@@ -194,11 +257,10 @@ export async function sheets(file: InputFile): Promise<Flow> {
     if (book.Workbook?.Sheets?.[index]?.Hidden) { notes.add("Hidden sheets are left out."); continue; }
     if (!sheet["!ref"] && !looks.get(name)?.drawings.length) continue;
     const own: Looks = looks.get(name) ?? {
-      cell: (row, column) => { const color = (sheet[utils.encode_cell({ r: row - 1, c: column - 1 })]?.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined); return color?.patternType === "solid" && color.fgColor?.rgb ? { ...PLAIN, css: `background:#${color.fgColor.rgb.slice(-6)};color:${dark(color.fgColor.rgb.slice(-6)) ? "#fff" : "#000"}` } : undefined; }, drawings: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
+      cell: (row, column) => { const color = (sheet[utils.encode_cell({ r: row - 1, c: column - 1 })]?.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined); return color?.patternType === "solid" && color.fgColor?.rgb ? { ...PLAIN, css: `background:#${color.fgColor.rgb.slice(-6)};color:${contrast(`#${color.fgColor.rgb.slice(-6)}`)}` } : undefined; }, drawings: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
       widths: new Map((sheet["!cols"] ?? []).flatMap((column, at) => (column?.wpx ? [[at + 1, column.wpx * 0.75] as [number, number]] : []))),
       hiddenColumns: new Set((sheet["!cols"] ?? []).flatMap((column, at) => (column?.hidden ? [at + 1] : []))), hiddenRows: new Set((sheet["!rows"] ?? []).flatMap((row, at) => (row?.hidden ? [at + 1] : []))),
     };
-    uncounted ||= Object.values(sheet).some((cell) => cell?.f && cell.t === "z");
     const whole = utils.decode_range(sheet["!ref"] ?? "A1");
     const area = defined("Print_Area", index)?.split(",").map((one) => utils.decode_range(one.replace(/^.*!/, "").replace(/\$/g, "")))[0];
     const range = area ?? whole;
@@ -220,7 +282,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const heightOf = (row: number): number => own.heights.get(row + 1) ?? own.usualHeight;
 
     // Formats without widths get columns as wide as what they hold.
-    const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; return cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); };
+    const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; const text = cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); return cell?.t === "n" ? localized(text, String(cell.z ?? "General"), cell.v as number, book.Workbook?.WBProps?.date1904 ?? false) : text; };
     if (!own.widths.size) {
       context.font = "11px Calibri, Carlito, sans-serif";
       for (const column of columns) own.widths.set(column + 1, Math.min(260, Math.max(36, ...rows.slice(0, 400).map((row) => context.measureText(textOf(row, column)).width * 1.08 + 8))));
@@ -314,10 +376,12 @@ export async function sheets(file: InputFile): Promise<Flow> {
       return `<div style="position:relative;${groupAt ? "break-before:page;" : ""}min-height:${size(deep)}">${first.length ? table(first) : ""}${table(rest, head)}${drawings}</div>`;
     });
     if (groups.length > 1) notes.add(`The sheet "${name}" is wider than a page: its columns go on over several pages.`);
-    sections.push({ body: `<style>td{padding:0 ${size(2)};line-height:1.15}</style>${tables.join("")}`, paper, header: {}, footer: {}, headerAt: 0, footerAt: 0, titlePage: false, heading: name });
+    sections.push({ body: `<style>td{padding:0 ${size(2)};line-height:1.15}</style>${tables.join("")}`, paper, header: own.header ?? {}, footer: own.footer ?? {}, headerAt: own.headerAt ?? 0, footerAt: own.footerAt ?? 0, titlePage: own.titlePage ?? false, ...(own.firstPage !== undefined && { firstPage: own.firstPage }), heading: name });
   }
-  if (uncounted) notes.add("Some formulas have no result in the file, and are left empty. Open it in your spreadsheet program and save it, then convert it again.");
   if (!sections.length) throw new UserError(`${file.name} has nothing to print: its sheets are empty or hidden.`);
   if (/^\.xl[st]m$/.test(kind)) notes.add("The macros are left out.");
-  return { sections, evenAndOdd: false, title: "", notes: [...notes] };
+  const evenAndOdd = sections.some(({ header, footer }) => header.even ?? footer.even);
+  // Even pages are told for the whole document: the sheets that do not part them have the same everywhere.
+  if (evenAndOdd) for (const { header, footer } of sections) for (const side of [header, footer]) if (side.default) side.even ??= side.default;
+  return { sections, evenAndOdd, title: "", notes: [...notes] };
 }

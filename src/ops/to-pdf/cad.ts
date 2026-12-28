@@ -1,5 +1,6 @@
 import type { DwgEntity, DwgLWPolylineEntity, DwgPoint2D, DwgTextBase } from "@mlightcad/libredwg-web";
 import wasmUrl from "../../../node_modules/@mlightcad/libredwg-web/wasm/libredwg-web.wasm?url";
+import { decodeText } from "../../engine/decode";
 import { UserError, type InputFile } from "../../types";
 import { extension } from "../../ui/files";
 
@@ -16,13 +17,24 @@ function wrapped(text: string, most: number): string {
   return text.split(/\r?\n|\\P/).map((paragraph) => paragraph.split(" ").reduce((line, word) => (letters(`${line.split("\\P").at(-1)} ${word}`) > most ? `${line}\\P${word}` : `${line} ${word}`))).join("\\P");
 }
 
+/** A written drawing that does not say its version is read as one of the oldest, that lack many shapes and accents. */
+function withVersion(bytes: Uint8Array): Uint8Array {
+  const text = new TextDecoder("latin1").decode(bytes);
+  if (text.startsWith("AutoCAD Binary") || text.includes("$ACADVER")) return bytes;
+  const plain = decodeText(bytes);
+  const version = "  9\n$ACADVER\n  1\nAC1027\n";
+  const header = /^\s*0\s*\n\s*SECTION\s*\n\s*2\s*\n\s*HEADER\s*\n/m;
+  return new TextEncoder().encode(header.test(plain) ? plain.replace(header, (start) => start + version) : `  0\nSECTION\n  2\nHEADER\n${version}  0\nENDSEC\n${plain}`);
+}
+
 /** The model of an AutoCAD drawing, in black on white like a print. */
 export async function cadToSvg(file: InputFile): Promise<{ svg: Uint8Array; notes: string[] }> {
   const { createModule, Dwg_File_Type, LibreDwg } = await import("@mlightcad/libredwg-web");
   const library = LibreDwg.createByWasmInstance(await createModule({ locateFile: () => (import.meta.env.SSR ? `.${wasmUrl}` : wasmUrl) }));
   const written = extension(file.name) === ".dxf";
+  const source = written ? withVersion(file.bytes) : file.bytes;
   // The library refuses the shortest files: a comment makes them longer.
-  const bytes = written && file.bytes.length < 1024 ? Uint8Array.of(...new TextEncoder().encode(`999\n${"-".repeat(1024)}\n`), ...file.bytes) : file.bytes.slice();
+  const bytes = written && source.length < 1024 ? Uint8Array.of(...new TextEncoder().encode(`999\n${"-".repeat(1024)}\n`), ...source) : source.slice();
   const data = library.dwg_read_data(bytes.buffer as ArrayBuffer, written ? Dwg_File_Type.DXF : Dwg_File_Type.DWG);
   if (!data) throw new UserError(`${file.name} could not be read. It may be damaged, or made by a version that is not known here.`);
   const model = library.convert(data);
@@ -52,7 +64,7 @@ export async function cadToSvg(file: InputFile): Promise<{ svg: Uint8Array; note
     const placed = (halign === 1 || halign === 2 || halign === 4 || valign > 0) && endPoint && (endPoint.x !== 0 || endPoint.y !== 0);
     const at = placed ? endPoint : startPoint;
     const down = !placed ? 0 : halign === 4 || valign === 2 ? size / 2 : valign === 3 ? size : 0;
-    const plain = words.replace(/%%d/gi, "°").replace(/%%p/gi, "±").replace(/%%c/gi, "⌀").replace(/%%[uok]/gi, "").replace(/[\\{}]/g, (sign) => (sign === "\\" ? "/" : sign === "{" ? "(" : ")"));
+    const plain = words.replace(/%%d/gi, "°").replace(/%%p/gi, "±").replace(/%%c/gi, "⌀").replace(/%%[uok]/gi, "").replace(/%%(\d{3})/g, (_, code: string) => String.fromCharCode(Number(code))).replace(/[\\{}]/g, (sign) => (sign === "\\" ? "/" : sign === "{" ? "(" : ")"));
     return text(entity, plain, { x: at.x + down * Math.sin(rotation), y: at.y - down * Math.cos(rotation) }, size, rotation, !placed ? 0 : halign === 2 ? 1 : halign === 1 || halign === 4 ? 0.5 : 0);
   }
   function drawable(entity: DwgEntity): DwgEntity[] {

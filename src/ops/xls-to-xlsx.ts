@@ -10,7 +10,8 @@ export async function readBook(file: InputFile, options: ParsingOptions): Promis
   } catch (error) {
     if (error instanceof Error && /password|encrypt/i.test(error.message)) throw new UserError(`${file.name} is protected with a password. Open it, take the password off, then save it again.`);
     if (error instanceof Error && /Unsupported NUMBERS/.test(error.message)) throw new UserError(`${file.name} comes from a version of Numbers that is too old. Export it as .xlsx first.`);
-    throw error;
+    // The library takes only the bytes of the file: whatever stops it comes from them.
+    throw new UserError(`${file.name} is damaged, or is not a workbook: it could not be read.`, { cause: error });
   }
 }
 

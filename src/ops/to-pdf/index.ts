@@ -1,11 +1,12 @@
 import { proxy, type Remote } from "comlink";
-import { unzipSync } from "fflate";
 import type { EngineApi } from "../../engine/api";
-import { inWorker } from "../../engine/client";
+import { inWorker, isUserError } from "../../engine/client";
 import { layOut, type Scene } from "../../engine/html";
+import { kindOf } from "../../engine/kind";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../../types";
 import { extension } from "../../ui/files";
 import type { Flow } from "./office/flow";
+import { unzip } from "./unzip";
 import type { Web } from "./web";
 
 type Engine = Remote<EngineApi>;
@@ -16,7 +17,7 @@ const WEB: Record<string, (file: InputFile, options: Options, api: Engine) => Pr
   ...every([".html", ".htm", ".xhtml"], async (file, options) => (await web()).html(file, options)),
   ...every([".mhtml", ".mht"], async (file, options) => (await web()).mhtml(file, options)),
   ...every([".md", ".markdown"], async (file, options) => (await web()).markdown(file, options)),
-  ...every([".txt", ".log", ".text"], async (file, options) => (await web()).text(file, options)),
+  ...every([".txt", ".log", ".text", ".json"], async (file, options) => (await web()).text(file, options)),
   ...every([".csv", ".tsv"], async (file, options) => (await web()).csv(file, options)),
   ".xml": async (file, options) => (await web()).xml(file, options),
   ...every([".eml", ".msg"], async (file, options) => (await web()).email(file, options)),
@@ -28,7 +29,7 @@ const WEB: Record<string, (file: InputFile, options: Options, api: Engine) => Pr
 const OFFICE: Record<string, (file: InputFile) => Promise<{ scenes: Scene[]; notes: string[] }>> = {
   ...every([".docx", ".docm", ".dotx", ".dotm"], async (file) => flowing((await import("./office/docx")).docx(file))),
   ...every([".doc", ".dot"], async (file) => flowing((await import("./office/doc")).doc(file))),
-  ...every([".xlsx", ".xlsm", ".xltx", ".xltm", ".xls", ".xlsb", ".ods", ".ots", ".numbers"], async (file) => flowing(await (await import("./office/sheets")).sheets(file))),
+  ...every([".xlsx", ".xlsm", ".xltx", ".xltm", ".xls", ".xlsb", ".ods", ".ots", ".fods", ".numbers"], async (file) => flowing(await (await import("./office/sheets")).sheets(file))),
   ...every([".pptx", ".ppsx", ".pptm", ".potx", ".ppsm"], async (file) => (await import("./office/slides")).slides(file)),
   ...every([".ppt", ".pps", ".pot"], async (file) => (await import("./office/ppt")).ppt(file)),
   ...every([".odt", ".ott", ".fodt"], async (file) => flowing((await import("./office/odf")).odt(file))),
@@ -42,13 +43,12 @@ const REFUSED: Record<string, string> = {
   ".pub": "Open it in Publisher and save it as PDF.",
   ...every([".vsd", ".vsdx"], "Open it in Visio and save it as PDF."),
   ...every([".hwp", ".hwpx"], "Open it in Hangul and save it as .docx or PDF."),
-  ".fods": "Open it in your spreadsheet program, save it as .ods or .xlsx, then convert it here.",
 };
 const flowing = async (flow: Flow): Promise<{ scenes: Scene[]; notes: string[] }> => ({ scenes: await (await import("./office/flow")).flowScenes(flow), notes: flow.notes });
 
 /** The files that MuPDF, Ghostscript and others draw in a worker. */
 const DRAWN = [
-  ".pdf", ".jpg", ".jpeg", ".jfif", ".png", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".svg", ".psd", ".epub",
+  ".pdf", ".jpg", ".jpeg", ".jfif", ".png", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".svg", ".psd", ".ico", ".jp2", ".jpx", ".j2k", ".epub",
   ".cbz", ".cbr", ".cb7", ".cbt", ".ps", ".eps", ".ai", ".dxf", ".dwg", ".djvu", ".djv", ".xps", ".oxps", ".dcm", ".dicom",
 ];
 
@@ -56,25 +56,24 @@ function every<T>(kinds: string[], value: T): Record<string, T> {
   return Object.fromEntries(kinds.map((kind) => [kind, value]));
 }
 
-async function drawWeb({ pages, paper }: Web, api: Engine): Promise<Uint8Array> {
+async function draw(scenes: Scene[], api: Engine, notes: string[]): Promise<Uint8Array> {
+  const { bytes, missing } = await api.drawScenes(scenes);
+  if (missing.length) notes.push(`No font here has these letters, so they are left blank: ${missing.slice(0, 20).join(" ")}${missing.length > 20 ? "..." : ""}`);
+  return bytes;
+}
+
+async function drawWeb({ pages, paper }: Web, api: Engine, notes: string[]): Promise<Uint8Array> {
   const scenes: Scene[] = [];
   for (const { html, title } of pages) {
     const scene = await layOut(html, paper);
     if (title && !scene.headings.length) scene.headings.push({ title, level: 1, y: 0 });
     scenes.push(scene);
   }
-  return api.drawScenes(scenes);
-}
-
-/** Many files called .doc or .xls are in fact in another format: their first letters tell. */
-function kindOf(file: InputFile): string {
-  const kind = extension(file.name);
-  const start = new TextDecoder("latin1").decode(file.bytes.subarray(0, 200)).trimStart();
-  if (/^\.(doc|dot)$/.test(kind)) return start.startsWith("{\\rtf") ? ".rtf" : start.startsWith("PK") ? ".docx" : /^(\xef\xbb\xbf)?<(!doctype html|html)/i.test(start) ? ".html" : /^(mime-version|date|from|content-type):/i.test(start) ? ".mhtml" : kind;
-  return kind;
+  return draw(scenes, api, notes);
 }
 
 async function convert(file: InputFile, options: Options, api: Engine, notes: string[]): Promise<Uint8Array> {
+  if (!file.bytes.length) throw new UserError("This file is empty.");
   const kind = kindOf(file);
   if (DRAWN.includes(kind)) {
     const drawn = await api.toPdf(file, options);
@@ -84,13 +83,15 @@ async function convert(file: InputFile, options: Options, api: Engine, notes: st
   const office = OFFICE[kind];
   if (office) {
     const { scenes, notes: own } = await office(file);
+    const replaced = new Set(scenes.flatMap((scene) => [...scene.replaced, ...(scene.under?.replaced ?? [])]));
     notes.push(...own);
-    return api.drawScenes(scenes);
+    if (replaced.size) notes.push(`These fonts are replaced by similar ones, so lines may end at another word: ${[...replaced].join(", ")}.`);
+    return draw(scenes, api, notes);
   }
   const refused = REFUSED[kind];
   if (refused) {
     // Older files of Pages and Keynote carry a PDF of all their pages.
-    const preview = file.bytes[0] === 0x50 ? unzipSync(file.bytes, { filter: ({ name }) => name === "QuickLook/Preview.pdf" })["QuickLook/Preview.pdf"] : undefined;
+    const preview = file.bytes[0] === 0x50 ? unzip(file, { filter: ({ name }) => name === "QuickLook/Preview.pdf" })["QuickLook/Preview.pdf"] : undefined;
     if (preview) return preview;
     throw new UserError(`${file.name}: ${kind} files cannot be read here. ${refused}`);
   }
@@ -98,7 +99,28 @@ async function convert(file: InputFile, options: Options, api: Engine, notes: st
   if (!read) throw new UserError(`${file.name} cannot be turned into PDF: ${kind ? `${kind} files are` : "a file without an extension is"} not known here.`);
   const made = await read(file, options, api);
   notes.push(...(made.notes ?? []));
-  return drawWeb(made, api);
+  return drawWeb(made, api, notes);
+}
+
+/** What was said while converting many files. */
+interface Said { notes: string[]; failed: string[] }
+const about = (file: InputFile, words: string): string => (words.includes(file.name) ? words : `${file.name}: ${words}`);
+
+/** Convert each file. One that is damaged or refused does not stop the others: it is named with its reason. */
+async function convertEach<T>(files: InputFile[], said: Said, work: (file: InputFile, notes: string[], index: number) => Promise<T>): Promise<T[]> {
+  const made: T[] = [];
+  for (const [index, file] of files.entries()) {
+    const notes: string[] = [];
+    try {
+      made.push(await work(file, notes, index));
+    } catch (error) {
+      if (files.length === 1 || !isUserError(error)) throw error;
+      said.failed.push(about(file, (error as Error).message));
+    }
+    said.notes.push(...notes.map((note) => (files.length > 1 ? about(file, note) : note)));
+  }
+  if (!made.length) throw new UserError(`None of these files could be converted. ${said.failed.join(" ")}`);
+  return made;
 }
 
 const pdfOf = (name: string, bytes: Uint8Array): OutputFile => ({ name: `${name}.pdf`, bytes, type: "application/pdf" });
@@ -110,33 +132,29 @@ async function join(pdfs: OutputFile[], name: string, api: Engine, outline: bool
 }
 
 /** All that a ZIP holds, one after the other in one PDF. */
-async function archive(file: InputFile, options: Options, api: Engine, notes: string[]): Promise<OutputFile> {
-  const inside = Object.entries(unzipSync(file.bytes)).map(([name, bytes]) => ({ name, bytes }))
+async function archive(file: InputFile, options: Options, api: Engine, said: Said): Promise<OutputFile> {
+  const inside = Object.entries(unzip(file)).map(([name, bytes]) => ({ name, bytes }))
     .filter(({ name }) => !name.endsWith("/") && !/(^|\/)(\.|__MACOSX|Thumbs\.db)/i.test(name)).sort((one, other) => one.name.localeCompare(other.name, undefined, { numeric: true }));
-  const known = inside.filter(({ name }) => [...DRAWN, ...Object.keys(WEB), ...Object.keys(OFFICE)].includes(extension(name)));
+  const known = inside.filter((one) => [...DRAWN, ...Object.keys(WEB), ...Object.keys(OFFICE)].includes(kindOf(one)));
   const others = inside.filter((one) => !known.includes(one));
   if (!known.length) throw new UserError(`${file.name} has no file that can be turned into PDF.`);
-  if (others.length) notes.push(`Left out, since they cannot be turned into PDF here: ${others.map(({ name }) => name).join(", ")}.`);
-  const pdfs = [];
-  for (const one of known) pdfs.push(pdfOf(nameOf(one), await convert(one, options, api, notes)));
-  return join(pdfs, nameOf(file), api, true);
+  if (others.length) said.failed.push(`Left out, since they cannot be turned into PDF here: ${others.map(({ name }) => name).join(", ")}.`);
+  return join(await convertEach(known, said, async (one, notes) => pdfOf(nameOf(one), await convert(one, options, api, notes))), nameOf(file), api, true);
 }
 
 /** One PDF for each file, or one for all when `together` is chosen. */
 const convertAll = (mode?: "html"): Op => (files, options, { progress, signal }) => inWorker(async (api) => {
-  const notes: string[] = [];
-  const made: OutputFile[] = [];
-  for (const [index, file] of files.entries()) {
-    progress(index / files.length, files.length > 1 ? `File ${index + 1} of ${files.length}` : undefined);
-    if (extension(file.name) !== ".zip") made.push(pdfOf(nameOf(file), await convert(file, options, api, notes)));
-    else if (mode === "html") {
-      const site = await (await web()).html(file, options);
-      notes.push(...site.notes!);
-      made.push(pdfOf(nameOf(file), await drawWeb(site, api)));
-    } else made.push(await archive(file, options, api, notes));
+  const said: Said = { notes: [], failed: [] };
+  const made = await convertEach(files, said, async (file, notes, index) => {
     signal?.throwIfAborted();
-  }
-  return { files: options.together ? [await join(made, made.length > 1 ? "pictures" : nameOf(files[0]!), api, false)] : made, notes };
+    progress(index / files.length, files.length > 1 ? `File ${index + 1} of ${files.length}` : undefined);
+    if (extension(file.name) !== ".zip") return pdfOf(nameOf(file), await convert(file, options, api, notes));
+    if (mode !== "html") return archive(file, options, api, said);
+    const site = await (await web()).html(file, options);
+    notes.push(...site.notes!);
+    return pdfOf(nameOf(file), await drawWeb(site, api, notes));
+  });
+  return { files: options.together ? [await join(made, made.length > 1 ? "pictures" : nameOf(files[0]!), api, false)] : made, notes: said.notes, warnings: said.failed };
 }, signal);
 
 export const toPdf = convertAll();
@@ -146,5 +164,6 @@ export const webPageToPdf: Op = (_files, options, { progress, signal }) => inWor
   progress(0, "Reading the page");
   const { webPage } = await web();
   const page = await webPage(String(options.url).trim(), options);
-  return { files: [pdfOf(page.name, await drawWeb(page, api))], notes: page.notes ?? [] };
+  const notes = page.notes ?? [];
+  return { files: [pdfOf(page.name, await drawWeb(page, api, notes))], notes };
 }, signal);

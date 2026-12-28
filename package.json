@@ -43,6 +43,7 @@
     "harfbuzzjs": "^1.6.4",
     "heic-to": "^1.6.7",
     "hunspell-wasm": "^0.3.0",
+    "hyperformula": "3.5.0",
     "lucide-react": "^1.96.0",
     "marked": "^18.4.4",
     "mupdf": "^1.28.6",

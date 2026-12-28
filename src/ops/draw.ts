@@ -1,6 +1,6 @@
 import * as harfbuzz from "harfbuzzjs";
-import { loadFont } from "../engine/fonts";
-import { faceFile, marginsOf, type Color, type Item, type Scene, type TextStyle } from "../engine/html";
+import { alsoFor, loadFont } from "../engine/fonts";
+import { faceFile, marginsOf, mirrored, type Color, type Item, type Scene, type TextStyle } from "../engine/html";
 import { locate } from "../engine/paginate";
 import { appendPages } from "../engine/append";
 import { subsetFonts } from "../engine/subset";
@@ -15,22 +15,31 @@ interface Face {
   size: number; // units in an em
   letters: Map<number, string>; // what each glyph stands for
 }
-interface Glyph { face: Face; id: number; x: number; y: number; advance: number; letter: number }
+interface Glyph { face: Face; id: number; x: number; y: number; advance: number; letter: number; said?: string }
+
+/** Web pages written in a PDF, and the letters that no font has. */
+export interface Drawn { bytes: Uint8Array; missing: string[] }
 
 /** Write web pages laid out by the browser one after the other in a PDF. */
-export async function drawScenes([first, ...others]: Scene[]): Promise<Uint8Array> {
-  const pdf = await drawScene(first!);
-  if (!others.length) return pdf;
+export async function drawScenes([first, ...others]: Scene[]): Promise<Drawn> {
+  const missing = new Set<string>();
+  const pdf = await drawScene(first!, missing);
+  if (!others.length) return { bytes: pdf, missing: [...missing] };
   const document = openPdf(pdf);
-  for (const scene of others) appendPages(document, openPdf(await drawScene(scene)));
-  return savePdf(document, "garbage=4,compress=yes");
+  for (const scene of others) appendPages(document, openPdf(await drawScene(scene, missing)));
+  return { bytes: savePdf(document, "garbage=4,compress=yes"), missing: [...missing] };
 }
 
 const PLACE_WIDTH = 7919; // no real picture has this width
+/** Signs that change the letters around them and draw nothing. */
+const UNSEEN = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufe0e\ufe0f\ufeff]/g;
+/** Where the page keeps, far outside, the number of the word that starts: its letters are written there at the end. */
+const FAR = 20000;
+const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 const layersOf = (scene: Scene): Scene[] => (scene.under ? [scene, scene.under] : [scene]);
 
 /** Write a page laid out by the browser as a PDF, with text that can be selected. */
-async function drawScene(scene: Scene): Promise<Uint8Array> {
+async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array> {
   const faces = new Map<string, Face>();
   const load = async (file: string): Promise<void> => {
     if (faces.has(file)) return;
@@ -45,6 +54,20 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
   const texts = everything.filter((item) => item.kind === "text");
   const wanted = new Set([...texts.map(({ style }) => faceFile(style.family, style.bold, style.italic)), ...scripts]);
   await Promise.all([...wanted].map(load));
+  // Two writings can share letters, such as those of Chinese and Japanese, and a font for one of them does not have all.
+  const lost = new Set<string>();
+  for (const { text, style } of texts) for (const letter of text.replace(UNSEEN, "")) {
+    if (!/\s/.test(letter) && ![faceFile(style.family, style.bold, style.italic), ...scripts].some((file) => faces.get(file)!.drawn.encodeCharacter(letter.codePointAt(0)!) > 0)) lost.add(letter);
+  }
+  for (const file of alsoFor([...lost].join(""))) {
+    if (!lost.size) break;
+    if (scripts.includes(file)) continue;
+    await load(file);
+    const found = [...lost].filter((letter) => faces.get(file)!.drawn.encodeCharacter(letter.codePointAt(0)!) > 0);
+    if (found.length) scripts.push(file);
+    for (const letter of found) lost.delete(letter);
+  }
+  for (const letter of lost) missing.add(letter);
   const { svgToPdf } = await import("../engine/svg");
   const drawings = new Map<Item, mupdf.Document>();
   for (const item of everything) if (item.kind === "image" && item.svg) drawings.set(item, mupdf.Document.openDocument(await svgToPdf(item.bytes), "application/pdf"));
@@ -55,10 +78,11 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
   for (const item of everything) if (item.kind === "image" && !item.svg) images.set(item, new mupdf.Image(item.bytes));
 
   const others = scripts.map((file) => faces.get(file)!);
+  const words: string[] = []; // those whose glyphs do not tell their letters
   function shape(text: string, style: TextStyle): Glyph[] {
     const main = faces.get(faceFile(style.family, style.bold, style.italic))!;
     const runs: { face: Face; text: string }[] = [];
-    for (const letter of text.replace(/[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufe0e\ufe0f\ufeff]/g, "")) {
+    for (const letter of text.replace(/(?<=\p{Extended_Pictographic}\ufe0f?)\u200d(?=\p{Extended_Pictographic})/gu, "\0").replace(UNSEEN, "").replaceAll("\0", "\u200d")) {
       const last = runs.at(-1);
       const joins = /\p{M}|\u200d/u.test(letter) && last;
       const face = joins ? last.face : [main, ...others].find(({ drawn }) => drawn.encodeCharacter(letter.codePointAt(0)!) > 0);
@@ -67,10 +91,11 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
       else runs.push({ face, text: letter });
     }
     // Words are written from right to left in Arabic and Hebrew: so are the signs around them.
-    if (/[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/.test(text)) {
+    if (RIGHT_TO_LEFT.test(text)) {
       runs.reverse();
-      for (const run of runs) if (!/\p{L}|\p{N}/u.test(run.text)) run.text = [...run.text].reverse().map((sign) => ({ "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{", "«": "»", "»": "«", "<": ">", ">": "<" })[sign] ?? sign).join("");
+      for (const run of runs) if (!/\p{L}|\p{N}/u.test(run.text)) run.text = mirrored(run.text);
     }
+    const isRight = RIGHT_TO_LEFT.test(text);
     return runs.flatMap((run) => {
       const buffer = new harfbuzz.Buffer();
       buffer.addText(run.text);
@@ -80,13 +105,20 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
       const infos = buffer.getGlyphInfos();
       const starts = [...new Set(infos.map(({ cluster }) => cluster))].sort((one, two) => one - two);
       const unit = style.size / run.face.size;
-      return infos.map(({ codepoint: id, cluster }, index): Glyph => {
+      const glyphs = infos.map(({ codepoint: id, cluster }, index): Glyph => {
         const first = infos.findIndex((info) => info.cluster === cluster) === index;
         const letters = first ? run.text.slice(cluster, starts[starts.indexOf(cluster) + 1]) : "";
         if (!run.face.letters.get(id)) run.face.letters.set(id, letters);
         const { xAdvance, xOffset, yOffset } = places[index]!;
         return { face: run.face, id, x: xOffset * unit, y: yOffset * unit, advance: xAdvance * unit, letter: letters.codePointAt(0) ?? -1 };
       });
+      // In the writings of India and Thailand, several letters give several glyphs in another order: these syllables say their letters.
+      if (!isRight) for (const start of starts) {
+        const own = glyphs.filter((_, index) => infos[index]!.cluster === start);
+        const letters = run.text.slice(start, starts[starts.indexOf(start) + 1]);
+        if (own.length > 1 || run.face.letters.get(own[0]!.id) !== letters) for (const glyph of own) glyph.said = `${start} ${letters}`;
+      }
+      return glyphs;
     });
   }
 
@@ -116,17 +148,27 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
           // A line goes with the page that holds its middle.
           const middle = (item.turn ? mupdf.Matrix.concat([1, 0, 0, 1, item.x, item.y + item.height / 2], item.turn)[5] : item.y + item.height / 2);
           if (!part.items && (middle < top || middle >= bottom)) continue;
+          const glyphs = shape(item.text, item.style);
           const key = `${item.baseline} ${item.style.color} ${item.turn}`;
           if (line?.key !== key) flush();
-          line ??= { text: new mupdf.Text(), color: item.style.color, key, place };
-          const glyphs = shape(item.text, item.style);
+          let said: string | undefined;
+          const say = (next: string | undefined): void => {
+            if (next === said) return;
+            flush();
+            if (said !== undefined) mark(device, 0);
+            if (next !== undefined) mark(device, words.push(next.replace(/^\d+ /, "")));
+            said = next;
+          };
           const spread = (item.width - glyphs.reduce((sum, { advance }) => sum + advance, 0)) / Math.max(1, glyphs.length);
           let x = item.x;
           for (const glyph of glyphs) {
             const { size } = item.style;
+            say(glyph.said);
+            line ??= { text: new mupdf.Text(), color: item.style.color, key, place };
             line.text.showGlyph(glyph.face.drawn, [size, 0, 0, -size, x + glyph.x, item.baseline - glyph.y], glyph.id, glyph.letter);
             x += glyph.advance + spread;
           }
+          say(undefined);
           continue;
         }
         flush();
@@ -150,7 +192,14 @@ async function drawScene(scene: Scene): Promise<Uint8Array> {
     writer.endPage();
   }
   writer.close();
-  return finish(buffer, scene, [...faces.values()], waiting);
+  return finish(buffer, scene, [...faces.values()], waiting, words);
+}
+
+/** Leave a small square out of the page, that becomes the start of a word, or its end when the number is 0. */
+function mark(device: mupdf.Device, number: number): void {
+  const path = new mupdf.Path();
+  path.rect(-FAR - number, -FAR, 1 - FAR - number, 1 - FAR);
+  device.fillPath(path, false, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, [0, 0, 0], 1);
 }
 
 function roundedBox({ x, y, width, height }: Item, radius: number): mupdf.Path {
@@ -176,8 +225,14 @@ function roundedBox({ x, y, width, height }: Item, radius: number): mupdf.Path {
 }
 
 /** Add the links, the bookmarks and what each glyph means, and keep only the letters used of each font. */
-async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawings: Map<number, mupdf.PDFDocument>): Promise<Uint8Array> {
+async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawings: Map<number, mupdf.PDFDocument>, words: string[]): Promise<Uint8Array> {
   const document = mupdf.Document.openDocument(buffer, "application/pdf") as mupdf.PDFDocument;
+  const hex = (value: number) => value.toString(16).padStart(4, "0");
+  const coded = (text: string) => Array.from({ length: text.length }, (_, index) => hex(text.charCodeAt(index))).join("");
+  if (words.length) for (let page = 0; page < document.countPages(); page++) {
+    const contents = document.findPage(page).get("Contents");
+    contents.writeStream(contents.readStream().asString().replace(new RegExp(`-(\\d+) -${FAR} 1 1 re\\s+f\\s`, "g"), (_, place: string) => (Number(place) === FAR ? "EMC\n" : `/Span <</ActualText <feff${coded(words[Number(place) - FAR - 1]!)}>>> BDC\n`)));
+  }
   const pageAt = (y: number): number => locate(scene.pages, y).page;
   for (const { links, pages, paper, scale } of layersOf(scene)) {
     const [topMargin, , , leftMargin] = marginsOf(paper);
@@ -219,7 +274,6 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
   const used = faces.filter(({ letters }) => letters.size);
   const small = await subsetFonts(used.map(({ bytes, letters }) => ({ bytes, glyphs: letters.keys() })));
   const mark = Array.from(crypto.getRandomValues(new Uint8Array(6)), (value) => String.fromCharCode(65 + (value % 26))).join(""); // says that the font is not whole
-  const hex = (value: number) => value.toString(16).padStart(4, "0");
   const fonts = new Map<number, mupdf.PDFObject>();
   for (let page = 0; page < document.countPages(); page++) document.findPage(page).get("Resources", "Font").forEach((font) => fonts.set(font.asIndirect(), font));
   for (const font of fonts.values()) {
@@ -229,7 +283,7 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
     const descriptor = descendant.get("FontDescriptor");
     for (const [key, holder] of [["BaseFont", font], ["BaseFont", descendant], ["FontName", descriptor]] as const) holder.put(key, document.newName(`${mark}+${face.name}`));
     for (const key of ["FontFile2", "FontFile3"]) if (!descriptor.get(key).isNull()) descriptor.get(key).writeStream(small[used.indexOf(face)]!);
-    const lines = [...face.letters].filter(([, letters]) => letters).map(([id, letters]) => `<${hex(id)}> <${Array.from({ length: letters.length }, (_, index) => hex(letters.charCodeAt(index))).join("")}>`);
+    const lines = [...face.letters].filter(([, letters]) => letters).map(([id, letters]) => `<${hex(id)}> <${coded(letters)}>`);
     const blocks = Array.from({ length: Math.ceil(lines.length / 100) }, (_, index) => lines.slice(index * 100, index * 100 + 100)).map((block) => `${block.length} beginbfchar\n${block.join("\n")}\nendbfchar`);
     font.put("ToUnicode", document.addStream(`/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Letters def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n${blocks.join("\n")}\nendcmap\nend\nend`, {}));
   }

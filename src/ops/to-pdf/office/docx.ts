@@ -1,7 +1,7 @@
 import { marginsOf, type Paper } from "../../../engine/html";
-import type { InputFile } from "../../../types";
+import { UserError, type InputFile } from "../../../types";
 import { chart } from "./chart";
-import { drawnColor, themeOf } from "./color";
+import { contrast, drawnColor, themeOf } from "./color";
 import { attr, attributes, inside, kid, kids, number, Package, pictureUrl } from "./dom";
 import { RULE, escape, lineHeight, numbered, PAGE, PAGES, signs, type Flow, type Running, type Section } from "./flow";
 
@@ -20,7 +20,8 @@ const HIGHLIGHTS: Record<string, string> = { yellow: "#ff0", green: "#0f0", cyan
 export function docx(file: InputFile): Flow {
   const pack = new Package(file);
   const main = [...pack.links("").values()].find(({ type }) => type === "officeDocument")?.target ?? "word/document.xml";
-  const root = pack.xml(main)!;
+  const root = pack.xml(main);
+  if (!kid(root, "body")) throw new UserError(`${file.name} is damaged: its text is missing.`);
   const links = pack.links(main);
   const part = (type: string): Element | undefined => { const name = [...links.values()].find((link) => link.type === type)?.target; return name ? pack.xml(name) : undefined; };
   const notes = new Set<string>();
@@ -77,7 +78,7 @@ export function docx(file: InputFile): Flow {
     const lines = [isOn(props.get("u")) && "underline", (isOn(props.get("strike")) || isOn(props.get("dstrike"))) && "line-through"].filter(Boolean);
     if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
     const back = HIGHLIGHTS[props.get("highlight")?.own.val ?? ""] ?? shade(props.get("shd")?.own);
-    if (back) css.push(`background:${back}`);
+    if (back) css.push(`background:${back}`, ...(css.some((rule) => rule.startsWith("color:")) ? [] : [`color:${contrast(back)}`]));
     const place = props.get("vertAlign")?.own.val;
     if (place === "superscript" || place === "subscript") css.push(`font-size:${size * 0.65}pt`, `vertical-align:${place === "superscript" ? size * 0.33 : -size * 0.14}pt`, "line-height:0");
     else if (props.has("position")) css.push(`vertical-align:${number(props.get("position")!.own.val) / 2}pt`);
@@ -315,7 +316,7 @@ export function docx(file: InputFile): Flow {
     const align = props.get("jc")?.own.val;
     if (align) css.push(`text-align:${{ center: "center", both: "justify", distribute: "justify", right: "end", end: "end", lowKashida: "justify" }[align] ?? "start"}`);
     line.css ??= runCss(mark);
-    css.push(line.css.replace(/(text-decoration|background|vertical-align|text-transform|line-height|letter-spacing):[^;]*;?/g, ""));
+    css.push(line.css.replace(/(?<![-\w])(color|text-decoration|background|vertical-align|text-transform|line-height|letter-spacing):[^;]*;?/g, ""));
     const font = /font-family:'([^']*)'/.exec(line.css)![1]!;
     const size = number(/font-size:([\d.]+)/.exec(line.css)![1]);
     if (spacing.line) {
@@ -326,7 +327,7 @@ export function docx(file: InputFile): Flow {
     if (isOn(props.get("keepNext"))) css.push("break-after:avoid");
     if (isOn(props.get("keepLines"))) css.push("break-inside:avoid");
     const back = shade(props.get("shd")?.own);
-    if (back) css.push(`background:${back}`);
+    if (back) css.push(`background:${back}`, `color:${contrast(back)}`);
     const borders = props.get("pBdr")?.element;
     if (borders) {
       const same = (other: Element | undefined): boolean => other?.localName === "p" && settingsOf(other, around).props.get("pBdr")?.element.outerHTML === borders.outerHTML;
@@ -380,7 +381,7 @@ export function docx(file: InputFile): Flow {
     const page = /page|margin/i.test(fromV);
     const y = !page ? emus(kid(down, "posOffset")?.textContent ?? "0") : fromV === "page" || fromV === "topMargin" ? align(down, -topMargin, paper.height, height) : fromV === "bottomMargin" ? align(down, paper.height - topMargin - bottomMargin, bottomMargin, height) : align(down, 0, paper.height - topMargin - bottomMargin, height);
     const behind = /^(1|true)$/.test(attr(element, "behindDoc") ?? "");
-    const box = `width:${width}pt;height:${height}pt;text-indent:0;text-align:left`;
+    const box = `width:${width}pt;height:${height}pt;text-indent:0;text-align:left;break-inside:avoid`;
     if (wrap === "wrapTopAndBottom" && !(page && header)) {
       line.before += `<div style="position:relative;${box};margin:${Math.max(0, page ? 0 : y)}pt 0 ${emus(attr(element, "distB"))}pt ${x - line.indent}pt">${html}</div>`;
     } else if (wrap && wrap !== "wrapNone" && !header) {
@@ -502,8 +503,8 @@ export function docx(file: InputFile): Flow {
         if (header && (middle || /page|margin/.test(style["mso-position-vertical-relative"] ?? ""))) story.loose.push(`<div style="position:absolute;left:${x + left}pt;top:${y + top}pt">${inner}</div>`);
         else if (/square|tight|through/.test(attr(kid(one, "wrap"), "type") ?? "") && !header) {
           const onRight = style["mso-position-horizontal"] === "right" || x + width / 2 > line.width / 2;
-          line.before += `<div style="float:${onRight ? "right" : "left"};text-indent:0;margin:${Math.max(0, y)}pt ${onRight ? Math.max(0, line.width - x - width) * (style["mso-position-horizontal"] ? 0 : 1) : 9}pt 4pt ${onRight ? 9 : x - line.indent}pt">${inner}</div>`;
-        } else line.before += `<div style="position:absolute;left:${x - line.indent}pt;top:${y}pt;text-indent:0">${inner}</div>`;
+          line.before += `<div style="float:${onRight ? "right" : "left"};text-indent:0;break-inside:avoid;margin:${Math.max(0, y)}pt ${onRight ? Math.max(0, line.width - x - width) * (style["mso-position-horizontal"] ? 0 : 1) : 9}pt 4pt ${onRight ? 9 : x - line.indent}pt">${inner}</div>`;
+        } else line.before += `<div style="position:absolute;left:${x - line.indent}pt;top:${y}pt;text-indent:0;break-inside:avoid">${inner}</div>`;
       }
     }
     return html;
@@ -587,7 +588,7 @@ export function docx(file: InputFile): Flow {
         const css = Object.entries(edges).map(([side, found]) => `border-${side}:${found!.css}`);
         css.push(`padding:${inner.top}pt ${inner.right}pt ${inner.bottom}pt ${inner.left}pt`);
         const back = shade(cellProps.get("shd")?.own);
-        if (back) css.push(`background:${back}`);
+        if (back) css.push(`background:${back}`, `color:${contrast(back)}`);
         const upright = cellProps.get("vAlign")?.own.val;
         if (upright === "center" || upright === "bottom") css.push(`vertical-align:${upright === "center" ? "middle" : "bottom"}`);
         const wide = grid.slice(at, at + span).reduce((sum, one) => sum + one, 0);
@@ -669,7 +670,7 @@ export function docx(file: InputFile): Flow {
     if (index === groups.length - 1 && called.some(({ kind }) => kind === "endnote")) {
       body += `<div style="width:30%;border-top:0.5pt solid #000;margin:12pt 0 4pt"></div>${called.filter(({ kind }) => kind === "endnote").map((note) => noteText(note, inner)).join("")}`;
     }
-    const below = called.slice(firstCall).filter(({ kind }) => kind === "footnote").map((note, at) => `<div data-note="${note.id}" style="display:flow-root;padding-top:2pt">${at ? "" : RULE}${noteText(note, inner)}</div>`).join("");
+    const below = called.slice(firstCall).filter(({ kind }) => kind === "footnote").map((note, at) => `<div data-note="${note.id}" style="display:flow-root;clear:both;padding-top:2pt">${at ? "" : RULE}${noteText(note, inner)}</div>`).join("");
     if (continues) {
       before.body = before.body.replace("<!--notes-->", `${body}<!--notes-->`) + below;
       continue;
@@ -689,6 +690,7 @@ export function docx(file: InputFile): Flow {
     });
     pendingBreak = false;
   }
+  if (["ins", "del", "moveFrom"].some((name) => inside(root, name))) notes.add("The tracked changes are shown as accepted: what was added is there, and what was deleted is not.");
   if (kids(part("comments")).length) notes.add("The comments are not shown.");
   if (pack.has(/vbaproject\.bin$/)) notes.add("The macros are left out.");
   return { sections, evenAndOdd: isOn(merge(settings).get("evenAndOddHeaders")), title: kid(pack.xml("docProps/core.xml"), "title")?.textContent ?? "", notes: [...notes] };

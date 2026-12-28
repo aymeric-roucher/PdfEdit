@@ -1,8 +1,9 @@
 import { layOut, type Paper, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
+import { contrast } from "./color";
 import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from "./dom";
 import type { Look as CellLook, Looks } from "./sheets";
-import { escape, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, type Flow, type Running, type Section } from "./flow";
+import { escape, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
 
 type Look = Record<string, Record<string, string>>; // the settings of a style by kind: text, paragraph, graphic...
 
@@ -89,7 +90,7 @@ class Reader {
     if (text["font-weight"]) css.push(`font-weight:${text["font-weight"]}`);
     if (text["font-style"]) css.push(`font-style:${text["font-style"]}`);
     if (text.color && text["use-window-font-color"] !== "true") css.push(`color:${text.color}`);
-    if (text["background-color"] && text["background-color"] !== "transparent") css.push(`background:${text["background-color"]}`);
+    if (text["background-color"] && text["background-color"] !== "transparent") css.push(`background:${text["background-color"]}`, ...(css.some((rule) => rule.startsWith("color:")) ? [] : [`color:${contrast(text["background-color"])}`]));
     const lines = [text["text-underline-style"] && text["text-underline-style"] !== "none" && "underline", ((text["text-line-through-style"] && text["text-line-through-style"] !== "none") || (text["text-line-through-type"] && text["text-line-through-type"] !== "none")) && "line-through"].filter(Boolean);
     if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
     const [place, part] = (text["text-position"] ?? "").split(" ");
@@ -99,6 +100,8 @@ class Reader {
     if (text["letter-spacing"] && text["letter-spacing"] !== "normal") css.push(`letter-spacing:${length(text["letter-spacing"])}pt`);
     return css.join(";");
   }
+  /** The usual color of a text over this background. The text's own color comes after it, and wins. */
+  backCss(back: string | undefined): string { return back && back !== "transparent" ? `color:${contrast(back)};` : ""; }
   boxCss(own: Record<string, string> = {}): string {
     return Object.entries(own).filter(([name, value]) => /^(border|padding)(-(top|right|bottom|left))?$/.test(name) || (name === "background-color" && value !== "transparent"))
       .map(([name, value]) => `${name}:${name.startsWith("border") && value !== "none" ? value.replace(/^[\d.]+\w+/, (width) => `${Math.max(0.25, length(width))}pt`) : name.startsWith("padding") ? `${length(value)}pt` : value}`).join(";");
@@ -137,7 +140,7 @@ class Reader {
           const label = escape(kid(child, "note-citation")?.textContent ?? "");
           html += `<span style="font-size:58%;vertical-align:33%;line-height:0"${end ? "" : ` data-call="${id}"`}>${label}</span>`;
           const text = this.blocks([...(kid(child, "note-body")?.children ?? [])], 0).replace(/(<(?:div|h\d)[^>]*>)/, `$1${label} `);
-          if (end) this.endnotes.push(text); else this.footnotes.push(`<div data-note="${id}" style="display:flow-root;padding-top:2pt">${this.footnotes.length > this.ruled ? "" : RULE}${text}</div>`);
+          if (end) this.endnotes.push(text); else this.footnotes.push(`<div data-note="${id}" style="display:flow-root;clear:both;padding-top:2pt">${this.footnotes.length > this.ruled ? "" : RULE}${text}</div>`);
           break;
         }
         case "annotation": this.notes.add("The comments are not shown."); break;
@@ -158,7 +161,7 @@ class Reader {
     const [x, y, width, height] = [length(attr(frame, "x")), length(attr(frame, "y")), /%$/.test(attr(frame, "rel-width") ?? "") ? (this.inner * number(attr(frame, "rel-width"))) / 100 : length(attr(frame, "width")), length(attr(frame, "height"))];
     const html = this.shape(frame, 0, 0);
     const kind = attr(frame, "anchor-type") ?? "paragraph";
-    const box = `position:relative;width:${width}pt;height:${height}pt;text-indent:0;text-align:left`;
+    const box = `position:relative;width:${width}pt;height:${height}pt;text-indent:0;text-align:left;break-inside:avoid`;
     if (kind === "as-char") return `<span style="display:inline-block;vertical-align:baseline;${box}">${html}</span>`;
     const side = graphic["horizontal-pos"];
     const left = side === "center" ? (this.inner - width) / 2 : side === "right" ? this.inner - width : x;
@@ -182,7 +185,7 @@ class Reader {
     if (own["text-indent"] && !list) css.push(`text-indent:${length(own["text-indent"])}pt`);
     if (own["text-align"]) css.push(`text-align:${own["text-align"]}`);
     if (right) css.push("direction:rtl");
-    css.push(this.textCss(text).replace(/(vertical-align|line-height|text-decoration|background):[^;]*;?/g, ""));
+    css.push(this.backCss(own["background-color"]), this.textCss(text).replace(/(vertical-align|line-height|text-decoration|background):[^;]*;?/g, ""));
     const high = own["line-height"];
     if (high?.endsWith("%")) css.push(`line-height:${lineHeight(number(high) / 100, this.font(text))}`); else if (high && high !== "normal") css.push(`line-height:${length(high)}pt`);
     css.push(this.boxCss(own));
@@ -304,7 +307,7 @@ class Reader {
         const [across, down] = [number(attr(cell, "number-columns-spanned")) || 1, number(attr(cell, "number-rows-spanned")) || 1];
         const base = inner.text ? { base: inner.text } : {};
         const right = own.table?.["writing-mode"]?.startsWith("rl");
-        return `<td${across > 1 ? ` colspan="${across}"` : ""}${down > 1 ? ` rowspan="${down}"` : ""} style="${escape(`${fill}${this.boxCss({ ...inner.paragraph, ...properties })};vertical-align:${properties["vertical-align"] || properties["textarea-vertical-align"] || "top"}${right ? ";direction:rtl" : ""}`)}">${this.blocks(kids(cell), 0, base)}</td>`.repeat(Math.min(200, number(attr(cell, "number-columns-repeated")) || 1));
+        return `<td${across > 1 ? ` colspan="${across}"` : ""}${down > 1 ? ` rowspan="${down}"` : ""} style="${escape(`${fill}${this.backCss(properties["background-color"] ?? (fill ? properties["fill-color"] : undefined))}${this.boxCss({ ...inner.paragraph, ...properties })};vertical-align:${properties["vertical-align"] || properties["textarea-vertical-align"] || "top"}${right ? ";direction:rtl" : ""}`)}">${this.blocks(kids(cell), 0, base)}</td>`.repeat(Math.min(200, number(attr(cell, "number-columns-repeated")) || 1));
       });
       const height = length(look["row-height"] ?? look["min-row-height"]);
       return `<tr${height ? ` style="height:${height}pt"` : ""}>${cells.join("")}</tr>`.repeat(Math.min(100, number(attr(line, "number-rows-repeated")) || 1));
@@ -461,6 +464,7 @@ export function odt(file: InputFile): Flow {
     if (elements === groups.at(-1)!.elements && reader.endnotes.length) body += `<div style="width:30%;border-top:0.5pt solid #000;margin:12pt 0 4pt"></div>${reader.endnotes.join("")}`;
     return { body: body + reader.footnotes.slice(before).join(""), paper, header, footer, headerAt: paper.margins![0], footerAt: paper.margins![2], titlePage: Boolean(next || kid(master, "header-first") || kid(master, "footer-first")), ...(first && { firstPage: number(first) }) };
   });
+  if (kids(reader.body).some((one) => one.localName === "tracked-changes" && one.children.length)) reader.notes.add("The tracked changes are shown as accepted: what was added is there, and what was deleted is not.");
   return { sections, evenAndOdd: sections.some(({ header, footer }) => header.even || footer.even), title: reader.title, notes: [...reader.notes] };
 }
 
@@ -473,7 +477,7 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
     if (!looks.has(name)) {
       const { text = {}, paragraph = {}, "table-cell": cell = {} } = reader.look(name, "table-cell");
       const align = cell["text-align-source"] === "value-type" ? undefined : paragraph["text-align"];
-      const css = [reader.textCss(text).replace(/font-(family|size):[^;]*;?/g, ""), reader.boxCss(cell), `vertical-align:${cell["vertical-align"]?.replace("automatic", "bottom") || "bottom"}`];
+      const css = [reader.backCss(cell["background-color"]) + reader.textCss(text).replace(/font-(family|size):[^;]*;?/g, ""), reader.boxCss(cell), `vertical-align:${cell["vertical-align"]?.replace("automatic", "bottom") || "bottom"}`];
       if (align === "start" && length(paragraph["margin-left"])) css.push(`padding-left:${2 + length(paragraph["margin-left"])}pt`);
       looks.set(name, { css: css.filter(Boolean).join(";"), font: reader.font({ "font-name": "Liberation Sans", ...text }), size: length(text["font-size"] ?? "10pt"), wrap: cell["wrap-option"] === "wrap", turn: ((number(cell["rotation-angle"]) + 180) % 360) - 180, ...(align && { align }) });
     }
@@ -509,6 +513,7 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
         const style = attr(cell, "style-name") ?? attr(row, "default-cell-style-name");
         const start = columnAt;
         columnAt = each(cell, "columns", columnAt, (column) => { if (style) for (let line = first; line < rowAt; line++) cells.set(`${line} ${column}`, lookOf(style)); });
+        if (attr(cell, "formula") && !attr(cell, "value-type")) notes.add("Some formulas have no result in the file, and are left empty. Open it in your spreadsheet program and save it, then convert it again.");
         for (const frame of kids(cell, "frame")) {
           const image = kid(frame, "image");
           const url = image && !kid(frame, "object") ? reader.picture(image) : undefined;
@@ -520,7 +525,20 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
     const master = reader.masters.get(attr(reader.style(attr(table, "style-name"), "table"), "master-page-name") ?? "");
     const page = attributes(kid(reader.layouts.get(attr(master, "page-layout-name") ?? ""), "page-layout-properties"));
     const [wide, high] = [length(page["page-width"]), length(page["page-height"])];
+    const running = (kind: "header" | "footer"): Running => {
+      reader.inMaster = true;
+      const write = (name: string): { html: string; loose: string } | undefined => {
+        const holder = kid(master, name);
+        if (!holder || attr(holder, "display") === "false") return undefined;
+        const parts = (["left", "center", "right"] as const).flatMap((side) => { const region = kid(holder, `region-${side}`); return region ? [[side, reader.blocks(kids(region), 0)] as [string, string]] : []; });
+        return { html: runningOf(parts.length ? parts : [["center", reader.blocks(kids(holder), 0)]]).replaceAll("???", escape(attr(table, "name")!)), loose: "" };
+      };
+      const [usual, even, first] = [write(kind), write(`${kind}-left`), write(`${kind}-first`)];
+      reader.inMaster = false;
+      return { ...(usual && { default: usual }), ...(even && { even }), ...(first && { first }) };
+    };
     return [attr(table, "name")!, {
+      header: running("header"), footer: running("footer"), headerAt: length(page["margin-top"] ?? page.margin ?? "2cm"), footerAt: length(page["margin-bottom"] ?? page.margin ?? "2cm"), titlePage: Boolean(kid(master, "header-first") ?? kid(master, "footer-first")),
       cell: (row, column) => cells.get(`${row} ${column}`) ?? (usual.has(column) ? lookOf(usual.get(column)!) : undefined), widths, heights, hiddenColumns, hiddenRows, breaks, drawings, usualWidth: 64, usualHeight: 12.8,
       gridlines: false, right: Boolean(reader.look(attr(table, "style-name"), "table").table?.["writing-mode"]?.startsWith("rl")), ...(wide && { paper: [Math.min(wide, high), Math.max(wide, high)] as [number, number] }), ...(page["print-orientation"] === "landscape" && { landscape: true }),
     }];

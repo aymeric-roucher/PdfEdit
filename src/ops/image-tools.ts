@@ -2,7 +2,7 @@ import { zlibSync } from "fflate";
 import { appendPages } from "../engine/append";
 import { mupdf, openPdf, pdfFile, savePdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type OutputFile } from "../types";
-import { extension } from "../ui/files";
+import { kindOf } from "../engine/kind";
 import { decode, imageToPdf } from "./images";
 import { numbers, PAPERS, pageDrawing } from "./objects";
 
@@ -11,7 +11,7 @@ const TYPES: Record<Format, string> = { jpg: "image/jpeg", png: "image/png", web
 
 /** The pixels of a picture, no larger than `widest` if it is given. */
 async function pixelsOf(file: InputFile, widest = 0): Promise<{ canvas: OffscreenCanvas; context: OffscreenCanvasRenderingContext2D }> {
-  const kind = extension(file.name);
+  const kind = kindOf(file);
   const bitmap = kind === ".svg" ? await drawSvg(file) : /^\.(tiff?|psd)$/.test(kind) ? await readImage(file) : await decode(file);
   const scale = widest ? Math.min(1, widest / Math.max(bitmap.width, bitmap.height)) : 1;
   const canvas = new OffscreenCanvas(Math.max(1, Math.round(bitmap.width * scale)), Math.max(1, Math.round(bitmap.height * scale)));
@@ -65,7 +65,7 @@ export const compressImages: Op = async (files, options, { progress }) => {
   const shortened: string[] = [];
   const quality = Number(options.quality);
   for (const [index, file] of files.entries()) {
-    const kind = extension(file.name);
+    const kind = kindOf(file);
     // A PNG stays a PNG and a WebP a WebP. The kinds that few programs read become JPEG.
     const format = kind === ".png" || kind === ".gif" || kind === ".svg" ? "png" : kind === ".webp" ? "webp" : "jpg";
     if (/^\.(tiff?|gif)$/.test(kind) && mupdf.Document.openDocument(file.bytes, kind === ".gif" ? "image/gif" : "image/tiff").countPages() > 1) shortened.push(file.name);

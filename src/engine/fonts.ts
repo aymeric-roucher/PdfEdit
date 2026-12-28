@@ -51,6 +51,9 @@ export function fontsFor(text: string): ScriptFont[] {
   return HAN.test(text) && !asian ? [...needed, SCRIPT_FONTS.find(({ file }) => file.startsWith("NotoSansSC"))!] : needed;
 }
 
+/** Where to look for letters that the fonts chosen for the text do not have. */
+export const alsoFor = (letters: string): string[] => [...(HAN.test(letters) ? ["NotoSansSC-Regular.otf", "NotoSansTC-Regular.otf", "NotoSansJP-Regular.otf", "NotoSansKR-Regular.otf"] : []), "DejaVuSans.ttf", "NotoEmoji.ttf"];
+
 /** The bytes of a font served by the site. The browser keeps them. */
 export async function loadFont(file: string): Promise<Uint8Array> {
   const response = await fetch(`/fonts/${file}`);

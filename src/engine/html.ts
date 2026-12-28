@@ -14,6 +14,7 @@ export interface Scene {
   headings: { title: string; level: number; y: number }[];
   scripts: string[]; // the font files for letters that the usual fonts do not have
   title: string;
+  replaced: string[]; // the fonts of the page that are shown with others
 }
 export type Color = [red: number, green: number, blue: number, opacity: number];
 export interface TextStyle { family: Family; bold: boolean; italic: boolean; size: number; color: Color }
@@ -47,12 +48,19 @@ export function familyOf(css: string): Family {
   return "sans";
 }
 
+/** The fonts whose letters have the same width as those used here, and the names that let the browser choose. */
+const ALIKE = /^(calibri|carlito|cambria|caladea|arial|helvetica|liberation .*|times([- ](roman|bold|italic|bolditalic|new roman))?|timesnewroman(ps)?(mt)?|courier( new)?|couriernew(ps)?(mt)?|arialmt|symbol|wingdings.*|webdings|(ui-)?(serif|sans-serif|monospace)|system-ui|-apple-system|noto .*|pdf-.*|)$/i;
+
 const RESET = `
   html { background: none; }
   *, ::before, ::after { animation: none !important; transition: none !important; }
   body { margin: 0; overflow: visible !important; height: auto !important; min-height: 0 !important; -webkit-print-color-adjust: exact; }
   img, svg { max-width: 100%; }
   .pdf-plain::before, .pdf-plain::after { content: none !important; }`;
+
+const PAIRS: Record<string, string> = { "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{", "«": "»", "»": "«", "<": ">", ">": "<" };
+/** Signs as they are drawn among words that go from right to left. */
+export const mirrored = (text: string): string => [...text].reverse().map((sign) => PAIRS[sign] ?? sign).join("");
 
 /** Nothing of the page runs, and nothing is asked from the network: only what the file holds, and the fonts of the site. */
 const policy = () => `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline' data: blob:; font-src ${location.origin} data: blob:">`;
@@ -71,7 +79,7 @@ export async function layOut(html: string, paper: Paper): Promise<Scene> {
   document.body.append(frame);
   await loaded;
   const page = frame.contentDocument!;
-  await prepare(page);
+  const replaced = await prepare(page);
   if (paper.turn && page.documentElement.scrollWidth > 1.1 * width) {
     paper = { ...paper, width: paper.height, height: paper.width };
     width = across(paper);
@@ -84,12 +92,13 @@ export async function layOut(html: string, paper: Paper): Promise<Scene> {
   const scale = (paper.width - left - right) / wide;
   const scene = await read(page, (paper.height - top - bottom) / scale);
   frame.remove();
-  return { ...scene, paper, scale };
+  return { ...scene, paper, scale, replaced };
 }
 
 const BLOCK = /^(block|list-item|flex|grid|table|flow-root)$/;
 
-async function prepare(page: Document): Promise<void> {
+/** Give the page the fonts that the PDF can hold, and tell which ones they replace. */
+async function prepare(page: Document): Promise<string[]> {
   const view = page.defaultView!;
   const scripts = fontsFor(page.body.textContent + "•◦▪");
   const face = (name: string, file: string, bold = false, italic = false) =>
@@ -104,10 +113,13 @@ async function prepare(page: Document): Promise<void> {
 
   const elements = [...page.body.querySelectorAll<HTMLElement>("*"), page.body];
   const changes: (() => void)[] = [];
+  const replaced = new Set<string>();
   for (const element of elements) {
     if (!("style" in element) || element.closest("svg") !== null) continue;
     const css = view.getComputedStyle(element);
     const family = familyOf(css.fontFamily);
+    const asked = css.fontFamily.split(",")[0]!.replace(/["']/g, "").trim();
+    if (!ALIKE.test(asked) && [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim())) replaced.add(asked);
     changes.push(() => element.style.setProperty("font-family", `"pdf-${family}"${others}`, "important"));
     if (css.position === "fixed" || css.position === "sticky") changes.push(() => element.style.setProperty("position", css.position === "fixed" ? "absolute" : "static", "important"));
     for (const place of ["::before", "::after"] as const) {
@@ -132,6 +144,7 @@ async function prepare(page: Document): Promise<void> {
   // Fonts load when a text needs them, so this waits until the layout asks for no more.
   while ([...page.fonts].some(({ status }) => status === "loading")) await page.fonts.ready;
   setTabs(page);
+  return [...replaced];
 }
 
 function markerOf(item: HTMLElement, type: string): string {
@@ -176,7 +189,7 @@ function showValue(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEle
   const span = page.createElement("span");
   const type = field.type;
   const checked = "checked" in field && field.checked;
-  span.textContent = type === "checkbox" || type === "radio" ? (checked ? "✓" : " ") : field.type === "hidden" || type === "file" ? "" : "selectedOptions" in field ? (field.selectedOptions[0]?.textContent ?? "") : field.value;
+  span.textContent = type === "checkbox" || type === "radio" ? (type === "radio" ? (checked ? "◉" : "○") : checked ? "☑" : "☐") : field.type === "hidden" || type === "file" ? "" : "selectedOptions" in field ? (field.selectedOptions[0]?.textContent ?? "") : field.value;
   if (css.display === "none" || type === "hidden") span.style.display = "none";
   else span.style.cssText = `display:inline-block;vertical-align:middle;box-sizing:border-box;width:${css.width};min-height:${css.height};padding:${css.padding};border:${css.border};background:${css.backgroundColor};color:${css.color};font-size:${css.fontSize};white-space:pre-wrap;font-family:${field.style.fontFamily}`;
   field.replaceWith(span);
@@ -184,7 +197,7 @@ function showValue(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectEle
 
 const matrixOf = ({ a, b, c, d, e, f }: DOMMatrix): Matrix => [a, b, c, d, e, f];
 
-type Unscaled = Omit<Scene, "paper" | "scale" | "under">;
+type Unscaled = Omit<Scene, "paper" | "scale" | "under" | "replaced">;
 
 /** Read where the browser has put everything. */
 async function read(page: Document, sheet: number): Promise<Unscaled> {
@@ -243,7 +256,9 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       metrics.set(key, ascent);
     }
     const change = { uppercase: (text: string) => text.toLocaleUpperCase(), lowercase: (text: string) => text.toLocaleLowerCase(), capitalize: (text: string) => text.replace(/^\P{L}*\p{L}/u, (start) => start.toLocaleUpperCase()) }[css.textTransform] ?? ((text: string) => text);
+    const isRight = css.direction === "rtl";
     const put = (text: string, rect: DOMRect): void => {
+      if (isRight && !/[\p{L}\p{N}]/u.test(text)) text = mirrored(text);
       const box = boxOf(rect);
       if (box.width === 0 || (state.clip && (meet(box, state.clip).width === 0 || meet(box, state.clip).height < box.height / 3))) return;
       if (state.clip) box.width = Math.max(box.width, 0);
@@ -263,18 +278,23 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
       const rects = [...range.getClientRects()].filter(({ width }) => width > 0);
       if (rects.length === 1) put(match[0], rects[0]!);
       else if (rects.length > 1 && match[0].trim()) {
-        // The word goes over several lines: it is cut where the browser cut it.
+        // The word goes over several lines, or its signs and figures go another way than its letters: it is cut where the browser cut it.
         let start = match.index;
         let line: DOMRect | undefined;
+        let toLeft: boolean | undefined; // the way that its letters go
         const end = match.index + match[0].length;
         for (let at = start; at < end;) {
           const next = at + (node.data.codePointAt(at)! > 0xffff ? 2 : 1);
           range.setStart(node, at);
           range.setEnd(node, next);
           const rect = range.getBoundingClientRect();
-          if (rect.width > 0 && line && Math.abs(rect.top - line.top) > rect.height / 2) {
-            put(node.data.slice(start, at), line);
-            [start, line] = [at, undefined];
+          if (rect.width > 0 && line) {
+            const near = 0.2 * style.size;
+            const side = Math.abs(rect.left - line.right) < near ? false : Math.abs(rect.right - line.left) < near ? true : undefined;
+            if (Math.abs(rect.top - line.top) > rect.height / 2 || side === undefined || (toLeft !== undefined && side !== toLeft)) {
+              put(node.data.slice(start, at), line);
+              [start, line, toLeft] = [at, undefined, undefined];
+            } else toLeft = side;
           }
           if (rect.width > 0) {
             const left = Math.min(rect.left, line?.left ?? Infinity);

@@ -1,14 +1,14 @@
-import { unzipSync } from "fflate";
 import { fontsFor, loadFont } from "../../engine/fonts";
+import { kindOf } from "../../engine/kind";
 import { addTextLayer, invisibleFont } from "../../engine/text-layer";
 import { mupdf, openPdf, savePdf } from "../../engine/pdf";
 import { UserError, type InputFile, type Options } from "../../types";
-import { extension } from "../../ui/files";
 import { appendPages } from "../../engine/append";
 import { placePages, printDocument, type Place } from "../documents";
-import { imageToPdf } from "../images";
+import { imageToPdf, pictureNotes } from "../images";
 import { PAPERS } from "../objects";
 import { ghostscript } from "../wasm";
+import { unzip } from "./unzip";
 
 type Convert = (file: InputFile, options: Options, notes: string[]) => Uint8Array | Promise<Uint8Array>;
 const PICTURE = /\.(jpe?g|jfif|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
@@ -16,10 +16,11 @@ const PICTURE = /\.(jpe?g|jfif|png|gif|webp|avif|bmp|tiff?|heic|heif)$/i;
 /** Turns into PDF the files that do not need the page to be laid out. */
 export async function fileToPdf(file: InputFile, options: Options): Promise<{ bytes: Uint8Array; notes: string[] }> {
   const notes: string[] = [];
-  return { bytes: await KINDS[extension(file.name)]!(file, options, notes), notes };
+  return { bytes: await KINDS[kindOf(file)]!(file, options, notes), notes };
 }
 
-const image: Convert = async (file, options) => {
+const image: Convert = async (file, options, notes) => {
+  notes.push(...pictureNotes(file));
   const pdf = await imageToPdf(file);
   const margin = Number(options.margin ?? 0);
   const paper = PAPERS[String(options.paper)];
@@ -42,8 +43,16 @@ const onSheet = (paper: [number, number] | undefined, margin: number, orientatio
   return { sheet, scale, x: (sheet[0] - width * scale) / 2, y: (sheet[1] - height * scale) / 2 };
 };
 
+const pdf: Convert = (file, _options, notes) => {
+  const document = openPdf(file.bytes, true);
+  if (document.needsPassword()) throw new UserError(`${file.name} is protected with a password. Unlock it first with Unlock PDF.`);
+  if (!document.wasRepaired()) return file.bytes;
+  notes.push(`${file.name} was damaged. It has been repaired: check that nothing is missing.`);
+  return savePdf(document);
+};
+
 const book: Convert = async (file, options) => {
-  const pages = Object.values(unzipSync(file.bytes, { filter: ({ name }) => /\.x?html?$/i.test(name) }));
+  const pages = Object.values(unzip(file, { filter: ({ name }) => /\.x?html?$/i.test(name) }));
   const fonts = new Map<string, mupdf.Font>();
   for (const { family, file: name } of fontsFor(pages.map((page) => new TextDecoder().decode(page)).join(""))) {
     if (!/(JP|KR|TC|SC)-/.test(name)) fonts.set(family, new mupdf.Font(family.replace(/ /g, ""), await loadFont(name))); // MuPDF has its own for those
@@ -127,8 +136,8 @@ function encode(data: Uint8ClampedArray, width: number, height: number): Uint8Ar
 }
 
 const KINDS: Record<string, Convert> = {
-  ...Object.fromEntries([".jpg", ".jpeg", ".jfif", ".png", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".svg", ".psd"].map((kind) => [kind, image])),
-  ".pdf": (file) => file.bytes,
+  ...Object.fromEntries([".jpg", ".jpeg", ".jfif", ".png", ".webp", ".heic", ".heif", ".avif", ".tif", ".tiff", ".gif", ".bmp", ".svg", ".psd", ".ico", ".jp2", ".jpx", ".j2k"].map((kind) => [kind, image])),
+  ".pdf": pdf,
   ".epub": book,
   ".cbz": comic, ".cbr": comic, ".cb7": comic, ".cbt": comic,
   ".ps": postScript, ".eps": postScript, ".ai": postScript,

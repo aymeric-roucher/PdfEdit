@@ -2,6 +2,7 @@ import * as Comlink from "comlink";
 import { OPS } from "../ops";
 import type { InputFile, Options, Result } from "../types";
 import { editApi } from "./edit-api";
+import type { Drawn } from "../ops/draw";
 import type { Scene } from "./html";
 import { explainDamage, mupdf, openPdf, savePdf } from "./pdf";
 import { viewsApi } from "./views";
@@ -72,8 +73,8 @@ const api = {
     return text;
   },
   /** Turn a file into PDF. The ones that the browser lays out come as scenes instead. */
-  toPdf: async (file: InputFile, options: Options): Promise<{ bytes: Uint8Array; notes: string[] }> => (await import("../ops/to-pdf/files")).fileToPdf(file, options),
-  drawScenes: async (scenes: Scene[]): Promise<Uint8Array> => (await import("../ops/draw")).drawScenes(scenes),
+  toPdf: async (file: InputFile, options: Options): Promise<{ bytes: Uint8Array; notes: string[] }> => (await import("../ops/to-pdf/files")).fileToPdf(file, options).catch((error: unknown) => { throw explainDamage(error); }),
+  drawScenes: async (scenes: Scene[]): Promise<Drawn> => (await import("../ops/draw")).drawScenes(scenes),
   unpack: async (file: InputFile): Promise<InputFile[]> => (await import("./unpack")).unpack(file),
   async run(tool: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void): Promise<Result> {
     const load = OPS[tool];

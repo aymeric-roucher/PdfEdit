@@ -1,5 +1,6 @@
 import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
+import { contrast } from "./color";
 import { pictureUrl } from "./dom";
 import { escape, lineHeight, PAGE, PAGES, RULE, signs, type Flow, type Running, type Section } from "./flow";
 
@@ -13,6 +14,8 @@ const PAGES_OF_CHARSET: Record<number, string> = { 128: "shift_jis", 129: "euc-k
 const PAGES_OF_CODE: Record<number, string> = { 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5", 10000: "macintosh", 65001: "utf-8" };
 const SIGNS: Record<string, string> = { emdash: "\u2014", tab: "\t", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: "\u2003", enspace: "\u2002", line: "\n", zwj: "\u200d", zwnj: "\u200c", ltrmark: "\u200e", rtlmark: "\u200f" };
 const SKIPPED = /^(fonttbl|colortbl|stylesheet|info|generator|listtable|listoverridetable|rsidtbl|themedata|colorschememapping|latentstyles|datastore|xmlnstbl|mmathPr|pgptbl|filetbl|revtbl|objdata|objclass|nonshppict|sp|picprop|blipuid|fldrslt_|bkmkend|pntxtb|pntxta|atnid|atnauthor|annotation|atrfstart|atrfend|template|operator|author|title|company|ftnsep|ftnsepc|ftncn|aftnsep|aftnsepc|aftncn|wgrffmtfilter|pnseclvl|xe|tc|passwordhash|userprops|docvar|falt|panose)$/;
+/** Signs that join or part the letters beside them. */
+const JOINS = /^(zwj|zwnj|ltrmark|rtlmark)$/;
 const twips = (value: number | undefined): number => (value ?? 0) / 20;
 
 /** Read an RTF document. */
@@ -35,6 +38,7 @@ export function rtf(file: InputFile): Flow {
   let state = fresh();
   const above: State[] = [];
   let unicodeSkip = 0;
+  let units = ""; // the letters given by their codes, not written yet
 
   // Where the text goes: the body, a header, a note...
   interface Place { html: string; line: string; row?: Row; rows: { row: Row; settings: string }[]; break: boolean; tabs: boolean }
@@ -56,7 +60,7 @@ export function rtf(file: InputFile): Flow {
     if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
     if (text.cf && colors[text.cf]) css.push(`color:${colors[text.cf]}`);
     const back = colors[text.highlight || text.chcbpat || text.cb || 0];
-    if (back) css.push(`background:${back}`);
+    if (back) css.push(`background:${back}`, ...(text.cf && colors[text.cf] ? [] : [`color:${contrast(back)}`]));
     if (text.super || text.sub) css.push(`font-size:${(text.fs ?? 24) * 0.325}pt`, `vertical-align:${(text.fs ?? 24) / 2 * (text.super ? 0.33 : -0.14)}pt`, "line-height:0");
     if (text.caps) css.push("text-transform:uppercase");
     if (text.scaps) css.push("text-transform:uppercase", `font-size:${(text.fs ?? 24) * 0.4}pt`);
@@ -67,6 +71,7 @@ export function rtf(file: InputFile): Flow {
   function write(words: string): void {
     if (!words) return;
     if (/^(instr|pict|bookmark|skip)/.test(state.into)) { texts.set(state.into, (texts.get(state.into) ?? "") + words); return; }
+    if (state.text.revised || state.text.deleted) notes.add("The tracked changes are shown as accepted: what was added is there, and what was deleted is not.");
     if (state.text.v || state.text.deleted) return;
     const target = current();
     const font = fonts.get(state.text.f!)?.name ?? "";
@@ -80,7 +85,7 @@ export function rtf(file: InputFile): Flow {
     const target = current();
     const { paragraph, text } = state;
     const [first, left, right] = [twips(paragraph.fi), twips(paragraph.li ?? paragraph.lin), twips(paragraph.ri ?? paragraph.rin)];
-    const css = [`margin:${twips(paragraph.sb)}pt ${paragraph.rtlpar ? left : right}pt ${twips(paragraph.sa)}pt ${paragraph.rtlpar ? right : left}pt`, textCss(text).replace(/(text-decoration|background|vertical-align|text-transform|letter-spacing|line-height):[^;]*;?/g, "")];
+    const css = [`margin:${twips(paragraph.sb)}pt ${paragraph.rtlpar ? left : right}pt ${twips(paragraph.sa)}pt ${paragraph.rtlpar ? right : left}pt`, textCss(text).replace(/(?<![-\w])(color|text-decoration|background|vertical-align|text-transform|letter-spacing|line-height):[^;]*;?/g, "")];
     // Lines are as high as the letters they have, not as those of the empty end.
     const size = /font-size:([\d.]+)pt/.exec(target.line)?.[1];
     if (size) css.push(`font-size:${size}pt`);
@@ -91,7 +96,7 @@ export function rtf(file: InputFile): Flow {
     if (paragraph.keepn) css.push("break-after:avoid");
     if (paragraph.keep) css.push("break-inside:avoid");
     if (target.break || paragraph.pagebb) css.push("break-before:page");
-    if (paragraph.cbpat && colors[paragraph.cbpat]) css.push(`background:${colors[paragraph.cbpat]}`);
+    if (paragraph.cbpat && colors[paragraph.cbpat]) css.push(`background:${colors[paragraph.cbpat]}`, `color:${contrast(colors[paragraph.cbpat]!)}`);
     for (const [side, name] of [["t", "top"], ["b", "bottom"], ["l", "left"], ["r", "right"]] as const) if (paragraph[`brdr${side}`]) css.push(`border-${name}:${Math.max(0.5, twips(paragraph[`brdr${side}w`] ?? 10))}pt solid ${colors[paragraph[`brdr${side}cf`] ?? 0] ?? "#000"}`);
     const stops = [...state.stops, ...(first < 0 ? [`${left},left,`] : [])].sort((one, other) => Number.parseFloat(one) - Number.parseFloat(other)).join(";");
     const level = paragraph.outlinelevel ?? outlines.get(paragraph.s ?? -1);
@@ -162,6 +167,7 @@ export function rtf(file: InputFile): Flow {
   function word(name: string, value: number | undefined): void {
     const on = value ?? 1;
     const { text, paragraph } = state;
+    if (JOINS.test(name)) { units += SIGNS[name]; return; }
     if (name in SIGNS) { write(SIGNS[name]!); return; }
     switch (name) {
       case "par": {
@@ -182,7 +188,7 @@ export function rtf(file: InputFile): Flow {
       case "clmrg": cell.merge = "go"; break;
       case "clvmgf": cell.down = "start"; break;
       case "clvmrg": cell.down = "go"; break;
-      case "clcbpat": if (colors[on]) cell.css.push(`background:${colors[on]}`); break;
+      case "clcbpat": if (colors[on]) cell.css.push(`background:${colors[on]}`, `color:${contrast(colors[on]!)}`); break;
       case "clvertalc": cell.css.push("vertical-align:middle"); break;
       case "clvertalb": cell.css.push("vertical-align:bottom"); break;
       case "clbrdrt": case "clbrdrb": case "clbrdrl": case "clbrdrr": {
@@ -213,14 +219,14 @@ export function rtf(file: InputFile): Flow {
         break;
       }
       case "uc": state.skipLetters = on; break;
-      case "u": write(String.fromCharCode(on < 0 ? on + 65536 : on)); unicodeSkip = state.skipLetters; break;
+      case "u": units += String.fromCharCode(on < 0 ? on + 65536 : on); unicodeSkip = state.skipLetters; break;
       case "pngblip": picture.kind = 1; break;
       case "jpegblip": picture.kind = 2; break;
       case "picw": case "pich": case "picwgoal": case "pichgoal": case "picscalex": case "picscaley": picture[name] = on; break;
       default:
         if (/^(fi|li|ri|lin|rin|sb|sa|sl|slmult|keep|keepn|pagebb|intbl|rtlpar|cbpat|outlinelevel|s)$/.test(name)) paragraph[name] = on;
         else if (name === "ltrpar") paragraph.rtlpar = 0;
-        else if (/^(f|fs|b|i|ul|strike|striked|cf|cb|highlight|chcbpat|super|sub|caps|scaps|v|deleted|expndtw)$/.test(name)) text[name] = on;
+        else if (/^(f|fs|b|i|ul|strike|striked|cf|cb|highlight|chcbpat|super|sub|caps|scaps|v|deleted|revised|expndtw)$/.test(name)) text[name] = on;
         else if (/^(pgwsxn|pghsxn|marg[lrtb]sxn|headery|footery|titlepg|cols|colsx|sbknone|pgnrestart|pgnstarts)$/.test(name)) section[name] = on;
         else if (/^(paperw|paperh|marg[lrtb]|deftab)$/.test(name)) document[name] = on;
     }
@@ -257,7 +263,7 @@ export function rtf(file: InputFile): Flow {
         const target = current();
         if (target.line) target.html += endParagraph();
         const id = `n${sections.length}-${footnotes.length + 1}`;
-        footnotes.push(`<div data-note="${id}" style="display:flow-root;padding-top:2pt">${footnotes.length ? "" : RULE}${target.html}</div>`);
+        footnotes.push(`<div data-note="${id}" style="display:flow-root;clear:both;padding-top:2pt">${footnotes.length ? "" : RULE}${target.html}</div>`);
         places.delete(into);
         state = parent;
         current().line += `<span data-call="${id}"></span>`;
@@ -276,19 +282,21 @@ export function rtf(file: InputFile): Flow {
     return decoder.get(page)!.decode(Uint8Array.from(bytes));
   };
   let bytes: number[] = [];
-  const flush = (): void => { if (bytes.length) { const words = decode(bytes); bytes = []; write(words); } };
+  const flush = (): void => { if (units) { const words = units; units = ""; write(words); } if (bytes.length) { const words = decode(bytes); bytes = []; write(words); } };
   const token = /\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z])|([{}])|[\r\n]+|([^\\{}\r\n]+)/g;
   for (let match = token.exec(source); match; match = token.exec(source)) {
     const [, name, value, hex, sign, brace, words] = match;
-    if (hex) { if (unicodeSkip > 0) unicodeSkip--; else bytes.push(Number.parseInt(hex, 16)); continue; }
+    if (hex) { if (unicodeSkip > 0) unicodeSkip--; else { if (units) flush(); bytes.push(Number.parseInt(hex, 16)); } continue; }
     if (words) {
       const rest = words.slice(unicodeSkip);
       unicodeSkip = Math.max(0, unicodeSkip - words.length);
+      if (rest && units) flush();
       if (state.into.startsWith("pict")) write(rest); else for (const letter of rest) bytes.push(letter.charCodeAt(0));
       continue;
     }
     if (match[0].startsWith("\r") || match[0].startsWith("\n")) continue;
-    flush();
+    // Emoji take two codes, and Arabic or Hindi letters change with those beside them: codes that follow each other are written together.
+    if (!name || !(name === "u" || JOINS.test(name)) || bytes.length) flush();
     unicodeSkip = 0;
     if (brace === "{") {
       above.push(state);
