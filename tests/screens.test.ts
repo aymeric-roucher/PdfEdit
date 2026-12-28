@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { diff } from "../src/engine/diff";
 import { openPdf } from "../src/engine/pdf";
 import { archiveChecks, claimedLevel } from "../src/ops/archive";
@@ -8,6 +8,7 @@ import { createInvoice } from "../src/ops/invoice";
 import { totals, type Invoice } from "../src/ops/invoice-model";
 import { findPaper, straighten, type Corners } from "../src/engine/scan-image";
 
+import site from "../worker";
 // Node has no ImageData.
 globalThis.ImageData ??= class { data: Uint8ClampedArray; constructor(public width: number, public height: number) { this.data = new Uint8ClampedArray(width * height * 4); } } as unknown as typeof ImageData;
 
@@ -100,4 +101,17 @@ test("finds the wrong sum of a UBL invoice", async () => {
 test.each(["Bookmarks", "Compare", "Crop", "Invoice", "Metadata", "Organize", "Reader", "Scan", "Workflow", "Write"])("the styles of %s stay in it", (screen) => {
   const outside = readFileSync(`src/screens/${screen}.css`, "utf8").split("\n").filter((line) => /^[^\s}@/]/.test(line));
   expect(outside.filter((line) => !new RegExp(`screen-${screen.toLowerCase()}|^\\.reader-(show|print|preparing)\\b`).test(line))).toEqual([]);
+});
+
+test.each([
+  ["a file that never ends", true, 413],
+  ["a visitor who asks too often", false, 429],
+])("the relay refuses %s", async (_, success, status) => {
+  let sent = 0;
+  const endless = new ReadableStream({ pull: (stream) => { sent += 1_000_000; if (sent > 60_000_000) stream.close(); else stream.enqueue(new Uint8Array(1_000_000)); } });
+  vi.stubGlobal("fetch", async () => new Response(endless, { headers: { "Content-Type": "image/png" } }));
+  const answer = await site.fetch(new Request("https://everypdf.io/relay?url=https://example.com/a.png", { headers: { "Sec-Fetch-Site": "same-origin" } }), { VISITS: { limit: async () => ({ success }) } });
+  vi.unstubAllGlobals();
+  expect(answer.status).toBe(status);
+  expect(sent).toBeLessThan(25_000_000);
 });

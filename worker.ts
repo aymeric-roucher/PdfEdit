@@ -22,12 +22,21 @@ export async function relay(request: Request): Promise<Response> {
   if (!answer!.ok) return refuse(502, `The site answered ${answer!.status}.`);
   const type = answer!.headers.get("Content-Type") ?? "";
   if (!TYPES.test(type)) return refuse(415, "This is not a page, a style or a picture.");
-  if (Number(answer!.headers.get("Content-Length") ?? 0) > LARGEST) return refuse(413, "This is too large.");
-  const body = await answer!.arrayBuffer();
-  if (body.byteLength > LARGEST) return refuse(413, "This is too large.");
+  const parts: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  for await (const part of answer!.body ?? []) {
+    size += part.byteLength;
+    if (size > LARGEST) return refuse(413, "This is too large.");
+    parts.push(part);
+  }
   // Opened by itself, what comes from elsewhere can never run as a page of this site.
-  return new Response(body, { headers: { "Content-Type": type, "X-Address": address!.href, "Content-Security-Policy": "sandbox; default-src 'none'", "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300" } });
+  return new Response(new Blob(parts), { headers: { "Content-Type": type, "X-Address": address!.href, "Content-Security-Policy": "sandbox; default-src 'none'", "Content-Disposition": "attachment", "X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=300" } });
 }
 
 /** Cloudflare serves the files of the site itself, and only calls this for /relay. */
-export default { fetch: relay };
+export default {
+  async fetch(request: Request, { VISITS }: { VISITS: { limit(visitor: { key: string }): Promise<{ success: boolean }> } }): Promise<Response> {
+    const { success } = await VISITS.limit({ key: request.headers.get("CF-Connecting-IP") ?? "" });
+    return success ? relay(request) : refuse(429, "Too many addresses were read. Wait a minute.");
+  },
+};
