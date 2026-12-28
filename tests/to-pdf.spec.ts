@@ -43,6 +43,12 @@ async function planned(): Promise<Uint8Array> {
   for (let row = 0; row < 90; row++) wide.addRow(Array.from({ length: 30 }, (_, column) => `${row}-${column}`));
   return new Uint8Array(await book.xlsx.writeBuffer() as ArrayBuffer);
 }
+/** Amounts in formats that the library does not know. */
+function priced(): Uint8Array {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, { A1: { t: "n", v: 1234.5, z: "£#,##0.00" }, B1: { t: "n", v: 1234.5, z: "# ##0,00" }, "!ref": "A1:B1" }, "Prices");
+  return new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
+}
 /** A small workbook with a value in its last cell, and a text that doubles in each row. */
 function traps(): Uint8Array {
   const book = utils.book_new();
@@ -191,6 +197,7 @@ const cases: Case[] = [
   { tool: "excel-to-pdf", name: "debt.xlsx", content: sheet("xlsx"), pages: [/-5/, /^Second/], colors: [["-5", "f00"], ["1,234", "000"]] },
   { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
   { tool: "word-to-pdf", name: "parts.docx", content: word('<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:spacing w:before="480"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>'), pages: [/^One$/, /^Two$/] },
+  { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },
   { tool: "email-to-pdf", name: "remote.eml", content: 'From: a@b.c\nSubject: S\nContent-Type: text/html\n\nHello <img src="https://example.com/x.png">', pages: [/Hello/], note: /one picture is on the web and not in the file/ },
 ];
 

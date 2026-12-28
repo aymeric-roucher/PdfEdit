@@ -255,6 +255,7 @@ async function computed(book: WorkBook, waiting: string[]): Promise<Computed> {
 /** Read a workbook as pages: a section for each sheet, with its values as the program shows them. */
 export async function sheets(file: InputFile): Promise<Flow> {
   const { utils } = await import("xlsx");
+  const { numberIn, quoted } = await import("./numbers");
   const notes = new Set<string>();
   const kind = kindOf(file);
   const pack = /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? new Package(file) : undefined;
@@ -326,8 +327,14 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const widthOf = (column: number): number => Math.min(MOST, own.widths.get(column + 1) ?? own.usualWidth);
     const heightOf = (row: number): number => Math.min(MOST, own.heights.get(row + 1) ?? own.usualHeight);
 
+    const numberText = (cell: CellObject, text: string): string => {
+      const [format, value, date1904] = [String(cell.z ?? "General"), cell.v as number, book.Workbook?.WBProps?.date1904 ?? false];
+      const made = format === "General" ? text : numberIn(format, value, date1904);
+      if (made === undefined) notes.add(`The number format ${format} is not known here: its numbers are shown without it.`);
+      return localized(quoted(format) === format && !format.includes("%") ? text : made ?? text, quoted(format), value, date1904);
+    };
     // Formats without widths get columns as wide as what they hold.
-    const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; const text = cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); return cell?.t === "n" ? localized(text, String(cell.z ?? "General"), cell.v as number, book.Workbook?.WBProps?.date1904 ?? false) : text; };
+    const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; const text = cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); return cell?.t === "n" ? numberText(cell, text) : text; };
     if (!own.widths.size) {
       context.font = "11px Calibri, Carlito, sans-serif";
       for (const column of columns) own.widths.set(column + 1, Math.min(260, Math.max(36, ...rows.slice(0, 400).map((row) => context.measureText(textOf(row, column)).width * 1.08 + 8))));

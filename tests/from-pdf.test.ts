@@ -12,6 +12,7 @@ import { convertOps } from "../src/ops/convert";
 import { pdfOps } from "../src/ops/pdf";
 import { cadToSvg } from "../src/ops/to-pdf/cad";
 import { compute } from "../src/ops/to-pdf/office/formulas";
+import { numberIn } from "../src/ops/to-pdf/office/numbers";
 import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
 import { writePdf } from "./make-pdf";
@@ -173,6 +174,11 @@ test("the formulas of a workbook without results are computed as Excel does, or 
   const { left } = compute({ SheetNames: ["S"], Sheets: { S: sheet }, Workbook: { Names: [{ Name: "RATE", Ref: "0.1+0.1" }] } });
   expect(expected.map(([formula], at) => [formula, left.includes(`S!F${at + 1}`) ? undefined : (sheet[`F${at + 1}`] as XLSX.CellObject).w])).toEqual(expected);
 });
+
+test.each<[format: string, value: number, shown: string | undefined]>([
+  ["£#,##0.00", 1234.5, "£1,234.50"], ["¥#,##0", 1234, "¥1,234"], ["#,##0.00 zł", -1234.5, "-1,234.50 zł"], ["CHF #,##0.00", 1234.5, "CHF 1,234.50"], ["£#,##0;[Red]-£#,##0", -5, "-£5"], ['_-₹* #,##0.00_-;_-₹* "-"??_-', 2, " ₹2.00 "],
+  ["0 m²", 12, "12 m²"], ["0.0 %", 0.125, "12.5 %"], ['0.0%" of 5%"', 0.125, "12.5% of 5%"], ["yyyy年m月d日", 46023, "2026年1月1日"], ["d mmm yyyy", 46023, "1 Jan 2026"], ["# ##0,00", 1234.5, undefined],
+])("the format %s is written as Excel does, or said to be unknown", (format, value, shown) => expect(numberIn(format, value)).toBe(shown));
 
 test("drawings keep their old lines and turned texts, and say what is missing", async () => {
   const pairs = [0, "SECTION", 2, "ENTITIES", 0, "POLYLINE", 8, "0", 66, 1, 70, 1, 0, "VERTEX", 8, "0", 10, 0, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 0, 0, "VERTEX", 8, "0", 10, 90, 20, 40, 0, "SEQEND", 8, "0", 0, "TEXT", 8, "0", 10, 20, 20, 10, 40, 5, 1, "é 45%%d%%178", 50, 90, 0, "MTEXT", 8, "0", 10, 0, 20, 60, 40, 4, 41, 20, 71, 1, 1, "First words here\\PEnd", 0, "SHAPE", 8, "0", 10, 0, 20, 0, 40, 1, 2, "X", 0, "ENDSEC", 0, "EOF"];
