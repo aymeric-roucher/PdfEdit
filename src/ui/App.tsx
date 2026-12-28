@@ -20,10 +20,10 @@ const COMMON = ["Edit PDF", "Merge PDF", "Compress PDF", "Sign PDF", "Convert a 
 const address = (entry: Entry) => `/${entry.tools[0]!.id}`;
 
 const QUESTIONS = [
-  ["Are my files sent to a server?", "No. The tools run inside your browser, and your files stay on your device. One tool needs our server: Web page to PDF, which fetches the address you give it."],
+  ["Are my files sent to a server?", "No. The tools run inside your browser, and your files stay on your device. One tool needs our server: Web page to PDF, which fetches the address you give it. The smart tools first download their model from Hugging Face, then read your files on your device."],
   ["How can it be free?", "Your own device does the work, so there are no servers to pay for. There is no paid version, and the source code is open."],
-  ["Is there a limit on size or on the number of files?", "We set none. Very large files depend on the memory of your device, and a phone has less of it than a computer."],
-  ["Does it work on a phone?", "Yes, in the browser, with nothing to install. Every tool can be used with a finger."],
+  ["Is there a limit on size or on the number of files?", "We set none on the size or number of your files. Very large ones depend on the memory of your device, and a phone has less of it than a computer."],
+  ["Does it work on a phone?", "Yes, in the browser, with nothing to install. The tools work with a finger. Only the answers written by the smart tools need a computer."],
 ] as const;
 
 const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon, color: entry.color }));
