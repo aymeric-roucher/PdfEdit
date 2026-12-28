@@ -1,0 +1,67 @@
+import * as Comlink from "comlink";
+import { OPS } from "../ops";
+import type { InputFile, Options, Result } from "../types";
+import { mupdf, openPdf, savePdf } from "./pdf";
+
+export interface PdfSummary {
+  pages: { width: number; height: number }[];
+  locked: boolean; // it needs a password
+}
+
+const opened = new Map<string, mupdf.PDFDocument>();
+
+function get(key: string): mupdf.PDFDocument {
+  const document = opened.get(key);
+  if (!document) throw new Error(`No PDF is open as ${key}`);
+  return document;
+}
+
+const api = {
+  /** Open a PDF to show its pages. The key is chosen by the caller, who closes it. */
+  open(key: string, bytes: Uint8Array): PdfSummary {
+    const document = openPdf(bytes);
+    opened.set(key, document);
+    if (document.needsPassword()) return { pages: [], locked: true };
+    const pages = Array.from({ length: document.countPages() }, (_, index) => {
+      const [left, top, right, bottom] = document.loadPage(index).getBounds();
+      return { width: right - left, height: bottom - top };
+    });
+    return { pages, locked: false };
+  },
+  close(key: string): void {
+    opened.get(key)?.destroy();
+    opened.delete(key);
+  },
+  /** The bytes of a PDF without its password, or null when the password is wrong. */
+  unlock(bytes: Uint8Array, password: string): Uint8Array | null {
+    const document = openPdf(bytes);
+    if (document.needsPassword() && !document.authenticatePassword(password)) return null;
+    return savePdf(document, "decrypt=yes");
+  },
+  render(key: string, page: number, scale: number): ImageBitmap {
+    const pixmap = get(key).loadPage(page).toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, true);
+    const image = new ImageData(new Uint8ClampedArray(pixmap.getPixels()), pixmap.getWidth(), pixmap.getHeight());
+    // Pages are transparent: they are put on white paper.
+    const canvas = new OffscreenCanvas(image.width, image.height);
+    const context = canvas.getContext("2d")!;
+    context.putImageData(image, 0, 0);
+    context.globalCompositeOperation = "destination-over";
+    context.fillStyle = "white";
+    context.fillRect(0, 0, image.width, image.height);
+    pixmap.destroy();
+    const bitmap = canvas.transferToImageBitmap();
+    return Comlink.transfer(bitmap, [bitmap]);
+  },
+  text(key: string, page: number): string {
+    return get(key).loadPage(page).toStructuredText("preserve-whitespace").asText();
+  },
+  async run(tool: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void): Promise<Result> {
+    const load = OPS[tool];
+    if (!load) throw new Error(`The tool ${tool} has no operation`);
+    const result = await (await load())(files, options, { progress });
+    return Comlink.transfer(result, result.files.map((file) => file.bytes.buffer as ArrayBuffer));
+  },
+};
+
+export type EngineApi = typeof api;
+Comlink.expose(api);

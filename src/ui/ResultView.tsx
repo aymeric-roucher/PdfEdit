@@ -1,0 +1,60 @@
+import { Check, Download, RotateCcw, Share2 } from "lucide-react";
+import { useEffect, useState } from "react";
+import { TOOLS } from "../tools";
+import type { OutputFile, Result } from "../types";
+import { extension, formatSize, save, zip } from "./files";
+import { go } from "./router";
+
+const NEXT = ["compress-pdf", "merge-pdf", "edit-pdf", "sign-pdf", "protect-pdf", "organize-pdf", "pdf-to-word"];
+
+function Preview({ file }: { file: OutputFile }) {
+  const [url, setUrl] = useState("");
+  useEffect(() => {
+    const made = URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: file.type }));
+    setUrl(made);
+    return () => URL.revokeObjectURL(made);
+  }, [file]);
+  return url ? <img src={url} alt={file.name} /> : null;
+}
+
+/** The end of every tool: download, share, or go on with another tool. */
+export function ResultView({ result, before = 0, onAgain }: { result: Result; before?: number; onAgain: () => void }) {
+  const { files, notes, report } = result;
+  const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
+  const pdfs = files.filter((file) => extension(file.name) === ".pdf");
+  const shareable = files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type }));
+  const canShare = files.length > 0 && Boolean(navigator.canShare?.({ files: shareable }));
+  return (
+    <section className="result" aria-live="polite">
+      {files.length > 0 && (
+        <>
+          <h2><Check aria-hidden /> Your {files.length > 1 ? `${files.length} files are` : "file is"} ready</h2>
+          <p className="muted">{files.length === 1 && `${files[0]!.name}, `}{formatSize(total)}{before > 0 && total < before && `, ${Math.round(100 - (100 * total) / before)}% smaller`}</p>
+          <div className="row center">
+            <button type="button" className="button primary large" onClick={async () => save(files.length === 1 ? files[0]! : await zip("files.zip", files))}><Download aria-hidden /> Download{files.length > 1 && " all (ZIP)"}</button>
+            {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
+          </div>
+        </>
+      )}
+      {notes?.map((note) => <p key={note} className="note">{note}</p>)}
+      {report?.map(({ title, rows }) => (
+        <div key={title} className="report"><h3>{title}</h3><dl>{rows.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></div>
+      ))}
+      {files.length > 1 && (
+        <ul className="outputs">
+          {files.map((file, index) => (
+            <li key={index}>{file.type.startsWith("image/") && file.type !== "image/tiff" && files.length <= 60 && <Preview file={file} />}<span className="file-name">{file.name}</span><small>{formatSize(file.bytes.length)}</small><button type="button" className="icon" aria-label={`Download ${file.name}`} onClick={() => save(file)}><Download /></button></li>
+          ))}
+        </ul>
+      )}
+      <div className="row center">
+        <button type="button" className="button quiet" onClick={onAgain}><RotateCcw aria-hidden /> Start over</button>
+      </div>
+      {pdfs.length > 0 && (
+        <nav className="next" aria-label="Continue with this file"><h3>Continue with {pdfs.length > 1 ? "these files" : "this file"}</h3>
+          <div className="row center">{NEXT.map((id) => TOOLS.find((tool) => tool.id === id)!).filter((tool) => location.pathname !== `/${tool.id}`).map((tool) => <button key={tool.id} type="button" className="button" onClick={() => go(`/${tool.id}`, pdfs)}>{tool.name}</button>)}</div>
+        </nav>
+      )}
+    </section>
+  );
+}

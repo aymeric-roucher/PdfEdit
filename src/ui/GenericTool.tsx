@@ -1,0 +1,69 @@
+import { useEffect, useRef, useState } from "react";
+import { isUserError, runTool } from "../engine/client";
+import { maxFiles } from "../tools";
+import type { Result, Tool } from "../types";
+import { DropZone } from "./DropZone";
+import { defaults, Fields } from "./Fields";
+import { FileList } from "./FileList";
+import { ResultView } from "./ResultView";
+import { useFiles } from "./useFiles";
+
+/** Files, options, a button, a result: what most tools are. */
+export function GenericTool({ tool }: { tool: Tool }) {
+  const { files, setFiles, add, remove, unlock } = useFiles();
+  const [options, setOptions] = useState(() => defaults(tool.fields));
+  const [progress, setProgress] = useState<{ fraction: number; label?: string } | null>(null);
+  const [result, setResult] = useState<Result | null>(null);
+  const [problem, setProblem] = useState("");
+  const running = useRef<AbortController | null>(null);
+  useEffect(() => () => running.current?.abort(), []);
+
+  const max = maxFiles(tool);
+  const missing = max === 0 ? 0 : Math.max(0, (tool.min ?? 1) - files.length);
+  const waiting = files.some((file) => file.state === "locked" || file.state === "opening");
+
+  async function run(): Promise<void> {
+    setProblem("");
+    setProgress({ fraction: 0 });
+    running.current = new AbortController();
+    try {
+      setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), options, (fraction, label) => setProgress({ fraction, label }), running.current.signal));
+      scrollTo({ top: 0, behavior: "smooth" });
+    } catch (error) {
+      // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
+      if ((error as Error).name === "AbortError") return;
+      setProblem(isUserError(error) ? (error as Error).message : `Something went wrong with this file: ${(error as Error).message}`);
+      if (!isUserError(error)) throw error;
+    } finally {
+      setProgress(null);
+    }
+  }
+
+  if (result) return <ResultView result={result} before={tool.id.startsWith("compress") ? files.reduce((sum, file) => sum + file.bytes.length, 0) : 0} onAgain={() => { setResult(null); setFiles([]); }} />;
+
+  if (max > 0 && !files.length) return <DropZone accept={tool.accept} multiple={max > 1} onFiles={add} />;
+
+  return (
+    <div className={`work ${tool.fields?.length ? "" : "plain"}`}>
+      {max > 0 && (
+        <div className="stage">
+          <FileList files={files} sortable onOrder={setFiles} onRemove={remove} onUnlock={unlock} />
+          {files.length < max && <DropZone compact accept={tool.accept} multiple={max > 1} onFiles={(added) => add(added.slice(0, max - files.length))} />}
+        </div>
+      )}
+      <form className="panel" onSubmit={(event) => { event.preventDefault(); void run(); }}>
+        {tool.fields && <Fields fields={tool.fields} options={options} onChange={setOptions} />}
+        {problem && <p role="alert" className="error">{problem}</p>}
+        {progress ? (
+          <div className="progress" role="status">
+            <progress value={progress.fraction || undefined} max={1} />
+            <span>{progress.label ?? "Working"}</span>
+            <button type="button" className="button quiet" onClick={() => running.current!.abort()}>Stop</button>
+          </div>
+        ) : (
+          <button className="button primary large" disabled={missing > 0 || waiting}>{missing ? `Add ${missing} more file${missing > 1 ? "s" : ""}` : tool.action}</button>
+        )}
+      </form>
+    </div>
+  );
+}
