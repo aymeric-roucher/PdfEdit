@@ -296,7 +296,7 @@ function zonesOn(page: mupdf.PDFPage, ordered: Letter[]): (letters: Letter[]) =>
   const ink = inkOn(page);
   return (letters) => {
     const seen = letters.filter(ink.has);
-    return [...(seen.length ? bandsOf(ordered, wholeWords(ordered, seen, ink), 0) : []), ...letters.filter((letter) => !ink.has(letter)).map(inside)];
+    return [...(seen.length ? bandsOf(ordered, wholeWords(ordered, seen, ink), inside) : []), ...letters.filter((letter) => !ink.has(letter)).map(inside)];
   };
 }
 

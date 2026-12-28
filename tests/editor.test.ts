@@ -618,3 +618,14 @@ test.each<[string, Scan, "find" | "box"]>([
   expect(text).not.toMatch(/FR76|3000|189/);
   expect(text).toContain("soon");
 });
+
+test.each<[string, number, boolean]>([["over a picture", 22, true], ["over a picture, very close", 19, true], ["close", 20, false], ["very close", 18, false]])("the lines above and below the words stay whole: %s", async (_, leading, hasPicture) => {
+  const all = ["Lettres et les gypsy group", `Harriet ${PHONE} lives at`, "hydrogen and project jpqy"], content = all.map((text, index) => line(text, 700 - leading * index)).join("");
+  const bytes = hasPicture ? written(`q 600 0 0 800 0 0 cm /X1 Do Q ${content}`, { 6: ["/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8", "w"] }, { resources: "/XObject<</X1 6 0 R>>" }) : written(content);
+  for (const [words, kinds] of [["", ["phone"]], [PHONE, []]] as [string, "phone"[]][]) {
+    const pdf = new EditDocument(bytes), { bytes: saved } = await save(pdf, { zone: { kind: "redact", areas: pdf.find(0, words, kinds).found.flatMap(({ areas }) => areas), term: PHONE } });
+    expect(plain(openPdf(saved).loadPage(0).toStructuredText("").asText())).toBe(plain(`${all.join("").replace(PHONE, "")}NEIGHBOR`));
+    const shown = openPdf(saved).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false);
+    expect(shown.getPixels()[Math.round(100 + leading - 6) * shown.getStride() + 200]).toBeLessThan(60); // black in the middle of the words
+  }
+});

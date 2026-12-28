@@ -2,7 +2,7 @@ import type { RedactObject, Told } from "./edit-types";
 import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
-import { bandsOf, inkOn, MARGIN } from "./edit-ink";
+import { bandsOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { named, removeField } from "./edit-fields";
 import { doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
 import { prune, remember } from "./structure";
@@ -24,7 +24,7 @@ export interface Redaction {
   ink: Zones; // around the letters under the zones that are seen in a picture or a drawing
 }
 
-type Zones = { page: number; areas: Rect[] }[];
+type Zones = { page: number; areas: Rect[]; drawn?: Rect[] }[]; // `drawn` are the ones that a person drew: the letters that they only touch go away too
 
 const overlap = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 const numberOf = (object: mupdf.PDFObject): number => object.asIndirect();
@@ -109,7 +109,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform(), letters = lettersOf(page), gone = lettersUnder(letters, areas), under = gone.flatMap((letter) => letter.parts ?? [letter]);
     const seen = gone.filter(inkOn(page).has);
-    if (seen.length) ink.push({ page: number, areas: bandsOf(inOrder(letters), seen, MARGIN).map((band) => alongside(band, areas)) });
+    if (seen.length) ink.push({ page: number, areas: bandsOf(inOrder(letters), seen, inkOf).map((band) => alongside(band, areas)) });
     lines.push(...linesUnder(page, areas));
     isDoubtful ||= isDoubtfulUnder(page, areas);
     const shown = [...page.getAnnotations(), ...page.getWidgets()], taken = takeCovered(document, object, areas, transform);
@@ -133,19 +133,20 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
   for (const annotation of covered) if (annotation.get("A", "URI").isString()) lines.push(annotation.get("A", "URI").asString().replace(/^(mailto|tel|https?):(\/\/)?/i, ""));
 
   for (const [page, marks] of touched) for (const mark of marks) memory.numbered.get(page)!.set(mark, "\u0001changed");
-  for (const { page: number, areas } of zones) {
-    const page = document.loadPage(number);
-    for (const area of areas) page.createAnnotation("Redact").setRect(area);
-    // MuPDF removes other letters of a turned line, and moves the next ones. There, what was removed above is enough.
-    const letters = lettersOf(page), isDone = letters.some(({ quad }) => Math.abs(quad[7] - quad[5]) > 0.01) && !lettersUnder(letters, areas).some(({ text }) => text.trim());
-    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, isDone ? mupdf.PDFPage.REDACT_TEXT_NONE : mupdf.PDFPage.REDACT_TEXT_REMOVE);
-    page.update();
-    page.destroy();
-  }
   for (const { page: number, areas } of ink) {
     const page = document.loadPage(number);
     for (const area of areas) page.createAnnotation("Redact").setRect(area);
-    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_NONE);
+    page.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_NONE); // no black, which would hide the lines above and below: it comes next
+    page.update();
+    page.destroy();
+  }
+  for (const { page: number, areas, drawn = [] } of zones) for (const group of [drawn, areas.filter((area) => !drawn.includes(area))]) {
+    if (!group.length) continue;
+    const page = document.loadPage(number);
+    for (const area of group) page.createAnnotation("Redact").setRect(area);
+    // MuPDF also removes the letters that a zone only touches, as in the lines above and below, and other letters of a turned line, where it moves the next ones. There, what was removed above is enough.
+    const letters = lettersOf(page), isDone = (group !== drawn || letters.some(({ quad }) => Math.abs(quad[7] - quad[5]) > 0.01)) && !lettersUnder(letters, group).some(({ text }) => text.trim());
+    page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, isDone ? mupdf.PDFPage.REDACT_TEXT_NONE : mupdf.PDFPage.REDACT_TEXT_REMOVE);
     page.update();
     page.destroy();
   }
@@ -235,7 +236,10 @@ function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
 /** Remove the zones, then the same words in the places that are chosen: by default, the hidden copies that nothing needs. */
 export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redaction | null {
   if (!zones.length) return null;
-  const first = [...Map.groupBy(zones, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ object }) => object.areas.map(toRect)) }));
+  const first = [...Map.groupBy(zones, ({ page }) => page)].map(([page, group]) => {
+    const all = group.map(({ object }) => ({ isDrawn: !object.term, areas: object.areas.map(toRect) }));
+    return { page, areas: all.flatMap(({ areas }) => areas), drawn: all.flatMap(({ isDrawn, areas }) => (isDrawn ? areas : [])) };
+  });
   const { lines, notes, isDoubtful, ink } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));

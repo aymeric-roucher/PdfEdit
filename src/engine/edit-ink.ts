@@ -24,6 +24,8 @@ export function inkOn(page: mupdf.PDFPage): Ink {
 }
 
 export const boxOf = ({ quad }: Letter): Rect => { const xs = [quad[0], quad[2], quad[4], quad[6]], ys = [quad[1], quad[3], quad[5], quad[7]]; return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; };
+/** Where the ink of a letter can be. */
+export const inkOf = (letter: Letter): Rect => { const [x0, y0, x1, y1] = boxOf(letter), more = MARGIN * letter.size; return [x0 - more, y0 - more, x1 + more, y1 + more]; };
 const around = (a: Rect, b: Rect): Rect => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
 
 const keysOf = (letters: Letter[]): Set<string> => new Set(letters.map(({ quad }) => quad.join()));
@@ -41,20 +43,20 @@ export function wholeWords(ordered: Letter[], chosen: Letter[], { isHidden }: In
   return [...all];
 }
 
-/** One zone for the chosen letters of each line, with no gap between them, and `margin` around it, in parts of their size. Along a slanted line, the zones are steps that share a letter. */
-export function bandsOf(ordered: Letter[], chosen: Letter[], margin: number): Rect[] {
+/** One zone for the chosen letters of each line, with no gap between them, from the places of these letters. Along a slanted line, the zones are steps that share a letter. */
+export function bandsOf(ordered: Letter[], chosen: Letter[], place: (letter: Letter) => Rect): Rect[] {
   const bands: Rect[] = [], keys = keysOf(chosen), known = keysOf(ordered);
-  let band: Rect | null = null, last: Rect | null = null, size = 0;
-  const end = () => { if (band) bands.push([band[0] - margin * size, band[1] - margin * size, band[2] + margin * size, band[3] + margin * size]); band = null; };
+  let band: Rect | null = null, last: Rect | null = null;
+  const end = () => { if (band) bands.push(band); band = null; };
   for (const letter of ordered) {
     if (letter.isAdded ? letter.text === "\n" : letter.text.trim() && !keys.has(letter.quad.join())) { end(); continue; }
     if (!letter.text.trim()) continue;
-    const own = boxOf(letter), next: Rect = band ? around(band, own) : own, across = Math.abs(letter.quad[6] - letter.quad[4]) >= Math.abs(letter.quad[7] - letter.quad[5]) ? 1 : 0;
+    const own = place(letter), next: Rect = band ? around(band, own) : own, across = Math.abs(letter.quad[6] - letter.quad[4]) >= Math.abs(letter.quad[7] - letter.quad[5]) ? 1 : 0;
     if (band && next[across + 2]! - next[across]! > own[across + 2]! - own[across]! + 0.2 * letter.size) { end(); band = around(last!, own); } else band = next;
-    [size, last] = [letter.size, own];
+    last = own;
   }
   end();
   // A letter drawn twice has only one place in the line.
-  for (const letter of chosen) if (letter.text.trim() && !known.has(letter.quad.join())) { band = boxOf(letter); size = letter.size; end(); }
+  for (const letter of chosen) if (letter.text.trim() && !known.has(letter.quad.join())) bands.push(place(letter));
   return bands;
 }
