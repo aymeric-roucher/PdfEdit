@@ -705,6 +705,32 @@ test("a screen reader is told each thing once, and Escape leaves the pages", asy
     await page.keyboard.type(query, { delay: 30 });
     expect((await heard()).map((said) => said.trim()).filter((said) => said.includes("found")), query).toEqual(["1 found"]);
   }
+
+  // What is done with the keys is told, and nothing over the result.
+  await open(page, "/edit-pdf", sample("macos"));
+  await listen();
+  await chooseByKeys(page, "Highlight");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  expect(times(await heard(), "Highlighted: ")).toBe(1);
+  await chooseByKeys(page, "Fill a form", "Check");
+  await page.keyboard.press("Enter");
+  for (let index = 0; index < 5; index++) await page.keyboard.press("ArrowDown");
+  expect(times(await heard(), "Moved down")).toBe(1);
+  await page.keyboard.press("Delete");
+  expect(times(await heard(), "Check mark removed")).toBe(1);
+  await page.getByRole("button", { name: "Sign", exact: true }).press("Enter");
+  await page.getByRole("tab", { name: "Type" }).press("Enter");
+  await page.getByLabel("Your name").fill("Ada");
+  await page.getByRole("button", { name: "Place it on the page" }).press("Enter");
+  await expect(page.locator("[data-frame]")).toBeVisible();
+  await expect(page.locator(".key-hint")).not.toContainText("Enter to write");
+  await page.keyboard.press("Delete");
+  expect(times(await heard(), "Signature removed")).toBe(1);
+  await page.getByRole("button", { name: /^Save/ }).press("Enter");
+  await expect(page.locator(".result")).toBeVisible();
+  const last = await heard();
+  expect([times(last, "Done"), times(last, ", saved")]).toEqual([1, 0]);
 });
 
 test("the focus stays in the editor, and its menu follows the arrows", async ({ page }) => {

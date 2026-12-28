@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent a
 import { arrowPath, barsOf, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
 import { areasOf } from "./FindPanel";
 import { canMove, canResize, frameOf, keepsShape, move, nameOf, reframe, selectText } from "./objects";
+import { say } from "../../ui/live";
 import { FILLING, nameOfPlace, type Editor, type Place, type ToolName } from "./store";
 import { TextBoxElement } from "./text";
 
@@ -121,7 +122,9 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
   function mark(made: TextBoxElement): void {
     const text = made.spans().map((span) => span.text).join(""), range = made.selection(), [start, stop] = range && range[0] < range[1] ? range : [0, text.length];
     const plain = (at: number): number => text.slice(0, at).replaceAll(SOFT_HYPHEN, "").length;
-    editor.add(place.page, editor.marked(areasOf(made.block, plain(start), plain(stop)), textOf(made.block).slice(plain(start), plain(stop))));
+    const words = textOf(made.block).slice(plain(start), plain(stop)), said: Partial<Record<ToolName, string>> = { highlight: "Highlighted", underline: "Underlined", strike: "Struck out", "redact-text": "Black box over" };
+    editor.add(place.page, editor.marked(areasOf(made.block, plain(start), plain(stop)), words));
+    say(`${said[editor.tool]}: ${words.trim()}`);
   }
 
   /** Letters that the font does not have are drawn by the closest one. The person is told once for each font, if one can see it. */

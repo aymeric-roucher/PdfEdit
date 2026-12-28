@@ -14,7 +14,7 @@ import { useFiles, type OpenFile } from "../../ui/useFiles";
 import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar, useTold } from "./Bars";
 import "./editor.css";
 import { FindPanel } from "./FindPanel";
-import { frameOf } from "./objects";
+import { frameOf, nameOf } from "./objects";
 import { hasStops, isReachable, PageView, REACHABLE } from "./PageView";
 import { RedactReview } from "./RedactReview";
 import { SignDialog } from "./SignDialog";
@@ -81,10 +81,18 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
 
   // The count of changes waits, and is not told over the name of the next text or field.
   useEffect(() => {
-    if (!changed) return;
+    if (!changed || away) return; // the result has its own words
     const later = setTimeout(() => { if (!document.activeElement!.closest(".field-box, .text-box")) say(changed); }, 1000);
     return () => clearTimeout(later);
-  }, [changed]);
+  }, [changed, away]);
+  const moved = useRef(0);
+  /** Tell what the arrows did once they rest: a key can be held. */
+  const tellMove = (words: string) => { clearTimeout(moved.current); moved.current = window.setTimeout(() => say(words), 400); };
+  function remove(): void {
+    const place = editor.selected!, object = editor.object(place);
+    if (object) { clearTimeout(moved.current); say(`${editor.signatures.has(place.id) ? "Signature" : nameOf(object, (box) => editor.wordsUnder(place.page, box))} removed`); }
+    editor.remove();
+  }
   useTold(problem || message);
 
   async function save(chosen?: string[]): Promise<void> {
@@ -315,7 +323,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
         const before = [...scroller.current!.querySelectorAll<HTMLElement>(".text-end")].findLast((end) => end.compareDocumentPosition(stop) & Node.DOCUMENT_POSITION_FOLLOWING);
         (before ?? scroller.current!).focus({ preventScroll: true }); // Tab goes on from there
         editor.set({ selected: place });
-        editor.remove();
+        remove();
         return;
       }
       if (!onPage()) return;
@@ -323,14 +331,14 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       if (command && letter === "d") { event.preventDefault(); void editor.duplicate(); }
       else if (event.key === "Delete" || event.key === "Backspace") {
         event.preventDefault();
-        const isText = editor.object(editor.selected)?.kind === "text";
-        editor.remove();
-        if (isText) editor.set({ message: "The whole text was removed. Undo brings it back." });
+        if (editor.object(editor.selected)?.kind !== "text" || editor.signatures.has(editor.selected.id)) remove();
+        else { editor.remove(); editor.set({ message: "The whole text was removed. Undo brings it back." }); }
       } else if (event.key === "Enter" && editor.object(editor.selected)?.kind === "text") { event.preventDefault(); editor.set({ typing: editor.selected }); }
       else if (event.key.startsWith("Arrow")) {
         event.preventDefault();
         const isSize = event.shiftKey && editor.keys, step = isSize ? 5 : event.shiftKey ? 10 : event.repeat && editor.keys ? 4 : 1, [dx, dy] = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[event.key] as [number, number];
         if (isSize) editor.grow(dx, dy); else editor.nudge(dx, dy);
+        tellMove(isSize ? (dx + dy > 0 ? "Larger" : "Smaller") : `Moved ${event.key.slice(5).toLowerCase()}`);
       }
     };
     const copy = (event: ClipboardEvent) => {
@@ -338,7 +346,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       event.preventDefault();
       event.clipboardData!.setData("text/plain", "");
       editor.copy();
-      if (event.type === "cut") editor.remove();
+      if (event.type === "cut") remove();
     };
     const paste = (event: ClipboardEvent) => {
       if (editor.typing || typingElsewhere()) return;
@@ -390,7 +398,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       <OptionBar editor={editor} />
       {editor.panel === "style" && <StyleSheet editor={editor} />}
       <div className="editor-middle">
-        {sizes.length > 1 && <nav className="thumbs" aria-label="Pages" onKeyDown={turn}>{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} tabIndex={page === editor.page ? 0 : -1} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label="" /></span>{page + 1}</button>)}</nav>}
+        {sizes.length > 1 && <nav className="thumbs" aria-label="Pages" onKeyDown={turn}>{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} tabIndex={page === editor.page ? 0 : -1} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label={`Small picture of page ${page + 1}`} /></span>{page + 1}</button>)}</nav>}
         <div ref={scroller} className="sheets" tabIndex={-1} role="region" aria-label={`Pages of ${editor.name}`}>
           {sizes.map((_, page) => <div key={page} className="sheet-place"><PageView editor={editor} page={page} near={near.has(page)} version={near.has(page) ? version : 0} />{found?.page === page && <div className="found-box" style={{ left: found.box.x * zoom, top: found.box.y * zoom, width: found.box.w * zoom, height: found.box.h * zoom }} />}</div>)}
         </div>

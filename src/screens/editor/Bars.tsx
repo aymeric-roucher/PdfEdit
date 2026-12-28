@@ -268,7 +268,7 @@ export const useTold = (message: string | false): void => useSaid(message && mes
 export function KeyHint({ editor }: { editor: Editor }) {
   const { tool, keys, typing } = editor, object = editor.object(editor.selected);
   const hint = !keys ? "" : typing ? "Escape stops writing: then the arrows move this text, and Escape again goes back to the tools."
-    : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
+    : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" && !editor.signatures.has(editor.selected!.id) ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
       : tool === "edit" ? "Tab goes to the next text, field or object. Escape goes back to the tools."
       : tool === "fill" ? "Tab goes to the next field or text. Enter writes in the middle of the page you see. Escape goes back to the tools."
         : tool === "pen" ? "Drawing needs a mouse or a finger."
