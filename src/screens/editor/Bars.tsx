@@ -1,5 +1,5 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check, CheckSquare, Circle, CircleDot, Copy, CopyPlus, Droplet, Eraser, FormInput, Highlighter, Image as ImageIcon, Italic, Link2, List, ListChecks, Minus, MoreHorizontal, MousePointer2, MoveUpRight, PenLine, Plus, Search, Shapes, ShieldOff, Signature, Square, Stamp, StickyNote, Strikethrough, TextSelect, Trash2, Type, Underline, X, type LucideIcon } from "lucide-react";
-import { useRef } from "react";
+import { useEffect, useRef } from "react";
 import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
 import type { Editor, ToolName } from "./store";
 
@@ -35,12 +35,13 @@ const MORE: Entry[] = [
 const keepFocus = (event: React.PointerEvent | React.MouseEvent) => event.preventDefault();
 
 export function ToolBar({ editor }: { editor: Editor }) {
-  const { tool, panel } = editor, hidden = MORE.find(({ group }) => group.includes(tool));
+  const bar = useRef<HTMLElement>(null), { tool, panel } = editor, hidden = MORE.find(({ group }) => group.includes(tool));
+  useEffect(() => { bar.current!.querySelector("[aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [tool]); // on a phone the bar scrolls sideways
   const button = ({ tool: name, name: words, icon: Icon, group }: Entry) => (
     <button key={name} type="button" className="tool-button" aria-pressed={group.includes(tool)} onClick={() => editor.choose(name)}><Icon aria-hidden /><span>{words}</span></button>
   );
   return (
-    <nav className="tool-bar" aria-label="Tools">
+    <nav ref={bar} className="tool-bar" aria-label="Tools">
       {MAIN.map(button)}
       {hidden && button(hidden)}
       <button type="button" className="tool-button" aria-expanded={panel === "more"} aria-haspopup="menu" onClick={() => editor.set({ panel: panel === "more" ? "" : "more" })}><MoreHorizontal aria-hidden /><span>More</span></button>
@@ -76,8 +77,8 @@ function Toggle({ on, label, icon: Icon, onClick }: { on: boolean; label: string
   return <button type="button" className="icon" aria-label={label} title={label} aria-pressed={on} onMouseDown={keepFocus} onClick={onClick}><Icon aria-hidden /></button>;
 }
 
-const Action = ({ icon: Icon, label, onClick }: { icon: LucideIcon; label: string; onClick: () => void }) => (
-  <button type="button" className="action" onMouseDown={keepFocus} onClick={onClick}><Icon aria-hidden /> <span>{label}</span></button>
+const Action = ({ icon: Icon, label, onClick, className = "" }: { icon: LucideIcon; label: string; onClick: () => void; className?: string }) => (
+  <button type="button" className={`action ${className}`} onMouseDown={keepFocus} onClick={onClick}><Icon aria-hidden /> <span>{label}</span></button>
 );
 
 function Width({ value, onChange }: { value: number; onChange: (width: number) => void }) {
@@ -192,7 +193,7 @@ function ObjectOptions({ editor, object }: { editor: Editor; object: EditorObjec
       <span className="end">
         {canRepeat(object) && editor.sizes.length > 1 && <Action icon={CopyPlus} label="On every page" onClick={() => editor.toEveryPage()} />}
         {(canRepeat(object) || object.kind === "field") && <Action icon={Copy} label="Duplicate" onClick={() => void editor.duplicate()} />}
-        <Action icon={Trash2} label="Delete" onClick={() => editor.remove()} />
+        <Action icon={Trash2} label="Delete" className="delete" onClick={() => editor.remove()} />
       </span>
     </>
   );

@@ -1,4 +1,4 @@
-import { boxOf, extentOf, rotate, touches, type Box, type EditorObject, type TextBlock } from "../../engine/edit-types";
+import { boxOf, extentOf, rotate, touches, type Box, type EditorObject, type Style, type TextBlock } from "../../engine/edit-types";
 
 /** Where objects are, and how they move. */
 
@@ -27,7 +27,7 @@ export function reframe<T extends EditorObject>(object: T, to: Box): T {
   const from = frameOf(object), point = (place: [number, number]) => fit(place, from, to);
   const area = (box: Box): Box => { const [x, y] = point([box.x, box.y]); return { x, y, w: from.w ? (box.w * to.w) / from.w : box.w, h: from.h ? (box.h * to.h) / from.h : box.h }; };
   switch (object.kind) {
-    case "text": return moveText(object, to.x - from.x, to.y - from.y) as T;
+    case "text": return moveText(from.w && !object.angle ? scaleText(object, to.w / from.w, from) : object, to.x - from.x, to.y - from.y) as T;
     case "shape": return { ...object, points: object.points.map(point) };
     case "ink": return { ...object, strokes: object.strokes.map((stroke) => stroke.map(point)), width: object.content && from.w ? (object.width * to.w) / from.w : object.width };
     case "mark": case "redact": case "link": return { ...object, areas: object.areas.map(area) };
@@ -40,6 +40,22 @@ export const move = <T extends EditorObject>(object: T, dx: number, dy: number):
 function moveText(block: TextBlock, dx: number, dy: number): TextBlock {
   const [across, down] = rotate(dx, dy, -block.angle);
   return { ...block, left: block.left + across, right: block.right + across, baseline: block.baseline + down, fragments: block.fragments.map((fragment) => ({ ...fragment, xs: fragment.xs.map((x) => x + across), right: fragment.right + across })) };
+}
+
+/** The same text with larger or smaller letters. */
+function scaleText(block: TextBlock, ratio: number, { x, y }: Box): TextBlock {
+  if (Math.abs(ratio - 1) < 1e-6) return block;
+  const styles = new Map<Style, Style>(), across = (value: number) => x + (value - x) * ratio;
+  const scaled = (style: Style): Style => {
+    const { size, rise, spacing, stroke, underline } = style;
+    if (!styles.has(style)) styles.set(style, { ...style, size: size * ratio, rise: rise * ratio, spacing: spacing * ratio, stroke: stroke * ratio, underline: underline && { ...underline, place: underline.place * ratio, width: underline.width * ratio } });
+    return styles.get(style)!;
+  };
+  return {
+    ...block, left: across(block.left), right: across(block.right), baseline: y + (block.baseline - y) * ratio, leading: block.leading * ratio, indent: block.indent * ratio,
+    fragments: block.fragments.map((fragment) => ({ ...fragment, xs: fragment.xs.map(across), right: across(fragment.right), style: scaled(fragment.style) })),
+    spans: block.spans?.map((span) => ({ ...span, style: scaled(span.style), stretch: span.stretch * ratio })) ?? null,
+  };
 }
 
 /** The part of a line of text that is between two places, in reading order. */
@@ -73,5 +89,5 @@ export const under = (letters: Letter[], box: Box): Letter[] => letters.filter((
 
 /** Objects that have a size to change, and the ones that keep their proportions. */
 export const canResize = ({ kind }: EditorObject): boolean => !["text", "mark", "note", "annotation"].includes(kind);
-export const keepsShape = (object: EditorObject): boolean => object.kind === "picture" || object.kind === "stamp" || object.kind === "symbol" || (object.kind === "ink" && object.content);
+export const keepsShape = (object: EditorObject): boolean => object.kind === "text" || object.kind === "picture" || object.kind === "stamp" || object.kind === "symbol" || (object.kind === "ink" && object.content);
 export const canMove = ({ kind }: EditorObject): boolean => !["mark", "annotation"].includes(kind);

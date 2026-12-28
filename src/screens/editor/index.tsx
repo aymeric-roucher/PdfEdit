@@ -113,6 +113,8 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     return () => observer.disconnect();
   }, [editor]);
 
+  useEffect(() => { shell.current!.querySelector(".thumbs [aria-current]")?.scrollIntoView({ block: "nearest" }); }, [editor.page]);
+
   /** Change the size of the pages around a point of the screen, which stays in place. */
   function zoomTo(next: number, x?: number, y?: number): void {
     const { left, top, clientWidth, clientHeight } = Object.assign(scroller.current!.getBoundingClientRect(), { clientWidth: scroller.current!.clientWidth, clientHeight: scroller.current!.clientHeight });
@@ -154,8 +156,23 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
 
   const goTo = (page: number, box?: Box) => {
     const sheet = scroller.current!.querySelector<HTMLElement>(`[data-page="${page}"]`)!, view = scroller.current!;
-    view.scrollTo({ top: sheet.offsetTop + (box ? box.y * editor.zoom - view.clientHeight / 3 : -12), left: box ? Math.max(0, sheet.offsetLeft + (box.x + box.w / 2) * editor.zoom - view.clientWidth / 2) : view.scrollLeft });
+    const from = sheet.getBoundingClientRect(), { left, top } = view.getBoundingClientRect();
+    view.scrollBy({ top: from.top - top + (box ? box.y * editor.zoom - view.clientHeight / 3 : -12), left: box ? from.left - left + (box.x + box.w / 2) * editor.zoom - view.clientWidth / 2 : 0 });
   };
+
+  // On a phone the letters of a page are too small to put a cursor between them: the page grows while one types.
+  const smaller = useRef<{ before: number; now: number } | null>(null);
+  useEffect(() => {
+    if (!matchMedia("(pointer: coarse)").matches) return;
+    const typing = editor.typing, box = typing && editor.boxes.get(typing.id)?.box.getBoundingClientRect(), size = editor.currentStyle()?.size ?? 12;
+    if (typing && box && size * editor.zoom < 12) {
+      const caret = getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined, before = smaller.current?.before ?? editor.zoom, now = Math.min(15 / size, 3 * before);
+      if (now > editor.zoom) { zoomTo(now, caret?.left ?? box.left, caret?.top ?? box.top); smaller.current = { before, now }; }
+    }
+    if (typing) return;
+    const back = setTimeout(() => { if (smaller.current?.now === editor.zoom) zoomTo(smaller.current.before); smaller.current = null; }, 250);
+    return () => clearTimeout(back);
+  }, [editor.typing?.id]);
 
   // What is typed or selected stays in view, above the keyboard.
   useEffect(() => {

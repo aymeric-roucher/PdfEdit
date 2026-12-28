@@ -1,0 +1,11 @@
+Fonts of the PDF editor, reduced to the letters of European languages.
+
+Gelasio: Copyright 2022 The Gelasio Project Authors (https://github.com/SorkinType/Gelasio), SIL Open Font License 1.1
+Caveat: Copyright 2014 The Caveat Project Authors (https://github.com/googlefonts/caveat), SIL Open Font License 1.1
+Dancing Script: Copyright 2016 The Dancing Script Project Authors (https://github.com/googlefonts/DancingScript), SIL Open Font License 1.1
+Great Vibes: Copyright 2010 The Great Vibes Pro Project Authors (https://github.com/googlefonts/great-vibes), SIL Open Font License 1.1
+Sacramento: Copyright 2012 The Sacramento Project Authors (https://github.com/googlefonts/sacramento), SIL Open Font License 1.1
+Homemade Apple: Copyright 2010 Font Diner, Inc., Apache License 2.0
+
+SIL Open Font License 1.1: https://openfontlicense.org
+Apache License 2.0: https://www.apache.org/licenses/LICENSE-2.0

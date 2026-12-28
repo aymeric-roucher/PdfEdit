@@ -192,6 +192,7 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
       onPointerDown={canMove(object) && !text ? drag : undefined}>
       {text && <button type="button" className="grip" aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
       {text && !object.angle && [false, true].map((right) => <span key={String(right)} className={`handle side ${right ? "e" : "w"}`} onPointerDown={(event) => widen(event, right)} />)}
+      {text && !object.angle && !object.wraps && <span className="handle corner" title="Drag to make it larger or smaller" onPointerDown={(event) => resize(event, 1, 1)} />}
       {line ? object.points.map(([x, y], index) => <span key={index} className="handle" style={{ left: `calc(var(--pt) * ${x - frame.x})`, top: `calc(var(--pt) * ${y - frame.y})` }}
         onPointerDown={(event) => follow(event, (nx, ny) => ({ ...object, points: object.points.map((other, end) => (end === index ? [nx, ny] : other)) }))} />)
         : canResize(object) && !(object.kind === "redact" && object.areas.length > 1) && HANDLES.map(([name, right, bottom]) => <span key={name} className={`handle ${name}`} style={{ left: `${100 * right}%`, top: `${100 * bottom}%` }} onPointerDown={(event) => resize(event, right, bottom)} />)}
@@ -322,7 +323,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
       const typed = (event.target as Element).closest(".text-box");
       if (typed) return;
       const place = editor.startText(page, x, y);
-      void editor.fonts.load(editor.look.text.font).then(() => editor.set({ typing: place, selected: place }));
+      editor.set({ typing: place, selected: place }); // at once: a phone shows its keyboard only during a tap
       return;
     }
     void editor.placeSymbol(page, x, y);

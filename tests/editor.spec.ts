@@ -36,6 +36,7 @@ async function choose(page: Page, name: string): Promise<void> {
 
 /** Drag on a page, between two places in points. */
 async function drag(page: Page, sheet: Locator, from: [number, number], to: [number, number]): Promise<void> {
+  await sheet.evaluate((element, y) => { const view = element.closest(".sheets")!; view.scrollTop = (y * element.clientWidth) / 595 - view.clientHeight / 2; }, from[1]);
   const box = (await sheet.boundingBox())!, scale = box.width / 595;
   await page.mouse.move(box.x + from[0] * scale, box.y + from[1] * scale);
   await page.mouse.down();
@@ -213,6 +214,47 @@ test("find and replace, then find and redact", async ({ page }) => {
   const after = await save(page);
   expect(words(after)).not.toContain("abdullaeva@");
   expect(words(after)).toContain("Correspondence");
+});
+
+test("pictures are added on every page, moved, replaced and deleted, in a file with a password", async ({ page }) => {
+  const red = (width: number): Buffer => { const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, width, 50], false); pixmap.getPixels().fill(90); return Buffer.from(pixmap.asPNG()); };
+  const two = openPdf(new Uint8Array(sample("macos")));
+  two.graftPage(-1, two, 0);
+  await page.goto("/add-image");
+  await page.getByTestId("file-input").setInputFiles({ name: "locked.pdf", mimeType: "application/pdf", buffer: Buffer.from(two.saveToBuffer("encrypt=aes-256,user-password=secret,owner-password=secret").asUint8Array()) });
+  await page.locator("input[type=password]").fill("secret");
+  await page.keyboard.press("Enter");
+  const sheet = page.locator(".sheet").first(), input = page.getByTestId("picture-input");
+  await expect(sheet.locator(".text-box").first()).toBeAttached();
+  await input.setInputFiles({ name: "a.png", mimeType: "image/png", buffer: red(100) });
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.getByRole("button", { name: "On every page" }).click();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).click()]), made = readFileSync(await download.path()), added = pdfOf(made);
+  expect([objects(added, "picture", 0).length, objects(added, "picture", 1).length]).toEqual([1, 1]);
+
+  const again = await open(page, "/edit-pdf", made), { box: old } = objects(added, "picture")[0]!;
+  await clickAt(again, old.x + old.w / 2, old.y + old.h / 2);
+  await drag(page, again, [old.x + old.w / 2, old.y + old.h / 2], [old.x + old.w / 2, old.y + old.h / 2 + 100]);
+  await input.setInputFiles({ name: "b.png", mimeType: "image/png", buffer: red(200) });
+  await page.locator('[data-page="1"]').scrollIntoViewIfNeeded();
+  await clickAt(page.locator('[data-page="1"]'), old.x + old.w / 2, old.y + old.h / 2);
+  await page.getByRole("button", { name: "Delete" }).click();
+  const after = await save(page), { box } = objects(after, "picture")[0]!;
+  expect(objects(after, "picture", 1)).toHaveLength(0);
+  expect(box.w / box.h).toBeCloseTo(4, 1);
+  expect(box.y + box.h / 2).toBeCloseTo(old.y + old.h / 2 + 100, -1);
+});
+
+test("leaving with unsaved changes asks first", async ({ page }) => {
+  const sheet = await open(page, "/edit-pdf", sample("macos")), questions: string[] = [];
+  page.on("dialog", (dialog) => { questions.push(dialog.message()); void (questions.length === 1 ? dialog.dismiss() : dialog.accept()); });
+  await sheet.locator(".text-box").first().click();
+  await page.keyboard.type("x");
+  await page.goBack();
+  await expect(sheet).toBeVisible();
+  await page.getByRole("button", { name: "Close the editor" }).click();
+  await expect(page.getByTestId("file-input")).toBeAttached();
+  expect(questions).toHaveLength(2);
 });
 
 for (const rotation of [90, 180]) test(`a page turned by ${rotation}, with a shifted crop box`, async ({ page }) => {
