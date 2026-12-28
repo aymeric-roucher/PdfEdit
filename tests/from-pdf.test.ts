@@ -369,3 +369,12 @@ test("a table whose columns are not clear is announced", async () => {
   const { notes } = await convert("pdf-to-csv", "table", place([[...row(100, "Name", "Total"), ...row(116, "Door", "1.50"), ...row(132, "Lock", "2.50"), [40, 148, "Window"], [240, 148, "12.00"], [300, 148, "13.00", "right"], ...row(164, "Key", "4.50")]]));
   expect(notes!.some((note) => note.includes("a table on page 1 has no lines to show the columns"))).toBe(true);
 });
+
+test("a drawing on the left of all the texts is kept, with its words", async () => {
+  const lines = ["Sales by city", "Lyon and its area", "Nantes and its area"].map((text, row) => `BT /F 10 Tf 330 ${520 - 40 * row} Td (${text}) Tj ET`).join("\n");
+  const pdf = writePdf({
+    1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 600]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>",
+    4: ["", `0.3 0.5 0.7 rg 60 420 m 240 440 l 150 560 l h f 0 g BT /F 10 Tf 140 470 Td (30) Tj ET\n${lines}`], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
+  });
+  expect(inside((await convert("pdf-to-text", "chart", pdf)).files[0]!).split(/\s+/)).toContain("30");
+});

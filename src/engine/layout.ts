@@ -451,7 +451,7 @@ function flow(items: Item[], area: Box, context: FlowContext): Block[] {
     }
     flush();
     const box = union(inside.map((item) => item.box));
-    const edges = [area[0], ...gutters.map(([from, to]) => (from + to) / 2), area[2]];
+    const edges = [-Infinity, ...gutters.map(([from, to]) => (from + to) / 2), Infinity];
     const columns = edges.slice(1).map((edge, index) => {
       const own = inside.filter((item) => { const [x] = middle(item.box); return x > edges[index]! && x < edge; });
       const place: Box = [index ? gutters[index - 1]![1] : Math.min(area[0], box[0]), box[1], index < gutters.length ? gutters[index]![0] : Math.max(area[2], box[2]), box[3]];
