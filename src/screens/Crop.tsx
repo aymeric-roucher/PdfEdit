@@ -2,7 +2,7 @@ import { Expand, Shrink } from "lucide-react";
 import { useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { engine, runTool } from "../engine/client";
 import type { Box } from "../engine/views";
-import type { Tool } from "../types";
+import { UserError, type Tool } from "../types";
 import type { OpenFile } from "../ui/useFiles";
 import { ActionBar, Done, LivePage, OnePdf, Pager, ToolButton, useRun, useWidth } from "./shared";
 import "./Crop.css";
@@ -93,6 +93,7 @@ function Cropper({ tool, file }: { tool: Tool; file: OpenFile }) {
   });
 
   function crop(): void {
+    if (!changed) return void run.run(async () => { throw new UserError("Drag the frame around what you want to keep, or press Trim white margins."); });
     const frames = file.pages.map(({ width, height }, index) => {
       const box = frameOf(index);
       return box[0] > 0.01 || box[1] > 0.01 || box[2] < width - 0.01 || box[3] < height - 0.01 ? box : null;
@@ -152,7 +153,7 @@ function Cropper({ tool, file }: { tool: Tool; file: OpenFile }) {
             </fieldset>
             <div className="field toggle"><label htmlFor="crop-remove">Really delete what is outside</label><input id="crop-remove" type="checkbox" role="switch" checked={remove} onChange={(event) => setRemove(event.target.checked)} /><small>Otherwise it is only hidden, and another program can bring it back.</small></div>
           </details>
-          <ActionBar run={run} label={tool.action} disabled={!changed} onAction={crop} />
+          <ActionBar run={run} label={tool.action} onAction={crop} />
         </div>
       </div>
   );

@@ -1,4 +1,4 @@
-import { TriangleAlert } from "lucide-react";
+import { Plus, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { runTool } from "../engine/client";
 import { maxFiles } from "../tools";
@@ -96,7 +96,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
               <button type="button" className="button quiet" onClick={() => running.current!.abort()}>Stop</button>
             </div>
           ) : missing ? (
-            <p className="row center muted">Add {missing} more file{missing > 1 ? "s" : ""}</p>
+            <div className="row"><button type="button" className="button large" onClick={() => document.querySelector<HTMLInputElement>("main:not([hidden]) .drop input")!.click()}><Plus aria-hidden /> Add {missing > 1 ? `${missing} more files` : "one more file"}</button></div>
           ) : locked ? (
             <p className="row center muted">Write the password of {shorten(locked.name)} to go on</p>
           ) : (

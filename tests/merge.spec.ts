@@ -5,9 +5,9 @@ import * as mupdf from "mupdf";
 test("merges two PDFs from the page", async ({ page }) => {
   await page.goto("/merge-pdf");
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
-  await expect(page.getByText("Add 1 more file")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Merge|more file/ })).toHaveCount(0); // a button that does nothing would mislead
-  await page.getByTestId("file-input").setInputFiles("tests/fixtures/latex.pdf");
+  await expect(page.getByRole("button", { name: "Merge", exact: true })).toHaveCount(0);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Add one more file" }).click()]);
+  await chooser.setFiles("tests/fixtures/latex.pdf");
   await expect(page.locator("canvas")).toHaveCount(2);
   for (const [press, name] of [["Merge", "merged.pdf"], ["Download again", "merged.pdf"]] as const) { // saved without another press
     const download = page.waitForEvent("download");

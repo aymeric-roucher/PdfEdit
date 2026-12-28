@@ -9,7 +9,7 @@ const TOOLS = new Set(["watermark-pdf", "page-numbers", "header-footer", "bates-
 /** The tools whose effect is worth seeing, on files light enough to redo at each change. */
 export const canPreview = (tool: Tool, files: OpenFile[]): boolean => TOOLS.has(tool.id) && files.length === 1 && files[0]!.state === "ready" && files[0]!.pages.length > 0 && files[0]!.pages.length <= 40 && files[0]!.bytes.length < 8e6;
 
-/** The first page as the tool would make it with these options. */
+/** The first page as the tool would make it with these options. What is small is also shown from closer. */
 export function LivePreview({ tool, file, options }: { tool: Tool; file: OpenFile; options: Options }) {
   const [made, setMade] = useState<InputFile>(file);
   useEffect(() => {
@@ -24,5 +24,11 @@ export function LivePreview({ tool, file, options }: { tool: Tool; file: OpenFil
     }, 300);
     return () => { clearTimeout(timer); stop.abort(); };
   }, [tool, file.bytes, options]);
-  return <PdfImage file={made} width={460} />;
+  const place = tool.id === "header-footer" ? `${options.footer ? "bottom" : "top"}-${options.align as string}` : options.position as string | undefined;
+  return (
+    <>
+      <PdfImage file={made} width={460} />
+      {place && !tool.id.startsWith("watermark") && <span className="closer" data-place={place} aria-hidden><PdfImage file={made} width={900} /></span>}
+    </>
+  );
 }

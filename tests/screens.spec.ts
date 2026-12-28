@@ -71,6 +71,8 @@ test("extract: the pages written, one file each", async ({ page }) => {
 test("crop: what is outside is really removed", async ({ page }) => {
   await page.goto("/crop-pdf");
   await give(page, pdf("a.pdf", makePdf(2)));
+  await press(page, "Crop");
+  await expect(page.locator(".error")).toContainText("Drag the frame");
   await page.getByText("More", { exact: true }).click();
   await page.getByLabel("Unit").selectOption("pt");
   await page.getByLabel("Top", { exact: true }).fill("150");
