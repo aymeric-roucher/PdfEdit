@@ -152,6 +152,7 @@ test("texts of two pages that have the same rank are never taken for each other"
   await expect(text(1, id)).toContainText("WWW");
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.locator(".text-box", { hasText: "WWW" })).toHaveCount(0);
+  await page.locator('[data-page="0"]').scrollIntoViewIfNeeded(); // a page far from the view is not drawn
   await expect(text(0, id)).toContainText("QQQ");
   const saved = await save(page);
   expect([0, 1, 2].map((index) => words(saved, index).includes("QQQ"))).toEqual([true, false, false]);
