@@ -41,7 +41,7 @@ export function FileList({ files, sortable, onOrder, onRemove, onUnlock }: Props
           onDragOver={(event) => { if (!dragged) return; event.preventDefault(); const from = files.findIndex(({ key }) => key === dragged); if (from !== index) move(from, index); }}>
           <div className="picture">{file.state === "locked" ? <Unlock name={file.name} onUnlock={(password) => onUnlock(file.key, password)} /> : <FileImage file={file} pdf={file.state === "ready" && file.pages.length ? file.key : null} />}</div>
           <span className="file-name" title={file.name}>{file.name}</span>
-          <small>{file.pages.length > 0 && `${file.pages.length} page${file.pages.length > 1 ? "s" : ""}, `}{formatSize(file.bytes.length)}{file.state === "broken" && ", damaged"}</small>
+          <small>{file.pages.length > 0 && `${file.pages.length} page${file.pages.length > 1 ? "s" : ""}, `}{formatSize(file.bytes.length)}{file.state === "opening" && ". Opening"}{file.state === "broken" && ", damaged"}</small>
           <button type="button" className="icon remove" aria-label={`Remove ${file.name}`} onClick={() => onRemove(file.key)}><X /></button>
           {sortable && files.length > 1 && (
             <span className="order">

@@ -8,8 +8,14 @@ const start = () => {
 };
 
 /** Shows pages. It is apart from the tools, so that thumbnails never wait for a long conversion. */
-let viewer: Comlink.Remote<EngineApi> | undefined;
-export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= start().api);
+let viewer: ReturnType<typeof start> | undefined;
+export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= start()).api;
+
+/** Stop the viewer at once, when it is stuck on a heavy file. It forgets the files it had open. */
+export function restartEngine(): void {
+  viewer?.worker.terminate();
+  viewer = undefined;
+}
 
 /** Do something heavy in a worker of its own. Aborting stops it at once, and its memory is freed at the end. */
 export async function inWorker<T>(work: (api: Comlink.Remote<EngineApi>) => Promise<T>, signal: AbortSignal | undefined): Promise<T> {
