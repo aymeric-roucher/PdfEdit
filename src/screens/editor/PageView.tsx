@@ -101,7 +101,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
       if (element.current !== made) return; // it was replaced while typing
       const now = editor.object(place);
       if (box.contains(getSelection()!.anchorNode)) getSelection()!.removeAllRanges(); // it would stay blue
-      if (nameOfPlace(editor.typing) === at) editor.set({ typing: null });
+      if (nameOfPlace(editor.typing) === at) editor.set({ typing: null, message: "" });
       if (now?.kind === "text" && now.spans && !now.spans.some(({ text }) => text.trim())) editor.leaveEmpty(place);
     });
     box.addEventListener("keydown", (event) => { 
@@ -123,7 +123,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
     editor.add(place.page, editor.marked(areasOf(made.block, plain(start), plain(stop)), textOf(made.block).slice(plain(start), plain(stop))));
   }
 
-  /** Letters that the font does not have are drawn by the closest one, and the person is told. */
+  /** Letters that the font does not have are drawn by the closest one. The person is told once for each font, if one can see it. */
   async function checkLetters(made: TextBoxElement): Promise<void> {
     const messages: string[] = [];
     let changed = false;
@@ -133,15 +133,16 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
       const letters = [...new Set(text)].filter((letter) => letter.trim() && !/\p{Cf}|\p{M}/u.test(letter)), none = letters.filter((letter) => !font.all.includes(letter));
       if (none.length) { made.remove(new Set(none)); changed = true; messages.push(`“${none.join("")}” cannot be written in a PDF.`); }
       const missing = letters.filter((letter) => !font.own.includes(letter) && !none.includes(letter));
-      if (missing.length) messages.push(`This PDF does not have “${missing.join("")}” in ${style.name}: ${font.substitute} draws it instead.`);
+      if (!missing.length || font.isAlike || editor.told.has(style.font)) continue;
+      editor.told.add(style.font);
+      messages.push(`This PDF does not have all the letters of ${style.name}: ${font.substitute} draws “${missing.join("")}”, and the others that are missing.`);
     }
     if (changed && element.current === made) editor.typed(place, made);
-    const message = messages.join(" ");
-    if (message !== editor.message) editor.set({ message });
+    if (messages.length) editor.set({ message: messages.join(" ") });
   }
 
   useEffect(() => { if (element.current) element.current.box.contentEditable = editable; }, [editable]);
-  useEffect(() => { if (!typing) { element.current!.box.setAttribute("aria-label", name); element.current!.box.ariaReadOnly = marking ? "true" : null; } }, [name, typing, marking, block]);
+  useEffect(() => { const { box } = element.current!; if (!typing || !box.hasAttribute("aria-label")) { box.setAttribute("aria-label", name); box.ariaReadOnly = marking ? "true" : null; } }, [name, typing, marking, block]);
   useEffect(() => { if (typing && element.current && document.activeElement !== element.current.box) element.current.box.focus({ preventScroll: true }); }, [typing]);
   useEffect(() => () => { editor.boxes.delete(at); }, []);
   return <><div ref={host} className={`text-host ${open ? "open" : ""} ${active ? "active" : ""} ${marking ? "marking" : ""}`} /><span ref={end} className="text-end" tabIndex={-1} role="group" aria-label={name} /></>;

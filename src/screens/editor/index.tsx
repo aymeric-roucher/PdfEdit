@@ -6,11 +6,11 @@ import type { Trace } from "../../engine/edit-traces";
 import type { Result, Tool } from "../../types";
 import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
-import { useSaid } from "../../ui/live";
+import { say } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
-import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar } from "./Bars";
+import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar, useTold } from "./Bars";
 import "./editor.css";
 import { FindPanel } from "./FindPanel";
 import { frameOf } from "./objects";
@@ -81,8 +81,13 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   const [near, setNear] = useState<Set<number>>(new Set([0])), [saving, setSaving] = useState(false), [problem, setProblem] = useState(""), [traces, setTraces] = useState<Trace[] | null>(null);
   const { sizes, zoom, count, message } = editor, changed = count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "", open = editor.object(editor.selected ?? editor.typing);
 
-  useSaid(changed);
-  useSaid(problem || message);
+  // The count of changes waits, and is not told over the name of the next text or field.
+  useEffect(() => {
+    if (!changed) return;
+    const later = setTimeout(() => { if (!document.activeElement!.closest(".field-box, .text-box")) say(changed); }, 1000);
+    return () => clearTimeout(later);
+  }, [changed]);
+  useTold(problem || message);
 
   async function save(chosen?: string[]): Promise<void> {
     if (saving) return;
@@ -294,7 +299,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     if (away) return;
     const typingElsewhere = () => Boolean(document.activeElement?.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, dialog"));
-    const onPage = () => document.activeElement === document.body || Boolean(document.activeElement?.matches(".sheets, .text-end, .stop[aria-pressed=true]")); // on a button, keys act on the button
+    const onPage = (withStops = false) => document.activeElement === document.body || Boolean(document.activeElement?.matches(`.sheets, .text-end, .stop${withStops ? "" : "[aria-pressed=true]"}`)); // on a button, keys act on the button
     const key = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey, letter = event.key.toLowerCase();
       if (command && letter === "s") { event.preventDefault(); void save(); return; }
@@ -303,6 +308,13 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       if (command && (letter === "=" || letter === "+" || letter === "-")) { event.preventDefault(); zoomTo(editor.zoom * (letter === "-" ? 1 / 1.2 : 1.2)); return; }
       if (event.key === "Tab" && !command && !event.altKey) { tab(event); return; }
       if (event.key === "Escape" && document.activeElement?.closest(".option-bar")) { (scroller.current!.querySelector<HTMLElement>(".stop[aria-pressed=true]") ?? scroller.current!).focus({ preventScroll: true }); return; }
+      const inField = Boolean(document.activeElement?.closest(".field-box"));
+      // With the keyboard, Escape leaves the pages for the tools: at once, or after it stopped the writing or let go of an object.
+      if (event.key === "Escape" && editor.keys && !editor.panel && !editor.typing && (inField || (onPage(true) && (!editor.selected || document.activeElement!.matches(".text-end"))))) {
+        editor.set({ selected: null });
+        shell.current!.querySelector<HTMLElement>(".tool-button[aria-pressed=true]")!.focus();
+        return;
+      }
       if (editor.typing || typingElsewhere()) return;
       if (event.key === "Escape") { if (editor.panel) editor.set({ panel: "" }); else if (editor.selected) editor.set({ selected: null }); else editor.choose("edit"); return; }
       const stop = document.activeElement!.closest<HTMLElement>(".stop");
@@ -385,7 +397,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       {editor.panel === "style" && <StyleSheet editor={editor} />}
       <div className="editor-middle">
         {sizes.length > 1 && <nav className="thumbs" aria-label="Pages" onKeyDown={turn}>{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} tabIndex={page === editor.page ? 0 : -1} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label="" /></span>{page + 1}</button>)}</nav>}
-        <div ref={scroller} className="sheets" tabIndex={-1} role="region" aria-label={`Pages of ${editor.name}`} aria-describedby={editor.keys ? "key-hint" : undefined}>
+        <div ref={scroller} className="sheets" tabIndex={-1} role="region" aria-label={`Pages of ${editor.name}`}>
           {sizes.map((_, page) => <div key={page} className="sheet-place"><PageView editor={editor} page={page} near={near.has(page)} version={near.has(page) ? version : 0} />{found?.page === page && <div className="found-box" style={{ left: found.box.x * zoom, top: found.box.y * zoom, width: found.box.w * zoom, height: found.box.h * zoom }} />}</div>)}
         </div>
         {(editor.panel === "find" || editor.panel === "redact-find") && <FindPanel key={editor.panel} editor={editor} redacting={editor.panel === "redact-find"} />}

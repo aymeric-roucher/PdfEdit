@@ -571,6 +571,38 @@ test("Tab goes through all the fields and the texts, even of pages that are not 
   expect(await focused(page)).not.toMatch(/sheets|field-box/);
 });
 
+test("a screen reader is told each thing once, and Escape leaves the pages", async ({ page }) => {
+  const listen = () => page.evaluate(() => { const all = ((window as unknown as { all: string[] }).all = []) as string[], region = document.getElementById("said")!; new MutationObserver(() => all.push(region.textContent!)).observe(region, { childList: true, characterData: true, subtree: true }); });
+  const heard = async () => { await page.waitForTimeout(1300); return page.evaluate(() => (window as unknown as { all: string[] }).all.splice(0)); }, times = (all: string[], words: string) => all.join("\n").split(words).length - 1;
+  const file = openPdf(new Uint8Array(sample("latex")));
+  for (let number = 1; number < file.countObjects(); number++) { const object = file.newIndirect(number); if (object.isDictionary() && object.get("Widths").isArray()) object.put("BaseFont", file.newName("Zodiac")); } // not like any font of the site
+  await open(page, "/edit-pdf", Buffer.from(savePdf(file)));
+  await listen();
+  for (let index = 0; index < 4; index++) { await page.keyboard.press("Tab"); await page.waitForTimeout(400); }
+  const moving = await heard();
+  expect([times(moving, "Escape stops writing"), times(moving, "The arrows move it")]).toEqual([1, 0]);
+  for (const letter of "ŵŷŝ") { await page.keyboard.type(letter); await page.waitForTimeout(250); }
+  const typing = await heard();
+  expect([times(typing, "does not have all the letters"), times(typing, "1 change"), times(typing, "..")]).toEqual([1, 0, 0]);
+  await page.keyboard.press("Escape");
+  expect(await focused(page)).toContain("text-end");
+  await page.keyboard.press("Escape");
+  await expect.poll(() => focused(page)).toMatch(/tool-button.*Edit/);
+  expect(times(await heard(), "The arrows move it")).toBe(0);
+
+  await chooseByKeys(page, "Text");
+  await page.keyboard.press("Enter");
+  await expect.poll(() => focused(page)).toContain("New text");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+f");
+  await heard();
+  for (const query of ["Correspondenc", "Correspondence"]) { // the same count is told again
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.type(query, { delay: 30 });
+    expect((await heard()).map((said) => said.trim()).filter((said) => said.includes("found")), query).toEqual(["1 found"]);
+  }
+});
+
 test("the focus stays in the editor, and its menu follows the arrows", async ({ page }) => {
   await open(page, "/redact-pdf", sample("macos"));
   expect(await focused(page)).toContain("sheets");

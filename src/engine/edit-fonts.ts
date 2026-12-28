@@ -74,6 +74,7 @@ export interface BrowserFont extends FontInfo {
   own: string; // the letters that it really has
   all: string; // the ones that can be drawn
   substitute: string; // the font that draws most of the others
+  isAlike: boolean; // whether it looks the same
 }
 
 export class Fonts {
@@ -156,10 +157,16 @@ export class Fonts {
     this.embedded.set(number, source);
     return source;
   }
+  /** The font of the site that is made to look like this one. */
+  private twin(id: string): string | undefined {
+    const { name } = this.info(id);
+    return Object.entries(FAMILIES).find(([, { like }]) => like.test(name))?.[0];
+  }
+
   private lookalike(id: string, own: Source[]): string {
     const { name, bold, italic } = this.info(id), flags = this.flags(this.font(id).objects[0]!);
-    const same = Object.entries(FAMILIES).find(([, { like }]) => like.test(name));
-    if (same) return siteFont(same[0], bold, italic);
+    const twin = this.twin(id);
+    if (twin) return siteFont(twin, bold, italic);
     if (flags & 1 || /mono|menlo|consol|code/i.test(name)) return siteFont("LiberationMono", bold, italic);
     const serifs = (own[0] && hasSerifs(own[0], italic)) ?? Boolean(flags & 2);
     return siteFont(serifs ? "LiberationSerif" : "LiberationSans", bold, italic);
@@ -188,7 +195,7 @@ export class Fonts {
     const { own, substitute } = await this.sources(id);
     const sources = await this.complete([...own, substitute], more), known = id.startsWith("doc:") ? this.font(id).objects.flatMap((number) => this.letters.get(number) ?? []) : [];
     const letters = [...new Set([...known.slice(0, 4000), ...LATIN, ...more])], has = (list: Source[]) => letters.filter((letter) => list.some((source) => source.glyph(letter) !== undefined)).join("");
-    return { ...this.info(id), bytes: compose("Font", sources, letters), own: has(own), all: has(sources), substitute: substitute.label };
+    return { ...this.info(id), bytes: compose("Font", sources, letters), own: has(own), all: has(sources), substitute: substitute.label, isAlike: id.startsWith("site:") || (this.twin(id) !== undefined && !/narrow|cond|black|light|thin/i.test(this.info(id).name)) };
   }
 
   /** The font to put in a saved PDF, with the letters it writes, and enough to edit this text again later. */

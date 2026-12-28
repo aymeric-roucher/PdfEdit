@@ -55,6 +55,7 @@ export class Editor {
   readonly contents = new Map<number, PageContent>();
   readonly boxes = new Map<string, TextBoxElement>(); // the texts on screen, by nameOfPlace
   readonly fonts: FontShelf;
+  readonly told = new Set<string>(); // the fonts whose missing letters the person knows about
   private readonly loading = new Map<number, Promise<PageContent>>();
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
   private readonly listeners = new Set<() => void>();

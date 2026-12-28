@@ -1,7 +1,7 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check, CheckSquare, Circle, CircleDot, Copy, CopyPlus, Droplet, Eraser, FormInput, Highlighter, Image as ImageIcon, Italic, Link2, List, ListChecks, Minus, MoreHorizontal, MousePointer2, MoveUpRight, Palette, PenLine, Plus, Search, Shapes, ShieldOff, Signature, Square, Stamp, StickyNote, Strikethrough, TextSelect, Trash2, Type, Underline, X, type LucideIcon } from "lucide-react";
 import { useEffect, useRef, type ReactNode } from "react";
 import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
-import { useSaid } from "../../ui/live";
+import { say, useSaid } from "../../ui/live";
 import { FILLING, type Editor, type ToolName } from "./store";
 
 interface Entry {
@@ -261,18 +261,26 @@ function Choices({ editor, tools }: { editor: Editor; tools: [ToolName, string, 
   return <span className="choices-row" role="group">{tools.map(([tool, name, Icon]) => <button key={tool} type="button" className="action" aria-pressed={editor.tool === tool} onClick={() => editor.choose(tool)}><Icon aria-hidden /> <span>{name}</span></button>)}</span>;
 }
 
-/** What the keys do now, for the person who uses them. */
+/** Tell a sentence without its last point: what is told together is joined by points. */
+export const useTold = (message: string | false): void => useSaid(message && message.replace(/\.$/, ""));
+
+/** What the keys do now, for the person who uses them. It is told once for each tool. */
 export function KeyHint({ editor }: { editor: Editor }) {
   const { tool, keys, typing } = editor, object = editor.object(editor.selected);
-  const hint = !keys ? "" : typing ? "Press Escape, then the arrows move this text."
+  const hint = !keys ? "" : typing ? "Escape stops writing: then the arrows move this text, and Escape again goes back to the tools."
     : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
-      : tool === "edit" ? "Tab goes to the next text, field or object."
-      : tool === "fill" ? "Tab goes to the next field or text. Enter writes in the middle of the page you see."
+      : tool === "edit" ? "Tab goes to the next text, field or object. Escape goes back to the tools."
+      : tool === "fill" ? "Tab goes to the next field or text. Enter writes in the middle of the page you see. Escape goes back to the tools."
         : tool === "pen" ? "Drawing needs a mouse or a finger."
           : [...MARKERS, "redact-text"].includes(tool) ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
             : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";
-  useSaid(hint.replace(/\.$/, "")); // what is told together is joined by points
-  return hint && <p id="key-hint" className="key-hint">{hint}</p>;
+  const told = useRef(new Set<string>()), key = `${tool} ${hint}`;
+  useEffect(() => {
+    if (!hint || told.current.has(key)) return;
+    const later = setTimeout(() => { told.current.add(key); say(hint.replace(/\.$/, "")); }, 300); // not what is only true between two texts
+    return () => clearTimeout(later);
+  }, [key]);
+  return hint && <p className="key-hint">{hint}</p>;
 }
 
 const STAMPS = ["APPROVED", "DRAFT", "CONFIDENTIAL", "PAID", "FINAL", "COPY", "VOID", "URGENT"];

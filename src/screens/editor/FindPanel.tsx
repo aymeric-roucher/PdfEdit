@@ -1,7 +1,8 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { areaOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
-import { useSaid } from "../../ui/live";
+import { say } from "../../ui/live";
+import { useTold } from "./Bars";
 import { escape, mayHold } from "./objects";
 import type { Editor, Place } from "./store";
 import { layOut, replaceIn, spansOf } from "./text";
@@ -66,7 +67,7 @@ export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | 
     [...all].forEach((letter, index) => { if (letter !== SOFT_HYPHEN) places.push(index); });
     const ranges = group.sort((a, b) => a.start - b.start).map(({ start, end }): [number, number] => [places[start]!, places[end - 1]! + 1]);
     const next = await layOut(editor.fonts, { ...block, spans: replaceIn(spans, ranges, words) });
-    for (const { style } of next.spans!) { const font = editor.fonts.ready.get(style.font)!; for (const letter of words) if (letter.trim() && !font.own.includes(letter)) letters.add(letter); }
+    for (const { style } of next.spans!) { const font = editor.fonts.ready.get(style.font)!; for (const letter of words) if (letter.trim() && !font.isAlike && !font.own.includes(letter)) letters.add(letter); }
     pages[page] = { ...pages[page], [id]: next.fragments.length ? next : null };
   }
   editor.commit(pages);
@@ -143,10 +144,13 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   const status = searched < count ? `Reading page ${searched + 1} of ${count}` : isAsked ? `${matches.length} found` : "";
   const unsure = onPages.unsure.length > 0 && `Some words of page${onPages.unsure.length === 1 ? "" : "s"} ${listed(onPages.unsure)} cannot be read for certain: look at ${onPages.unsure.length === 1 ? "it" : "them"} yourself.`;
   const pictures = onPages.pictures.length > 0 && `Words inside the pictures of page${onPages.pictures.length === 1 ? "" : "s"} ${listed(onPages.pictures)} cannot be found: cover them yourself, or use OCR PDF first.`;
-  useSaid(searched === count && status);
-  useSaid(searched === count && unsure);
-  useSaid(searched === count && pictures);
-  useSaid(done);
+  // What was found is told once the person stops typing, even when it is the same as before.
+  useEffect(() => {
+    if (!isAsked || searched < count) return;
+    const later = setTimeout(() => say([`${status}.`, unsure, pictures].filter(Boolean).join(" ").replace(/\.$/, "")), 700);
+    return () => clearTimeout(later);
+  }, [query, matchCase, kinds, searched === count, status, unsure, pictures]);
+  useTold(done);
 
   const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end);
 
