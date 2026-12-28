@@ -4,7 +4,7 @@ import { strFromU8, strToU8, unzipSync } from "fflate";
 import { readFileSync } from "node:fs";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout } from "../src/engine/layout";
 import { mupdf, openPdf } from "../src/engine/pdf";
@@ -129,7 +129,10 @@ test.each(["a picture", "words drawn as shapes"])("says that a scan needs OCR fi
   const shapes = Array.from({ length: 200 }, (_, index) => [40 + 50 * (index % 10), 60 + 30 * Math.floor(index / 10)] as const).map(([x, y]) => `${x} ${y} m ${x + 30} ${y + 6} l ${x + 10} ${y + 10} l h f`).join("\n");
   document.insertPage(-1, document.addPage([0, 0, 595, 842], 0, { XObject: { I: picture } }, kind === "a picture" ? "q 595 0 0 842 0 0 cm /I Do Q" : shapes));
   const bytes = document.saveToBuffer("").asUint8Array().slice();
+  const drawn = vi.spyOn(mupdf.DrawDevice.prototype, "fillImage"); // the pictures of a long scan take minutes
   for (const tool of ["pdf-to-word", "pdf-to-text", "pdf-to-csv", "pdf-to-epub"]) await expect(convert(tool, "scan", bytes)).rejects.toThrow("scan.pdf is a scan");
+  expect(drawn).not.toHaveBeenCalled();
+  drawn.mockRestore();
 });
 
 test.each(["pdf-to-html", "pdf-to-epub", "pdf-to-markdown", "pdf-to-word", "pdf-to-xml", "pdf-to-odt", "pdf-to-rtf", "pdf-to-powerpoint"])("%s keeps only the links that are safe to open", async (tool) => {

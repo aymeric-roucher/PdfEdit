@@ -52,9 +52,12 @@ const picturesOf = (blocks: Block[]): Picture[] => blocks.flatMap((block) => {
 
 export function readText(file: InputFile, pictures: boolean, progress: (fraction: number) => void, notes: string[]): DocumentLayout {
   const document = openPdf(file.bytes);
-  const layout = readDocument(document, { pictures, progress });
-  document.destroy();
+  const hasText = Array.from({ length: document.countPages() }, (_, index) => index).some((index) => /(\S\s*){10}/.test(document.loadPage(index).toStructuredText("preserve-whitespace").asText()));
+  // Without a text it may be a scan, and its pictures take long to draw: they are left for later.
+  let layout = readDocument(document, { pictures: pictures && hasText, progress });
   const scanned = layout.pages.filter((page) => page.scanned).map((page) => page.number);
+  if (scanned.length < layout.pages.length && pictures && !hasText) layout = readDocument(document, { progress });
+  document.destroy();
   if (scanned.length === layout.pages.length) throw new UserError(`${file.name} is a scan: its pages are pictures, without text. Use "OCR PDF" first, then convert the result.`);
   if (scanned.length) notes.push(`${file.name}: ${scanned.length === 1 ? `page ${scanned[0]} is a picture` : `pages ${scanned.join(", ")} are pictures`}, without text. Use "OCR PDF" first to get their text too.`);
   return layout;
