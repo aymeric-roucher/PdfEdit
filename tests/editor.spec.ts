@@ -537,6 +537,15 @@ test("without a pointer, every tool puts its object on the page, where the arrow
   expect(mark!.box.w).toBeLessThan(0.8 * (lineRight(title, 0) - title.left));
 });
 
+test("a black zone put with the keyboard says the words under it", async ({ page }) => {
+  await open(page, "/edit-pdf", sample("libreoffice"));
+  await chooseByKeys(page, "Redact", "Black box");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-frame]")).toBeVisible();
+  const zone = page.locator(".stop[aria-label^='Black zone']");
+  await expect.poll(async () => { await page.keyboard.press("ArrowUp"); return zone.getAttribute("aria-label"); }, { intervals: [50] }).toMatch(/^Black zone: .*\p{L}{3}/u); // up to the first text
+});
+
 test("Tab also goes to the objects of a page, where Enter selects them and Delete removes them", async ({ page }) => {
   await open(page, "/edit-pdf", sample("macos"));
   for (const [name, choice] of [["Shapes", "Ellipse"], ["Stamp", ""], ["Redact", "Black box"]] as const) {

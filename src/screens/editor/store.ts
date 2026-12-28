@@ -428,7 +428,7 @@ export class Editor {
 
   /** The texts under a box, and their words. */
   wordsUnder(page: number, box: Box): string {
-    return lettersOf(this.texts(page).filter(([, block]) => touches(extentOf(block), box) || block.angle)).filter((letter) => touches(letter.box, box)).map(({ text }) => text).join("");
+    return lettersOf(this.texts(page).filter(([, block]) => touches(extentOf(block), box) || block.angle)).filter((letter) => touches(letter.box, box)).map(({ text, line }, index, all) => (index && line !== all[index - 1]!.line ? ` ${text}` : text)).join("");
   }
 
   private images(): Record<string, Uint8Array> {
