@@ -23,7 +23,7 @@ function Preview({ file }: { file: OutputFile }) {
 
 /** The end of every tool: the file goes to the downloads by itself, then one can share it, go on with it, or come back to change something. */
 export function ResultView({ result, before = 0, onAgain, onBack }: { result: Result; before?: number; onAgain: () => void; onBack: () => void }) {
-  const { files, notes, warnings, report } = result;
+  const { files, notes, warnings, details, report } = result;
   const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
   const pdfs = files.filter((file) => extension(file.name) === ".pdf");
   const shareable = useMemo(() => files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })), [files]);
@@ -62,6 +62,7 @@ export function ResultView({ result, before = 0, onAgain, onBack }: { result: Re
         <div className="warning"><h3><TriangleAlert aria-hidden /> Check before you share</h3><ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>
       )}
       {notes?.map((note) => <p key={note} className="note">{note}</p>)}
+      {details && details.length > 0 && <details className="searched"><summary>What was removed, and what was not searched</summary>{details.map((detail) => <p key={detail}>{detail}</p>)}</details>}
       {report?.map(({ title, rows }) => (
         <div key={title} className="report"><h3>{title}</h3><dl>{rows.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></div>
       ))}

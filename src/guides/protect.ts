@@ -69,7 +69,7 @@ export const PROTECT: Record<string, Guide> = {
   "redact-pdf": {
     title: "Redact PDF for free: remove text for good",
     description: "Black out names, numbers and pictures in a PDF: what is under the black is deleted, not covered. Finds emails, phone and card numbers. Free, no upload.",
-    steps: ["Choose the PDF.", "Draw a zone over what to hide, or use Find words for a word, emails, phone, card or bank numbers, and press Redact.", "Press Save PDF, read the warnings, and share only the new file."],
+    steps: ["Choose the PDF.", "Draw a black box over what to hide, or use Find words for a word, emails, phone, card or bank numbers, and press Redact.", "Press Save PDF, read the warnings, and share only the new file."],
     facts: [
       "Letters, parts of pictures, links and comments under a zone are deleted. A drawing that crosses its edge stays whole under the black, and you are warned.",
       "When you save, the rest of the file is searched for the same words, and you choose which copies to delete too.",

@@ -1,7 +1,7 @@
 import { Minus, Plus, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { engine } from "../../engine/client";
-import type { Box, Told } from "../../engine/edit-types";
+import type { Box } from "../../engine/edit-types";
 import type { Trace } from "../../engine/edit-traces";
 import type { Result, Tool } from "../../types";
 import { DropZone } from "../../ui/DropZone";
@@ -24,11 +24,9 @@ const FIRST: Record<string, Partial<Editor>> = {
   link: { tool: "link" }, sign: { tool: "sign", panel: "sign", filling: true }, redact: { tool: "redact" }, replace: { panel: "find" },
 };
 
-type Saved = Result & Pick<Told, "details">;
-
 export default function EditorScreen({ tool }: { tool: Tool }) {
   const { files, setFiles, add, remove, unlock } = useFiles(), [file] = files;
-  const [editor, setEditor] = useState<Editor | null>(null), [result, setResult] = useState<Saved | null>(null);
+  const [editor, setEditor] = useState<Editor | null>(null), [result, setResult] = useState<Result | null>(null);
   const ready = file?.state === "ready" ? file.key : "";
   useEffect(() => {
     if (!ready) return;
@@ -69,13 +67,12 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
   return (
     <>
       {result && <ResultView result={result} onBack={() => setResult(null)} onAgain={startOver} />}
-      {result && result.details.length > 0 && <details className="searched"><summary>What was removed, and what was not searched</summary>{result.details.map((detail) => <p key={detail}>{detail}</p>)}</details>}
       <Workspace editor={editor} file={file} away={result !== null} onClose={startOver} onSaved={setResult} />
     </>
   );
 }
 
-function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; file: OpenFile; away: boolean; onClose: () => void; onSaved: (result: Saved) => void }) {
+function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; file: OpenFile; away: boolean; onClose: () => void; onSaved: (result: Result) => void }) {
   const version = useSyncExternalStore(editor.subscribe, () => editor.version);
   const shell = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), anchor = useRef<{ x: number; y: number; from: number } | null>(null);
   const [near, setNear] = useState<Set<number>>(new Set([0])), [saving, setSaving] = useState(false), [problem, setProblem] = useState(""), [traces, setTraces] = useState<Trace[] | null>(null);

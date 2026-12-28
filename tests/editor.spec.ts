@@ -444,6 +444,7 @@ test("find words finds a name on both pages, or says which pages cannot be read 
     await expect(page.getByText(/^Not searched:/)).toBeHidden();
     await page.getByText("what was not searched").click();
     await expect(page.getByText(/^Not searched:/)).toBeVisible();
+    expect(await page.locator(".result").evaluate((result) => Boolean(result.querySelector("details")!.compareDocumentPosition(result.querySelector(".next")!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true); // beside the notes
     await page.screenshot({ path: `tmp/editor/result-${test.info().project.name}.png`, fullPage: true });
   }
 });
@@ -530,7 +531,7 @@ test("without a pointer, every tool puts its object on the page, where the arrow
 
 test("Tab also goes to the objects of a page, where Enter selects them and Delete removes them", async ({ page }) => {
   await open(page, "/edit-pdf", sample("macos"));
-  for (const [name, choice] of [["Shapes", "Ellipse"], ["Stamp", ""], ["Redact", "Zone"]] as const) {
+  for (const [name, choice] of [["Shapes", "Ellipse"], ["Stamp", ""], ["Redact", "Black box"]] as const) {
     await chooseByKeys(page, name, choice);
     await page.keyboard.press("Enter");
     await expect(page.locator("[data-frame]")).toBeVisible();

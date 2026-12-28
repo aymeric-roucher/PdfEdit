@@ -15,6 +15,7 @@ export interface Result {
   files: OutputFile[];
   notes?: string[]; // what the person should know, like "2 images were already small"
   warnings?: string[]; // what the person must look at before using the files, shown first
+  details?: string[]; // what was done and what was not, one by one, folded
   page?: number; // the one to show, when the first one says nothing of what was done
   report?: { title: string; rows: [string, string][] }[];
 }
@@ -40,6 +41,7 @@ export type Field = FieldBase &
   (
     | { kind: "choice"; choices: [value: string, label: string][]; default: string }
     | { kind: "number"; default: number; min?: number; max?: number; step?: number; unit?: string }
+    | { kind: "length"; default: number; max: number } // in points, and shown in millimeters or inches
     | { kind: "slider"; default: number; min: number; max: number; step: number; unit?: string }
     | { kind: "text"; default: string; placeholder?: string; long?: boolean }
     | { kind: "pages"; default: string } // like "1-3, 7", empty for all pages
@@ -55,6 +57,7 @@ export type Group = "Organize" | "Edit" | "Convert from PDF" | "Convert to PDF" 
 export interface Tool {
   id: string; // also its address: /merge-pdf
   name: string;
+  short?: string; // among the variants of its page, when its name does not say what one gets
   group: Group;
   blurb: string; // one sentence, under its name
   accept: string[]; // extensions, like ".pdf". Empty when the tool starts from nothing

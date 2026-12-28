@@ -2,8 +2,6 @@ html.editing { overflow: hidden; }
 html.editing body { visibility: hidden; } /* nothing behind the editor can be reached with the keyboard or read aloud, but for what the site itself says */
 :is(.editor-shell, .said, .download-notice) { visibility: visible; }
 .opening { text-align: center; }
-.searched { max-width: 640px; margin: 16px auto 0; }
-.searched summary { min-height: 44px; align-content: center; cursor: pointer; }
 /* Translate uses it too. */
 .ticked { display: flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; }
 .ticked input { width: 18px; height: 18px; margin: 0; flex: none; }

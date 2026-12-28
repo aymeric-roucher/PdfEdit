@@ -290,3 +290,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
   .panel .action-bar { padding: 0; border: 0; }
   #root:has(.panel .action-bar) { padding-bottom: 0; }
 }
+.searched { text-align: left; }
+.searched summary { min-height: 44px; align-content: center; text-align: center; cursor: pointer; }
+/* What only the page can give the focus to is told, and needs no ring. What one reaches with Tab keeps it. */
+:is(h1, h2, h3, ul, .problem, .error)[tabindex="-1"]:focus-visible { outline: none; }

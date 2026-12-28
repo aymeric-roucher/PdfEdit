@@ -304,7 +304,7 @@ function ToolOptions({ editor }: { editor: Editor }) {
   if (tool === "stamp") return <><label className="named">Stamp <input type="text" list="stamps" value={look.stamp} onChange={(event) => editor.setLook({ stamp: event.target.value })} /><datalist id="stamps">{STAMPS.map((stamp) => <option key={stamp} value={stamp} />)}</datalist></label><Colors value={look.shape} onChange={(shape) => editor.setLook({ shape })} /><span className="hint">{click} where to stamp.</span></>;
   if (tool === "link") return <span className="hint">Drag over a zone to make a link, or {click.toLowerCase()} a link to change it.</span>;
   if (FORMS.includes(tool)) return <><Choices editor={editor} tools={[["form-text", "Text", FormInput], ["form-check", "Check box", CheckSquare], ["form-radio", "Choice", CircleDot], ["form-combo", "Dropdown", List], ["form-list", "List", ListChecks], ["form-date", "Date", Calendar], ["form-signature", "Signature", Signature]]} /><span className="hint">{click} or drag where the field goes.</span></>;
-  return <><Choices editor={editor} tools={[["redact", "Zone", Square], ["redact-text", "Text", TextSelect]]} /><Action icon={Search} label="Find words" onClick={() => editor.set({ panel: "redact-find" })} /><span className="hint">Black zones are removed from the file when you save.</span></>;
+  return <><Choices editor={editor} tools={[["redact", "Black box", Square], ["redact-text", "Text", TextSelect]]} /><Action icon={Search} label="Find words" onClick={() => editor.set({ panel: "redact-find" })} /><span className="hint">Black zones are removed from the file when you save.</span></>;
 }
 
 export function OptionBar({ editor }: { editor: Editor }) {
