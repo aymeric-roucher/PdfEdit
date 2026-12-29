@@ -11,7 +11,7 @@ import type { GivenFile, InputFile, Tool } from "../types";
 import { Boundary } from "./Boundary";
 import { DownloadNotice } from "./DownloadNotice";
 import { DropZone, EarlyContext, FileBox, type Early } from "./DropZone";
-import { accepts, shorten } from "./files";
+import { accepts } from "./files";
 import { GenericTool } from "./GenericTool";
 import { GuideText } from "./GuideText";
 import { HOME_TITLE, pageTitle } from "./head";
@@ -56,6 +56,12 @@ function AllTools() {
   );
 }
 
+/** A name that is cut before its end, which has what tells two files apart and their kind. */
+function GivenName({ name }: { name: string }) {
+  const letters = [...name];
+  return <span className="given-name" title={name}><span>{letters.slice(0, -12).join("")}</span><span>{letters.slice(-12).join("")}.</span></span>;
+}
+
 function Home() {
   const hidden = !useShown();
   const [query, setQuery] = useState("");
@@ -75,7 +81,7 @@ function Home() {
           if (summary.locked) say("This file has a password");
           else if (summary.pages.length) void engine().isScan(key).then((isScan) => { if (isScan) setScan(files[0]!); });
         }} />}<div><h1>What do you want to do?</h1>
-        <p className="lead">{files.length > 1 ? `With your ${files.length} files.` : <>With <span className="given-name" title={files[0]!.name}>{shorten(files[0]!.name)}.</span></>} {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p></div></header>
+        <p className="lead">{files.length > 1 ? `With your ${files.length} files.` : <>With <GivenName name={files[0]!.name} /></>} {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p></div></header>
         <ToolSearch title="Suggested" query={query} onQuery={setQuery} files={files} fits={(tool) => takes(tool, files)}><Links items={[...first, ...entryLinks(fit.slice(0, left))]} files={files} /></ToolSearch>
         {fit.length > left && !searching && <section className="brief"><h2>Other tools</h2><Links items={entryLinks(fit.slice(left))} files={files} /></section>}
       </main>

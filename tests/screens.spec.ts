@@ -612,3 +612,15 @@ for (const path of ["/create-pdf", "/create-invoice", "/scan-to-pdf", "/compare-
   expect(isEarly).toBe(false);
   expect(shift).toBeLessThan(0.02);
 });
+
+for (const width of [390, 1280]) test(`home keeps the end of a long name at ${width}`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 800 });
+  await page.goto("/");
+  await give(page, pdf("Contrat de location meublée appartement rue de la République signé par les deux parties version finale 2026.pdf", makePdf(1)));
+  const name = page.locator(".given-name"), [start, end] = [name.locator("span").first(), name.locator("span").last()];
+  await expect(end).toHaveText("ale 2026.pdf.");
+  expect(await end.evaluate((element) => element.scrollWidth <= element.clientWidth + 1 && element.getBoundingClientRect().right <= innerWidth)).toBe(true);
+  await expect(name).not.toContainText("…");
+  if (width === 390) expect(await start.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true); // it is cut once, by the styles
+  await page.locator(".given").screenshot({ path: `tmp/editor/name-${width}.png` });
+});
