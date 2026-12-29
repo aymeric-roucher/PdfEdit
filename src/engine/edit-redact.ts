@@ -341,7 +341,7 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second, () => {}); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
   const whole = new Set(zones.flatMap(({ showing }) => showing.filter(({ isGround }) => isGround).flatMap(({ pages, cropped }) => [...pages, ...cropped])));
-  if (whole.size) notes.push(`A picture under a zone is also on ${pagesOf([...whole].sort((a, b) => a - b).map((index) => index + 1))}, where it stays whole. ${ONLY_IDENTICAL}`);
+  if (whole.size) notes.push(`A picture under a zone is also on ${pagesOf([...whole].sort((a, b) => a - b).map((index) => index + 1))}, where it stays whole.`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
   dropLeft(document, touched, before);
@@ -349,7 +349,7 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, touched, known: before, told, ink, fonts: new Set(fonts) };
 }
 
-const ONLY_IDENTICAL = "Only identical pictures were looked for."; // not the ones that only look the same
+const ONLY_IDENTICAL = "Only identical pictures were looked for: the same photo saved at another size or quality is not recognized, so look through the pages for it.";
 
 /** The black of an object. The areas of words that were found follow their letters, whose number and widths would tell them: they never show. */
 function barsOf(document: Pdf, number: number, { areas, bars, term }: RedactObject): Corners[] {
@@ -415,7 +415,6 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched,
       })),
       ...[...Map.groupBy(left, ({ touched: { page } }) => page)].map(([page, group]) => `The picture under the black on page ${page + 1} is still in the file with what you covered: ${placesIn(group)}. You may not see it, but other programs can find it. Remove it there before you share this file.`),
       ...[...new Set(broken.map(({ page }) => page + 1))].map((page) => `A picture under the black on page ${page} could not be read, so we could not check that it is gone. Do not share this file if it must stay secret.`),
-      ...(slipped.some(({ picture }) => picture?.name === "picture") ? [ONLY_IDENTICAL] : []),
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
       ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be cleaned, so the file may still let the removed words be guessed: a font lists the letters that were used, often in the order of the text.`] : []),
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),
@@ -429,6 +428,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched,
     notes: [
       ...(kept.length ? [`${isLeft ? "Removed under the black" : "Removed for good"}: ${removed(kept)}.`] : []),
       ...notes,
+      ...(touched.length || slipped.some(({ picture }) => picture?.name === "picture") ? [ONLY_IDENTICAL] : []),
       ...(shapes.size ? [`${shapes.size} simple shape${shapes.size === 1 ? "" : "s"} (a line, a frame or a background) that go${shapes.size === 1 ? "es" : ""} past the edge of a zone stay${shapes.size === 1 ? "s" : ""} whole under the black.`] : []),
       isDoubtful ? (looked.length ? `We searched the saved file for ${list(looked, 4)}, but this may not be what was under the ${count === 1 ? "zone" : "zones"}${isLeft ? ". The copies found are listed above" : ""}.` : "Nothing else was searched in the file.")
         : looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy written this way."}`

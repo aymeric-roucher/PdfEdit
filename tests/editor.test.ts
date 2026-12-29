@@ -31,6 +31,7 @@ const save = async (pdf: EditDocument, objects: PageChanges, values: Changes["va
   const saved = await pdf.save({ pages: { 0: objects }, values }, images);
   return { ...saved, after: new EditDocument(saved.bytes) };
 };
+const IDENTICAL = "Only identical pictures were looked for: the same photo saved at another size or quality is not recognized, so look through the pages for it.";
 const plain = (text: string): string => text.replace(/\s/g, "");
 
 /** The letters of a text one after the other, as the browser would place them. */
@@ -315,8 +316,8 @@ test.each([
   const pdf = new EditDocument(savePdf(document)), zone: RedactObject = { kind: "redact", areas: [{ x: 50, y: 380, w: how === "far" ? 400 : how === "both" ? 220 : 120, h: 30 }], term: "", texts: [], under: "", pictures: [] };
   const { warnings, notes } = await pdf.save({ pages: { 0: { zone }, 1: how === "copied" ? { b: { kind: "picture", box: { x: 0, y: 0, w: 300, h: 400 }, image: "0 picture:0" } } : {} }, values: {} }, { "0 picture:0": pdf.picture(0, "picture:0", 1) }, []);
   expect(warnings.filter((text) => text.includes("picture")).join()).toMatch(level === "mild" ? /^$/ : /is also on pages 2 to 30\. Look at pages 2 to 30 before/);
-  expect(notes.includes("A picture under a zone is also on pages 2 to 30, where it stays whole. Only identical pictures were looked for.")).toBe(level === "mild");
-  expect(warnings.includes("Only identical pictures were looked for.")).toBe(level === "strong");
+  expect(notes.includes("A picture under a zone is also on pages 2 to 30, where it stays whole.")).toBe(level === "mild");
+  expect(notes.filter((words) => words === IDENTICAL)).toHaveLength(1);
   expect(notes.some((text) => text.startsWith("Removed for good"))).toBe(level === "mild");
 });
 
@@ -794,6 +795,15 @@ test("a flat drawing that was under a box and moved is told as one that is seen"
   const { warnings } = await save(new EditDocument(written("")), { ink, zone: { ...BOXED, pictures: [{ page: 0, id: "ink", object: under, areas: BOXED.areas }] } });
   expect(warnings.join()).toContain("The drawing under the black on page 1 changed after you covered it. Look at page 1");
   expect(warnings.join()).not.toContain("cropped");
+});
+
+test.each<[string, Uint8Array, Box, number]>([
+  ["a picture", listing({}), IMAGE_ZONE, 1], ["a picture that is also on the next page", listing({ 11: SECOND(WITH), 12: ["", PLACED] }), IMAGE_ZONE, 1], ["only words, beside a picture", listing({}, `${PLACED}${line(SECRET)}`), { x: 45, y: 480, w: 400, h: 40 }, 0],
+])("a box over %s says what was looked for", async (_, bytes, area, count) => {
+  const { notes, warnings } = await save(new EditDocument(bytes), { zone: { ...BOXED, areas: [area] } });
+  expect(notes.filter((words) => words === IDENTICAL)).toHaveLength(count);
+  expect([...notes, ...warnings].join(" ").split("identical pictures")).toHaveLength(count + 1);
+  if (!warnings.length) expect(notes[0]).toBe("Removed for good: what was under the black box.");
 });
 
 test.each(LISTINGS)("nothing of a covered picture stays in the file when %s", async (_, bytes) => {
