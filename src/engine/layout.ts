@@ -647,7 +647,18 @@ const isPiece = (item: Item): item is Item & { piece: Piece } => item.piece !== 
 
 function flow(items: Item[], area: Box, context: FlowContext): Block[] {
   if (!items.length && !context.rules.length) return [];
-  const { left, tables } = openTables(joinLists(joinJustified(items)), context);
+  const whole = joinJustified(items), page = textColumns(whole, context.rules);
+  if (page) {
+    const { top, bottom, gutters } = page;
+    const within = (from: number, to: number, left = -Infinity, right = Infinity): Block[] => {
+      const isIn = ([x, y]: [number, number]): boolean => x > left && x < right && y >= from && y < to;
+      const own = whole.filter(({ box }) => isIn(middle(box))), rules = context.rules.filter((rule) => isIn([(rule.from + rule.to) / 2, rule.at]));
+      const place: Box = [Math.max(area[0], left), Math.max(area[1], from), Math.min(area[2], right), Math.min(area[3], to)];
+      return flow(own, place, { ...context, rules, previous: from === -Infinity ? context.previous : undefined });
+    };
+    return [...within(-Infinity, top), columnsOf(whole.filter(({ box }) => middle(box)[1] >= top && middle(box)[1] < bottom), gutters, area, (_, [left, , right]: Box, index) => within(top, bottom, index ? left - 1 : -Infinity, index < gutters.length ? right : Infinity)), ...within(bottom, Infinity)];
+  }
+  const { left, tables } = openTables(joinLists(whole), context);
   let rest: Item[] = joinMarkers(left).concat(tables.map((block) => ({ box: block.box, block })));
   const separators = context.rules.filter((rule) => rule.to - rule.from > 30 && holds(area, [(rule.from + rule.to) / 2, rule.at]) && !tables.some((table) => holds(grow(table.box, 5), [(rule.from + rule.to) / 2, rule.at])));
   rest = rest.concat(separators.map((rule) => {
@@ -672,24 +683,76 @@ function flow(items: Item[], area: Box, context: FlowContext): Block[] {
       continue;
     }
     flush();
-    const box = union(inside.map((item) => item.box));
-    const edges = [-Infinity, ...gutters.map(([from, to]) => (from + to) / 2), Infinity];
-    const columns = edges.slice(1).map((edge, index) => {
-      const own = inside.filter((item) => { const [x] = middle(item.box); return x > edges[index]! && x < edge; });
-      const place: Box = [index ? gutters[index - 1]![1] : Math.min(area[0], box[0]), box[1], index < gutters.length ? gutters[index]![0] : Math.max(area[2], box[2]), box[3]];
-      return { box: [Math.min(...own.map((item) => item.box[0])), box[1], Math.max(...own.map((item) => item.box[2])), box[3]] as Box, blocks: flow(own, place, below) };
-    });
-    // A long line may go over the next column, but the column does not.
-    const ends = columns.map((column, index) => Math.min(column.box[2], (columns[index + 1]?.box[0] ?? Infinity) - 6));
-    const flowing = columns.every((column) => {
-      const texts = column.blocks.filter((block) => block.kind === "paragraph"), lines = texts.flatMap((text) => text.lines.map((line) => plain(line)));
-      return (texts.some((text) => text.wraps) || isMostly(lines.filter((line) => INDEXED.test(line)).length, lines.length)) && height(column.box) > 90;
-    }) && spread(columns.map((column, index) => ends[index]! - column.box[0])) < 0.25 * width(area);
-    if (flowing) for (const [index, column] of columns.entries()) column.box[2] = ends[index]!;
-    blocks.push({ kind: "columns", box, columns, flowing });
+    blocks.push(columnsOf(inside, gutters, area, (own, place) => flow(own, place, below)));
   }
   flush();
   return blocks;
+}
+
+/** Items side by side, on the two sides of each empty strip. */
+function columnsOf(inside: Item[], gutters: [number, number][], area: Box, blocksIn: (own: Item[], place: Box, index: number) => Block[]): Columns {
+  const box = union(inside.map((item) => item.box));
+  const edges = [-Infinity, ...gutters.map(([from, to]) => (from + to) / 2), Infinity];
+  const columns = edges.slice(1).map((edge, index) => {
+    const own = inside.filter((item) => { const [x] = middle(item.box); return x > edges[index]! && x < edge; });
+    const place: Box = [index ? gutters[index - 1]![1] : Math.min(area[0], box[0]), box[1], index < gutters.length ? gutters[index]![0] : Math.max(area[2], box[2]), box[3]];
+    return { box: [Math.min(...own.map((item) => item.box[0])), box[1], Math.max(...own.map((item) => item.box[2])), box[3]] as Box, blocks: blocksIn(own, place, index) };
+  });
+  // A long line may go over the next column, but the column does not.
+  const ends = columns.map((column, index) => Math.min(column.box[2], (columns[index + 1]?.box[0] ?? Infinity) - 6));
+  const flowing = columns.every((column) => {
+    const texts = column.blocks.filter((block) => block.kind === "paragraph"), lines = texts.flatMap((text) => text.lines.map((line) => plain(line)));
+    return (texts.some((text) => text.wraps) || isMostly(lines.filter((line) => INDEXED.test(line)).length, lines.length)) && height(column.box) > 90;
+  }) && spread(columns.map((column, index) => ends[index]! - column.box[0])) < 0.25 * width(area);
+  if (flowing) for (const [index, column] of columns.entries()) column.box[2] = ends[index]!;
+  return { kind: "columns", box, columns, flowing };
+}
+
+/** The columns of a page with lines of a text in each, whatever else stands in them, and how far down they go. The rows of a table have texts too, but these start at the same heights. */
+function textColumns(items: Item[], rules: Rule[]): { top: number; bottom: number; gutters: [number, number][] } | undefined {
+  const texts = items.filter(isPiece), boxes = [...items.map(({ box }) => box), ...rules.map(({ from, to, at }): Box => [from, at, to, at])];
+  /** The lines of a text: several words, and another line just above or below. */
+  const goesOn = ({ piece, box }: { piece: Piece; box: Box }, among: typeof texts): boolean => among.some((other) => other.piece !== piece && near(other.piece.size, piece.size, 0.3) && near(other.box[0], box[0], piece.size) && Math.abs(other.piece.baseline - piece.baseline) < 2 * piece.size);
+  const lines = texts.filter((item) => textOf(item.piece).split(" ").length > 4 && goesOn(item, texts));
+  const starts = texts.map(({ box }) => box[0]).filter((start, index, all) => all.findIndex((other) => near(other, start, 1)) === index && all.filter((other) => near(other, start, 1)).length > 2);
+  /** What is far above all the lines of the columns, like the end of a wide text, is not in them, nor is a title or a note under them all. */
+  const withoutEnds = (top: number, bottom: number, inside: (Item & { piece: Piece })[]): [number, number, (Item & { piece: Piece })[]] => {
+    const own = inside.filter((item) => lines.includes(item) && goesOn(item, inside)), all = inside.toSorted((a, b) => a.box[1] - b.box[1]);
+    if (!own.length) return [top, bottom, inside];
+    const [from, to] = [Math.min(...own.map(({ box }) => box[1])), Math.max(...own.map(({ box }) => box[3]))], size = median(own.map(({ piece }) => piece.size));
+    for (const [index, { box }] of all.entries()) {
+      const above = Math.max(-Infinity, ...all.slice(0, index).map((item) => item.box[3]));
+      if (above === -Infinity) continue;
+      if (box[1] <= from && box[1] - above > 1.6 * size) top = (above + box[1]) / 2;
+      if (above >= to && box[1] - above > 0.5 * size) { bottom = (above + box[1]) / 2; break; }
+    }
+    return [top, bottom, inside.filter(({ box }) => box[1] >= top - 0.5 && box[3] <= bottom + 0.5)];
+  };
+  const found = starts.flatMap((start) => {
+    const isAcross = (box: Box): boolean => box[0] < start - 2 && box[2] > start - 8;
+    const across = boxes.filter(isAcross).toSorted((a, b) => a[1] - b[1]);
+    const bands = [-Infinity, ...across.map((box) => box[3])].map((_, index, all) => ({ top: Math.max(...all.slice(0, index + 1)), bottom: across[index]?.[1] ?? Infinity }));
+    return bands.flatMap((band) => {
+      let { top, bottom } = band;
+      let inside = texts.filter(({ box }) => box[1] >= top - 0.5 && box[3] <= bottom + 0.5);
+      [top, bottom, inside] = withoutEnds(top, bottom, inside);
+      const sides = [inside.filter(({ box }) => box[0] < start - 2), inside.filter(({ box }) => box[0] >= start - 2)];
+      const counts = sides.map((side) => side.filter((item) => lines.includes(item)).length);
+      if (Math.min(...counts) < 2 || counts[0]! + counts[1]! < 7) return [];
+      // Where a text starts, after a space.
+      const heads = sides.map((side) => {
+        const heights = side.map(({ piece }) => piece.baseline).toSorted((a, b) => a - b), { size } = side[0]!.piece;
+        return heights.filter((at, index) => index > 0 && at - heights[index - 1]! > 1.5 * size);
+      });
+      const least = Math.min(...heads.map((side) => side.length)), shared = heads[0]!.filter((at) => heads[1]!.some((other) => near(at, other, 2))).length;
+      if (least > 1 && shared >= 0.5 * least) return [];
+      return [{ top, bottom, gutter: [Math.max(...sides[0]!.map(({ box }) => box[2])), start] as [number, number], height: Math.min(bottom, Math.max(...inside.map(({ box }) => box[3]))) - Math.max(top, Math.min(...inside.map(({ box }) => box[1]))) }];
+    });
+  }).toSorted((a, b) => b.height - a.height);
+  const [first] = found;
+  if (!first) return undefined;
+  const gutters = found.filter(({ top, bottom }) => top === first.top && bottom === first.bottom).map(({ gutter }) => gutter).toSorted((a, b) => a[1] - b[1]);
+  return { top: first.top, bottom: first.bottom, gutters };
 }
 
 /** Whether the texts on the right are far from each other, each beside a line on the left, like the dates in the story of a career. They go with these lines. */
@@ -749,8 +812,8 @@ function sections(items: Item[]): { bands: Item[][]; gutters: [number, number][]
       const previous = Math.max(...group.at(-1)!.map((item) => item.box[3])), top = Math.min(...band.map((item) => item.box[1]));
       const oneSided = gaps(band.map((item) => item.box), 9).length === 0;
       const far = top - previous > (oneSided ? 1.6 : 4) * Math.max(...band.map((item) => item.piece?.size ?? 10));
-      // A wide text ends the columns. So does a large space above a text that is on one side only.
-      if (!kept.length || (far && oneSided)) break;
+      // A wide text ends the columns. So does a large space above a text that is on one side only, and a title between the two ends of the line above it.
+      if (!kept.length || (far && oneSided) || (group.length < 2 && oneSided && kept.length > gutters.length)) break;
       gutters = kept;
       group.push(band);
       index++;
@@ -1675,8 +1738,14 @@ function joinInitials(pieces: Piece[]): Piece[] {
     const after = piece.glyphs.slice(piece.glyphs.indexOf(initial) + 1), next = ink[1], large = initial.style.size;
     if (next && next.style.size > 0.6 * large) continue;
     const rest = next && pieceOf(after.slice(after.indexOf(next)), piece.baseline, next.style.size);
-    const lines = [...found.filter((other) => other !== piece), ...(rest ? [rest] : [])].filter(({ box, size, baseline }) => size < 0.6 * large && box[0] > initial.right - 0.1 * large && box[0] < initial.right + size && baseline > piece.baseline - 0.8 * large && baseline < piece.baseline + 0.3 * size).toSorted((a, b) => a.baseline - b.baseline);
-    if (lines.length < 2 || !near(lines.at(-1)!.baseline, piece.baseline, 0.3 * lines[0]!.size)) continue;
+    const lines = [...found.filter((other) => other !== piece), ...(rest ? [rest] : [])].filter(({ box, size, baseline }) => size < 0.6 * large && box[0] > initial.right - 0.1 * large && box[0] < initial.right + size && baseline > piece.baseline - 0.8 * large && baseline < piece.baseline + 0.5 * size).toSorted((a, b) => a.baseline - b.baseline);
+    if (lines.length < 2 || !near(lines.at(-1)!.baseline, piece.baseline, 0.5 * lines[0]!.size)) continue;
+    // More lines may stand beside its foot.
+    const [{ box: [left], size }] = lines as [Piece, ...Piece[]];
+    for (const other of found.toSorted((a, b) => a.baseline - b.baseline)) {
+      const below = other.baseline - lines.at(-1)!.baseline;
+      if (other !== piece && near(other.box[0], left, 1) && near(other.size, size, 0.5) && below > 0.5 * size && below < 1.6 * size) lines.push(other);
+    }
     const moved = new Map(lines.map((line, index): [Piece, Piece] => {
       const [first, ...others] = line.glyphs as [Glyph, ...Glyph[]];
       const glyphs = index ? [{ ...first, left: initial.left }, ...others] : [{ ...first, text: initial.text, left: initial.left, right: first.left }, first, ...others];

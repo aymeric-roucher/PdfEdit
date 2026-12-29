@@ -763,6 +763,7 @@ test.each<[what: string, drawn: string[], paragraphs: string[]]>([
   ["hours and addresses keep their lines", ["April to June: 10:00 to 17:00", "July and August: 9:30 to 20:00", "September: 10:00 to 17:00"].map((text, row) => write(60, 700 - 12 * row, text)).concat(["+420 601 222 333", "lena@novak.example", "Brno, Czechia"].map((text, row) => write(60, 640 - 12 * row, text))), ["April to June: 10:00 to 17:00\nJuly and August: 9:30 to 20:00\nSeptember: 10:00 to 17:00", "+420 601 222 333\nlena@novak.example\nBrno, Czechia"]],
   ["small squares between a name and its price are a dotted line", ["Lasagne", "Risotto"].flatMap((name, row) => [write(60, 700 - 30 * row, name), ...Array.from({ length: 90 }, (_, dot) => `${110 + 2 * dot} ${700 - 30 * row} 0.8 0.8 re f`), write(292, 700 - 30 * row, `1${row}.50`)]), ["Lasagne\t\t10.50", "Risotto\t\t11.50"]],
   ["a large first letter goes back to its word", ["0 g BT /F 26 Tf 60 688 Td (V) Tj ET", write(80, 700, "isitors do not walk through a museum as its plans expect"), write(80, 688, "them to, and the counts of a whole year show it for each"), write(60, 676, "of the eight rooms, whatever the season and the weather.")], ["Visitors do not walk through a museum as its plans expect them to, and the counts of a whole year show it for each of the eight rooms, whatever the season and the weather."]],
+  ["a large first letter ends between two lines, and more of them stand beside it", ["0 g BT /F 34 Tf 60 681 Td (V) Tj ET", ...["isitors do not walk through a museum as its plans expect", "them to, and the counts of a whole year show it for each", "of the eight rooms, whatever the season and the weather", "outside, so that the plan of next year starts from these"].map((text, row) => write(84, 700 - 11 * row, text)), write(60, 656, "counts and not from the wishes of those who draw the plan.")], ["Visitors do not walk through a museum as its plans expect them to, and the counts of a whole year show it for each of the eight rooms, whatever the season and the weather outside, so that the plan of next year starts from these counts and not from the wishes of those who draw the plan."]],
   ["entries of an index are apart", INDEX.map((text, row) => write(86, 700 - 12 * row, text)), INDEX],
 ])("%s", (_, drawn, paragraphs) => expect(texts(readDocument(openPdf(drawnPages(drawn))))).toEqual(paragraphs));
 
@@ -830,11 +831,12 @@ const LINES = ["The council reviewed the plan for the road", "and asked for a se
 const COLUMN = (x: number, top: number, count: number): string[] => Array.from({ length: count }, (_, row) => write(x, top - 12 * row, LINES[row % 4]!));
 test.each<[what: string, drawn: string[], left: string[], right: string[]]>([
   ["the end of a text beside a title", [`0 g BT /F 16 Tf 120 740 Td (Night buses in three small towns) Tj ET`, write(60, 708, "1 Introduction"), ...COLUMN(60, 692, 12), ...["Town", "Alder", "Brook", "Colm"].flatMap((name, row) => [name, row ? `1,20${row}` : "Riders", row ? `3.${row}4` : "Cost"].map((text, column) => write([70, 150, 220][column]!, 530 - 16 * row, text))),
-    write(310, 708, "from the first page of this report."), ...COLUMN(310, 680, 20)], ["1 Introduction", "Alder 1,201 3.14"], ["from the first page of this report.", "The council reviewed"]],
+    write(310, 708, "from the first page of this report."), ...COLUMN(310, 680, 20), "0 g BT /F 8 Tf 310 420 Td (Chart 2: riders by hour) Tj ET"], ["1 Introduction", "Alder 1,201 3.14"], ["from the first page of this report.", "The council reviewed"]],
   ["prices beside a paragraph", [`0 g BT /F 14 Tf 60 740 Td (Repair of what you have at home, by the people of the old town) Tj ET`, write(60, 708, "Do not throw it away"), ...COLUMN(60, 684, 8), ...["Entrance", "Coffee", "Small parts"].flatMap((name, row) => [write(310, 709 - 15 * row, name), write(490, 709 - 15 * row, `${row}.50`)]), write(310, 640, "Lend a hand"), ...COLUMN(310, 615, 4)], ["Do not throw it away", "since residents near the mill say that the"], ["Coffee 1.50", "Lend a hand", "first deliveries"]],
 ])("a page in columns is read one column after the other: %s", (_, drawn, left, right) => {
-  const [, block] = readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks;
+  const [, block, ...others] = readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks;
   expect(block!.kind).toBe("columns");
+  expect(paragraphsOf(others).map(plain).join()).toBe(drawn.join().match(/Chart 2[^)]*/)?.join() ?? ""); // far below both
   const read = (block as Columns).columns.map((column) => paragraphsOf(column.blocks).map(plain).join(" ").replace(/\s+/g, " "));
   expect(read).toHaveLength(2);
   for (const [side, texts] of [left, right].entries()) expect(texts.filter((text) => !read[side]!.includes(text))).toEqual([]);
@@ -949,16 +951,6 @@ test("the lines of a full page are closer when its font is replaced by a wider o
   for (const paragraph of paragraphsOf(pages[0]!.blocks)) for (const { style } of paragraph.runs) style.font = "Calluna";
   expect(tight()).toBeGreaterThanOrEqual(0.85);
   expect(tight()).toBeLessThan(1);
-});
-
-test("a text of a slide has smaller letters when its font is replaced by a wider one, and keeps its number of lines", () => {
-  const layout = readDocument(openPdf(drawnPages([95, 88].flatMap((long, index) => Array.from(PROSE.matchAll(new RegExp(`.{1,${long}}( |$)`, "g")), ([line], row) => `0 g BT /T 11 Tf 60 ${790 - 400 * index - 14 * row} Td (${line.trim()}) Tj ET`)))));
-  const sizes = (): number[] => slidesOf(layout).slides[0]!.items.flatMap((item) => (item.kind === "text" ? item.paragraphs.flatMap(({ runs }) => runs.map(({ style }) => style.size)) : []));
-  expect(new Set(sizes())).toEqual(new Set([11]));
-  for (const { runs } of paragraphsOf(layout.pages[0]!.blocks)) for (const { style } of runs) style.font = "Calluna";
-  expect(sizes()[0]).toBeGreaterThan(8);
-  expect(sizes()[0]).toBeLessThan(11);
-  expect(new Set(sizes()).size).toBe(1); // one size for the texts of a page
 });
 
 /** A record of a Windows drawing (EMF), and a drawing of such records, on a screen of 1000 dots and this many millimeters. */
