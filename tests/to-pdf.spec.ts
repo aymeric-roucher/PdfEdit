@@ -162,6 +162,8 @@ async function crowded(): Promise<Uint8Array> {
   const slide = deck.addSlide();
   for (let at = 0; at < 800; at++) slide.addShape("triangle", { x: 0.2 * (at % 40) + 1, y: 0.2 * Math.floor(at / 40) + 1, w: 0.2, h: 0.2, fill: { color: at % 2 ? "FF0000" : "0000FF" } });
   slide.addText("End", { x: 1, y: 0.2, w: 2, h: 0.5 });
+  slide.addText("Name\t", { x: 1, y: 5.1, w: 4, h: 0.3, margin: 0, fontSize: 48, color: "FF0000", underline: { style: "sng" }, tabStops: [{ position: 3 }] }); // two lines to write on
+  slide.addShape("rect", { x: 6, y: 382 / 72, w: 3, h: 0.008, fill: { color: "0000FF" } });
   return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
 }
 /** Amounts in formats that the library does not know. */
@@ -355,6 +357,7 @@ const cases: Case[] = [
   { tool: "csv-to-pdf", name: "wide.csv", content: `${",".repeat(20000)}a`, pages: [], refused: /has 20,001 columns/ },
   { tool: "rtf-to-pdf", name: "size.rtf", content: "{\\rtf1\\paperw2000000000\\paperh1\\fs2000000 A\\par}", pages: [], refused: /pages of 3,527,336\.9 by 0 cm/ },
   { tool: "word-to-pdf", name: "space.docx", content: word('<w:p><w:pPr><w:spacing w:before="2000000000"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>'), pages: [], refused: /would make about [\d,]+ pages/ },
+  { tool: "word-to-pdf", name: "signed.docx", content: word(["single", "dotted"].map((line) => `<w:p><w:pPr><w:tabs><w:tab w:val="left" w:pos="1000"/><w:tab w:val="left" w:pos="6000"/></w:tabs></w:pPr><w:r><w:t>Name</w:t></w:r><w:r><w:tab/></w:r><w:r><w:rPr><w:color w:val="FF0000"/><w:sz w:val="96"/><w:u w:val="${line}"/></w:rPr><w:tab/></w:r><w:r><w:t>End</w:t></w:r></w:p>`).join("")), pages: [/^Name End Name End$/], colors: [[[200, 126], "f00"]] },
   { tool: "word-to-pdf", name: "sided.docx", content: sided(true), pages: [/^(wide ){12}end Thin( many words){12}$/, /^Next flowing .*last$/], colors: [[[1, 1], "f00"], [[398, 198], "f00"]], lefts: { wide: 20, Thin: 310 }, within: 381 },
   { tool: "word-to-pdf", name: "plain.docx", content: sided(false), pages: [/^wide/, /^Next/], colors: [[[1, 1], "fff"]] },
   { tool: "odt-to-pdf", name: "placed.fodt", content: placed, pages: [/^One Two$/], colors: [[[12, 152], "f88"], [[48, 188], "f88"], [[202, 80], "f88"], [[62, 190], "fff"]], lefts: { One: 50, Two: 80 } },
@@ -371,7 +374,7 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "headed.pptx", content: await headed(), pages: [/ North South East A long title that goes over two lines Sales Costs North 34% South 52% East 14% North 33%/], colors: [] },
   { tool: "powerpoint-to-pdf", name: "counted.pptx", content: await counted(), pages: [/^Visits -6 -4 -2 0 2 4 6 8 10 -100% -50% 0% 50% 100% 52% 45% 3%$/], colors: [[[160, 80], "00f"], [[160, 150], "f00"], [[130, 290], "f00"], [[185, 290], "00f"], [[430, 260], "e73"], [[500, 130], "aaa"]] },
   { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
-  { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"]] },
+  { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End Name$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"], [[200, 397], "f00"], [[540, 382], "66f"]] },
   { tool: "html-to-pdf", name: "strange.html", content: `<p>Before</p><img src="data:image/svg+xml;base64,${Buffer.from('\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>', "utf16le").toString("base64")}"><img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${Array.from({ length: 5000 }, (_, at) => `<clipPath id="c${at + 1}" clip-path="url(#c${at})"><path d="M0 0H9V9"/></clipPath>`).join("")}<rect width="9" height="9" clip-path="url(#c5000)"/></svg>`).toString("base64")}"><p>After</p>`, pages: [/^Before After$/], note: /2 drawings in it cannot be read, and are missing/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },

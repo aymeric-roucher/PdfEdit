@@ -93,7 +93,7 @@ class Reader {
     if (text.color && text["use-window-font-color"] !== "true") css.push(`color:${text.color}`);
     if (text["background-color"] && text["background-color"] !== "transparent") css.push(`background:${text["background-color"]}`, ...(css.some((rule) => rule.startsWith("color:")) ? [] : [`color:${contrast(text["background-color"])}`]));
     const lines = [text["text-underline-style"] && text["text-underline-style"] !== "none" && "underline", ((text["text-line-through-style"] && text["text-line-through-style"] !== "none") || (text["text-line-through-type"] && text["text-line-through-type"] !== "none")) && "line-through"].filter(Boolean);
-    if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
+    if (lines.length) css.push(`text-decoration:${lines.join(" ")}${/dot|dash/.exec(text["text-underline-style"] ?? "")?.[0].replace("dot", " dotted").replace("dash", " dashed") ?? ""}`);
     const [place, part] = (text["text-position"] ?? "").split(" ");
     // The place is a part of the size of the letters beside, and the CSS counts it in these smaller letters.
     if (place && place !== "0%") css.push(`vertical-align:${(place === "super" ? 33 : place === "sub" ? -14 : number(place)) / number(part ?? "58%")}em`, `font-size:${part ?? "58%"}`, "line-height:0");

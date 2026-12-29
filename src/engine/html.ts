@@ -304,8 +304,19 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
     return { x, y, width: Math.max(0, Math.min(one.x + one.width, two.x + two.width) - x), height: Math.max(0, Math.min(one.y + one.height, two.y + two.height) - y) };
   };
 
-  interface State { clip?: Round; opacity: number; lines: { line: string; color: Color }[] }
+  interface State { clip?: Round; opacity: number; lines: { line: string; style: string; color: Color }[] }
 
+
+  function drawLines(box: Box, baseline: number, size: number, state: State): void {
+    const height = Math.max(0.7, size / 16);
+    for (const { line, style, color: fill } of state.lines) {
+      const y = line === "underline" ? baseline + size * 0.1 : line === "overline" ? box.y : baseline - size * 0.28;
+      const long = style === "dotted" ? height : style === "dashed" ? 4 * height : box.width;
+      // Dots stand at the same places from a word to the next.
+      const step = long === box.width ? Infinity : style === "dotted" ? 2 * height : 6 * height;
+      for (let x = step === Infinity ? box.x : Math.ceil(box.x / step) * step; x < box.x + box.width; x += step) items.push({ kind: "box", x, y, width: Math.min(long, box.x + box.width - x), height, fill });
+    }
+  }
 
   const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   function readText(node: Text, state: State): void {
@@ -337,11 +348,7 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
       const space = !text.trim();
       if (!space && style.color[3] > 0) lines.push([box.y + 0.12 * box.height, box.y + 0.88 * box.height]);
       items.push({ kind: "text", ...box, text: space ? " " : change(text), baseline, style });
-      for (const { line, color: ink } of state.lines) {
-        const thick = Math.max(0.7, style.size / 16);
-        const y = line === "underline" ? baseline + style.size * 0.1 : line === "overline" ? box.y : baseline - style.size * 0.28;
-        items.push({ kind: "box", x: box.x, y, width: box.width, height: thick, fill: ink });
-      }
+      drawLines(box, baseline, style.size, state);
     };
     const putDown = (text: string, line: DOMRect): void => {
       const box = boxOf(new DOMRect(-line.bottom, line.left, line.height, line.width));
@@ -666,7 +673,8 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
       const radius = radiusOf(css, box);
       state.clip = through({ x: box.x + left, y: box.y + above, width: box.width - left - right, height: box.height - above - below, ...(radius && { radius: [Math.max(0, radius[0] - left), Math.max(0, radius[1] - above)] }) }, state.clip);
     }
-    if (css.textDecorationLine !== "none") state.lines = [...state.lines, ...css.textDecorationLine.split(" ").map((line) => ({ line, color: fade(color(css.textDecorationColor), state.opacity) }))];
+    if (css.textDecorationLine !== "none") state.lines = [...state.lines, ...css.textDecorationLine.split(" ").map((line) => ({ line, style: css.textDecorationStyle, color: fade(color(css.textDecorationColor), state.opacity) }))];
+    if (element.matches(".pdf-tab:empty, [data-pptx-tab-stop]") && css.writingMode === "horizontal-tb") drawLines(box, box.y + box.height, Number.parseFloat(css.fontSize), state); // a line to write on
     for (const child of element.childNodes) {
       if (child instanceof view.Text) readText(child, state);
       else if (child instanceof view.Element) visit(child, state);

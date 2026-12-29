@@ -52,6 +52,9 @@ const counted = (xml: string): string => xml.replace(/<(p:txBody|a:txBody)>[^]*?
 const asLarge = (xml: string): string => xml.replace(/<a:spAutoFit\s*(\/>|>\s*<\/a:spAutoFit>)/g, "<a:noAutofit/>")
   .replace(/<p:sp\b(?:(?!<\/?p:sp\b)[^])*<\/p:sp>/g, (shape) => (/<p:ph\b|<a:(no|norm)Autofit\b/.test(shape) ? shape : shape.replace(/<a:bodyPr\b([^>]*?)(\/?)>/, (_, looks: string, isEmpty: string) => `<a:bodyPr${looks}>${isEmpty ? "<a:noAutofit/></a:bodyPr>" : "<a:noAutofit/>"}`)));
 
+/** A shape lower or narrower than a pixel is a line for the library, that it does not fill: it takes a whole pixel. */
+const asThick = (xml: string): string => xml.replace(/<p:spPr\b(?:(?!<\/p:spPr>)[^])*<\/p:spPr>/g, (looks) => (/<\/a:xfrm>\s*<a:prstGeom prst="(line|\w*Connector\d)"/.test(looks) ? looks : looks.replace(/<a:ext\b[^>]*\/>/, (size) => size.replace(/\b(c[xy])="(\d{1,4})"/g, (whole, side: string, length: string) => (Number(length) > 0 && Number(length) < 9525 ? `${side}="9525"` : whole)))));
+
 /** A color that no slide has, for shapes that take the color of the page behind them. */
 const BEHIND = "FE01FD";
 const withPageColor = (xml: string): string => xml.replace(/(<p:sp )useBgFill="1"((?:(?!<\/?p:sp\b)[^])*?<\/a:(?:prst|cust)Geom>)/g, `$1$2<a:solidFill><a:srgbClr val="${BEHIND}"/></a:solidFill>`);
@@ -155,7 +158,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   gather(pack, parts, "ppt/presentation.xml", new Set());
   parts.presentation = withSize(parts.presentation);
   const asked = new Map<string, Asked>();
-  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(counted(xml))), asked));
+  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(asThick(counted(xml)))), asked));
   for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(xml)));
   for (const [name, xml] of parts.charts) parts.charts.set(name, xml.replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
   // Drawings of Windows become drawings that the browser knows.

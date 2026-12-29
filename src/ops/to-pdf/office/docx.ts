@@ -75,8 +75,9 @@ export function docx(file: InputFile): Flow {
     css.push(`font-weight:${isOn(props.get(complex && props.has("bCs") ? "bCs" : "b")) ? 700 : 400}`, `font-style:${isOn(props.get(complex && props.has("iCs") ? "iCs" : "i")) ? "italic" : "normal"}`);
     const color = props.get("color")?.own.val;
     if (color && color !== "auto") css.push(`color:#${color}`);
+    const line = props.get("u")?.own.val ?? "";
     const lines = [isOn(props.get("u")) && "underline", (isOn(props.get("strike")) || isOn(props.get("dstrike"))) && "line-through"].filter(Boolean);
-    if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
+    if (lines.length) css.push(`text-decoration:${lines.join(" ")}${/^dotted/.test(line) ? " dotted" : /dash/i.test(line) ? " dashed" : ""}`);
     const back = HIGHLIGHTS[props.get("highlight")?.own.val ?? ""] ?? shade(props.get("shd")?.own);
     if (back) css.push(`background:${back}`, ...(css.some((rule) => rule.startsWith("color:")) ? [] : [`color:${contrast(back)}`]));
     const place = props.get("vertAlign")?.own.val;

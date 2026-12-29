@@ -69,7 +69,7 @@ export function rtf(file: InputFile): Flow {
     if (text.b) css.push("font-weight:700");
     if (text.i) css.push("font-style:italic");
     const lines = [text.ul && "underline", (text.strike || text.striked) && "line-through"].filter(Boolean);
-    if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
+    if (lines.length) css.push(`text-decoration:${lines.join(" ")}${["", "", " dotted", " dashed"][text.ul ?? 0]}`);
     if (text.cf && colors[text.cf]) css.push(`color:${colors[text.cf]}`);
     const back = colors[text.highlight || text.chcbpat || text.cb || 0];
     if (back) css.push(`background:${back}`, ...(text.cf && colors[text.cf] ? [] : [`color:${contrast(back)}`]));
@@ -233,7 +233,9 @@ export function rtf(file: InputFile): Flow {
       case "sect": endSection(); break;
       case "page": { const target = current(); if (target.line) target.html += endParagraph(); target.break = true; break; }
       case "ulnone": text.ul = 0; break;
-      case "uld": case "uldb": case "ulw": case "ulth": case "uldash": case "ulwave": text.ul = on; break;
+      case "uldb": case "ulw": case "ulth": case "ulwave": text.ul = on; break;
+      case "uld": text.ul = 2 * on; break;
+      case "uldash": text.ul = 3 * on; break;
       case "nosupersub": text.super = text.sub = 0; break;
       case "chpgn": write(PAGE); break;
       case "chftn": write(String(footnotes.length + 1)); break;
