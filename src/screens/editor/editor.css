@@ -114,6 +114,7 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .sign-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
   .sign-dialog > * { flex: none; }
   .dialog-body { flex: 0 1 auto; min-height: 0; display: grid; grid-auto-rows: max-content; gap: 14px; margin: -6px; padding: 6px; overflow-y: auto; }
+  .sign-dialog header { gap: 12px; }
   .sign-dialog::backdrop { background: #0007; }
   .tabs { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--wash); }
   .tabs button { flex: 1; min-height: 44px; border: 0; border-radius: 8px; background: none; cursor: pointer; }
@@ -126,11 +127,11 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .hands [aria-pressed="true"] { border-color: var(--accent); outline: 1px solid var(--accent); }
   .from-picture { display: grid; justify-items: center; gap: 10px; }
   .from-picture img { max-width: 100%; max-height: 140px; background: #fff; border-radius: 12px; }
-  .signatures { display: flex; gap: 8px; overflow-x: auto; }
-  .signatures li { flex: none; display: flex; align-items: center; }
-  .signature { min-width: 150px; height: 64px; padding: 6px; display: grid; place-items: center; border: 1px solid var(--field); border-radius: 12px; background: #fff; overflow: hidden; white-space: nowrap; cursor: pointer; }
+  .signatures { display: grid; gap: 8px; }
+  .signatures li { display: flex; align-items: center; gap: 4px; }
+  .signature { flex: 1; min-width: 0; height: 96px; padding: 6px; display: grid; place-items: center; border: 1px solid var(--field); border-radius: 12px; background: #fff; overflow: hidden; white-space: nowrap; cursor: pointer; }
   .signature:hover { border-color: var(--accent); }
-  .signature :is(svg, img) { width: 138px; height: 100%; object-fit: contain; }
+  .signature :is(svg, img) { width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 
   .redact-review .places { flex: 0 1 auto; display: flex; flex-direction: column; border-block: 1px solid var(--line); }
   .redact-review .places:has(li:nth-child(3)) { min-height: 120px; }
@@ -231,6 +232,9 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
 @media (min-width: 761px) and (max-width: 1099px) { .editor-shell .option-bar.for-text { flex-wrap: nowrap; gap: 6px 8px; .end { padding-left: 8px; } } }
 @media (max-width: 1099px) { .editor-shell .thumbs { display: none; } }
 
+@media (max-width: 760px) { .editor-shell { --shown: 8; } }
+@media (max-width: 519px) { .editor-shell { --shown: 6; } }
+@media (max-width: 379px) { .editor-shell { --shown: 5; } }
 @media (max-width: 760px) {
   .editor-shell {
     --cut: linear-gradient(to right, #000 calc(100% - 28px), transparent);
@@ -238,12 +242,17 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
     .editor-top .zoom, .editor-top .wide { display: none; }
     .editor-top .button { padding: 8px 14px; }
     .tool-bar { order: 3; gap: 0; padding: 4px 6px; padding-bottom: max(4px, env(safe-area-inset-bottom)); border: 0; border-top: 1px solid var(--line); background: var(--paper); }
-    .tool-strip { flex: 1; min-width: 0; display: flex; overflow-x: auto; padding-right: 28px; scroll-padding-right: 28px; scrollbar-width: none; mask-image: var(--cut); }
-    .tool-button { flex: none; min-width: 54px; padding: 6px 3px; font-size: 0.75rem; }
+    .tool-strip { flex: 1; min-width: 0; display: flex; overflow-x: auto; scrollbar-width: none; scroll-snap-type: x mandatory;
+      /* A shadow at an edge that has more tools behind it. */
+      background: linear-gradient(to right, var(--paper) 30%, transparent) left / 30px 100% local, linear-gradient(to left, var(--paper) 30%, transparent) right / 30px 100% local, linear-gradient(to right, #0f142026, transparent) left / 10px 100%, linear-gradient(to left, #0f142026, transparent) right / 10px 100%; background-repeat: no-repeat; }
+    .tool-button { flex: none; min-width: 54px; padding: 6px 0; font-size: 0.75rem; }
+    /* A whole number of tools in sight, never the half of a word. */
+    .tool-strip .tool-button { flex: 0 0 calc(100% / var(--shown)); min-width: 0; scroll-snap-align: start; }
     .option-bar { order: 2; flex-wrap: nowrap; justify-content: flex-start; gap: 4px 8px; overflow-x: auto; min-height: 54px; padding-right: 28px; border: 0; border-top: 1px solid var(--line); scrollbar-width: none; mask-image: var(--cut); }
     .option-bar > * { flex: none; }
     .option-bar > .hint { flex: 0 1 auto; min-width: min(100%, 300px); }
     .option-bar > .style + .hint { min-width: 0; line-height: 1.25; }
+    .option-bar > .choices-row + .action + .hint { display: none; } /* it has no room there, and the page of the tool says it */
     .option-bar .size input { width: 52px; }
     .option-bar:has(.scan-hint) { flex-wrap: wrap; padding: 8px 12px; mask-image: none; }
     .option-bar > .scan-hint { flex: 1 0 100%; }

@@ -264,6 +264,16 @@ for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`
   if (way === "Picture") expect(objects(after, "picture")).toHaveLength(1);
   expect(Array.from({ length: 40 }, (_, index) => row(580 + index)).some((line) => line.some((value) => value < 120))).toBe(true);
   expect(await page.evaluate(() => JSON.parse(localStorage.getItem("signatures")!).length)).toBe(1);
+
+  // The next time, it is offered first, and another one is one press away.
+  await open(page, "/sign-pdf", sample("macos"));
+  await expect(dialog.getByRole("heading", { name: "Your saved signature" })).toBeVisible();
+  await dialog.getByRole("button", { name: "New signature" }).click();
+  await expect(dialog.getByRole("tab", { name: "Draw" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("navigation", { name: "Tools" }).getByRole("button", { name: "Sign", exact: true }).click();
+  await dialog.getByRole("button", { name: "Use signature 1" }).click();
+  await expect(dialog).toHaveCount(0);
 });
 
 test("a signature goes to the second page, and an object dragged to an edge to the page before", async ({ page, isMobile }) => {

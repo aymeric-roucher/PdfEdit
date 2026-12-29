@@ -1,4 +1,4 @@
-import { Trash2, Upload, X } from "lucide-react";
+import { Plus, Trash2, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { extentOf, smooth, type InkObject, type TextBlock } from "../../engine/edit-types";
 import { frameOf } from "./objects";
@@ -43,9 +43,10 @@ async function withoutPaper(file: Blob): Promise<string> {
 
 export function SignDialog({ editor }: { editor: Editor }) {
   const dialog = useRef<HTMLDialogElement>(null), pad = useRef<SVGSVGElement>(null), file = useRef<HTMLInputElement>(null);
-  const [way, setWay] = useState<"draw" | "type" | "picture">("draw"), [saved, setSaved] = useState(kept), [keep, setKeep] = useState(false);
+  const [way, setWay] = useState<"draw" | "type" | "picture">("draw"), [saved, setSaved] = useState(kept), [keep, setKeep] = useState(false), [fresh, setFresh] = useState(false), isNew = fresh || !saved.length;
   const [strokes, setStrokes] = useState<[number, number][][]>([]), [color, setColor] = useState<string>(INKS[0][0]), [text, setText] = useState(""), [font, setFont] = useState<string>(HANDS[0][0]), [picture, setPicture] = useState(""), [problem, setProblem] = useState("");
   useEffect(() => { dialog.current!.showModal(); }, []);
+  useEffect(() => { if (fresh) dialog.current!.querySelector<HTMLElement>("[role=tab]")!.focus(); }, [fresh]);
   useEffect(() => { if (way === "type") for (const [hand] of HANDS) void editor.fonts.load(`site:${hand}-Regular`).then(() => editor.notify()); }, [way]);
   const store = (list: Saved[]) => { setSaved(list); if (list.length) localStorage.setItem(KEY, JSON.stringify(list)); else localStorage.removeItem(KEY); };
 
@@ -86,9 +87,9 @@ export function SignDialog({ editor }: { editor: Editor }) {
   const inks = <span className="colors" role="group" aria-label="Ink">{INKS.map(([ink, name]) => <button key={ink} type="button" className="swatch" aria-label={name} aria-pressed={color === ink} style={{ "--swatch": ink } as React.CSSProperties} onClick={() => setColor(ink)} />)}</span>;
   return (
     <dialog ref={dialog} className="sign-dialog" aria-label="Your signature" onClose={() => { editor.signing = null; editor.set({ panel: "", ...(editor.tool === "sign" ? { tool: editor.after } : {}) }); }}>
-      <header><h2>Your signature or initials</h2><button type="button" className="icon" aria-label="Close" onClick={() => dialog.current!.close()}><X aria-hidden /></button></header>
+      <header><h2>{isNew ? "Your signature or initials" : `Your saved signature${saved.length > 1 ? "s" : ""}`}</h2><button type="button" className="icon" aria-label="Close" onClick={() => dialog.current!.close()}><X aria-hidden /></button></header>
       <div className="dialog-body">
-        {saved.length > 0 && (
+        {!isNew && (
           <ul className="signatures" aria-label="Kept on this device">
             {saved.map((signature, index) => (
               <li key={index}>
@@ -100,20 +101,20 @@ export function SignDialog({ editor }: { editor: Editor }) {
             ))}
           </ul>
         )}
-        <div className="tabs" role="tablist">{([["draw", "Draw"], ["type", "Type"], ["picture", "Picture"]] as const).map(([name, label]) => <button key={name} type="button" role="tab" aria-selected={way === name} onClick={() => setWay(name)}>{label}</button>)}</div>
-        {way === "draw" && (
+        {isNew && <div className="tabs" role="tablist">{([["draw", "Draw"], ["type", "Type"], ["picture", "Picture"]] as const).map(([name, label]) => <button key={name} type="button" role="tab" aria-selected={way === name} onClick={() => setWay(name)}>{label}</button>)}</div>}
+        {isNew && way === "draw" && (
           <>
             <svg ref={pad} className="pad" viewBox="0 0 400 160" onPointerDown={start} data-testid="signature-pad"><path d="M30 125H370" className="rule" /><path d={pathOf(strokes)} fill="none" stroke={color} strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" /></svg>
             <div className="row">{inks}<button type="button" className="button quiet" disabled={!strokes.length} onClick={() => setStrokes([])}>Clear</button></div>
           </>
         )}
-        {way === "type" && (
+        {isNew && way === "type" && (
           <>
             <div className="row"><input type="text" autoFocus aria-label="Your name" placeholder="Your name" value={text} onChange={(event) => setText(event.target.value)} />{inks}</div>
             <div className="hands">{HANDS.map(([hand, name]) => <button key={hand} type="button" aria-label={name} aria-pressed={font === hand} onClick={() => setFont(hand)} style={{ fontFamily: `"${editor.fonts.css(`site:${hand}-Regular`)}"`, color }}>{text || "Your name"}</button>)}</div>
           </>
         )}
-        {way === "picture" && (
+        {isNew && way === "picture" && (
           <div className="from-picture">
             {picture && <img src={picture} alt="Your signature" />}
             <button type="button" className="button" onClick={() => file.current!.click()}><Upload aria-hidden /> {picture ? "Another picture" : "Choose a photo of your signature"}</button>
@@ -122,9 +123,9 @@ export function SignDialog({ editor }: { editor: Editor }) {
             <input ref={file} type="file" hidden accept="image/*" data-testid="signature-input" onChange={async (event) => { const [chosen] = event.target.files!; event.target.value = ""; if (!chosen) return; const cut = await withoutPaper(chosen); setPicture(cut); setProblem(cut ? "" : "This picture is all white: no signature was found in it."); }} />
           </div>
         )}
-        <label className="ticked"><input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} /> Keep it on this device for next time</label>
+        {isNew && <label className="ticked"><input type="checkbox" checked={keep} onChange={(event) => setKeep(event.target.checked)} /> Keep it on this device for next time</label>}
       </div>
-      <button type="button" className="button primary large" disabled={!made} onClick={() => { if (keep) store([...saved, made!]); void use(made!); }}>Place it on the page</button>
+      {!isNew ? <button type="button" className="button large" onClick={() => setFresh(true)}><Plus aria-hidden /> New signature</button> : <button type="button" className="button primary large" disabled={!made} onClick={() => { if (keep) store([...saved, made!]); void use(made!); }}>Place it on the page</button>}
     </dialog>
   );
 }
