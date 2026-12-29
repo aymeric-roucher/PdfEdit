@@ -2,7 +2,7 @@ import { paragraphsOf, plain, tablesOf, type Paragraph, type Run, type Table } f
 import { rename } from "../../engine/pdf";
 import { UserError, type Op } from "../../types";
 import { writeCsv } from "../csv";
-import { cellText, documentOp, encode, flowOf, isCode, readText, sayMissing, unboxed, withoutLines } from "./shared";
+import { cellText, documentOp, dropPictures, encode, flowOf, isCode, readText, sayMissing, unboxed, withoutLines, wordsOf } from "./shared";
 
 /** The rows of a table. The places that a merged cell covers are empty. */
 function gridOf(table: Table, write: (cell: Table["cells"][number]) => string): string[][] {
@@ -23,7 +23,7 @@ export const text = documentOp({ extension: "txt", type: "text/plain", pictures:
   for (const block of unboxed(flowOf(layout.pages, file, notes))) {
     if (block.kind === "paragraph") add(block.list ? `${indent(block)}${block.list.marker} ${withoutLines(block)}` : withoutLines(block), !!block.list);
     if (block.kind === "picture" && block.words) add(block.words);
-    if (block.kind === "table") add(gridOf(block, (cell) => cellText(cell).replace(/\s*\n\s*/g, " ")).map((row) => row.join("\t")).join("\n"));
+    if (block.kind === "table") add(gridOf(block, (cell) => `${wordsOf(cell)} ${cellText(cell)}`.trim().replace(/\s*\n\s*/g, " ")).map((row) => row.join("\t")).join("\n"));
   }
   return encode(`${written}\n`);
 });
@@ -63,7 +63,7 @@ export const markdown = documentOp({ extension: "md", type: "text/markdown", pic
     if (block.kind === "separator") parts.push("\n---\n");
     if (block.kind === "picture" && block.words) parts.push(`\n${escapeMarkdown(block.words)}\n`);
     if (block.kind === "table") {
-      const rows = gridOf(block, (cell) => paragraphsOf(cell.blocks).map((paragraph) => (paragraph.list ? `${escapeMarkdown(paragraph.list.marker)} ` : "") + inline(paragraph.runs, { bold: cell.row > 0 })).join("<br>").replace(/\s*\n\s*/g, "<br>"));
+      const rows = gridOf(block, (cell) => [...[wordsOf(cell)].filter(Boolean).map(escapeMarkdown), ...paragraphsOf(cell.blocks).map((paragraph) => (paragraph.list ? `${escapeMarkdown(paragraph.list.marker)} ` : "") + inline(paragraph.runs, { bold: cell.row > 0 }))].join("<br>").replace(/\s*\n\s*/g, "<br>"));
       const line = (cells: string[]): string => `| ${cells.join(" | ")} |`;
       const right = block.columns.slice(1).map((_, column) => block.cells.some((cell) => cell.row > 0 && cell.column === column) && block.cells.every((cell) => cell.row === 0 || cell.column !== column || paragraphsOf(cell.blocks).every((paragraph) => paragraph.align === "right")));
       parts.push(`\n${[line(rows[0]!), line(right.map((is) => (is ? "---:" : "---"))), ...rows.slice(1).map(line)].join("\n")}\n`);
@@ -96,6 +96,7 @@ export const csv: Op = async (files, options, { progress }) => {
     const flow = flowOf(layout.pages, file, notes), tables = tablesOf(flow);
     if (!tables.length) throw new UserError(`No table was found in ${file.name}. Use "PDF to text" to get its text.`);
     sayMissing(layout, file, notes, { margins: true, words: true });
+    dropPictures(tables);
     const written = new Set(tables.flatMap((table) => paragraphsOf([table])));
     if (paragraphsOf(flow).some((paragraph) => !written.has(paragraph))) notes.push(`${file.name}: only the tables are in the result. "PDF to Excel" and "PDF to text" also keep the texts around them.`);
     for (const [number, table] of tables.entries()) {

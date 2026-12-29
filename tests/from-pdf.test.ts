@@ -773,7 +773,8 @@ test.each<[what: string, drawn: string[], paragraphs: string[]]>([
   ["boxes to tick are signs, and lines to write on are tabs", ["0.5 w", write(60, 700, "Name"), "95 698 m 250 698 l S", write(256, 700, "Town"), "290 698 m 500 698 l S", write(292, 700, "Lyon"), "60 670 8 8 re S", write(72, 671, "Car"), "100 670 8 8 re S", write(101.5, 671, "x"), write(112, 671, "Van")], ["Name\t\t\tTown\tLyon\t", "☐ Car\t☒ Van"]],
   ["gaps to fill in are in their sentence, beside the marks of each question", ["0.5 w", ...["Tick the right answer.", "Label the drawing.", "Fill the gaps."].flatMap((title, row) => [write(60, 740 - 20 * row, title), write(490, 740 - 20 * row, "\\(2 marks\\)")]),
     write(75, 684, "Water enters the root by"), "187 682 m 262 682 l S", write(262, 684, ". It rises through the"), "355 682 m 430 682 l S", write(433, 684, "and leaves by a pore")],
-    ["Tick the right answer.", "(2 marks)", "Label the drawing.", "(2 marks)", "Fill the gaps.", "(2 marks)", "Water enters the root by \t. It rises through the \t and leaves by a pore"]],
+    ["Tick the right answer.\t(2 marks)", "Label the drawing.\t(2 marks)", "Fill the gaps.\t(2 marks)", "Water enters the root by \t. It rises through the \t and leaves by a pore"]],
+  ["a title in the middle of the page is below the line above it, and not beside it", [write(60, 740, "Biology, year 10"), write(60, 726, "room 4"), write(400, 740, "Name: Lea"), "0 g BT /F 14 Tf 234 710 Td (Test 3: the living cell) Tj ET", write(60, 680, "Time: 45 minutes"), write(471, 680, "Marks: 30")], ["Biology, year 10\tName: Lea", "room 4", "Test 3: the living cell", "Time: 45 minutes\tMarks: 30"]],
   ["letters far apart are words", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`, write(60, 670, "Eight years in transport")], ["DATA ANALYST", "Eight years in transport"]],
   ["hours and addresses keep their lines", ["April to June: 10:00 to 17:00", "July and August: 9:30 to 20:00", "September: 10:00 to 17:00"].map((text, row) => write(60, 700 - 12 * row, text)).concat(["+420 601 222 333", "lena@novak.example", "Brno, Czechia"].map((text, row) => write(60, 640 - 12 * row, text))), ["April to June: 10:00 to 17:00\nJuly and August: 9:30 to 20:00\nSeptember: 10:00 to 17:00", "+420 601 222 333\nlena@novak.example\nBrno, Czechia"]],
   ["small squares between a name and its price are a dotted line", ["Lasagne", "Risotto"].flatMap((name, row) => [write(60, 700 - 30 * row, name), ...Array.from({ length: 90 }, (_, dot) => `${110 + 2 * dot} ${700 - 30 * row} 0.8 0.8 re f`), write(292, 700 - 30 * row, `1${row}.50`)]), ["Lasagne\t\t10.50", "Risotto\t\t11.50"]],
@@ -794,12 +795,14 @@ const ROW = (y: number, widths: number[]): string => `0.6 0.8 0.7 rg ${widths.ma
 test.each<[what: string, drawn: string[], tables: [frame: boolean, cells: number][], pictures: number]>([
   ["a title across a table is one of its rows", [ROW(700, [150, 100]), ROW(652, [250]), ...["Plant", "Rose", "Olive", "", "Soil", "Bark"].flatMap((name, row) => (name ? [write(64, 700 - 16 * row, name), write(214, 700 - 16 * row, row ? `${row}.50` : "Price")] : [write(64, 652, "For the garden")]))], [[false, 12]], 0],
   ["an outline of short lines is a frame", ["2 w", ...[600, 640].flatMap((y) => Array.from({ length: 26 }, (_, dash) => `${60 + 8 * dash} ${y} m ${65 + 8 * dash} ${y} l S`)), ...[60, 265].flatMap((x) => Array.from({ length: 5 }, (_, dash) => `${x} ${600 + 8.75 * dash} m ${x} ${605 + 8.75 * dash} l S`)), write(75, 616, "On Saturdays, 10 % off")], [[true, 1]], 0],
+  ["pictures whose lines go on in those of a table are its first column, and the word beside a drawing in a small box is in its picture", ["0.8 G 0.5 w", ...["Walking boots", "Wool socks", "Laces"].flatMap((name, row) => [
+    `60 ${660 - 40 * row} 46 30 re S 0.2 0.6 0.4 rg 64 ${670 - 40 * row} m 70 ${682 - 40 * row} l 76 ${670 - 40 * row} l h f 0 g BT /F 8 Tf 79 ${672 - 40 * row} Td (SHOP) Tj ET`, write(124, 680 - 40 * row, name), write(480, 680 - 40 * row, ["89.90", "17.40", "4.50"][row]!), `56 ${655 - 40 * row} m 118 ${655 - 40 * row} l S 118 ${655 - 40 * row} m 520 ${655 - 40 * row} l S`])], [[false, 9]], 3],
   ["a text on a round badge stays a text", ["0.7 0.5 0.2 rg 100 600 m 100 640 160 640 160 600 c 160 560 100 560 100 600 c f", write(118, 597, "2026"), write(60, 500, "The guild gives this paper to those who finish the course.")], [], 0],
 ])("%s", (_, drawn, tables, pictures) => {
   const [page] = readDocument(openPdf(drawnPages(drawn))).pages;
   expect(page!.blocks.flatMap((block) => (block.kind === "table" ? [[block.frame, block.cells.length]] : []))).toEqual(tables);
   expect(picturesOf(page!.blocks)).toHaveLength(pictures);
-  expect(paragraphsOf(page!.blocks).map(plain)).toEqual(Array.from(drawn.join().matchAll(/\(([^()]*)\) Tj/g), ([, text]) => text));
+  expect(paragraphsOf(page!.blocks).map(plain)).toEqual(Array.from(drawn.join().matchAll(/\(([^()]*)\) Tj/g), ([, text]) => text).filter((text) => text !== "SHOP"));
 });
 
 test.each<[what: string, drawn: string, panels: object[], rules: number[][]]>([

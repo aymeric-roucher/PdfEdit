@@ -19,6 +19,7 @@ export const documentOp = ({ extension, type, pictures = true, flowing = false, 
     for (const [index, file] of files.entries()) {
       const layout = readText(file, pictures, (fraction) => progress((index + 0.9 * fraction) / files.length), notes);
       sayMissing(layout, file, notes, { margins: flowing, words: !words, turned: drawsTurned });
+      if (!pictures && !words) dropPictures(layout.pages.flatMap((page) => tablesOf(page.blocks)));
       made.push({ name: rename(file.name, "", extension), bytes: await make(layout, options, file, notes), type });
       progress((index + 1) / files.length);
     }
@@ -82,6 +83,19 @@ export const picturesOf = (blocks: Block[]): Picture[] => blocks.flatMap((block)
   if (block.kind === "table") return block.cells.flatMap((cell) => picturesOf(cell.blocks));
   return block.kind === "columns" ? block.columns.flatMap((column) => picturesOf(column.blocks)) : [];
 });
+
+/** A first column with only pictures says nothing in a table of texts. */
+export function dropPictures(tables: Table[]): void {
+  for (const table of tables) {
+    const own = table.cells.filter((cell) => cell.column === 0);
+    if (own.some((cell) => cell.columnSpan > 1 || cell.blocks.some((block) => block.kind !== "picture")) || !own.some((cell) => cell.blocks.length)) continue;
+    table.columns.shift();
+    table.cells = table.cells.filter((cell) => cell.column > 0).map((cell) => ({ ...cell, column: cell.column - 1 }));
+  }
+}
+
+/** The words of the pictures of a cell, for a format that has them in its text. */
+export const wordsOf = (cell: Table["cells"][number]): string => picturesOf(cell.blocks).flatMap((picture) => picture.words ?? []).join(" ");
 
 export function readText(file: InputFile, pictures: boolean, progress: (fraction: number) => void, notes: string[]): DocumentLayout {
   const document = openPdf(file.bytes);
@@ -242,8 +256,12 @@ export const unboxed = (blocks: Block[]): Exclude<Block, Columns>[] => blocks.fl
   return block.kind === "table" && block.frame ? block.cells.flatMap((cell) => unboxed(cell.blocks)) : [block];
 });
 
-/** The text of a paragraph without the lines to write on, that are tabs with a line under them. */
-export const withoutLines = ({ runs }: Paragraph): string => plain({ runs: runs.map((run) => (run.style.underline ? { ...run, text: run.text.replaceAll("\t", "") } : run)) });
+/** The text of a paragraph without the lines to write on, that are tabs with a line under them. A gap in a sentence is still shown, and dots to a page or a price are a tab. */
+export const withoutLines = ({ runs }: Paragraph): string => {
+  const [GAP, DOTS] = ["\ufdd0", "\ufdd1"];
+  const text = plain({ runs: runs.map(({ text, style }) => ({ style, text: style.underline ? text.replaceAll("\t", style.underline === "dotted" ? DOTS : GAP) : text })) });
+  return text.replace(/ ?\ufdd1(?=\S)/g, "\t").replace(/\ufdd0(?= ?[^\s\ufdd0])/g, "____").replace(/ ?[\ufdd0\ufdd1]/g, "");
+};
 
 export const isCode = (paragraph: Paragraph): boolean => paragraph.runs.every((run) => run.style.mono || !run.text.trim());
 
