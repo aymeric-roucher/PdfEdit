@@ -76,7 +76,7 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
 
 function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; file: OpenFile; away: boolean; onClose: () => void; onSaved: (result: Result) => void }) {
   const version = useSyncExternalStore(editor.subscribe, () => editor.version);
-  const shell = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), anchor = useRef<{ x: number; y: number; from: number } | null>(null);
+  const shell = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), anchor = useRef<{ x: number; y: number; sheet: Element; across: number; down: number } | null>(null), pageBox = useRef<HTMLInputElement>(null);
   const [near, setNear] = useState<Set<number>>(new Set([0])), [saving, setSaving] = useState(false), [problem, setProblem] = useState(""), [traces, setTraces] = useState<Trace[] | null>(null);
   const { sizes, zoom, count, message } = editor, changed = count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "", open = editor.object(editor.selected ?? editor.typing);
 
@@ -204,6 +204,8 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     return () => observer.disconnect();
   }, [editor]);
 
+  const tellPage = () => { if (pageBox.current) pageBox.current.value = String(editor.page + 1); };
+  useEffect(() => { if (document.activeElement !== pageBox.current) tellPage(); }, [editor.page]); // not under the fingers of who writes 12, which goes by page 1
   useEffect(() => { shell.current!.querySelector(".thumbs [aria-current]")?.scrollIntoView({ block: "nearest" }); }, [editor.page]);
 
   /** In a very small window the bars scroll away: the name and Save come back when one goes up. Elsewhere there is nothing to scroll. */
@@ -212,16 +214,16 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
 
   /** Change the size of the pages around a point of the screen, which stays in place. */
   function zoomTo(next: number, x?: number, y?: number): void {
-    const { left, top, clientWidth, clientHeight } = Object.assign(scroller.current!.getBoundingClientRect(), { clientWidth: scroller.current!.clientWidth, clientHeight: scroller.current!.clientHeight });
-    anchor.current = { x: (x ?? left + clientWidth / 2) - left, y: (y ?? top + clientHeight / 2) - top, from: editor.zoom };
+    const view = scroller.current!, sheets = [...view.querySelectorAll(".sheet")], { left, top } = view.getBoundingClientRect(), at = { x: x ?? left + view.clientWidth / 2, y: y ?? top + view.clientHeight / 2 };
+    const sheet = sheets.find((each) => each.getBoundingClientRect().bottom > at.y) ?? sheets.at(-1)!, from = sheet.getBoundingClientRect();
+    anchor.current = { ...at, sheet, across: (at.x - from.left) / editor.zoom, down: (at.y - from.top) / editor.zoom };
     editor.set({ zoom: Math.min(6, Math.max(0.2, next)) });
   }
   useLayoutEffect(() => {
     if (!anchor.current) return;
-    const { x, y, from } = anchor.current, ratio = zoom / from, view = scroller.current!;
+    const { x, y, sheet, across, down } = anchor.current, { left, top } = sheet.getBoundingClientRect();
     anchor.current = null;
-    view.scrollLeft = (view.scrollLeft + x) * ratio - x;
-    view.scrollTop = (view.scrollTop + y) * ratio - y;
+    scroller.current!.scrollBy(left + across * zoom - x, top + down * zoom - y);
   }, [zoom]);
 
   useEffect(() => {
@@ -407,12 +409,12 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
         {sizes.length > 1 && <nav className="thumbs" aria-label="Pages" onKeyDown={turn}>{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} tabIndex={page === editor.page ? 0 : -1} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label={`Small picture of page ${page + 1}`} /></span>{page + 1}</button>)}</nav>}
         <div ref={scroller} className="sheets" tabIndex={-1} role="region" aria-label={`Pages of ${editor.name}`}
           onFocus={({ target }) => { const sheet = target.closest<HTMLElement>(".sheet"); if (sheet) prepare(Number(sheet.dataset.page)); } /* it may have just been told to go away, as too far */}>
-          {sizes.map((_, page) => <div key={page} className="sheet-place"><PageView editor={editor} page={page} near={near.has(page)} version={near.has(page) ? version : 0} />{found?.page === page && <div className="found-box" style={{ left: found.box.x * zoom, top: found.box.y * zoom, width: found.box.w * zoom, height: found.box.h * zoom }} />}</div>)}
+          {sizes.map((_, page) => <div key={page} className="sheet-place"><PageView editor={editor} page={page} near={near.has(page)} zoom={zoom} version={near.has(page) ? version : 0} />{found?.page === page && <div className="found-box" style={{ left: found.box.x * zoom, top: found.box.y * zoom, width: found.box.w * zoom, height: found.box.h * zoom }} />}</div>)}
         </div>
         {(editor.panel === "find" || editor.panel === "redact-find") && <FindPanel key={editor.panel} editor={editor} redacting={editor.panel === "redact-find"} />}
         <KeyHint editor={editor} isQuiet={saving || away} />
       </div>
-      {sizes.length > 1 && <label className="page-number">Page <input key={editor.page} type="number" min={1} max={sizes.length} defaultValue={editor.page + 1} aria-label="Go to page" onChange={(event) => { const page = Number(event.target.value) - 1; if (sizes[page]) goTo(page); }} /> of {sizes.length}</label>}
+      {sizes.length > 1 && <label className="page-number">Page <input ref={pageBox} type="number" min={1} max={sizes.length} defaultValue={1} aria-label="Go to page" onBlur={tellPage} onChange={(event) => { const page = Number(event.target.value) - 1; if (sizes[page]) goTo(page); }} /> of {sizes.length}</label>}
       {(message || problem) && <p className={`editor-message ${problem ? "error" : ""}`}><span>{problem || message}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.set({ message: "" }); }}><X aria-hidden /></button></p>}
       {traces && <RedactReview traces={traces} onClose={() => setTraces(null)} onSave={(chosen) => void save(chosen)} />}
       {editor.panel === "sign" && <SignDialog editor={editor} />}

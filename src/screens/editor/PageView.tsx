@@ -322,7 +322,7 @@ function inOrder(inputs: (readonly [string, EditorObject])[], stops: (readonly [
 
 type Draft = { object: EditorObject; text?: string } | null;
 
-export const PageView = memo(function PageView({ editor, page, near }: { editor: Editor; page: number; near: boolean; version: number }) {
+export const PageView = memo(function PageView({ editor, page, near, zoom }: { editor: Editor; page: number; near: boolean; zoom: number; version: number }) {
   const { width, height } = editor.sizes[page]!, sheet = useRef<HTMLDivElement>(null);
   const [shown, setShown] = useState<Hidden>({ objects: [], lines: {} }), [draft, setDraft] = useState<Draft>(null), [ready, setReady] = useState(false);
   const { tool } = editor;
@@ -434,7 +434,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   const selected = editor.selected?.page === page ? editor.selected : null, chosen = selected && editor.object(selected);
   const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link", isScan = ready && editor.isScan(page); // a click on a scan does not take the whole page
   return (
-    <div ref={sheet} className={`sheet tool-${tool} ${isDrawing(tool) ? "drawing" : ""}`} data-page={page} style={{ width: width * editor.zoom, height: height * editor.zoom, "--pt": `${editor.zoom}px` } as React.CSSProperties}
+    <div ref={sheet} className={`sheet tool-${tool} ${isDrawing(tool) ? "drawing" : ""}`} data-page={page} style={{ width: width * zoom, height: height * zoom, "--pt": `${zoom}px` } as React.CSSProperties}
       onPointerDownCapture={(event) => { isTaken.current = tool !== "place" && Boolean(document.activeElement?.matches(".field-box:is(input, textarea)") || (event.target as Element).closest("[data-id]")); }} onPointerDown={start} onClick={click}
       onPointerMove={isPlacing ? (event) => setDraft({ object: editor.pending!(...point(event), page) }) : undefined} onPointerLeave={isPlacing ? () => setDraft(null) : undefined}>
       {near && <Raster editor={editor} page={page} hidden={editor.hidden(page)} onShown={setShown} />}

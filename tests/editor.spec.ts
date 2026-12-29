@@ -435,6 +435,37 @@ for (const covered of ["", "something"]) test(`a text of the PDF goes to the nex
   } else expect([count(after, 0), count(after, 1)]).toEqual([0, 1]);
 });
 
+for (const [way, isTurned] of [["the pictures", false], ["the number", false], ["the number", true]] as const) test(`one goes to a page at once with ${way}${isTurned ? ", after the screen turned and the pages grew" : ""}`, async ({ page, isMobile }) => {
+  test.skip(isMobile && !isTurned); // a narrow phone has neither
+  await open(page, "/edit-pdf", readFileSync("tests/fixtures/report.pdf"));
+  if (isTurned) {
+    await page.setViewportSize({ width: 915, height: 600 });
+    await page.getByRole("button", { name: "Zoom in" }).click();
+  }
+  for (const number of [3, 1, 2]) {
+    if (way === "the pictures") await page.getByRole("button", { name: `Go to page ${number}`, exact: true }).click();
+    else await page.getByLabel("Go to page", { exact: true }).fill(String(number));
+    const above = async () => (await page.locator(`.sheet[data-page='${number - 1}']`).boundingBox())!.y - (await page.locator(".sheets").boundingBox())!.y;
+    await page.waitForTimeout(600);
+    expect(Math.abs((await above()) - 12), `page ${number}`).toBeLessThan(2);
+  }
+});
+
+test("a number of two digits can be written to go to a page, and the place that is looked at stays when the pages grow", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const pdf = new mupdf.PDFDocument();
+  for (let index = 0; index < 14; index++) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, pdf.newDictionary(), `0 0 1 rg 50 50 ${20 * index + 20} 20 re f`));
+  await open(page, "/edit-pdf", Buffer.from(savePdf(pdf)));
+  await page.getByLabel("Go to page", { exact: true }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("12", { delay: 150 });
+  const sheet = page.locator(".sheet[data-page='11']"), top = async () => (await sheet.boundingBox())!.y - (await page.locator(".sheets").boundingBox())!.y;
+  await expect.poll(async () => Math.abs((await top()) - 12)).toBeLessThan(2);
+  const middle = (await page.locator(".sheets").boundingBox())!.height / 2, share = async () => (middle - (await top())) / (await sheet.boundingBox())!.height, before = await share();
+  for (let times = 0; times < 3; times++) await page.getByRole("button", { name: "Zoom in" }).click();
+  expect(Math.abs((await share()) - before)).toBeLessThan(0.01);
+});
+
 test("undo takes a new text away with its first words", async ({ page }) => {
   const sheet = await open(page, "/edit-pdf", sample("macos"));
   await choose(page, "Text");

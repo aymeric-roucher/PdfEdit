@@ -36,7 +36,7 @@ export function SidePage({ file, page, onPage, onClose, marks = [], editor }: Si
       <div className="row"><Pager page={shown} count={file.pages.length} onPage={onPage} /><button type="button" className="icon close" aria-label="Close the page" onClick={onClose}><X /></button></div>
       <div className="side-stage" ref={stage}>
         {width > 0 && (editor
-          ? <div className="edited"><PageView key={shown} editor={editor} page={shown} near version={editor.version} />{drawn}</div>
+          ? <div className="edited"><PageView key={shown} editor={editor} page={shown} near zoom={editor.zoom} version={editor.version} />{drawn}</div>
           : <LivePage key={shown} pdf={file.key} page={shown} size={size} width={width} label={`Page ${shown + 1}`}>{drawn}</LivePage>)}
       </div>
     </aside>
