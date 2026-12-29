@@ -35,6 +35,7 @@ export interface Shown {
   source: Source;
   matrix: Matrix; // from the unit square to the page
   box: Box; // the visible part
+  isOwn: boolean; // as it was in the file
 }
 
 const named = (id: string): Source => ({ id, length: 0, bytes: () => new Uint8Array() });
@@ -57,20 +58,20 @@ export function comparing(): (a: Source, b: Source) => boolean {
   };
 }
 
-export const shownIn = (page: number, picture: Picture): Shown => ({ page, name: "picture", source: sourceIn(picture), matrix: picture.matrix, box: toBox(picture.box) });
+export const shownIn = (page: number, picture: Picture): Shown => ({ page, name: "picture", source: sourceIn(picture), matrix: picture.matrix, box: toBox(picture.box), isOwn: true });
 
 /** An object of the editor as it is on its page. `pictureOf` finds a picture of the file, whose copies are named by its page and its number. */
-export function shownAs(page: number, id: string, object: EditorObject, pictureOf: (page: number, id: string) => Picture, images: Record<string, Uint8Array>): Shown[] {
+export function shownAs(page: number, id: string, object: EditorObject, pictureOf: (page: number, id: string) => Picture, images: Record<string, Uint8Array>, isOwn: boolean): Shown[] {
   const name = NAMES[object.kind], place = placeOf(object);
   if (!name || !place) return [];
   if (object.kind === "picture") {
     const [from, own] = object.image ? object.image.split(" ") : [page, id], isAdded = object.image !== "" && !/^\d+ picture:\d+$/.test(object.image);
-    if (isAdded) { const bytes = images[object.image]!, { x, y, w, h } = place; return [{ page, name, source: { id: `added ${object.image}`, length: bytes.length, bytes: () => bytes }, matrix: [w, 0, 0, -h, x, y + h], box: place }]; }
+    if (isAdded) { const bytes = images[object.image]!, { x, y, w, h } = place; return [{ page, name, source: { id: `added ${object.image}`, length: bytes.length, bytes: () => bytes }, matrix: [w, 0, 0, -h, x, y + h], box: place, isOwn }]; }
     const picture = pictureOf(Number(from), own!), was = toBox(picture.box), sx = place.w / was.w, sy = place.h / was.h;
-    return [{ page, name, source: sourceIn(picture), matrix: multiply(picture.matrix, [sx, 0, 0, sy, place.x - sx * was.x, place.y - sy * was.y]), box: place }];
+    return [{ page, name, source: sourceIn(picture), matrix: multiply(picture.matrix, [sx, 0, 0, sy, place.x - sx * was.x, place.y - sy * was.y]), box: place, isOwn }];
   }
   const text = object.kind === "ink" ? object.strokes.map((stroke) => stroke.length).join() : object.kind === "shape" ? `${object.shape} ${object.color} ${object.fill}` : object.kind === "symbol" ? "" : "text" in object ? object.text : "";
-  return [{ page, name, source: named(`${object.kind} ${text || id}`), matrix: [Math.max(place.w, 0.01), 0, 0, Math.max(place.h, 0.01), place.x, place.y], box: place }]; // a check mark tells nothing by itself: only that one counts
+  return [{ page, name, source: named(`${object.kind} ${text || id}`), matrix: [Math.max(place.w, 0.01), 0, 0, Math.max(place.h, 0.01), place.x, place.y], box: place, isOwn }]; // a check mark tells nothing by itself: only that one counts
 }
 
 /** The hidden places, in the unit square. */
@@ -90,17 +91,18 @@ export interface Uncovered {
   name: string;
   pages: number[];
   isCopy: boolean; // the one under the black is still as it was
+  isGround: boolean; // only what the covered words are written on
 }
 
 /** Where what a zone hid, or hides now, still shows. What only the person's own move of the box uncovered is not told. */
-export function uncovered(hidden: { shown: Shown; areas: Box[] }[], all: Shown[], black: Map<number, Box[]>, isSame: (a: Source, b: Source) => boolean): Uncovered[] {
+export function uncovered(hidden: { shown: Shown; areas: Box[] }[], isGround: (shown: Shown) => boolean, all: Shown[], black: Map<number, Box[]>, isSame: (a: Source, b: Source) => boolean): Uncovered[] {
   const found: (Uncovered & { source: Source })[] = [];
   for (const { shown, areas } of hidden) {
     const places = placesUnder(areas, shown), same = all.filter(({ source }) => isSame(source, shown.source));
     const seen = same.filter((other) => !isSamePlace(other, shown) && places.some(([across, down]) => { const [x, y] = at(other.matrix, across, down); return isIn(x, y, other.box, 0.01) && !(black.get(other.page) ?? []).some((area) => isIn(x, y, area, EDGE)); }));
     if (!seen.length) continue;
-    const pages = seen.map(({ page }) => page), isCopy = same.some((other) => isSamePlace(other, shown)), known = found.find((one) => isSame(one.source, shown.source));
-    if (known) { known.pages.push(...pages); known.isCopy ||= isCopy; } else found.push({ name: shown.name, pages, isCopy, source: shown.source });
+    const pages = seen.map(({ page }) => page), isCopy = same.some((other) => isSamePlace(other, shown)), isUnder = isGround(shown) && seen.every(({ isOwn }) => isOwn), known = found.find((one) => isSame(one.source, shown.source));
+    if (known) { known.pages.push(...pages); known.isCopy ||= isCopy; known.isGround &&= isUnder; } else found.push({ name: shown.name, pages, isCopy, isGround: isUnder, source: shown.source });
   }
-  return found.map(({ name, pages, isCopy }) => ({ name, pages: [...new Set(pages)].sort((a, b) => a - b), isCopy }));
+  return found.map(({ source: _, pages, ...rest }) => ({ ...rest, pages: [...new Set(pages)].sort((a, b) => a - b) }));
 }

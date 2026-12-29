@@ -1,4 +1,4 @@
-import { boundsOf, cornersOfBox, type Corners, type RedactObject, type Told } from "./edit-types";
+import { boundsOf, cornersOfBox, pagesOf, type Corners, type RedactObject, type Told } from "./edit-types";
 import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
@@ -104,7 +104,7 @@ function linesIn(letters: Letter[], areas: Rect[]): string[] {
 function slippedFrom(document: Pdf, zones: Zone[]): { slipped: Slipped[]; cut: { page: number; areas: Rect[]; bars: Corners[] }[] } {
   const slipped: Slipped[] = [], cut: { page: number; areas: Rect[]; bars: Corners[] }[] = [];
   for (const { page: number, object, isShifted, showing } of zones) {
-    if (!object.texts.length) slipped.push(...showing.map((picture) => ({ page: number, object, words: "", picture }))); // over words, the picture is only what they are written on
+    slipped.push(...showing.filter(({ isGround }) => !isGround).map((picture) => ({ page: number, object, words: "", picture })));
     const words = object.under || object.term;
     if (!isShifted || !words || !object.areas.length) continue;
     const page = document.loadPage(number), letters = inOrder(lettersOf(page)), areas = object.areas.map(toRect), gone = new Set(lettersUnder(letters, areas));
@@ -292,8 +292,8 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   const { traces, more, matches } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual), false, known?.matches);
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
-  const whole = new Set(zones.filter(({ object }) => object.texts.length).flatMap(({ showing }) => showing.flatMap(({ pages }) => pages)));
-  if (whole.size) notes.push(`A picture under a zone is also on ${onPages([...whole].sort((a, b) => a - b))}, where it stays whole.`);
+  const whole = new Set(zones.flatMap(({ showing }) => showing.filter(({ isGround }) => isGround).flatMap(({ pages }) => pages)));
+  if (whole.size) notes.push(`A picture under a zone is also on ${pagesOf([...whole].sort((a, b) => a - b).map((index) => index + 1))}, where it stays whole.`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
   return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, ink, fonts: new Set(fonts) };
@@ -328,9 +328,6 @@ function removed(objects: RedactObject[]): string {
   return [...(named.length ? [list(named, 5)] : []), ...(drawn ? [`what was under ${drawn === 1 ? "the black box" : `the ${drawn} black boxes`}${named.length ? " that you drew" : ""}`] : [])].join(", and ");
 }
 
-/** The pages are counted from 0. */
-const onPages = (pages: number[]): string => `page${pages.length > 1 ? "s" : ""} ${pages.length > 1 ? `${pages.slice(0, -1).map((page) => page + 1).join(", ")} and ` : ""}${pages.at(-1)! + 1}`;
-
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
@@ -360,7 +357,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
     warnings: [
       ...new Set(slipped.map(({ page, words: left, picture }) => {
         const isMany = /\s/.test(left.trim());
-        return picture ? `${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${onPages(picture.pages)}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${onPages(picture.pages)} before you share this file: what you still see there was not removed.`
+        return picture ? `${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${pagesOf(picture.pages.map((index) => index + 1))}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${pagesOf(picture.pages.map((index) => index + 1))} before you share this file: what you still see there was not removed.`
           : `${quoted(left)} ${isMany ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${isMany ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`;
       })),
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
@@ -368,9 +365,9 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),
       ...traces.slice(0, 12).map(({ where, text }) => `Still there: ${where.charAt(0).toLowerCase()}${where.slice(1)} (${text})`),
       ...(traces.length > 12 ? [`Still there: ${traces.length - 12} other places.`] : []),
-      ...(common.size ? [`Still on the pages, since they may be ordinary words: ${list([...common].map(([word, pages]) => `“${word}” (page${pages.length > 1 ? "s" : ""} ${list(pages.map(String), 5)})`), 6)}. Use “Find words” to remove them.`] : []),
+      ...(common.size ? [`Still on the pages, since they may be ordinary words: ${list([...common].map(([word, pages]) => `“${word}” (${pagesOf(pages, 5)})`), 6)}. Use “Find words” to remove them.`] : []),
       ...[...crowded].map(([word, places]) => `“${word}” is also inside longer words in ${places} places, too many to list. They were left. Use “Find words” to see them.`),
-      ...(blind.length && looked.length ? [`Some letters of page${blind.length === 1 ? "" : "s"} ${list(blind.map(String), 5)} have no known code, so the words there could not all be searched. Look at ${blind.length === 1 ? "it" : "them"} yourself.`] : []),
+      ...(blind.length && looked.length ? [`Some letters of ${pagesOf(blind, 5)} have no known code, so the words there could not all be searched. Look at ${blind.length === 1 ? "it" : "them"} yourself.`] : []),
       ...(unread.length ? [`${unread.length === 1 ? "An attached file stays" : `${unread.length} attached files stay`} in this PDF: ${list(unread, 5)}. Open ${unread.length === 1 ? "it" : "them"} to check, since documents inside a PDF cannot all be read from here.`] : []),
     ],
     notes: [

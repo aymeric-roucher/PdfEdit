@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checksum, isOther, luhn, type Kind } from "../../engine/edit-kinds";
-import { areaOf, redactionOver, SOFT_HYPHEN, textOf, touches, type Box, type Corners, type EditorObject, type PageChanges, type Spot, type TextBlock } from "../../engine/edit-types";
+import { areaOf, pagesOf, redactionOver, SOFT_HYPHEN, textOf, touches, type Box, type Corners, type EditorObject, type PageChanges, type Spot, type TextBlock } from "../../engine/edit-types";
 import { countBefore, lettersIn, type Edit } from "../../engine/edit-follow";
 import { say } from "../../ui/live";
 import { useTold } from "./Bars";
@@ -51,8 +51,6 @@ export function areasOf(block: TextBlock, start: number, end: number): Box[] {
     return angle ? { x, y, w, h } : { x, y: y + 0.08 * h, w, h: 0.9 * h };
   });
 }
-
-const listed = (pages: number[]): string => pages.length > 6 ? `${pages.slice(0, 6).join(", ")} and ${pages.length - 6} more` : pages.length > 1 ? `${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}` : `${pages[0]}`;
 
 /** Write other words at some places. Returns the letters that the fonts of the PDF do not have. */
 export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | "id" | "start" | "end">[], words: string): Promise<string> {
@@ -147,11 +145,10 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   }, [onPages, query, matchCase, kinds, editor.changes, redacting]);
   const matches = all.filter((match) => { const last = written.current.get(nameOfPlace(match)); return last?.block !== editor.object(match) || !last?.ranges.some(([start, end]) => start <= match.start && match.end <= end); });
   const searched = isAsked ? onPages.count : count, keyOf = ({ page, id, start }: Match) => `${page} ${id} ${start}`, chosen = matches.filter((match) => !out.has(keyOf(match)));
-  const pagesOf = (pages: number[]) => `page${pages.length === 1 ? "" : "s"} ${listed(pages)}`;
   const status = searched < count ? `Reading page ${searched + 1} of ${count}` : isAsked ? `${matches.length} found` : "";
-  const unsure = onPages.unsure.length > 0 && `Some words of ${pagesOf(onPages.unsure)} cannot be read for certain: look at ${onPages.unsure.length === 1 ? "it" : "them"} yourself.`;
-  const pictures = onPages.pictures.length > 0 && `Words inside the pictures of ${pagesOf(onPages.pictures)} cannot be found: cover them yourself, or use OCR PDF first.`;
-  const recognized = onPages.recognized.length > 0 && `The words of ${pagesOf(onPages.recognized)} come from text recognition, which can miss words or misread a letter or a digit: look at ${onPages.recognized.length === 1 ? "it" : "them"} yourself.`;
+  const unsure = onPages.unsure.length > 0 && `Some words of ${pagesOf(onPages.unsure, 6)} cannot be read for certain: look at ${onPages.unsure.length === 1 ? "it" : "them"} yourself.`;
+  const pictures = onPages.pictures.length > 0 && `Words inside the pictures of ${pagesOf(onPages.pictures, 6)} cannot be found: cover them yourself, or use OCR PDF first.`;
+  const recognized = onPages.recognized.length > 0 && `The words of ${pagesOf(onPages.recognized, 6)} come from text recognition, which can miss words or misread a letter or a digit: look at ${onPages.recognized.length === 1 ? "it" : "them"} yourself.`;
   const other = redacting && kinds.some((kind) => kind !== "email") && "Numbers written in other ways, or cut between two columns or pages, are not found: look at the pages yourself.";
   const isRead = redacting && isAsked && searched === count;
   useEffect(() => { if (isRead) editor.unread = { warnings: [unsure, pictures, recognized].filter((note) => note !== false), notes: other ? [other] : [] }; }, [isRead, unsure, pictures, recognized, other]);

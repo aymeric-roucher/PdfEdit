@@ -1,3 +1,4 @@
+import { pagesOf } from "../engine/edit-types";
 import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import type { Op, Result } from "../types";
 import { carryOver, isTagged, shortenTitles, TAGS_LOST } from "./carry";
@@ -144,7 +145,7 @@ export const toArchive: Op = async (files, options, { progress }) => {
     const saved = openPdf(bytes);
     const changed = changedPages(pdf, saved);
     pdf.destroy();
-    if (changed.length) notes.add(`${file.name}: some letters of page${changed.length > 1 ? "s" : ""} ${changed.join(", ")} look the same, but searching for them or copying them may give others.`);
+    if (changed.length) notes.add(`${file.name}: some letters of ${pagesOf(changed)} look the same, but searching for them or copying them may give others.`);
     const problems = archiveChecks(saved, Number(part)).filter(([, problem]) => problem);
     saved.destroy();
     for (const [name, problem] of problems) notes.add(`${file.name} still has a problem. ${name}: ${problem}.`);

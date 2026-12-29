@@ -6,9 +6,10 @@ import { forgetLetters } from "./edit-letters";
 import { comparing, coveredBy, shownAs, shownIn, sourceOf, uncovered, type Shown, type Uncovered } from "./edit-shown";
 import { check, redact, type Redaction } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
-import { findOnPage, hiddenOn, plainOf, type Trace } from "./edit-traces";
+import { boxOf as inkRect } from "./edit-ink";
+import { findOnPage, hiddenOn, lettersOf, plainOf, type Letter, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
-import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type RedactObject, type StampObject, type TextBlock, type Told } from "./edit-types";
+import { boxOf, contains, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Box, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type RedactObject, type StampObject, type TextBlock, type Told } from "./edit-types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
 
 interface PageModel {
@@ -188,7 +189,7 @@ export class EditDocument {
   private uncovered(pages: Changes["pages"], images: Record<string, Uint8Array>): Map<RedactObject, Uncovered[]> {
     const zones = Object.entries(pages).flatMap(([page, objects]) => Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: Number(page), object }] : [])));
     if (!zones.length) return new Map();
-    const shown = (page: number, id: string, object: EditorObject) => shownAs(page, id, object, (from, own) => this.model(from).pictures.get(own)!, images);
+    const shown = (page: number, id: string, object: EditorObject) => shownAs(page, id, object, (from, own) => this.model(from).pictures.get(own)!, images, this.isOwn(page, id, object, pages));
     const changed = new Map(Object.keys(pages).map(Number).map((page) => { // each page is read once
       const objects: Objects = Object.fromEntries(Object.entries({ ...this.model(page).objects, ...pages[page] }).filter((entry): entry is [string, EditorObject] => entry[1] !== null));
       return [page, { objects, shown: Object.entries(objects).flatMap(([id, object]) => shown(page, id, object)) }];
@@ -205,7 +206,32 @@ export class EditDocument {
       page.destroy();
       return pictures.map((picture) => shownIn(number, picture));
     });
-    return new Map(hidden.map(({ zone, parts }) => [zone, uncovered(parts, all, black, isSame)]));
+    return new Map(hidden.map(({ zone, parts }) => [zone, uncovered(parts, (one) => zone.texts.length > 0 || (one.isOwn && this.isGround(one, zone.areas)), all, black, isSame)]));
+  }
+
+  private isOwn(page: number, id: string, object: EditorObject, pages: Changes["pages"]): boolean {
+    const before = this.model(page).objects[id];
+    return before?.kind === "picture" && object.kind === "picture" && pages[page]?.[id] === undefined && !object.image && JSON.stringify(before.box) === JSON.stringify(object.box);
+  }
+
+  /** Whether a picture is only the ground of the words under some areas: these words fill the areas and one sees them over it. The ones of a scan are read in the picture itself. */
+  private isGround({ page: number, box: { x, y, w, h } }: Shown, areas: Box[]): boolean {
+    const page = this.document.loadPage(number), letters = lettersOf(page).filter(({ text }) => text.trim()), scale = 2;
+    page.destroy();
+    const under = areas.filter((area) => x < area.x + area.w && area.x < x + w && y < area.y + area.h && area.y < y + h).map((area) => ({ area, own: letters.filter((letter) => { const [x0, y0, x1, y1] = inkRect(letter); return contains(area, (x0 + x1) / 2, (y0 + y1) / 2); }) }));
+    if (!under.every(({ area, own }) => {
+      if (!own.length) return false;
+      const rects = own.map(inkRect), more = 2 * Math.max(...own.map(({ size }) => size));
+      return Math.min(...rects.map(([left]) => left)) - more < area.x && Math.min(...rects.map(([, top]) => top)) - more < area.y && Math.max(...rects.map(([, , right]) => right)) + more > area.x + area.w && Math.max(...rects.map(([, , , bottom]) => bottom)) + more > area.y + area.h && own.some((letter) => { const [x0, y0, x1, y1] = inkRect(letter); return contains({ x, y, w, h }, (x0 + x1) / 2, (y0 + y1) / 2); });
+    })) return false;
+    const texts = Object.entries(this.model(number).objects).filter(([, object]) => object.kind === "text").map(([id]) => id), [seen, bare] = [[], texts].map((objects) => this.render(number, scale, { objects, lines: {} })) as [mupdf.Pixmap, mupdf.Pixmap];
+    const [all, others, stride, parts, width, height] = [seen.getPixels(), bare.getPixels(), seen.getStride(), seen.getNumberOfComponents(), seen.getWidth(), seen.getHeight()];
+    const isSeen = (letter: Letter): boolean => {
+      const [x0, y0, x1, y1] = inkRect(letter).map((edge) => Math.round(edge * scale)) as Rect;
+      for (let row = Math.max(0, y0); row < Math.min(height, y1); row++) for (let at = row * stride + Math.max(0, x0) * parts; at < row * stride + Math.min(width, x1) * parts; at++) if (Math.abs(all[at]! - others[at]!) > 24) return true;
+      return false;
+    };
+    return under.every(({ own }) => own.every(isSeen));
   }
 
   private apply(document: Pdf, saved: SavedFonts, model: PageModel, number: number, objects: PageChanges, images: Record<string, Uint8Array>): void {

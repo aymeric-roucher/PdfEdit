@@ -411,3 +411,12 @@ export interface Found {
   isPicture: boolean; // whether it may show words that are not text
   isRecognized: boolean; // whether its words come from text recognition
 }
+
+/** Some pages, counted from 1 and in their order, in words: the ones in a row are told by the first and the last. */
+export function pagesOf(pages: number[], most = Infinity): string {
+  const rows: [number, number][] = [];
+  for (const page of pages) { const last = rows.at(-1); if (last?.[1] === page - 1) last[1] = page; else rows.push([page, page]); }
+  const parts = rows.slice(0, most).flatMap(([first, last]) => (last > first + 1 ? [`${first} to ${last}`] : last > first ? [`${first}`, `${last}`] : [`${first}`])), more = rows.slice(most).reduce((sum, [first, last]) => sum + last - first + 1, 0);
+  if (more) parts.push(`${more} more`);
+  return `page${pages.length > 1 ? "s" : ""} ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}`;
+}

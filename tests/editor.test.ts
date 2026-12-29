@@ -8,7 +8,7 @@ import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlin
 import { shrink } from "../src/engine/edit-shrink";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
-import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
+import { pagesOf, countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold, selectText } from "../src/screens/editor/objects";
@@ -300,6 +300,27 @@ test.each([
   expect(told).toEqual(pages.length ? [expect.stringContaining(`Look at page${pages.length > 1 ? "s" : ""} ${pages.join(" and ")} before you share this file`)] : []);
   expect(told.join()).toContain(how);
   expect(notes.some((words) => words.startsWith("Removed for good"))).toBe(!pages.length);
+});
+
+test.each([
+  ["one sees", "", "mild"], ["text recognition wrote", "3 Tr", "strong"], ["are behind the picture", "behind", "strong"], ["have no opacity", "/G gs", "strong"], ["are as white as the picture", "1 g", "strong"], ["one sees, beside others that one does not see", "both", "strong"], ["one sees, on a picture that was copied", "copied", "strong"], ["are far from the end of the box", "far", "strong"],
+])("a box over words on a letterhead of each page, that %s", async (_, how, level) => {
+  const document = new mupdf.PDFDocument(), pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 60, 80], false);
+  pixmap.getPixels().fill(255);
+  pixmap.getPixels().fill(120, 0, 2400);
+  const resources = { XObject: { P: document.addImage(new mupdf.Image(pixmap)) }, Font: { F: document.addSimpleFont(new mupdf.Font("Helvetica")) }, ExtGState: { G: { Type: "ExtGState", ca: 0 } } }, picture = "q 600 0 0 800 0 0 cm /P Do Q ";
+  const words = (state: string, x = 60) => `q BT ${state} /F 14 Tf ${x} 400 Td (Louis Marchetti) Tj ET Q `, state = /Tr|gs| g/.test(how) ? how : "";
+  for (let page = 0; page < 30; page++) document.insertPage(-1, document.addPage([0, 0, 600, 800], 0, resources, page ? picture : how === "behind" ? words("") + picture : picture + words(state) + (how === "both" ? words("3 Tr", 160) : "")));
+  const pdf = new EditDocument(savePdf(document)), zone: RedactObject = { kind: "redact", areas: [{ x: 50, y: 380, w: how === "far" ? 400 : how === "both" ? 220 : 120, h: 30 }], term: "", texts: [], under: "", pictures: [] };
+  const { warnings, notes } = await pdf.save({ pages: { 0: { zone }, 1: how === "copied" ? { b: { kind: "picture", box: { x: 0, y: 0, w: 300, h: 400 }, image: "0 picture:0" } } : {} }, values: {} }, { "0 picture:0": pdf.picture(0, "picture:0", 1) }, []);
+  expect(warnings.filter((text) => text.includes("picture")).join()).toMatch(level === "mild" ? /^$/ : /is also on pages 2 to 30\. Look at pages 2 to 30 before/);
+  expect(notes.some((text) => text.startsWith("A picture under a zone is also on pages 2 to 30, where it stays whole."))).toBe(level === "mild");
+  expect(notes.some((text) => text.startsWith("Removed for good"))).toBe(level === "mild");
+});
+
+test("pages in a row are told by the first and the last", () => {
+  expect([[4], [1, 2], [2, 3, 4, 7], [1, 3, 4, 5, 8, 9]].map((pages) => pagesOf(pages))).toEqual(["page 4", "pages 1 and 2", "pages 2 to 4 and 7", "pages 1, 3 to 5, 8 and 9"]);
+  expect(pagesOf([1, 3, 5, 6, 7], 2)).toBe("pages 1, 3 and 3 more");
 });
 
 test("a drawing, a stamp or a note under a box is told when it shows elsewhere", async () => {
