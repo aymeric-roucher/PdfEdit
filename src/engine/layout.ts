@@ -509,7 +509,10 @@ function splitRows(grid: Grid, textsIn: (box: Box) => Piece[]): { grid: Grid; un
       if (!last || piece.baseline - last.baseline > 0.4 * piece.size) lines.push(own.map(() => []));
       lines.at(-1)![column]!.push(piece);
     }
-    const counted = lines.filter((line) => line.some((cell, column) => cell.length && numbers[column]! > 1 && numbers[column]! >= 0.6 * texts[column]!.length));
+    const counted = lines.filter((line) => line.some((cell, column) => cell.some((piece) => VALUE.test(textOf(piece))) && numbers[column]! > 1 && numbers[column]! >= 0.6 * texts[column]!.length));
+    // A title over the titles of several columns has a row of its own.
+    const under = lines.findIndex((line, index) => index > 0 && !line[0]!.length && lines[index - 1]!.flat().length === 1 && line.flat().length > 2 && line.filter((cell) => cell.length).length === 1);
+    if (!counted.length && lines.length === 2 && under > 0) return [(Math.max(...lines[0]!.flat().map((piece) => piece.box[3])) + Math.min(...lines[1]!.flat().map((piece) => piece.box[1]))) / 2, bottom];
     if (counted.length < 2 || texts.filter((pieces) => pieces.length).length < 2) return [bottom];
     if (counted.filter((line) => line.filter((cell) => cell.length).length > 1).length < 0.7 * counted.length) {
       unsure = "rows";
@@ -519,7 +522,7 @@ function splitRows(grid: Grid, textsIn: (box: Box) => Piece[]): { grid: Grid; un
     const usual = median(counted.slice(1).map((line, index) => baseline(line) - baseline(counted[index]!)));
     const hasFirst = counted.filter((line) => line[0]!.length).length > 0.7 * counted.length;
     /** Whether a line is the end of a text that starts above it. */
-    const goesOn = (line: Piece[][], above: Piece[][]): boolean => !counted.includes(line) && line.every(([first], column) => {
+    const goesOn = (line: Piece[][], above: Piece[][]): boolean => !counted.includes(line) && !(lines.indexOf(line) < lines.indexOf(counted[0]!) && line.flat().length > above.flat().length) && line.every(([first], column) => {
       if (!first) return true;
       const last = above[column]!.at(-1), { box } = own[column]!;
       if (!last) return false;
@@ -712,12 +715,12 @@ function columnsOf(inside: Item[], gutters: [number, number][], area: Box, block
 function textColumns(items: Item[], rules: Rule[]): { top: number; bottom: number; gutters: [number, number][] } | undefined {
   const texts = items.filter(isPiece), boxes = [...items.map(({ box }) => box), ...rules.map(({ from, to, at }): Box => [from, at, to, at])];
   /** The lines of a text: several words, and another line just above or below. */
-  const goesOn = ({ piece, box }: { piece: Piece; box: Box }, among: typeof texts): boolean => among.some((other) => other.piece !== piece && near(other.piece.size, piece.size, 0.3) && near(other.box[0], box[0], piece.size) && Math.abs(other.piece.baseline - piece.baseline) < 2 * piece.size);
+  const goesOn = ({ piece, box }: { piece: Piece; box: Box }, among: typeof texts): boolean => among.some((other) => other.piece !== piece && other.piece.size > piece.size - 0.3 && near(other.box[0], box[0], piece.size) && Math.abs(other.piece.baseline - piece.baseline) < 2 * piece.size);
   const lines = texts.filter((item) => textOf(item.piece).split(" ").length > 4 && goesOn(item, texts));
   const starts = texts.map(({ box }) => box[0]).filter((start, index, all) => all.findIndex((other) => near(other, start, 1)) === index && all.filter((other) => near(other, start, 1)).length > 2);
   /** What is far above all the lines of the columns, like the end of a wide text, is not in them, nor is a title or a note under them all. */
   const withoutEnds = (top: number, bottom: number, inside: (Item & { piece: Piece })[]): [number, number, (Item & { piece: Piece })[]] => {
-    const own = inside.filter((item) => lines.includes(item) && goesOn(item, inside)), all = inside.toSorted((a, b) => a.box[1] - b.box[1]);
+    const own = inside.filter((item) => goesOn(item, inside.filter((other) => lines.includes(other)))), all = inside.toSorted((a, b) => a.box[1] - b.box[1]);
     if (!own.length) return [top, bottom, inside];
     const [from, to] = [Math.min(...own.map(({ box }) => box[1])), Math.max(...own.map(({ box }) => box[3]))], size = median(own.map(({ piece }) => piece.size));
     for (const [index, { box }] of all.entries()) {
@@ -1337,6 +1340,8 @@ function isKey({ glyphs }: Piece): boolean {
 function markerOf(piece: Piece): { text: string; length: number } | undefined {
   const text = textOf(piece);
   const match = /^(\S+?)([\s\u00a0]+)\S/.exec(text);
+  const [stuck] = /^[•◦▪▫‣●➢➤](?=\S)/.exec(text) ?? [];
+  if (stuck && !isKey(piece)) return { text: stuck, length: 1 };
   if (!match || match[2]!.length === 0) return undefined;
   const marker = match[1]!;
   if (isKey(piece)) return undefined;
@@ -1729,6 +1734,37 @@ function joinFields(texts: Piece[], rules: Rule[]): { fields: Rule[]; pieces: Pi
   return { fields, pieces };
 }
 
+/** Dots with spaces between them, from a title to its page, are one dotted line. */
+function joinLeaders(piece: Piece): Piece {
+  const ink = piece.glyphs.filter((glyph) => glyph.text.trim() && glyph.text !== "\u2060"), end = ink.findLastIndex((glyph) => glyph.text === "."), start = ink.findLastIndex((glyph, index) => index < end && glyph.text !== ".") + 1;
+  const [first, last, next] = [ink[start], ink[end], ink[end + 1]];
+  if (end - start < 7 || !start || ink[start + 1]!.left - first!.right < 0.1 * piece.size || !first || !last || !next || ink.length - end > 9 || piece.glyphs.slice(piece.glyphs.indexOf(next)).some((glyph) => glyph.text === " ")) return piece;
+  const before = piece.glyphs.slice(0, piece.glyphs.indexOf(ink[start - 1]!) + 1);
+  return { ...piece, tabs: [], glyphs: [...before, { ...first, text: FIELD, right: next.left, style: { ...first.style, underline: "dotted" } }, ...piece.glyphs.slice(piece.glyphs.indexOf(next))] };
+}
+
+/** The formulas with fractions: a short line with a text over it and one under its middle. No line of text can hold them. */
+function formulasOf(pieces: Piece[], rules: Rule[]): { box: Box; texts: { piece: Piece }[] }[] {
+  const found: { box: Box; texts: { piece: Piece }[] }[] = [];
+  for (const { flat, at, from, to } of rules) {
+    if (!flat || to - from > 150 || found.some(({ box }) => holds(box, [(from + to) / 2, at]))) continue;
+    const isShort = (piece: Piece): boolean => words(piece).length < 9;
+    const below = pieces.filter(({ box, size, baseline }) => box[1] > at - 0.2 * size && baseline < at + 1.6 * size && box[0] > from - 1 && box[2] < to + 1 && near(middle(box)[0], (from + to) / 2, 2));
+    const above = pieces.filter(({ box, size, baseline, glyphs }) => box[1] < at - 0.5 * size && baseline > at - 0.8 * size && baseline < at + 0.5 * size && glyphs.some((glyph) => glyph.left > from - 1 && glyph.right < to + 1));
+    if (!below.length || !above.length) continue;
+    const own = [...above, ...below];
+    let box = union(own.map((piece) => piece.box));
+    for (;;) {
+      const next = pieces.find((piece) => !own.includes(piece) && meet(piece.box, grow(box, 1.5 * above[0]!.size, 0.3 * above[0]!.size)));
+      if (!next) break;
+      own.push(next);
+      box = union([box, next.box]);
+    }
+    if (own.every(isShort) && own.some((piece) => /[=≤≥≈]/.test(textOf(piece)))) found.push({ box: grow(box, 1), texts: pieces.filter((piece) => own.includes(piece)).map((piece) => ({ piece })) });
+  }
+  return found;
+}
+
 /** A large first letter, as high as two lines or more, goes back to the first of the lines beside it. They start where it does. */
 function joinInitials(pieces: Piece[]): Piece[] {
   let found = pieces;
@@ -1815,7 +1851,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     else drawings.panels.push({ box, border, radius: 0 });
   }
   const { ticks, pieces: ticked } = readTicks(labelled, drawings.panels, drawings.arts.map((art) => art.box), (box) => gridOf(lines).some((grid) => holds(grid.box, middle(box))));
-  let pieces: Piece[] = joinInitials(ticked);
+  let pieces: Piece[] = joinInitials(ticked).map(joinLeaders);
   const wholePage = (box: Box): boolean => width(box) * height(box) > 0.85 * width(area) * height(area);
   // The lines around a whole page are only drawn.
   const around = drawings.panels.filter((panel) => panel.border && wholePage(panel.box)).flatMap(({ box: [left, top, right, bottom], border }) => {
@@ -1850,7 +1886,8 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   let turned = [...raw.turned, ...watermarks.map((piece): Paragraph => ({ kind: "paragraph", box: piece.box, lines: [{ box: piece.box, baseline: piece.baseline, size: piece.size, runs: runsOf(piece.glyphs) }], runs: runsOf(piece.glyphs), align: "left", wraps: false, right: piece.box[2], indent: 0, leading: 1.2 * piece.size, angle: 0, tabs: [], level: 0 }))];
 
   const charts = findCharts(drawings, pieces.map((piece) => ({ box: piece.box, size: piece.size, text: textOf(piece), piece })), area);
-  const inChart = (box: Box): boolean => charts.some((chart) => holds(chart.box, middle(box)));
+  const formulas = formulasOf(pieces, drawings.rules);
+  const inChart = (box: Box): boolean => [...charts, ...formulas].some((chart) => holds(chart.box, middle(box)));
 
   // In a narrow column "%" may be under its number. They are read on one line, in the middle of the two.
   for (const sign of pieces.filter((piece) => textOf(piece) === "%")) {
@@ -1910,6 +1947,9 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
       const ends = bars.flatMap((bar) => (near(bar.box[side], line, 2) ? [bar.box[side + 2]!] : near(bar.box[side + 2]!, line, 2) ? [bar.box[side]] : [])).filter((end) => !lines.some((other) => near(end, other, 2)));
       return ends.length > 1 && spread(ends) > 2;
     });
+    // Squared paper, with a few letters on it.
+    const [wide, tall] = [columns, rows].map((edges) => edges.slice(1).map((edge, index) => edge - edges[index]!)) as [number[], number[]];
+    if (cells.length > 99 && texts.length < 0.05 * cells.length && spread([...wide, ...tall]) < 0.2 * median(wide)) return true;
     return (columns.length === 2 && rows.length > 3 && cells.some(({ borders }) => !borders.left !== !borders.right) && texts.every((text) => text.split(" ").length < 5))
       || (texts.every((text) => VALUE.test(text)) && (between(0, columns) || between(1, rows)));
   });
@@ -1917,7 +1957,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const plainPanels = panels.filter((panel) => panel.fill && !bullets.has(panel.box) && !gauges.includes(panel) && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
   // The colors behind some words of a line stay behind them.
   const marks = plainPanels.filter(({ box }) => pieces.some((piece) => height(box) < 2.5 * piece.size && words(piece).some((word) => holds(box, middle(word.box)))));
-  const seeds = [...drawings.arts.filter((art) => !bullets.has(art.box)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...charts.map((chart) => chart.box), ...plainPanels.filter((panel) => !marks.includes(panel)).map((panel) => panel.box)];
+  const seeds = [...drawings.arts.filter((art) => !bullets.has(art.box)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...[...charts, ...formulas].map((chart) => chart.box), ...plainPanels.filter((panel) => !marks.includes(panel)).map((panel) => panel.box)];
   // A watermark that goes from a chart to the texts around it is not a part of the chart.
   const isBehind = (box: Box): boolean => charts.some((chart) => meet(chart.box, box) && !holds(chart.box, middle(box)) && pieces.some((piece) => holds(box, middle(piece.box)) && !inChart(piece.box)));
   // A page of charts, with no more than their titles and their names, is one picture.
@@ -1940,7 +1980,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   for (let box of clusters) {
     if (ocr && wholePage(box)) continue;
     const imaged = drawings.images.some((image) => meet(image, box));
-    const own = charts.filter((chart) => holds(grow(box, 1), middle(chart.box))).flatMap((chart) => chart.texts.map(({ piece }) => piece));
+    const own = [...charts, ...formulas].filter((chart) => holds(grow(box, 1), middle(chart.box))).flatMap((chart) => chart.texts.map(({ piece }) => piece));
     // The outline of a stamp stands over the texts of the page, not around labels.
     const isStamp = raw.turned.some((text) => text.angle % 90 !== 0 && holds(box, middle(text.box)) && width(box) < 2 * width(text.box) && height(box) < 2 * height(text.box) + 20);
     const inside = seeds.filter((seed) => holds(box, middle(seed)));
@@ -1986,7 +2026,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const textArea = pieces.length ? union(pieces.map((piece) => piece.box)) : area;
   const right = Math.max(textArea[2], ...pictures.map((picture) => picture.box[2]));
   const body: Box = [textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
-  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !bands.includes(panel) && !gauges.includes(panel) && !ticks.includes(panel.box)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
+  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !bands.includes(panel) && !gauges.includes(panel) && !ticks.includes(panel.box) && !pictures.some((picture) => picture.words !== undefined && holds(picture.box, middle(panel.box)) && width(panel.box) < width(picture.box) + 4 && height(panel.box) < height(picture.box) + 4)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
   // A line above the first text or below the last one is only drawn: no text stands beside it.
   for (const rule of rules) {
     const place: [number, number] = [(rule.from + rule.to) / 2, rule.at];

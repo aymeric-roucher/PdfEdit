@@ -121,6 +121,20 @@ export function findCharts<Text extends Label>({ rules, panels, arts }: Drawings
     const names = bars.flatMap((bar) => texts.filter((text) => isShort(text) && near(middle(text.box, 1), middle(bar.box, 1), 0.5 * text.size) && text.box[2] < bar.box[0] + 1 && text.box[2] > bar.box[0] - 2 * text.size));
     found.push({ box: around([...bars.map((bar) => bar.box), ...[...ends, ...names].map((text) => text!.box)]), own: bars });
   }
+  for (const bars of barsOf(fills, 0)) {
+    if (bars.length < 3 || found.some((chart) => isIn(bars[0]!.box, chart.box))) continue;
+    const names = bars.flatMap((bar) => texts.filter((text) => isShort(text) && near(middle(text.box, 1), middle(bar.box, 1), 0.5 * text.size) && text.box[2] < bar.box[0] + 1 && text.box[2] > bar.box[0] - 2 * text.size));
+    // Other bars go on where these end, and each number tells the length of the one it is in.
+    const rows = bars.map((bar) => fills.filter(({ box }) => near(box[1], bar.box[1], 1) && near(box[3], bar.box[3], 1) && box[0] > bar.box[0] - 1).toSorted((a, b) => a.box[0] - b.box[0]));
+    const parts = rows.flat(), scales = parts.flatMap(({ box }) => texts.filter((text) => NUMBER.test(text.text) && isIn(text.box, box)).map((text) => valueOf(text.text) / span(box, 0)));
+    const isStacked = scales.length > 0.6 * parts.length && spread(scales) < 0.15 * Math.max(...scales) && rows.every((row) => row.length > 1 && row.slice(1).every((part, index) => near(part.box[0], row[index]!.box[2], 2)));
+    // Or they stand on an axis, each one beside its name.
+    const [base, top, bottom] = [bars[0]!.box[0], Math.min(...bars.map(({ box }) => box[1])), Math.max(...bars.map(({ box }) => box[3]))];
+    const isAxis = (edge: number, from: number, to: number): boolean => near(edge, base, 1.5) && from < top + 1 && to > bottom - 1;
+    const frame = panels.find(({ box, border }) => border && isAxis(box[0], box[1], box[3])), axis = lines.find(({ box }) => span(box, 1) > span(box, 0) && isAxis(middle(box, 0), box[1], box[3]));
+    if (isStacked) found.push({ box: around([...parts, ...names].map(({ box }) => box)), own: parts });
+    else if ((frame ?? axis) && names.length === bars.length) found.push({ box: around([...bars.map(({ box }) => box), ...names.map(({ box }) => box), (frame ?? axis)!.box]), own: bars });
+  }
   for (const bars of barsOf(fills, 1)) {
     // Without an axis, wide ones may be cards.
     if (bars.length < 3 || Math.max(...bars.map(({ box }) => span(box, 1))) < 1.2 * span(bars[0]!.box, 0) || found.some((chart) => isIn(bars[0]!.box, chart.box))) continue;
