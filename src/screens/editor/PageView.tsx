@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { arrowPath, barsOf, boxOf, contains, ellipse, extentOf, keptLines, rectangle, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
-import { areasOf } from "./FindPanel";
+import { arrowPath, boxOf, cornersOfBox, contains, ellipse, extentOf, keptLines, rectangle, redactionOver, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
+import { areasOf, spotsOf } from "./FindPanel";
 import { canMove, canResize, frameOf, keepsShape, move, nameOf, reframe, selectText } from "./objects";
 import { say } from "../../ui/live";
 import { FILLING, nameOfPlace, type Editor, type Place, type ToolName } from "./store";
@@ -67,7 +67,7 @@ export function Shown({ editor, place, object }: { editor: Editor; place: Place;
       const { box: { x, y, w, h }, color } = object, line = 0.07 * h, words = stampText(object);
       return <g><rect x={x + line} y={y + line} width={w - 2 * line} height={h - 2 * line} fill="none" stroke={color} strokeWidth={line} strokeLinejoin="round" /><Letters editor={editor} block={words} fragments={words.fragments} /></g>;
     }
-    case "redact": return <>{(object.term ? barsOf(object.areas) : object.areas).map(({ x, y, w, h }, index) => <rect key={index} x={x} y={y} width={w} height={h} className="zone" />)}</>;
+    case "redact": return <>{(object.bars ?? object.areas.map(cornersOfBox)).map((corners, index) => <polygon key={index} points={corners.join(" ")} className="zone" />)}</>;
     case "link": return <>{object.areas.map(({ x, y, w, h }, index) => <rect key={index} x={x} y={y} width={w} height={h} className="link-zone" />)}</>;
     case "annotation": { const { x, y, w, h } = object.box; return <rect x={x} y={y} width={w} height={h} fill="transparent" />; }
     case "field": return null;
@@ -123,7 +123,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
     const text = made.spans().map((span) => span.text).join(""), range = made.selection(), [start, stop] = range && range[0] < range[1] ? range : [0, text.length];
     const plain = (at: number): number => text.slice(0, at).replaceAll(SOFT_HYPHEN, "").length;
     const words = textOf(made.block).slice(plain(start), plain(stop)), said: Partial<Record<ToolName, string>> = { highlight: "Highlighted", underline: "Underlined", strike: "Struck out", "redact-text": "Black box over" };
-    editor.add(place.page, editor.marked(areasOf(made.block, plain(start), plain(stop)), words));
+    editor.add(place.page, editor.marked(areasOf(made.block, plain(start), plain(stop)), words, redactionOver(spotsOf(made.block, plain(start), plain(stop)))));
     say(`${said[editor.tool]}: ${words.trim()}`);
   }
 
@@ -336,8 +336,8 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
     if (tool === "link") return { object: { kind: "link", areas: [box], url: "https://", page: 0 } };
     if (tool === "redact") return { object: { kind: "redact", areas: [box], term: "" } };
     if (tool === "highlight" || tool === "underline" || tool === "strike" || tool === "redact-text") {
-      const { areas, text } = selectText(editor.letters(page), start, end), h = Math.max(LINE, box.h), all = areas.length ? areas : [tool === "redact-text" ? { ...box, y: box.y + (box.h - h) / 2, h } : box];
-      return { text, object: editor.marked(all, text) };
+      const { areas, text, zones } = selectText(editor.letters(page), start, end), h = Math.max(LINE, box.h), all = areas.length ? areas : [tool === "redact-text" ? { ...box, y: box.y + (box.h - h) / 2, h } : box];
+      return { text, object: editor.marked(all, text, zones) };
     }
     return { object: { kind: "cover", box, color: "#00000022" } };
   }

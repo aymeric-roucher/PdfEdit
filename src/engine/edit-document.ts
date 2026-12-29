@@ -91,7 +91,7 @@ export class EditDocument {
 
   page(number: number): PageContent {
     const { objects, values } = this.model(number), page = this.document.loadPage(number);
-    const hidden = hiddenOn(page).map(({ text, box, line }) => ({ text, box: toBox(box), line: `hidden ${line}` }));
+    const hidden = hiddenOn(page).map(({ box, line, ...letter }) => ({ ...letter, box: toBox(box), line: `hidden ${line}` }));
     page.destroy();
     return { objects, values, hidden };
   }

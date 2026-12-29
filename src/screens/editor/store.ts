@@ -1,6 +1,6 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
-import { coreOf, countLines, extentOf, keptLines, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
+import { countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
 import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
@@ -424,15 +424,21 @@ export class Editor {
     const { tool, look } = this, around = (w: number, h: number): Box => ({ x: x - w / 2, y: y - h / 2, w, h }), zone = around(160, 24);
     await this.load(page);
     if (tool.startsWith("form-")) { this.addField(page, tool.slice(5) as Exclude<FieldType, "button">, x, y); return; }
+    const isScan = tool === "redact-text" && !this.texts(page).some(([, block]) => !block.locked), lines = isScan ? [...Map.groupBy(this.letters(page), ({ line }) => line).values()] : [];
+    if (lines.length) { // the line that is the closest, which the arrows then move or make smaller
+      const far = (line: HiddenLetter[]) => Math.min(...line.map(({ box }) => Math.abs(box.y + box.h / 2 - y))), line = lines.reduce((best, one) => (far(one) < far(best) ? one : best));
+      this.set({ selected: this.add(page, this.marked([], line.map(({ text }) => text).join(""), redactionOver([line]))) });
+      return;
+    }
     const object: EditorObject | null = tool === "rectangle" || tool === "ellipse" || tool === "line" || tool === "arrow" ? { kind: "shape", shape: tool, points: [[x - 60, y - 30], [x + 60, y + 30]], color: look.shape, fill: look.fill, width: look.width, opacity: 1 }
-      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" || (tool === "redact-text" && !this.texts(page).some(([, block]) => !block.locked)) ? { kind: "redact", areas: [zone], term: "" } : null;
+      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" || isScan ? { kind: "redact", areas: [zone], term: "" } : null;
     if (object) this.set({ selected: this.add(page, object) }); else await this.put(page, x, y);
   }
 
   /** What the tool in hand makes of some words. */
-  marked(areas: Box[], text: string): EditorObject {
+  marked(areas: Box[], text: string, zones: { areas: Box[]; bars: Corners[] }): EditorObject {
     const { tool, look } = this;
-    return tool === "redact-text" ? { kind: "redact", areas: text ? areas.map(coreOf) : areas, term: text } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
+    return tool === "redact-text" ? text ? { kind: "redact", ...zones, term: text } : { kind: "redact", areas, term: text } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
   }
 
   stamp(text: string, color: string, x: number, y: number, size: number): EditorObject {

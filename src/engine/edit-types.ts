@@ -136,28 +136,42 @@ export interface LinkObject {
 export interface RedactObject {
   kind: "redact";
   areas: Box[];
+  bars?: Corners[]; // the black over the words found, one for each line
   term: string; // the text found, also removed from the hidden parts of the file
 }
 
-/** The part of the box of a line where the middles of its letters are, away from the lines above and below. */
-export const coreOf = ({ x, y, w, h }: Box): Box => ({ x, y: y + 0.15 * h, w, h: 0.7 * h });
+/** A shape on the page: its corners, from the top left of its text, clockwise. */
+export type Corners = [[number, number], [number, number], [number, number], [number, number]];
+export const cornersOfBox = ({ x, y, w, h }: Box): Corners => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+export const boundsOf = (corners: Corners): Box => { const xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; };
 
-/** What is drawn over the cores of some words: a solid bar for each line, a little taller than the letters, that tells neither how many they are nor how wide. */
-export function barsOf(areas: Box[]): Box[] {
-  const bars: Box[] = [];
-  /** Whether a box goes on along the line of another, in `along`, without getting much larger across. */
-  const isNext = (a: Box, b: Box, along: "x" | "y", most: number): boolean => {
-    const across = along === "x" ? "y" : "x", [long, wide] = along === "x" ? ["w", "h"] as const : ["h", "w"] as const, size = Math.min(a[wide], b[wide]);
-    return Math.max(a[across] + a[wide], b[across] + b[wide]) - Math.min(a[across], b[across]) <= most * size && Math.max(a[along], b[along]) - Math.min(a[along] + a[long], b[along] + b[long]) < 1.5 * size;
-  };
-  for (const area of areas) {
-    const last = bars.at(-1);
-    if (last && (isNext(last, area, "x", 1.3) || (Math.max(last.w, area.w) < 2 * area.h && isNext(last, area, "y", 1.05)))) {
-      const x = Math.min(last.x, area.x), y = Math.min(last.y, area.y);
-      bars[bars.length - 1] = { x, y, w: Math.max(last.x + last.w, area.x + area.w) - x, h: Math.max(last.y + last.h, area.y + area.h) - y };
-    } else bars.push(area);
-  }
-  return bars.map(({ x, y, w, h }) => { const size = Math.min(w, h), [side, more] = w >= h ? [0.12 * size, 0.18 * size] : [0.18 * size, 0.12 * size]; return { x: x - side, y: y - more, w: w + 2 * side, h: h + 2 * more }; });
+/** Where a letter is along its line, both turned by `angle` on the page. */
+export interface Spot {
+  from: number;
+  to: number;
+  baseline: number;
+  size: number;
+  angle: number;
+}
+
+/** One solid bar over letters of the same line, along it. It depends on where they start and end, not on the letters between. */
+export function barOver(spots: Spot[]): Corners {
+  const { angle } = spots[0]!, side = 0.08 * Math.max(...spots.map(({ size }) => size));
+  const from = Math.min(...spots.map((spot) => spot.from)) - side, to = Math.max(...spots.map((spot) => spot.to)) + side, top = Math.min(...spots.map(({ baseline, size }) => baseline - 0.86 * size)), bottom = Math.max(...spots.map(({ baseline, size }) => baseline + 0.28 * size));
+  return [rotate(from, top, angle), rotate(to, top, angle), rotate(to, bottom, angle), rotate(from, bottom, angle)];
+}
+
+/** What to redact for some lines of letters: `areas` hold the middles of the letters, away from their neighbours, and `bars` are what is drawn. */
+export function redactionOver(lines: Spot[][]): { areas: Box[]; bars: Corners[] } {
+  const areas = lines.flatMap((spots) => {
+    if (spots[0]!.angle) return spots.map(({ from, to, baseline, size, angle }): Box => {
+      const [x, y] = rotate((from + to) / 2, baseline - 0.3 * size, angle), isTurned = angle % 90 === 0, along = isTurned ? 0.4 * (to - from) : 0.2 * size, across = isTurned ? 0.35 * size : 0.2 * size, [w, h] = angle % 180 ? [across, along] : [along, across];
+      return { x: x - w, y: y - h, w: 2 * w, h: 2 * h };
+    });
+    const x = Math.min(...spots.map(({ from }) => from)), top = Math.min(...spots.map(({ baseline, size }) => baseline - 0.8 * size)), h = Math.max(...spots.map(({ baseline, size }) => baseline + 0.22 * size)) - top;
+    return [{ x, y: top + 0.15 * h, w: Math.max(...spots.map(({ to }) => to)) - x, h: 0.7 * h }];
+  });
+  return { areas, bars: lines.map(barOver) };
 }
 
 /** An annotation that another program made. */
@@ -198,7 +212,7 @@ export interface Changes {
 }
 
 /** A letter that is not shown, as text recognition writes them over a scan. */
-export interface HiddenLetter {
+export interface HiddenLetter extends Spot {
   text: string;
   box: Box;
   line: string;
@@ -380,7 +394,7 @@ export interface Told {
 
 /** Where a page has some words, or some kinds of numbers and addresses. */
 export interface Found {
-  found: { word: string; text: string; areas: Box[]; isKind: boolean }[]; // with the text around them
+  found: { word: string; text: string; areas: Box[]; bars: Corners[]; isKind: boolean }[]; // with the text around them
   isUnsure: boolean; // whether other words of the page may be read wrongly
   isPicture: boolean; // whether it may show words that are not text
   isRecognized: boolean; // whether its words come from text recognition

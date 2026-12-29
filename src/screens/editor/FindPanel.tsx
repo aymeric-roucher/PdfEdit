@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checksum, isOther, luhn, type Kind } from "../../engine/edit-kinds";
-import { areaOf, coreOf, SOFT_HYPHEN, textOf, touches, type Box, type PageChanges, type TextBlock } from "../../engine/edit-types";
+import { areaOf, redactionOver, SOFT_HYPHEN, textOf, touches, type Box, type Corners, type PageChanges, type Spot, type TextBlock } from "../../engine/edit-types";
 import { say } from "../../ui/live";
 import { useTold } from "./Bars";
 import { escape, mayHold } from "./objects";
@@ -24,25 +24,31 @@ export interface Match extends Place {
   before: string;
   after: string;
   areas?: Box[]; // when it was read on the page, not in a paragraph
+  bars?: Corners[]; // over them
   isKind?: boolean;
+}
+
+/** Where the letters of a part of a paragraph are, line by line. */
+export function spotsOf(block: TextBlock, start: number, end: number): Spot[][] {
+  const lines: Spot[][] = [], text = textOf(block);
+  let at = 0, line = 0;
+  for (const { text: letters, xs, right, line: own, style } of block.fragments) {
+    while (line < own) { line++; if (/\s/.test(text[at] ?? "")) at++; } // the end of a line is a space in the text
+    [...letters].forEach((letter, index) => {
+      if (text[at] !== letter && letter === "-") return; // a word cut in two
+      if (at >= start && at < end) (lines[own] ??= []).push({ from: xs[index]!, to: xs[index + 1] ?? right, baseline: block.baseline + own * block.leading, size: style.size, angle: block.angle });
+      at += letter.length;
+    });
+  }
+  return lines.filter((spots) => spots);
 }
 
 /** Where a part of the text of a paragraph is on the page. */
 export function areasOf(block: TextBlock, start: number, end: number): Box[] {
-  const areas: Box[] = [], text = textOf(block);
-  let at = 0, line = 0;
-  for (const { text: letters, xs, right, line: own, style } of block.fragments) {
-    while (line < own) { line++; if (/\s/.test(text[at] ?? "")) at++; } // the end of a line is a space in the text
-    const plain = [...letters].map((letter, index) => ({ letter, from: xs[index]!, to: xs[index + 1] ?? right })), baseline = block.baseline + own * block.leading;
-    let from: number | null = null, to = 0;
-    for (const place of plain) {
-      if (text[at] !== place.letter && place.letter === "-") continue; // a word cut in two
-      if (at >= start && at < end) { from ??= place.from; to = place.to; }
-      at += place.letter.length;
-    }
-    if (from !== null) { const { x, y, w, h } = areaOf(from, to, baseline, style.size, block.angle); areas.push(block.angle ? { x, y, w, h } : { x, y: y + 0.08 * h, w, h: 0.9 * h }); }
-  }
-  return areas;
+  return spotsOf(block, start, end).flatMap((line) => [...Map.groupBy(line, ({ size }) => size).values()]).map((spots) => {
+    const { baseline, size, angle } = spots[0]!, { x, y, w, h } = areaOf(Math.min(...spots.map(({ from }) => from)), Math.max(...spots.map(({ to }) => to)), baseline, size, angle);
+    return angle ? { x, y, w, h } : { x, y: y + 0.08 * h, w, h: 0.9 * h };
+  });
 }
 
 const listed = (pages: number[]): string => pages.length > 6 ? `${pages.slice(0, 6).join(", ")} and ${pages.length - 6} more` : pages.length > 1 ? `${pages.slice(0, -1).join(", ")} and ${pages.at(-1)}` : `${pages[0]}`;
@@ -89,9 +95,9 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
           if (isUnsure) unsure.push(page + 1);
           if (isPicture) pictures.push(page + 1);
           if (isRecognized) recognized.push(page + 1);
-          all.set(page, found.map(({ word, text, areas, isKind }): Match => {
+          all.set(page, found.map(({ word, text, areas, bars, isKind }): Match => {
             const at = Math.max(0, text.indexOf(word.trim()));
-            return { page, id: `read ${word} ${Math.round(areas[0]!.x)} ${Math.round(areas[0]!.y)}`, start: 0, end: 0, text: word, before: text.slice(0, at), after: text.slice(at + word.trim().length), areas, isKind };
+            return { page, id: `read ${word} ${Math.round(areas[0]!.x)} ${Math.round(areas[0]!.y)}`, start: 0, end: 0, text: word, before: text.slice(0, at), after: text.slice(at + word.trim().length), areas, bars, isKind };
           }));
         }
         if (!alive || (page < count - 1 && performance.now() - shown < 200)) continue;
@@ -150,7 +156,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   }, [query, matchCase, kinds, searched === count, status, unsure, pictures, recognized, other]);
   useTold(done);
 
-  const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end).map((area) => (redacting ? coreOf(area) : area));
+  const areasIn = (match: Match): Box[] => match.areas ?? areasOf(editor.object(match) as TextBlock, match.start, match.end);
 
   function show(index: number): void {
     const match = matches[(index + matches.length) % matches.length];
@@ -173,7 +179,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
 
   function redact(list: Match[]): void {
     const pages: Record<number, PageChanges> = {};
-    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", areas: areasIn(match), term: match.areas && !match.isKind ? query.trim() : match.text } };
+    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", ...(match.areas ? { areas: match.areas, bars: match.bars! } : redactionOver(spotsOf(editor.object(match) as TextBlock, match.start, match.end))), term: match.areas && !match.isKind ? query.trim() : match.text } };
     editor.commit(pages);
     setOut(new Set([...out, ...list.map(keyOf)]));
     toFind();

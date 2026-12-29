@@ -564,6 +564,16 @@ test("a straight drag along the words of a scan removes them whole, read by text
     expect(dark(after)).toBe(0);
     expect(openPdf(after).loadPage(0).toStructuredText("").asText()).not.toContain("Bonjour");
   }
+
+  // With the keyboard, the box goes over a line of the scan.
+  await page.goto("/redact-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(files[0]!.bytes) });
+  await expect(page.locator(".sheet .layer")).toBeAttached();
+  await page.getByRole("button", { name: "Text", exact: true }).last().focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  const zone = (await page.locator(".zone").boundingBox())!, sheet = (await page.locator(".sheet").first().boundingBox())!, scale = sheet.width / 595;
+  expect(Math.abs((zone.y + zone.height / 2 - sheet.y) / scale - (y - 4))).toBeLessThan(4);
 });
 
 const focused = (page: Page): Promise<string> => page.evaluate(() => { const element = document.activeElement!; return `${element.localName} ${element.className} ${element.getAttribute("aria-label") ?? element.textContent}`; });

@@ -1,4 +1,4 @@
-import { boxOf, extentOf, rotate, textOf, touches, type Box, type EditorObject, type Style, type TextBlock } from "../../engine/edit-types";
+import { boundsOf, boxOf, extentOf, redactionOver, rotate, textOf, touches, type Box, type EditorObject, type HiddenLetter, type Style, type TextBlock } from "../../engine/edit-types";
 
 /** Where objects are, and how they move. */
 
@@ -30,7 +30,8 @@ export function reframe<T extends EditorObject>(object: T, to: Box): T {
     case "text": return moveText(from.w && !object.angle ? scaleText(object, to.w / from.w, from) : object, to.x - from.x, to.y - from.y) as T;
     case "shape": return { ...object, points: object.points.map(point) };
     case "ink": return { ...object, strokes: object.strokes.map((stroke) => stroke.map(point)), width: object.content && from.w ? (object.width * to.w) / from.w : object.width };
-    case "mark": case "redact": case "link": return { ...object, areas: object.areas.map(area) };
+    case "mark": case "link": return { ...object, areas: object.areas.map(area) };
+    case "redact": { const { bars, ...box } = object; return { ...box, areas: (bars?.map(boundsOf) ?? object.areas).map(area), term: "" } as T; } // it left its words: now all that it touches goes away
     default: return { ...object, box: to };
   }
 }
@@ -59,33 +60,27 @@ function scaleText(block: TextBlock, ratio: number, { x, y }: Box): TextBlock {
 }
 
 /** The part of a line of text that is between two places, in reading order. */
-interface Letter {
-  box: Box;
-  text: string;
-  line: string; // the ones of the same line touch each other
-}
-
-export function lettersOf(texts: [string, TextBlock][]): Letter[] {
+export function lettersOf(texts: [string, TextBlock][]): HiddenLetter[] {
   return texts.flatMap(([id, block]) => block.fragments.flatMap(({ text, xs, right, line, style }) => [...text].map((letter, index) => {
     const from = xs[index]!, to = xs[index + 1] ?? right, baseline = block.baseline + line * block.leading;
     const corners = [rotate(from, baseline - 0.8 * style.size, block.angle), rotate(to, baseline + 0.22 * style.size, block.angle)];
-    return { box: boxOf(corners as [[number, number], [number, number]]), text: letter, line: `${id} ${line}` };
+    return { box: boxOf(corners as [[number, number], [number, number]]), text: letter, line: `${id} ${line}`, from, to, baseline, size: style.size, angle: block.angle };
   })));
 }
 
 /** The text from one place to another, as the lines that a marker would cover. */
-export function selectText(letters: Letter[], from: [number, number], to: [number, number]): { areas: Box[]; text: string } {
+export function selectText(letters: HiddenLetter[], from: [number, number], to: [number, number]): { areas: Box[]; text: string; zones: ReturnType<typeof redactionOver> } {
   const nearest = ([x, y]: [number, number]) => letters.reduce((best, { box }, index) => {
     const dx = Math.max(box.x - x, 0, x - box.x - box.w), dy = Math.max(box.y - y, 0, y - box.y - box.h), distance = dx + 4 * dy;
     return distance < best.distance ? { distance, index } : best;
   }, { distance: Infinity, index: -1 });
   const first = nearest(from), last = nearest(to);
-  if (first.index < 0 || first.distance > 60) return { areas: [], text: "" };
+  if (first.index < 0 || first.distance > 60) return { areas: [], text: "", zones: { areas: [], bars: [] } };
   const chosen = letters.slice(Math.min(first.index, last.index), Math.max(first.index, last.index) + 1), lines = [...Map.groupBy(chosen, ({ line }) => line).values()];
-  return { areas: lines.map((line) => around(line.map(({ box }) => box))), text: lines.map((line) => line.map(({ text }) => text).join("")).join(" ") };
+  return { areas: lines.map((line) => around(line.map(({ box }) => box))), text: lines.map((line) => line.map(({ text }) => text).join("")).join(" "), zones: redactionOver(lines) };
 }
 
-export const under = (letters: Letter[], box: Box): Letter[] => letters.filter((letter) => touches(letter.box, box));
+export const under = (letters: HiddenLetter[], box: Box): HiddenLetter[] => letters.filter((letter) => touches(letter.box, box));
 
 const SHAPES = { rectangle: "Rectangle", ellipse: "Ellipse", line: "Line", arrow: "Arrow" }, SYMBOLS = { check: "Check mark", cross: "Cross", dot: "Dot" }, MARKS = { highlight: "Highlight", underline: "Underline", strike: "Strike out" };
 const ANNOTATIONS: Record<string, string> = { StrikeOut: "Strike out", Text: "Note", FreeText: "Text", Square: "Rectangle", Circle: "Ellipse", Ink: "Drawing", FileAttachment: "Attached file" };

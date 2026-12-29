@@ -4,7 +4,7 @@ import { EditDocument } from "../src/engine/edit-document";
 import type { Rect } from "../src/engine/edit-content";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
-import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
+import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold } from "../src/screens/editor/objects";
@@ -565,6 +565,7 @@ test.each<[string, string | string[], string[]]>([
   ["dates and amounts are not phones", lines(["01.02.2024 03.04.2024", "05/06/2024 1 250,00", "from 01-02-2024 to 07-08-2025", "0.20 1500.00 2400.00", "01.10.26 02.10", "01/12 02/12 03", "code 0001234 13"]), []],
   ["the next cells of a table", cells(["Marc", PHONE, "38", "1250.00"], 700) + cells(["Louis", "07700 900123", "38", "1250.00"], 660) + cells(["Anna", "desk", "12", "85.00"], 640) + cells(["12", "612 345 678", "38", "1250.00"], 600) + cells(["7", "+49 171 234 567 89", "38", "2.00"], 560), [PHONE, "07700 900123", "612 345 678", "+49 171 234 567 89"]],
   ["the next cells of a tight table", tight(["Marc", PHONE, "38", "1250.00"], 700) + tight(["Louis", "07700 900123", "38", "1250.00"], 660) + tight(["Anna", "desk", "12", "85.00"], 640) + tight(["12", "612 345 678", "38", "1250.00"], 600), [PHONE, "07700 900123", "612 345 678"]],
+  ["a close cell after a phone", PHONE.split(" ").map((pair, index) => line(pair, 700, 30 + 28 * index)).join("") + line("38", 700, 30 + 28 * 4 + 22.2 + 12) + line("06 12 34 56 79", 640, 30) + line("06 12  34 56  80", 600, 30), [PHONE, "06 12 34 56 79", "06 12 34 56 80"]],
   ["rows of dates, and the number of a company", line("SIRET 812 345 678 00012", 440) + lines(["01/12 02/12 03/12", "01.10.26 02.10.26 03.10.26 04.10.26"]) + cells(["01/12", "02/12", "03/12", "1250.00"], 560) + tight(["01/12", "02/12", "03/12", "04/12", "05/12"], 500), []],
   ["an address cut after a dot", lines(["Write to", "anna.", "martin@north.com"]), ["anna.martin@north.com"]],
   ["neighbours stay apart", lines([PHONE, "01 44 55 66 77"]) + lines(["07 98 76 54 32", "02 11 22 33 44"], 220) + lines(["thank you for the invoice.", "anna@north.com", "bob@south.org", "We remain"], 50, 600) + lines(["1 250,00", "2 400,00"], 400, 600), [PHONE, "01 44 55 66 77", "07 98 76 54 32", "02 11 22 33 44", "anna@north.com", "bob@south.org"]],
@@ -637,12 +638,40 @@ test.each<[string, number, boolean]>([["over a picture", 22, true], ["over a pic
   const all = ["Lettres et les gypsy group", `Harriet ${PHONE} lives at`, "hydrogen and project jpqy"], content = all.map((text, index) => line(text, 700 - leading * index)).join("");
   const bytes = hasPicture ? written(`q 600 0 0 800 0 0 cm /X1 Do Q ${content}`, { 6: ["/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8", "w"] }, { resources: "/XObject<</X1 6 0 R>>" }) : written(content);
   for (const [words, kinds] of [["", ["phone"]], [PHONE, []]] as [string, "phone"[]][]) {
-    const pdf = new EditDocument(bytes), { bytes: saved } = await save(pdf, { zone: { kind: "redact", areas: pdf.find(0, words, kinds).found.flatMap(({ areas }) => areas), term: PHONE } });
+    const pdf = new EditDocument(bytes), { bytes: saved } = await save(pdf, { zone: { kind: "redact", ...overAll(pdf.find(0, words, kinds).found), term: PHONE } });
     expect(plain(openPdf(saved).loadPage(0).toStructuredText("").asText())).toBe(plain(`${all.join("").replace(PHONE, "")}NEIGHBOR`));
     const shown = openPdf(saved).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false);
     const row = (y: number) => shown.getPixels().slice(Math.round(y) * shown.getStride(), Math.round(y + 1) * shown.getStride());
     for (const y of [-14, -6, 1]) expect(Math.max(...row(100 + leading + y).slice(116, 246)), `one solid bar at ${y}`).toBeLessThan(20);
   }
+});
+
+const overAll = (found: Found["found"]) => ({ areas: found.flatMap(({ areas }) => areas), bars: found.flatMap(({ bars }) => bars) });
+
+const WIDTHS: Record<string, number> = { M: 833, m: 833, n: 556, t: 278, " ": 278, r: 333, i: 222, v: 500, e: 556, s: 500 };
+/** The ways in which programs write a line: whole, letter by letter with moves, with a place, in blocks, or with settings and marks for each. */
+const WAYS: Record<string, (text: string, matrix: string) => string> = {
+  whole: (text, matrix) => `BT /F1 14 Tf ${matrix} Tm (${text}) Tj ET `,
+  kerned: (text, matrix) => `BT /F1 14 Tf ${matrix} Tm [${[...text].map((letter) => `(${letter})-0`).join("")}] TJ 0 -20 Td (Next) Tj ET `,
+  moved: (text, matrix) => `BT /F1 14 Tf ${matrix} Tm ${[...text].map((letter) => `(${letter}) Tj ${0.014 * WIDTHS[letter]!} 0 Td`).join(" ")} 5 0 Td (Next) Tj ET `,
+  set: (text, matrix) => `BT 30 TL ${matrix} Tm ${[...text].map((letter) => `/Span <</Lang (en)>> BDC /F1 14 Tf 0 g (${letter}) Tj EMC`).join(" ")} T* (Next) Tj ET `,
+  blocks: (text, matrix) => { let x = 0; return `q 1 0 0 1 0 0 cm ${[...text].map((letter) => { const one = `q ${matrix} 0 0 cm BT /F1 14 Tf 1 0 0 1 ${x} 0 Tm (${letter}) Tj ET Q`.replace(" 0 0 cm", " cm"); x += 0.014 * WIDTHS[letter]!; return one; }).join("\n")} Q `; },
+};
+test.each(Object.keys(WAYS).flatMap((way) => [0, 7, 45, 90, 270].flatMap((angle) => [0, 90].map((turn) => [way, angle, turn] as const))))("a redacted name only tells how long it is: %s, at %i degrees, on a page turned by %i", async (way, angle, turn) => {
+  const [cosine, sine] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)].map((value) => +value.toFixed(6)) as [number, number], matrix = `${cosine} ${sine} ${-sine} ${cosine} 300 400`;
+  // Two names as long as each other, with other letters inside, and not as many.
+  const [one, other] = await Promise.all(["Mttttnm", "Mnnnm"].map(async (name) => {
+    const pdf = new EditDocument(written(WAYS[way]!(`Mr ${name} vive`, matrix), {}, { page: `/Rotate ${turn}` })), { found } = pdf.find(0, name);
+    expect([found.length, found[0]!.bars.length]).toEqual([1, 1]);
+    const { bytes } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: name } }), page = openPdf(bytes).loadPage(0), text = page.toStructuredText("").asText().replace(/\s/g, "");
+    expect(text).toContain("Mr");
+    expect(text).toContain("vive");
+    expect(text).not.toMatch(/[mnt]{2}/);
+    const contents = page.getObject().get("Contents"), before = openPdf(written(WAYS[way]!(`Mr ${name} vive`, matrix), {}, { page: `/Rotate ${turn}` })).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels(), after = page.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels();
+    expect(before.every((value, index) => after[index]! < value + 40), "what stays is where it was").toBe(true);
+    return (contents.isArray() ? Array.from({ length: contents.length }, (_, index) => contents.get(index)) : [contents]).map((stream) => stream.readStream().asString()).join("\n").replace(/\d+\.\d+/g, (value) => Number(value).toFixed(2));
+  }));
+  expect(one).toBe(other);
 });
 
 // As they are written in 20 countries, with their code or without it.

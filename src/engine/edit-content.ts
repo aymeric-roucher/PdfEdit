@@ -24,6 +24,7 @@ export interface Stream {
   resources: mupdf.PDFObject;
   form: mupdf.PDFObject | null; // null for the page itself
   parent: { stream: Stream; op: number } | null;
+  lines: Map<number, Matrix>; // where each operator that moves the text puts it
 }
 
 export interface Glyph {
@@ -42,6 +43,7 @@ export interface Glyph {
   stroke: number; // the width of the outline that makes it bold
   text: string; // empty when MuPDF does not draw it
   gid: number;
+  at: Matrix; // of the text, in its stream
 }
 
 export interface Picture {
@@ -378,7 +380,8 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
     let clipping = false;
 
     const patternOf = (args: Arg[]) => { const name = args.at(-1); return name instanceof Name ? resources.get("Pattern", name.value) : null; };
-    const move = (x: number, y: number) => { line = multiply([1, 0, 0, 1, x, y], line); text = line; };
+    let at = 0;
+    const move = (x: number, y: number) => { line = multiply([1, 0, 0, 1, x, y], line); text = line; stream.lines.set(at, line); };
     const advance = (thousandths: number) => { text = multiply([1, 0, 0, 1, (thousandths / 1000) * state.size * state.stretch, 0], text); };
 
     function show(string: Uint8Array, op: number, part: number): void {
@@ -394,7 +397,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
           stream, op, part, start, end, x, y, size, advance: width, font: state.font,
           hidden: state.mode === 3 || state.mode === 7, opacity: state.opacity,
           stroke: state.mode === 2 ? state.lineWidth * Math.hypot(state.matrix[0], state.matrix[1]) : 0,
-          text: drawn?.text ?? "", gid: drawn?.gid ?? -1,
+          text: drawn?.text ?? "", gid: drawn?.gid ?? -1, at: text,
         });
         advance(width);
       }
@@ -422,6 +425,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
     }
 
     for (const [index, { name, args }] of stream.ops.entries()) {
+      at = index;
       const values = args as number[];
       switch (name) {
         case "q": saved.push({ ...state }); break;
@@ -455,7 +459,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
         }
         case "Td": move(values[0]!, values[1]!); break;
         case "TD": state.leading = -values[1]!; move(values[0]!, values[1]!); break;
-        case "Tm": line = text = values as Matrix; break;
+        case "Tm": line = text = values as Matrix; stream.lines.set(index, line); break;
         case "T*": move(0, -state.leading); break;
         case "Tj": show(args[0] as Uint8Array, index, 0); break;
         case "'": move(0, -state.leading); show(args[0] as Uint8Array, index, 0); break;
@@ -484,7 +488,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
             const own = object.get("Matrix"), matrix = own.isArray() ? multiply(numbers(own) as Matrix, state.matrix) : state.matrix;
             const box = object.get("BBox"), bytes = object.readStream().asUint8Array().slice(), inside = object.get("Resources");
             const clip = box.isArray() ? intersect(transformRect(matrix, numbers(box) as Rect), state.clip) : state.clip;
-            run({ bytes, ops: parse(bytes), resources: inside.isDictionary() ? inside : resources, form: object, parent: { stream, op: index } }, { ...state, matrix, clip }, depth + 1);
+            run({ bytes, ops: parse(bytes), resources: inside.isDictionary() ? inside : resources, form: object, parent: { stream, op: index }, lines: new Map() }, { ...state, matrix, clip }, depth + 1);
           }
         }
       }
@@ -498,7 +502,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
 
   const bytes = contentsOf(page.getObject());
   const resources = page.getObject().getInheritable("Resources");
-  run({ bytes, ops: parse(bytes), resources: resources.isDictionary() ? resources : document.newDictionary(), form: null, parent: null }, {
+  run({ bytes, ops: parse(bytes), resources: resources.isDictionary() ? resources : document.newDictionary(), form: null, parent: null, lines: new Map() }, {
     matrix: page.getTransform(), clip: null, font: 0, metrics: null, size: 0, letterSpacing: 0, wordSpacing: 0, stretch: 1, leading: 0, rise: 0,
     mode: 0, fill: "#000000", stroke: "#000000", opacity: 1, lineWidth: 1, fillPattern: null, strokePattern: null,
   }, 0);
@@ -543,6 +547,78 @@ export interface Erased {
   paints?: Paint[];
   /** What changes without going away, so that what is said of it in words goes. */
   touched?: { stream: Stream; op: number }[];
+  /** Whether what stays must not tell how many letters went away, nor how wide each was. */
+  isSecret?: boolean;
+}
+
+const MOVES = new Set(["Td", "TD", "Tm", "T*"]), SHOWS = new Set(["Tj", "TJ", "'", '"']), PAINTS = new Set(["S", "s", "f", "F", "f*", "B", "B*", "b", "b*", "sh", "Do", "BI"]);
+const FILLS = ["g", "rg", "k", "cs"], STROKES = ["G", "RG", "K", "CS"];
+/** The settings that do nothing when one of these comes before the next letter. */
+const REPLACED = new Map<string, string[]>([...["Tf", "Tc", "Tw", "Tz", "Ts", "Tr"].map((name): [string, string[]] => [name, [name]]), ...FILLS.map((name): [string, string[]] => [name, FILLS]), ...STROKES.map((name): [string, string[]] => [name, STROKES]), ...["sc", "scn"].map((name): [string, string[]] => [name, [...FILLS, "sc", "scn"]]), ...["SC", "SCN"].map((name): [string, string[]] => [name, [...STROKES, "SC", "SCN"]])]);
+
+/** The texts of a stream without some letters, and without a sign of them: what follows a hole is placed on its own, so that the file only tells where the hole starts and ends. */
+function withoutSigns({ ops, lines }: Stream, all: Glyph[], gone: Set<Glyph>, change: (op: number, text: string) => void): void {
+  const byOp = Map.groupBy(all, ({ op }) => op), removed = new Set<number>(), place = (matrix: Matrix): string => `${matrix.map((value) => (Math.abs(value) < 1e-6 ? "0" : String(+value.toFixed(8)))).join(" ")} Tm`;
+  for (let from = ops.findIndex(({ name }) => name === "BT"); from >= 0; from = ops.findIndex(({ name }, index) => index > from && name === "BT")) {
+    const next = ops.findIndex(({ name }, index) => index > from && name === "ET"), to = next < 0 ? ops.length : next;
+    if (!ops.slice(from, to).some((_, index) => byOp.get(from + index)?.some((glyph) => gone.has(glyph)))) continue;
+    let waiting: Matrix | null = null, isAfterHole = false;
+    for (let index = from + 1; index < to; index++) {
+      const { name, args } = ops[index]!, line = lines.get(index);
+      if (line) { waiting = line; isAfterHole = false; }
+      if (MOVES.has(name)) change(index, name === "TD" ? `${writeArg(-(args[1] as number))} TL` : "");
+      if (!SHOWS.has(name)) continue;
+      const own = byOp.get(index) ?? [], pieces: string[] = name === '"' ? [`${writeArg(args[0]!)} Tw ${writeArg(args[1]!)} Tc`] : [], parts = name === "TJ" ? (args[0] as Arg[]) : [args.at(-1)!];
+      if (own.length && own.every((glyph) => gone.has(glyph))) removed.add(index);
+      if (!line && !waiting && !isAfterHole && !own.some((glyph) => gone.has(glyph))) continue;
+      let run: Arg[] = [];
+      const end = () => { while (typeof run.at(-1) === "number") run.pop(); if (run.length) pieces.push(`${writeArg(run)} TJ`); run = []; };
+      parts.forEach((part, number) => {
+        if (typeof part === "number") { if (run.length) run.push(part); else isAfterHole = true; return; } // the next letter knows its own place
+        for (const glyph of own) {
+          if (glyph.part !== number) continue;
+          if (gone.has(glyph)) { end(); isAfterHole = true; continue; }
+          if (isAfterHole || waiting) { end(); pieces.push(place(isAfterHole ? glyph.at : waiting!)); }
+          isAfterHole = false;
+          waiting = null;
+          const bytes = (part as Uint8Array).subarray(glyph.start, glyph.end), last = run.at(-1);
+          if (last instanceof Uint8Array && last.buffer === bytes.buffer && last.byteOffset + last.length === bytes.byteOffset) run[run.length - 1] = (part as Uint8Array).subarray(glyph.start - last.length, glyph.end); else run.push(bytes);
+        }
+      });
+      if (typeof run.at(-1) === "number") isAfterHole = true;
+      end();
+      change(index, pieces.join(" "));
+    }
+  }
+  // What was set or opened for the letters that went away would still count them.
+  const isDrawn = ({ name }: Op, index: number) => PAINTS.has(name) || (SHOWS.has(name) && !removed.has(index));
+  for (let from = 0; from < ops.length; from++) {
+    let to = from;
+    while (to < ops.length && !isDrawn(ops[to]!, to)) to++;
+    const between = Array.from({ length: to - from }, (_, index) => from + index), open: number[] = [], idle = new Set<number>();
+    from = to;
+    if (!between.some((index) => removed.has(index))) continue;
+    for (const index of between) {
+      const { name } = ops[index]!;
+      if (["q", "BT", "BDC", "BMC"].includes(name)) open.push(index);
+      if (!["Q", "ET", "EMC"].includes(name)) continue;
+      const start = open.pop();
+      if (start === undefined) continue;
+      const first = ops[start]!, given = first.args[1];
+      if (name === "Q" && first.name === "q") for (let inner = start; inner <= index; inner++) { if (!["BDC", "BMC", "EMC", "MP", "DP"].includes(ops[inner]!.name)) idle.add(inner); }
+      if (name === "ET" && first.name === "BT") for (let inner = start; inner <= index; inner++) { if (inner === start || inner === index || MOVES.has(ops[inner]!.name)) idle.add(inner); }
+      if (name === "EMC" && (first.name === "BMC" || (first.name === "BDC" && given instanceof Map && !given.has("MCID")))) idle.add(start).add(index);
+    }
+    const later = new Set<string>();
+    for (const index of between.toReversed()) {
+      const { name } = ops[index]!;
+      if (idle.has(index)) continue;
+      if (name === "q" || name === "Q") later.clear();
+      if (REPLACED.get(name)?.some((other) => later.has(other))) idle.add(index);
+      later.add(name);
+    }
+    for (const index of idle) change(index, "");
+  }
 }
 
 /** Rewrite a page without some of what it draws. Only the operators concerned change. */
@@ -556,12 +632,13 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
   for (const { stream, from, to } of erased.strokes) for (let op = from; op <= to; op++) change(stream, op, "");
   for (const { stream, op } of erased.paints ?? []) change(stream, op, stream.ops[op]!.name === "sh" ? "" : "n");
   const byOp = Map.groupBy(erased.glyphs, ({ stream }) => stream);
-  for (const [stream, glyphs] of byOp) {
+  if (erased.isSecret) for (const [stream, glyphs] of Map.groupBy(content.glyphs, ({ stream }) => stream)) { if (byOp.has(stream)) withoutSigns(stream, glyphs, erased.glyphs, (op, text) => change(stream, op, text)); }
+  else for (const [stream, glyphs] of byOp) {
     for (const [op, gone] of Map.groupBy(glyphs, (glyph) => glyph.op)) change(stream, op, withoutLetters(stream.ops[op]!, gone.sort((a, b) => a.part - b.part || a.start - b.start)));
   }
   for (const [stream, ops] of Map.groupBy([...erased.glyphs, ...(erased.paints ?? []), ...(erased.touched ?? [])], ({ stream }) => stream)) {
     // Some PDFs also say in words what a part of the page means. It goes away with any piece of it.
-    for (const { op, number, says } of groupsAround(stream, new Set(ops.map(({ op }) => op)))) if (says) change(stream, op, `${writeArg(stream.ops[op]!.args[0]!)} ${number === null ? "<<>>" : `<</MCID ${number}>>`} BDC`);
+    for (const { op, number, says } of groupsAround(stream, new Set(ops.map(({ op }) => op)))) if (says && changes.get(stream)?.get(op) !== "") change(stream, op, `${writeArg(stream.ops[op]!.args[0]!)} ${number === null ? "<<>>" : `<</MCID ${number}>>`} BDC`);
   }
   const renamed = new Map<Stream, [name: string, form: mupdf.PDFObject][]>();
   // From the innermost: a form is written after the forms it draws, since it is found before them.
@@ -572,9 +649,9 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
     let at = 0;
     for (const [op, text] of [...mine].sort(([a], [b]) => a - b)) {
       const { start, end } = stream.ops[op]!;
-      buffer.writeBuffer(stream.bytes.slice(at, start));
-      buffer.write(text);
-      at = end;
+      if (start > at) buffer.writeBuffer(stream.bytes.slice(at, start));
+      if (text || !erased.isSecret) { buffer.write(erased.isSecret ? `\n${text}` : text); at = end; } // even the spaces between them would count what went away
+      else { if (start > at) buffer.write("\n"); at = stream.ops[op + 1]?.start ?? end; }
     }
     buffer.writeBuffer(stream.bytes.slice(at));
     const forms = renamed.get(stream);

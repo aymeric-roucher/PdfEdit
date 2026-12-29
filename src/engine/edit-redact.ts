@@ -1,10 +1,10 @@
-import { barsOf, type RedactObject, type Told } from "./edit-types";
+import { boundsOf, cornersOfBox, type Corners, type RedactObject, type Told } from "./edit-types";
 import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
-import { toBox, toRect } from "./edit-draw";
+import { toRect } from "./edit-draw";
 import { bandsOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { named, removeField } from "./edit-fields";
-import { doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
+import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
 import { prune, remember } from "./structure";
 
 /** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
@@ -21,11 +21,13 @@ export interface Redaction {
   hadText: boolean; // whether something could be read under the zones
   isDoubtful: boolean; // whether what was read there may be wrong
   zones: Zones;
-  bars: Zones; // the black that is drawn at the end
+  bars: Bars; // the black that is drawn at the end
   ink: Zones; // around the letters under the zones that are seen in a picture or a drawing
 }
 
 type Zones = { page: number; areas: Rect[]; drawn?: Rect[] }[]; // `drawn` are the ones that a person drew: the letters that they only touch go away too
+
+type Bars = { page: number; corners: Corners }[];
 
 const overlap = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
 const numberOf = (object: mupdf.PDFObject): number => object.asIndirect();
@@ -126,7 +128,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
     const changed = [...paints, ...glyphs, ...content.pictures.filter(isUnder)];
     // What only changes a little is not seen as different later, so its marks are noted now.
     for (const [stream, ops] of Map.groupBy(changed, ({ stream }) => stream)) if (!stream.form) touched.set(numberOf(object), new Set(groupsAround(stream, new Set(ops.map(({ op }) => op))).flatMap(({ number: mark }) => (mark === null ? [] : [mark]))));
-    erase(document, object, content, { glyphs: new Set(glyphs), pictures: new Set(), strokes: new Set(), paints: patterns, touched: changed });
+    erase(document, object, content, { glyphs: new Set(glyphs), pictures: new Set(), strokes: new Set(), paints: patterns, touched: changed, isSecret: true });
   }
   for (const annotation of covered) for (let holder = annotation; holder.isDictionary(); holder = holder.get("Parent")) for (const key of ["V", "Contents"]) for (const text of textsOf(holder.get(key))) {
     lines.push(...[text, ...shownFor(annotation.getInheritable("Opt"), text)].flatMap((all) => all.split(/[\r\n]+/)).filter((line) => line.trim()));
@@ -265,22 +267,30 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redacti
     const all = group.map(({ object }) => ({ isDrawn: !object.term, areas: object.areas.map(toRect) }));
     return { page, areas: all.flatMap(({ areas }) => areas), drawn: all.flatMap(({ isDrawn, areas }) => (isDrawn ? areas : [])) };
   });
-  const whole = wholeOn(document, first);
+  const whole = wholeOn(document, first), drawn = zones.flatMap(({ page, object }) => barsOf(document, page, object).map((corners) => ({ page, corners })));
   const { lines, notes, isDoubtful, ink } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); }
   if (whole.length) notes.push(`A picture under a zone is also on page${whole.length > 1 ? "s" : ""} ${list(whole.map(String), 5)}, where it stays whole.`);
-  const bars = [...zones.map(({ page, object }) => ({ page, areas: (object.term ? barsOf(object.areas) : object.areas).map(toRect) })), ...more.map(({ page, areas }) => ({ page, areas: barsOf(areas.map(toBox)).map(toRect) }))];
+  const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
   return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, ink };
 }
 
+/** The black of an object. The areas of words that were found follow their letters, whose number and widths would tell them: they never show. */
+function barsOf(document: Pdf, number: number, { areas, bars, term }: RedactObject): Corners[] {
+  if (bars) return bars;
+  const page = document.loadPage(number), letters = term ? lettersUnder(inOrder(lettersOf(page)), areas.map(toRect)) : [];
+  page.destroy();
+  return letters.length ? barsOver(letters) : areas.map(cornersOfBox);
+}
+
 /** Draw the black over what was removed: it hides, and removes nothing. */
-function cover(document: Pdf, bars: Zones): void {
+function cover(document: Pdf, bars: Bars): void {
   for (const [number, group] of Map.groupBy(bars, ({ page }) => page)) {
     const page = document.loadPage(number);
-    for (const { areas } of group) for (const area of areas) page.createAnnotation("Redact").setRect(area);
+    for (const { corners: [a, b, c, d] } of group) page.createAnnotation("Redact").setQuadPoints([[...a, ...b, ...d, ...c]]);
     page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_NONE, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_NONE);
     page.update();
     page.destroy();
@@ -308,7 +318,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, ink, notes, hadTe
       const rect = transformRect(transform, [0, 1, 2, 3].map((index) => annotation.get("Rect", index).asNumber()) as Rect);
       if (areas.some((area) => overlap(area, rect))) throw new Error(`A comment, link or field is still under a zone of page ${number + 1}.`);
     });
-    const here = (all: Zones): Rect[] => all.filter(({ page: other }) => other === number).flatMap(({ areas: more }) => more), covered = [...areas, ...here(ink)], black = [...covered, ...here(bars)];
+    const here = (all: Zones): Rect[] => all.filter(({ page: other }) => other === number).flatMap(({ areas: more }) => more), covered = [...areas, ...here(ink)], black = [...covered, ...bars.filter(({ page: other }) => other === number).map(({ corners }) => toRect(boundsOf(corners)))];
     for (const paint of readContent(document, page).paints) {
       const { box, points } = paint, inside = covered.map(([x0, y0, x1, y1]): Rect => [x0 + 0.5, y0 + 0.5, x1 - 0.5, y1 - 0.5]);
       if (points.length > 5 && points.some(([x, y]) => inside.some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1))) drawings.add(paint);

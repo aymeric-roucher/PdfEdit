@@ -1,4 +1,5 @@
 import { mupdf, type Pdf } from "./pdf";
+import { barOver, rotate, type Corners, type Spot } from "./edit-types";
 import { bandsOf, boxOf, inkOn, wholeWords } from "./edit-ink";
 import { kindsIn, type Kind } from "./edit-kinds";
 import { parse, readContent, spokenIn, writeArg, type Arg, type Rect } from "./edit-content";
@@ -289,7 +290,11 @@ function spaced(drawn: Letter[]): Letter[] {
 }
 
 /** The zone of a letter, slightly smaller than it is, so that the ones around stay. */
-const inside = (letter: Letter): Rect => { const [x0, y0, x1, y1] = boxOf(letter), w = 0.1 * (x1 - x0), h = 0.15 * (y1 - y0); return [x0 + w, y0 + h, x1 - w, y1 - h]; };
+const inside = (letter: Letter): Rect => {
+  const { quad, size } = letter, slant = [quad[6] - quad[4], quad[7] - quad[5]].map(Math.abs);
+  if (Math.min(...slant) > 0.2 * Math.max(...slant)) { const x = (quad[0] + quad[2] + quad[4] + quad[6]) / 4, y = (quad[1] + quad[3] + quad[5] + quad[7]) / 4; return [x - 0.1 * size, y - 0.1 * size, x + 0.1 * size, y + 0.1 * size]; } // a box around it would hold the middle of the next ones
+  const [x0, y0, x1, y1] = boxOf(letter), w = 0.1 * (x1 - x0), h = 0.15 * (y1 - y0); return [x0 + w, y0 + h, x1 - w, y1 - h];
+};
 
 /** The zones of some letters: one for each letter of the text, or for each line where they are seen in a picture. */
 function zonesOn(page: mupdf.PDFPage, ordered: Letter[]): (letters: Letter[]) => Rect[] {
@@ -300,12 +305,30 @@ function zonesOn(page: mupdf.PDFPage, ordered: Letter[]): (letters: Letter[]) =>
   };
 }
 
+/** Where a letter is along its line. */
+function spotOf({ quad }: Letter, angle = (Math.atan2(quad[7] - quad[5], quad[6] - quad[4]) * 180) / Math.PI): Spot {
+  const turned = Math.abs(angle - 90 * Math.round(angle / 90)) < 0.05 ? 90 * Math.round(angle / 90) : angle, corners = [0, 2, 4, 6].map((at) => rotate(quad[at]!, quad[at + 1]!, -turned)), xs = corners.map(([x]) => x), ys = corners.map(([, y]) => y), bottom = Math.max(...ys), size = (bottom - Math.min(...ys)) / 1.2;
+  return { from: Math.min(...xs), to: Math.max(...xs), baseline: bottom - 0.31 * size, size, angle: turned };
+}
+
+/** A solid bar over the letters of each line. They follow each other as they are read. */
+export function barsOver(letters: Letter[]): Corners[] {
+  const lines: Spot[][] = [];
+  for (const letter of letters) {
+    if (!letter.text.trim() || Math.hypot(letter.quad[6] - letter.quad[4], letter.quad[7] - letter.quad[5]) < 0.01) continue;
+    const line = lines.at(-1), own = spotOf(letter), spot = line && Math.cos(((own.angle - line[0]!.angle) * Math.PI) / 180) > 0.98 ? spotOf(letter, line[0]!.angle) : own, last = line?.at(-1);
+    const isNext = last && last.angle === spot.angle && Math.abs(spot.baseline - last.baseline) < 0.5 * last.size && Math.max(spot.from, last.from) - Math.min(spot.to, last.to) < 3 * last.size;
+    if (isNext) line!.push(spot); else lines.push([spot]);
+  }
+  return lines.map(barOver);
+}
+
 /** The letters of a page that are not shown, line by line, with the number of their line. */
-export function hiddenOn(page: mupdf.PDFPage): { text: string; box: Rect; line: number }[] {
+export function hiddenOn(page: mupdf.PDFPage): ({ text: string; box: Rect; line: number } & Spot)[] {
   const { hidesText, isHidden } = inkOn(page);
   if (!hidesText) return [];
   let line = 0;
-  return inOrder(lettersOf(page)).flatMap((letter) => { if (letter.isAdded && letter.text === "\n") line++; return isHidden(letter) && letter.text !== "\n" ? [{ text: letter.text, box: boxOf(letter), line }] : []; });
+  return inOrder(lettersOf(page)).flatMap((letter) => { if (letter.isAdded && letter.text === "\n") line++; return isHidden(letter) && letter.text !== "\n" ? [{ text: letter.text, box: boxOf(letter), line, ...spotOf(letter) }] : []; });
 }
 
 /** Some words on a page, with their letters. */
@@ -340,7 +363,7 @@ function pictured(page: mupdf.PDFPage, letters: Letter[]): { isPicture: boolean;
 }
 
 /** Where a page has some words, read as they are for a redaction, whether other words of the page may be read wrongly, and whether pictures may show some. One Latin letter is everywhere: the paragraphs are enough for it. */
-export function findOnPage(document: Pdf, index: number, words: string, kinds: Kind[] = []): { found: { word: string; text: string; areas: Rect[]; isKind: boolean }[]; isUnsure: boolean; isPicture: boolean; isRecognized: boolean } {
+export function findOnPage(document: Pdf, index: number, words: string, kinds: Kind[] = []): { found: { word: string; text: string; areas: Rect[]; bars: Corners[]; isKind: boolean }[]; isUnsure: boolean; isPicture: boolean; isRecognized: boolean } {
   const page = document.loadPage(index), wanted = [clean(words)].filter((word) => word && !/^[a-z]$/i.test(word)), letters = lettersOf(page), text = letters.map((letter) => letter.text).join("");
   const ordered = inOrder(letters), hits = onPage(letters, ordered, patternOf(wanted), null), known = new Set(hits.flatMap((hit) => hit.letters));
   if (same(words).length > 1) hits.push(...onPage(letters, ordered, patternOf(wanted, false), null).filter((hit) => !hit.letters.some((letter) => known.has(letter)))); // the start of a word is enough
@@ -352,7 +375,7 @@ export function findOnPage(document: Pdf, index: number, words: string, kinds: K
   }
   const picture = pictured(page, letters), zones = zonesOn(page, ordered);
   page.destroy();
-  return { found: [...hits.map(({ word, text: around, signs }) => ({ word, text: around, areas: zones(signs), isKind: false })), ...values.map(({ word, around, letters }) => ({ word, text: around, areas: zones(letters), isKind: true }))], isUnsure, ...picture };
+  return { found: [...hits.map(({ word, text: around, signs }) => ({ word, text: around, areas: zones(signs), bars: barsOver(signs), isKind: false })), ...values.map(({ word, around, letters }) => ({ word, text: around, areas: zones(letters), bars: barsOver(letters), isKind: true }))], isUnsure, ...picture };
 }
 
 interface Hit { word: string; isLonger: boolean; text: string; signs: Letter[]; letters: string[] }
@@ -427,7 +450,7 @@ export interface Search {
   blind: number[]; // the pages with words whose letters have no known code
   unread: string[]; // the attached files: what is packed inside them cannot be read
   common: Map<string, number[]>; // the words that say little, and the pages where they are read: they are only told
-  more: { page: number; areas: Rect[] }[]; // the zones of the chosen words on the pages
+  more: { page: number; areas: Rect[]; bars: Corners[] }[]; // the zones of the chosen words on the pages
 }
 
 /** Find words everywhere in a PDF, and take out the ones that are chosen. `deep` also looks in parts that nothing can be taken out of. */
@@ -553,7 +576,7 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
     const page = document.loadPage(index), letters = lettersOf(page), ordered = inOrder(letters), zones = zonesOn(page, ordered);
     for (const { word, isLonger, text, signs } of onPage(letters, ordered, told, patternOf(sure.filter(inLonger), false))) {
       const where = `The text of page ${index + 1}`, start = Math.max(0, text.indexOf(word));
-      if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page: index, areas: zones(signs) });
+      if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page: index, areas: zones(signs), bars: barsOver(signs) });
     }
     if (deep && /\ufffd{2}/.test(letters.map(({ text }) => text).join(""))) blind.push(index + 1);
     for (const { word, isLonger } of deep ? onPage(letters, ordered, all, longer) : []) {
