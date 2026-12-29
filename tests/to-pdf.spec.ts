@@ -126,6 +126,20 @@ async function headed(): Promise<Uint8Array> {
   parts[path] = strToU8(strFromU8(parts[path]!).replace(/<c:ser>.*?<\/c:ser>/s, (ring) => ring + ring.replace('<c:order val="0"/>', '<c:order val="1"/>').replace(/<c:v>(30|45|12)<\/c:v>/g, "<c:v>10</c:v>")));
   return zipSync(parts);
 }
+/** A deck whose chart and picture stay beside its slides, and that never says how large its letters are. */
+async function elsewhere(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  slide.addText("Open hours", { x: 1, y: 0.2, w: 4, h: 0.5, margin: 0, align: "right" });
+  slide.addImage({ data: `image/png;base64,${PIXEL}`, x: 6, y: 1, w: 1, h: 1 });
+  slide.addChart(deck.ChartType.bar, [{ name: "Lane", labels: ["Mon"], values: [5] }], { x: 1, y: 1, w: 3, h: 3, chartColors: ["0000FF"], barGapWidthPct: 0, layout: { x: 0, y: 0, w: 1, h: 1 } });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  return zipSync(Object.fromEntries(Object.entries(parts).map(([path, bytes]) => {
+    if (!/\.(xml|rels)$/.test(path)) return [path.replace("ppt/media/", "ppt/slides/media/"), bytes];
+    const xml = strFromU8(bytes).replace(/"\.\.\/(charts|media)\//g, '"/ppt/slides/$1/').replace(/\/ppt\/(charts|media)\//g, "/ppt/slides/$1/").replace(/<p:(defaultTextStyle|txStyles)>.*?<\/p:\1>/s, "");
+    return [path.replace("ppt/charts/", "ppt/slides/charts/"), strToU8(path === "ppt/slides/slide1.xml" ? xml.replace(/ sz="\d+"/g, "") : xml)];
+  })));
+}
 /** Eight hundred small drawings on a slide. */
 async function crowded(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
@@ -339,6 +353,7 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
   { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow \W*Marked ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"], [[130, 280], "fff"], [[155, 280], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "headed.pptx", content: await headed(), pages: [/ North South East A long title that goes over two lines Sales Costs North 34% South 52% East 14% North 33%/], colors: [] },
+  { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
   { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"]] },
   { tool: "html-to-pdf", name: "strange.html", content: `<p>Before</p><img src="data:image/svg+xml;base64,${Buffer.from('\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>', "utf16le").toString("base64")}"><img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${Array.from({ length: 5000 }, (_, at) => `<clipPath id="c${at + 1}" clip-path="url(#c${at})"><path d="M0 0H9V9"/></clipPath>`).join("")}<rect width="9" height="9" clip-path="url(#c5000)"/></svg>`).toString("base64")}"><p>After</p>`, pages: [/^Before After$/], note: /2 drawings in it cannot be read, and are missing/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },

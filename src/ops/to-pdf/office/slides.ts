@@ -47,6 +47,37 @@ function withoutOtherStyle(xml: string): string {
   return from >= 0 && to > from ? xml.slice(0, from) + xml.slice(to + "</p:otherStyle>".length) : xml;
 }
 
+type Parts = Awaited<ReturnType<typeof parseZip>>;
+/** Where the library keeps each kind of part, and what it points to. It only looks for them in the folders where PowerPoint puts them. */
+const SHELVES: Record<string, (parts: Parts) => (Map<string, string> | undefined)[]> = {
+  slide: ({ slides, slideRels }) => [slides, slideRels], slideLayout: ({ slideLayouts, slideLayoutRels }) => [slideLayouts, slideLayoutRels], slideMaster: ({ slideMasters, slideMasterRels }) => [slideMasters, slideMasterRels],
+  theme: ({ themes }) => [themes], themeOverride: ({ themeOverrides }) => [themeOverrides], chart: ({ charts, chartRels }) => [charts, chartRels], chartStyle: ({ chartStyles }) => [chartStyles], chartColorStyle: ({ chartColors }) => [chartColors],
+  diagramData: ({ diagramDrawings }) => [diagramDrawings], diagramLayout: ({ diagramDrawings }) => [diagramDrawings], diagramDrawing: ({ diagramDrawings }) => [diagramDrawings],
+};
+/** Give the library the parts that other programs put in other folders, from those that point to them. */
+function gather(pack: Package, parts: Parts, from: string, seen: Set<string>): void {
+  const linksOf = (name: string): string => name.replace(/[^/]*$/, "_rels/$&.rels");
+  for (const { target, type } of pack.links(from).values()) {
+    const bytes = pack.bytes(target);
+    if (!bytes || seen.has(target)) continue;
+    seen.add(target);
+    if (type === "image" && !target.startsWith("ppt/media/")) parts.media.set(`ppt/media/${target.replaceAll("/", "-")}`, bytes);
+    const [shelf, links] = SHELVES[type]?.(parts) ?? [];
+    if (!shelf) continue;
+    const read = new TextDecoder();
+    if (!shelf.has(target)) shelf.set(target, read.decode(bytes));
+    const list = pack.bytes(linksOf(target));
+    if (links && list) links.set(linksOf(target), read.decode(list).replace(/(<Relationship\b[^>]*?\bTarget=")([^"]*)"/g, (whole, start: string, to: string) => {
+      const path = decodeURIComponent(new URL(to, `file:///${target}`).pathname.slice(1));
+      return whole.includes("/image\"") && !path.startsWith("ppt/media/") && pack.bytes(path) ? `${start}/ppt/media/${path.replaceAll("/", "-")}"` : whole;
+    }));
+    gather(pack, parts, target, seen);
+  }
+}
+
+/** Letters of no size measure 18 points. */
+const withSize = (xml: string): string => (xml.includes("<p:defaultTextStyle>") ? xml : xml.replace("</p:presentation>", `<p:defaultTextStyle>${Array.from({ length: 9 }, (_, level) => `<a:lvl${level + 1}pPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:defRPr sz="1800"/></a:lvl${level + 1}pPr>`).join("")}</p:defaultTextStyle></p:presentation>`));
+
 /** The place of the words before and after a tab. */
 function besideTab(paragraph: HTMLElement, tab: HTMLElement): [before: DOMRect, after: DOMRect] | undefined {
   const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
@@ -106,6 +137,8 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
 export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
   const pack = new Package(file); // says when the file is protected or damaged
   const parts = await parseZip(file.bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS);
+  gather(pack, parts, "ppt/presentation.xml", new Set());
+  parts.presentation = withSize(parts.presentation);
   const asked = new Map<string, Asked>();
   for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(xml)), asked));
   for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(xml)));
@@ -125,7 +158,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   const { charts: known } = presentation;
   if (known) {
     const get = known.get.bind(known);
-    known.get = (path) => { drawn.push(path); return get(path); };
+    known.get = (path) => { const chart = get(path); if (chart) drawn.push(path); return chart; };
   }
   const shown = presentation.slides.filter(({ hidden }) => !hidden);
   if (!shown.length) throw new UserError(`${file.name} has no slide to show.`);
@@ -181,6 +214,11 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       if (picture.type === "image/svg+xml") image.src = `data:image/svg+xml,${encodeURIComponent(await picture.text())}`;
     }
     settleTexts(handle.element, asked);
+    // The library frames what it does not find, with words of its own.
+    for (const box of handle.element.querySelectorAll<HTMLElement>("div")) if (/^1px dashed rgb\((204, 204, 204|221, 221, 221)\)/.test(box.style.border)) {
+      box.textContent = "";
+      notes.add(`Something on slide ${slide.index + 1} could not be shown.`);
+    }
     for (const shape of handle.element.querySelectorAll(`[fill="#${BEHIND}"]`)) shape.setAttribute("fill", handle.element.style.backgroundColor);
     // Rows grow with their text, and a text can go past its box: PowerPoint shows all of it.
     for (const box of handle.element.querySelectorAll<HTMLElement>("div, td")) {
