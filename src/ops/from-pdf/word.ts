@@ -123,10 +123,12 @@ class Writer {
       }
       if (block.kind === "separator") {
         place.y = block.box[3] + 1;
-        return [new Text({
-          pageBreakBefore: first.pageBreakBefore, children: first.before ?? [], spacing: { before: twips(Math.max(0, before - 1)), after: 0, line: 20, lineRule: LineRuleType.EXACT },
-          // Word draws one line for neighbors that have the same line and the same sides: they differ by a hair.
-          indent: { left: twips(Math.max(0, block.box[0] - place.left)) + index % 2, right: twips(Math.max(0, place.right - block.box[2])) }, border: { bottom: borderOf(block.border) },
+        const isNext = index > 0 && blocks[index - 1]!.kind === "separator";
+        const thin = { after: 0, line: 20, lineRule: LineRuleType.EXACT };
+        // Neighbors with the same line and the same sides are drawn as one: an empty paragraph stands between them.
+        return [...(isNext ? [new Text({ spacing: { before: 0, ...thin } })] : []), new Text({
+          pageBreakBefore: first.pageBreakBefore, children: first.before ?? [], spacing: { before: twips(Math.max(0, before - (isNext ? 2 : 1))), ...thin },
+          indent: { left: twips(Math.max(0, block.box[0] - place.left)), right: twips(Math.max(0, place.right - block.box[2])) }, border: { bottom: borderOf(block.border) },
         })];
       }
       // Tables cannot have a space above them: a small paragraph makes it, and keeps two tables apart.

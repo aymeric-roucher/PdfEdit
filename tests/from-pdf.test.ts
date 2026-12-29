@@ -927,9 +927,9 @@ test.each<[what: string, drawn: string[], expected: [cell: string, value: string
 test("two lines to write on, one under the other, are two lines in Word, and a list with its pages has each number once in PowerPoint", async () => {
   const drawn = ["0.5 w 50 500 400 100 re S", write(60, 584, "What would you change first?"), "60 550 m 440 550 l S 60 520 m 440 520 l S", ...["A short history", "Bread for a crowd"].map((name, row) => write(60, 700 - 14 * row, `${row + 1}. ${name} ${". ".repeat(40)}${12 + row}`))];
   const [word, slide] = await Promise.all([["pdf-to-word", "word/document.xml"], ["pdf-to-powerpoint", "ppt/slides/slide1.xml"]].map(async ([tool, part]) => strFromU8(unzipSync((await convert(tool as "pdf-to-word", "lines", drawnPages(drawn))).files[0]!.bytes)[part!]!)));
-  // Word draws one line for paragraphs with the same line and the same sides.
-  const lined = Array.from(word!.matchAll(/<w:pPr>(?:(?!<\/w:pPr>)[^])*<w:pBdr>(?:(?!<\/w:pPr>)[^])*<\/w:pPr>/g), ([own]) => /<w:ind[^>]*>/.exec(own)![0]);
-  expect([lined.length, new Set(lined).size]).toEqual([2, 2]);
+  // Word draws one line for two paragraphs that follow each other with the same line.
+  const lined = word!.split("<w:p>").slice(1).map((paragraph) => paragraph.includes("<w:pBdr>"));
+  expect([lined.filter(Boolean).length, lined.some((own, index) => own && lined[index + 1])]).toEqual([2, false]);
   expect(slide!.match(/<a:buAutoNum/g)).toHaveLength(2);
 });
 
