@@ -30,7 +30,16 @@ export async function drawScenes([first, ...others]: Scene[]): Promise<Drawn> {
   return { bytes: savePdf(document, "garbage=4,compress=yes"), missing: [...missing] };
 }
 
-const PLACE_WIDTH = 7919; // no real picture has this width
+const PLACE_WIDTH = 7919; // no real picture is one line of this width
+/** A strange picture, always small, whose first points write a number. */
+function placeOf(number: number): mupdf.Image {
+  const points = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, PLACE_WIDTH, 1], false);
+  points.clear(255);
+  new DataView(points.getPixels().buffer, points.getPixels().byteOffset).setUint32(0, number);
+  const image = new mupdf.Image(points);
+  points.destroy();
+  return image;
+}
 /** Signs that change the letters around them and draw nothing. */
 const UNSEEN = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufe0e\ufe0f\ufeff]/g;
 /** Where the page keeps, far outside, the number of the word that starts: its letters are written there at the end. */
@@ -73,7 +82,7 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
   for (const item of everything) if (item.kind === "image" && item.svg) drawings.set(item, mupdf.Document.openDocument(await svgToPdf(item.bytes), "application/pdf"));
   // Drawings go in the finished PDF as they are, with their text. A strange picture keeps the place of each until then.
   const waiting = new Map([...drawings.values()].map((drawing, index) => [index + 1, drawing as mupdf.PDFDocument]));
-  const places = new Map([...drawings.keys()].map((item, index) => [item, new mupdf.Image(new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, PLACE_WIDTH, index + 1], false))]));
+  const places = new Map([...drawings.keys()].map((item, index) => [item, placeOf(index + 1)]));
   const images = new Map<Item, mupdf.Image>();
   for (const item of everything) if (item.kind === "image" && !item.svg) images.set(item, new mupdf.Image(item.bytes));
 
@@ -265,8 +274,10 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
   for (let page = 0; page < document.countPages(); page++) {
     const pictures = document.findPage(page).get("Resources", "XObject");
     pictures.forEach((picture, name) => {
-      const number = picture.get("Height").asNumber();
-      if (picture.get("Width").asNumber() !== PLACE_WIDTH || !drawings.has(number)) return;
+      if (picture.get("Width").asNumber() !== PLACE_WIDTH || picture.get("Height").asNumber() !== 1) return;
+      const points = picture.readStream().asUint8Array();
+      const number = new DataView(points.buffer, points.byteOffset).getUint32(0);
+      if (!drawings.has(number)) return;
       if (!forms.has(number)) {
         const drawing = drawings.get(number)!.loadPage(0);
         const [left, up, right, down] = drawing.getBounds();

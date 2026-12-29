@@ -110,6 +110,14 @@ async function asked(): Promise<Uint8Array> {
   change(/slides\/slide2\.xml$/, (xml) => xml.replace(/<a:pPr[^>]*?(\/?)>((?:(?!<a:p>).)*Narrow)/s, '<a:pPr algn="r" marR="1828800"$1>$2'));
   return zipSync(parts);
 }
+/** Eight hundred small drawings on a slide. */
+async function crowded(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  for (let at = 0; at < 800; at++) slide.addShape("triangle", { x: 0.2 * (at % 40) + 1, y: 0.2 * Math.floor(at / 40) + 1, w: 0.2, h: 0.2, fill: { color: at % 2 ? "FF0000" : "0000FF" } });
+  slide.addText("End", { x: 1, y: 0.2, w: 2, h: 0.5 });
+  return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+}
 /** Amounts in formats that the library does not know. */
 function priced(): Uint8Array {
   const book = utils.book_new();
@@ -313,6 +321,7 @@ const cases: Case[] = [
   { tool: "excel-to-pdf", name: "dates.xlsx", content: dated(), pages: [new RegExp(`^${DATES.map(([, text]) => text.replace(/[.[\]]/g, "\\$&")).join(" ")}$`)] },
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
   { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"]] },
+  { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[641, 357], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[610, 224], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
