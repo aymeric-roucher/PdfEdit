@@ -772,7 +772,7 @@ describe("security", () => {
       await expect(run("unlock-pdf", files)).rejects.toThrow(/password/);
       return;
     }
-    expect(notes!.join()).toMatch(/made for you: \S{24} /);
+    expect(notes![0]).toMatch(/Keep it: \S{24}$/);
     const free = only(await run("unlock-pdf", files));
     expect(open(free).getTrailer().get("Encrypt").isNull()).toBe(true);
   });
