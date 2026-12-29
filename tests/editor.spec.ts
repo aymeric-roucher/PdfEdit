@@ -615,6 +615,12 @@ test("a straight drag along the words of a scan removes them whole, read by text
   await page.keyboard.press("Enter");
   const zone = (await page.locator(".zone").boundingBox())!, sheet = (await page.locator(".sheet").first().boundingBox())!, scale = sheet.width / 595;
   expect(Math.abs((zone.y + zone.height / 2 - sheet.y) / scale - (y - 4))).toBeLessThan(4);
+
+  await page.goto("/redact-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(files[0]!.bytes) });
+  await page.getByRole("button", { name: "Find words" }).click();
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("voici");
+  await expect(page.locator(".find-panel .recognized")).toHaveText("The words of page 1 come from text recognition, which can miss words or misread a letter or a digit: look at it yourself.");
 });
 
 const focused = (page: Page): Promise<string> => page.evaluate(() => { const element = document.activeElement!; return `${element.localName} ${element.className} ${element.getAttribute("aria-label") ?? element.textContent}`; });

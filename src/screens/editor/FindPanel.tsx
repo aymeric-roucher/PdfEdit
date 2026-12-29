@@ -146,7 +146,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   const status = searched < count ? `Reading page ${searched + 1} of ${count}` : isAsked ? `${matches.length} found` : "";
   const unsure = onPages.unsure.length > 0 && `Some words of ${pagesOf(onPages.unsure)} cannot be read for certain: look at ${onPages.unsure.length === 1 ? "it" : "them"} yourself.`;
   const pictures = onPages.pictures.length > 0 && `Words inside the pictures of ${pagesOf(onPages.pictures)} cannot be found: cover them yourself, or use OCR PDF first.`;
-  const recognized = onPages.recognized.length > 0 && `The words of ${pagesOf(onPages.recognized)} come from text recognition, which can misread a letter or a digit: look at ${onPages.recognized.length === 1 ? "it" : "them"} yourself.`;
+  const recognized = onPages.recognized.length > 0 && `The words of ${pagesOf(onPages.recognized)} come from text recognition, which can miss words or misread a letter or a digit: look at ${onPages.recognized.length === 1 ? "it" : "them"} yourself.`;
   const other = redacting && kinds.some((kind) => kind !== "email") && "Numbers written in other ways, or cut between two columns or pages, are not found: look at the pages yourself.";
   const isRead = redacting && isAsked && searched === count;
   useEffect(() => { if (isRead) editor.unread = { warnings: [unsure, pictures, recognized].filter((note) => note !== false), notes: other ? [other] : [] }; }, [isRead, unsure, pictures, recognized, other]);
