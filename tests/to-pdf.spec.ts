@@ -221,6 +221,8 @@ function traps(): Uint8Array {
   return zipSync(parts);
 }
 /** An OpenDocument sheet with these rows. */
+/** A text with a table that says no width. */
+const openText = (body: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="T" style:family="table"><style:table-properties table:align="center"/></style:style></office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document>`;
 const openSheet = (rows: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="A">${rows}</table:table></office:spreadsheet></office:body></office:document>`;
 /** A Word document with these paragraphs and tables. */
 const word = (body: string, more: Zippable = {}): Uint8Array => zipSync({
@@ -397,6 +399,8 @@ const cases: Case[] = [
   { tool: "word-to-pdf", name: "sided.docx", content: sided(true), pages: [/^(wide ){12}end Thin( many words){12}$/, /^Next flowing .*last$/], colors: [[[1, 1], "f00"], [[398, 198], "f00"]], lefts: { wide: 20, Thin: 310 }, within: 381 },
   { tool: "word-to-pdf", name: "plain.docx", content: sided(false), pages: [/^wide/, /^Next/], colors: [[[1, 1], "fff"]] },
   { tool: "odt-to-pdf", name: "placed.fodt", content: placed, pages: [/^One Two$/], colors: [[[12, 152], "f88"], [[48, 188], "f88"], [[202, 80], "f88"], [[62, 190], "fff"]], lefts: { One: 50, Two: 80 } },
+  { tool: "odt-to-pdf", name: "chess.fodt", content: openText(`<text:p>S <draw:frame text:anchor-type="as-char"><draw:object><math xmlns="http://www.w3.org/1998/Math/MathML"><mo>=</mo><mfrac><mrow><mi>w</mi><mo>+</mo><mn>2</mn></mrow><mi>n</mi></mfrac></math></draw:object></draw:frame></text:p><table:table table:style-name="T"><table:table-column table:number-columns-repeated="2"/><table:table-row>${["Age", "Year"].map((name) => `<table:table-cell><text:p>${name}</text:p></table:table-cell>`).join("")}</table:table-row></table:table>`), pages: [/^S = w \+ 2 n Age Year$/], lefts: { Age: 56, Year: 298 } },
+  { tool: "word-to-pdf", name: "equation.docx", content: word('<w:p><m:oMath xmlns:m="m"><m:r><m:t>S=</m:t></m:r><m:f><m:num><m:r><m:t>w+2</m:t></m:r></m:num><m:den><m:r><m:t>n</m:t></m:r></m:den></m:f></m:oMath></w:p>'), pages: [/^S = w \+ 2 n$/] },
   { tool: "odt-to-pdf", name: "high.fodt", content: high, pages: [/^(line0 ?){5}$/, /^line1 line1$/, /^line1$/] },
   { tool: "rtf-to-pdf", name: "drawing.rtf", content: `{\\rtf1\\paperw12240\\paperh15840\\margl1440\\margt1440 {\\pict\\emfblip\\picwgoal2000\\pichgoal2000 ${Buffer.from(metafile()).toString("hex")}}\\par Under\\par}`, pages: [/^Under$/], colors: [[[90, 100], "fff"], [[150, 100], "f00"]] },
   { tool: "rtf-to-pdf", name: "damaged.rtf", content: `{\\rtf1 {\\pict\\emfblip ${Buffer.from(metafile()).fill(255, 88).toString("hex")}}\\par Under\\par}`, pages: [/^Under$/], note: /old Windows format/ },

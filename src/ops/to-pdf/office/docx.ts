@@ -1,6 +1,7 @@
 import { marginsOf, type Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { chart } from "./chart";
+import { wordEquation } from "./equations";
 import { contrast, drawnColor, themeOf } from "./color";
 import { attr, attributes, inside, kid, kids, number, Package, pictureUrl } from "./dom";
 import { RULE, equalColumns, escape, inColumns, lineHeight, numbered, PAGE, PAGES, signs, type Column, type Flow, type Running, type Section } from "./flow";
@@ -224,29 +225,11 @@ export function docx(file: InputFile): Flow {
       case "ins": case "moveTo": case "smartTag": case "customXml": html += inline(child, line, link); break;
       case "sdt": html += inline(kid(child, "sdtContent") ?? child, line, link); break;
       case "oMath": case "oMathPara": {
-        html += `<span style="${runCss(merge(...line.base))};font-family:Cambria;font-style:italic">${escape(equation(child))}</span>`;
-        notes.add("Equations are written on one line.");
+        html += `<span style="${runCss(merge(...line.base))};font-family:Cambria">${wordEquation(child)}</span>`;
         break;
       }
     }
     return html;
-  }
-
-  /** An equation on one line. */
-  function equation(element: Element): string {
-    const inner = (name: string): string => { const found = kid(element, name); return found ? equation(found) : ""; };
-    const group = (text: string): string => (/^[\p{L}\p{N}.,]*$/u.test(text) ? text : `(${text})`);
-    switch (element.localName) {
-      case "t": return element.textContent!;
-      case "f": return `${group(inner("num"))}/${group(inner("den"))}`;
-      case "rad": return `${inner("deg")}√${group(inner("e"))}`;
-      case "sSup": return `${inner("e")}^${group(inner("sup"))}`;
-      case "sSub": return `${inner("e")}_${group(inner("sub"))}`;
-      case "sSubSup": return `${inner("e")}_${group(inner("sub"))}^${group(inner("sup"))}`;
-      case "d": return `${attr(kid(element, "dPr", "begChr"), "val") ?? "("}${kids(element, "e").map(equation).join(", ")}${attr(kid(element, "dPr", "endChr"), "val") ?? ")"}`;
-      case "nary": return `${attr(kid(element, "naryPr", "chr"), "val") ?? "∫"}${inner("sub") && `_${group(inner("sub"))}`}${inner("sup") && `^${group(inner("sup"))}`} ${inner("e")}`;
-      default: return kids(element).filter(({ localName }) => !localName.endsWith("Pr")).map(equation).join("");
-    }
   }
 
   const edge = (border: Element | undefined): Edge | undefined => {

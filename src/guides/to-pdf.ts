@@ -28,7 +28,7 @@ export const TO_PDF: Record<string, Guide> = {
     ],
     questions: [
       ["Can I convert a .doc from an old Word?", "Yes, from Word 97 to 2003. For an older file, save it as .docx first."],
-      ["Will the pages look the same?", "They are close, but not always the same. A line can end at another word when a font is replaced, and equations are written on one line. Look through the PDF before you send it."],
+      ["Will the pages look the same?", "They are close, but not always the same. A line can end at another word when a font is replaced. Look through the PDF before you send it."],
       ["My file has a password. What should I do?", "Open it in Word, take the password off and save it, then convert it here."],
       ["How do I go back to Word?", "PDF to Word makes an editable document from a PDF."],
     ],

@@ -2,6 +2,7 @@ import { layOut, marginsOf, type Paper, type Scene } from "../../../engine/html"
 import { UserError, type InputFile } from "../../../types";
 import { contrast } from "./color";
 import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from "./dom";
+import { mathEquation } from "./equations";
 import { MOST_CELLS, tooMany } from "../../xls-to-xlsx";
 import type { Look as CellLook, Looks } from "./sheets";
 import { equalColumns, escape, onSheet, PLACED, placed, type Drawing, inColumns, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
@@ -121,6 +122,14 @@ class Reader {
     return url;
   }
 
+  /** The equation that a frame holds, when it has no picture of it. */
+  private math(frame: Element): Element | undefined {
+    const object = kid(frame, "object");
+    if (!object || kid(frame, "image")) return undefined;
+    const own = kid(object, "math") ?? this.pack?.xml(`${(attr(object, "href") ?? "").replace(/^\.\/|\/$/g, "")}/content.xml`);
+    return own?.localName === "math" ? own : undefined;
+  }
+
   // Text
 
   inline(parent: Element, page?: string): string {
@@ -148,7 +157,12 @@ class Reader {
           break;
         }
         case "annotation": this.notes.add("The comments are not shown."); break;
-        case "frame": case "custom-shape": case "rect": case "ellipse": case "line": case "g": html += this.anchored(child); break;
+        case "frame": {
+          const math = this.math(child);
+          html += math ? `<span style="font-family:Cambria">${mathEquation(math)}</span>` : this.anchored(child);
+          break;
+        }
+        case "custom-shape": case "rect": case "ellipse": case "line": case "g": html += this.anchored(child); break;
         case "annotation-end": case "bookmark-end": case "soft-page-break": case "tracked-changes": case "change-start": case "change-end": case "change": break;
         default: html += this.inline(child, page);
       }
@@ -316,7 +330,10 @@ class Reader {
     const own = this.look(attr(element, "style-name"), "table");
     const settings = own.table ?? {};
     const inGroups = (parent: Element, name: string): Element[] => kids(parent).flatMap((child) => (child.localName === name ? [child] : /^table-(columns|column-group|header-columns|rows|row-group)$/.test(child.localName) ? inGroups(child, name) : []));
-    const columns = inGroups(element, "table-column").flatMap((column) => Array<number>(Math.min(200, number(attr(column, "number-columns-repeated")) || 1)).fill(length(this.look(attr(column, "style-name"), "table-column")["table-column"]?.["column-width"])));
+    const said = inGroups(element, "table-column").flatMap((column) => Array<number>(Math.min(200, number(attr(column, "number-columns-repeated")) || 1)).fill(length(this.look(attr(column, "style-name"), "table-column")["table-column"]?.["column-width"])));
+    // A table that says no width at all fills the text, with columns of one width.
+    const isFree = !width && !settings.width && !settings["rel-width"] && !said.some(Boolean);
+    const columns = isFree ? said.map(() => 1) : said;
     const row = (line: Element): string => {
       const look = this.look(attr(line, "style-name"), "table-row")["table-row"] ?? {};
       const cells = kids(line).map((cell) => {
@@ -336,11 +353,11 @@ class Reader {
     const total = columns.reduce((sum, one) => sum + one, 0);
     const known = columns.length > 0 && columns.every(Boolean);
     const wide = width ?? (settings["rel-width"] ? (this.inner * number(settings["rel-width"])) / 100 : length(settings.width) || total);
-    const css = [known ? `table-layout:fixed;width:${wide}pt` : wide ? `width:${wide}pt` : ""];
+    const css = [known ? `table-layout:fixed;width:${isFree ? "100%" : `${wide}pt`}` : wide ? `width:${wide}pt` : ""];
     css.push(`margin:${length(settings["margin-top"])}pt ${settings.align === "center" ? "auto" : settings.align === "right" ? "0" : "auto"} ${length(settings["margin-bottom"])}pt ${settings.align === "center" || settings.align === "right" ? "auto" : `${length(settings["margin-left"])}pt`}`);
     if (settings["break-before"] === "page") css.push("break-before:page");
     if (settings["writing-mode"]?.startsWith("rl")) css.push("direction:rtl");
-    const html = `<table style="${css.join(";")}">${known ? `<colgroup>${columns.map((one) => `<col style="width:${(one * wide) / total}pt">`).join("")}</colgroup>` : ""}${head ? `<thead>${head}</thead>` : ""}<tbody>${inGroups(element, "table-row").map(row).join("")}</tbody></table>`;
+    const html = `<table style="${css.join(";")}">${known ? `<colgroup>${columns.map((one) => `<col style="width:${(100 * one) / total}%">`).join("")}</colgroup>` : ""}${head ? `<thead>${head}</thead>` : ""}<tbody>${inGroups(element, "table-row").map(row).join("")}</tbody></table>`;
     this.inTable = outside;
     return html;
   }
