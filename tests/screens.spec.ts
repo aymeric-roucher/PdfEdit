@@ -422,6 +422,11 @@ for (const [path, way] of [["/", "press"], ["/", "key"], ["/", "drop"], ["/", "s
       }
       await chosen.setFiles(file);
     }
+    if (way !== "slow choice") {
+      await expect(page.locator(".drop input"), "the box shows the name of the file").toHaveCSS("opacity", "1");
+      await expect(page.locator(".drop .button")).toHaveCSS("visibility", "hidden");
+      await page.screenshot({ path: `tmp/editor/early-${path.slice(1) || "home"}-${test.info().project.name}.png` });
+    }
     script.resolve();
     if (path === "/") {
       await expect.poll(() => focused(page)).toBe("What do you want to do?");

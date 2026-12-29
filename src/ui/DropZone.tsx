@@ -99,6 +99,7 @@ export function FileBox({ accept, multiple, compact = false, label = "Add files"
   }, [shown]);
 
   // In the page written in advance, the file input itself lies over the button, since it works without a script. It keeps what it got until here.
+  // It is required so that the styles know when it has a file, and show its name.
   useLayoutEffect(() => {
     const own = input.current!;
     const take = () => {
@@ -106,8 +107,10 @@ export function FileBox({ accept, multiple, compact = false, label = "Add files"
       own.value = "";
       if (files.length) latest.current(files);
     };
+    const isUsed = document.activeElement === own || own.files!.length > 0;
     setReady(true);
-    if (document.activeElement === own || own.files!.length) button.current!.focus();
+    own.hidden = true; // the button shows again, and can take the focus
+    if (isUsed) button.current!.focus();
     own.addEventListener("change", take); // not by React, which hears nothing of an input whose box was replaced while the person chose
     take();
   }, []);
@@ -118,7 +121,7 @@ export function FileBox({ accept, multiple, compact = false, label = "Add files"
         <FileUp aria-hidden /> {words}
       </button>
       {!compact && <p>or drop {multiple ? "them" : "it"} anywhere on this page</p>}
-      <input ref={input} type="file" hidden={ready} aria-label={words} autoComplete="off" multiple={multiple} accept={accept.join(",")} data-testid="file-input" />
+      <input ref={input} type="file" required={!ready} aria-invalid="false" hidden={ready} aria-label={words} autoComplete="off" multiple={multiple} accept={accept.join(",")} data-testid="file-input" />
       {children}
     </div>
   );
