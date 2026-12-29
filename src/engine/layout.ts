@@ -1642,7 +1642,9 @@ function findMargins(sketches: Sketch[]): (index: number) => Margins {
       let body: SketchLine[] | undefined = rows[rows.indexOf(candidates[0]!) + step];
       for (const row of candidates) {
         const repeated = row.filter(comesBack);
-        const own = isNumber(row) ? row : row.some((line) => !repeated.includes(line) && /\d/.test(line.text)) ? [] : repeated.some((line) => /^\d+$/.test(line.text)) && !joined(row, body) ? row : repeated; // a title beside the page number goes with it
+        // The pages between two of them may have been left out: the number is still at its place, beside words that come back.
+        const isNumbered = repeated.some((line) => /\p{L}/u.test(line.text)) && row.every((line) => repeated.includes(line) || (/^\d{1,4}$/.test(line.text) && seen.get(pattern(line))!.length > 1)) && !joined(row, body);
+        const own = isNumber(row) || isNumbered ? row : row.some((line) => !repeated.includes(line) && /\d/.test(line.text)) ? [] : repeated.some((line) => /^\d+$/.test(line.text)) && !joined(row, body) ? row : repeated; // a title beside the page number goes with it
         if (!own.length || (!own.every((line) => apart.has(pattern(line))) && joined(row, body))) { body = row; found.push([]); continue; }
         body = undefined;
         for (const line of own) apart.add(pattern(line));

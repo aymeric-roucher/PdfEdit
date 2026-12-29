@@ -104,7 +104,7 @@ class Writer {
       }
       if (block.kind === "separator") {
         place.y = block.box[3] + 1;
-        return this.thin(before - 1, first, { "fo:margin-left": pt(Math.max(0, block.box[0] - place.left)), "fo:margin-right": pt(Math.max(0, place.right - block.box[2])), "fo:border-bottom": `${pt(Math.max(0.25, block.border.width))} solid ${block.border.color}` });
+        return this.thin(before - 1, first, { "fo:margin-left": pt(Math.max(0, block.box[0] - place.left)), "fo:margin-right": pt(Math.max(0, place.right - block.box[2])), "style:join-border": "false", "fo:border-bottom": `${pt(Math.max(0.25, block.border.width))} solid ${block.border.color}` });
       }
       const needed = before > 1 || first.cut || first.master || first.before || (index > 0 && blocks[index - 1]!.kind !== "paragraph");
       return (needed ? this.thin(before - 1, first) : "") + (block.kind === "table" ? this.table(block, place, more.page) : this.sideBySide(block, place));

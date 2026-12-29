@@ -125,7 +125,8 @@ class Writer {
         place.y = block.box[3] + 1;
         return [new Text({
           pageBreakBefore: first.pageBreakBefore, children: first.before ?? [], spacing: { before: twips(Math.max(0, before - 1)), after: 0, line: 20, lineRule: LineRuleType.EXACT },
-          indent: { left: twips(Math.max(0, block.box[0] - place.left)), right: twips(Math.max(0, place.right - block.box[2])) }, border: { bottom: borderOf(block.border) },
+          // Word draws one line for neighbors that have the same line and the same sides: they differ by a hair.
+          indent: { left: twips(Math.max(0, block.box[0] - place.left)) + index % 2, right: twips(Math.max(0, place.right - block.box[2])) }, border: { bottom: borderOf(block.border) },
         })];
       }
       // Tables cannot have a space above them: a small paragraph makes it, and keeps two tables apart.

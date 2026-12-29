@@ -673,6 +673,11 @@ test("a large word behind the texts of a slide is no wider than its place when i
   expect(linesIn(word!.runs.map(({ text, style }) => ({ text, size: style.size, bold: style.bold })), 1.03 * (word!.box[2] - word!.box[0]))).toBe(1);
 });
 
+test("the footer of a page goes with it, also when the pages between are left out", () => {
+  const { pages } = readDocument(openPdf(drawnPages(...[12, 13, 40].map((page) => [write(60, 700, `What was decided in room ${page}`), write(60, 30, "Gardens and allotments"), write(520, 30, String(page))]))));
+  expect(pages.map((page) => paragraphsOf(page.footer).map(plain))).toEqual([12, 13, 40].map((page) => [`Gardens and allotments\t${page}`]));
+});
+
 test("a page that is one chart is one picture, with its title", () => {
   const [page] = readDocument(openPdf(drawnPages(["q 1.25 0 0 2 -95 -680 cm", ...COLUMNS, "Q", write(200, 800, "Visits by quarter")]))).pages;
   expect(page!.blocks.map((block) => block.kind === "picture" && block.words)).toEqual(["0 100 200 300 120 250 180 Visits by quarter"]);
@@ -917,6 +922,15 @@ test.each<[what: string, drawn: string[], expected: [cell: string, value: string
   const book = new ExcelJS.Workbook();
   await book.xlsx.load((await convert("pdf-to-excel", "goods", drawnPages(drawn))).files[0]!.bytes as never);
   expect(expected.map(([cell]) => [cell, book.worksheets[0]!.getCell(cell).value])).toEqual(expected);
+});
+
+test("two lines to write on, one under the other, are two lines in Word, and a list with its pages has each number once in PowerPoint", async () => {
+  const drawn = ["0.5 w 50 500 400 100 re S", write(60, 584, "What would you change first?"), "60 550 m 440 550 l S 60 520 m 440 520 l S", ...["A short history", "Bread for a crowd"].map((name, row) => write(60, 700 - 14 * row, `${row + 1}. ${name} ${". ".repeat(40)}${12 + row}`))];
+  const [word, slide] = await Promise.all([["pdf-to-word", "word/document.xml"], ["pdf-to-powerpoint", "ppt/slides/slide1.xml"]].map(async ([tool, part]) => strFromU8(unzipSync((await convert(tool as "pdf-to-word", "lines", drawnPages(drawn))).files[0]!.bytes)[part!]!)));
+  // Word draws one line for paragraphs with the same line and the same sides.
+  const lined = Array.from(word!.matchAll(/<w:pPr>(?:(?!<\/w:pPr>)[^])*<w:pBdr>(?:(?!<\/w:pPr>)[^])*<\/w:pPr>/g), ([own]) => /<w:ind[^>]*>/.exec(own)![0]);
+  expect([lined.length, new Set(lined).size]).toEqual([2, 2]);
+  expect(slide!.match(/<a:buAutoNum/g)).toHaveLength(2);
 });
 
 test("in Word, the lists of two cells start each at its place", async () => {

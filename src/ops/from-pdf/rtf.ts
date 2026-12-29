@@ -95,7 +95,7 @@ class Writer {
       if (block.kind === "picture") return `${start(own)}\\sb${twips(before)}\\li${twips(block.box[0] - place.left)} ${own.before ?? ""}${this.image(block)}\\par\n`;
       if (block.kind === "separator") {
         place.y = block.box[3] + 1;
-        return `${start(own)}\\sb${twips(before)}\\sl-20\\slmult0\\li${twips(Math.max(0, block.box[0] - place.left))}\\ri${twips(Math.max(0, place.right - block.box[2]))}${this.border("\\brdrb", block.border)}\\fs2 ${own.before ?? ""}\\par\n`;
+        return `${start(own)}\\sb${twips(before)}\\sl-20\\slmult0\\li${twips(Math.max(0, block.box[0] - place.left)) + index % 2}\\ri${twips(Math.max(0, place.right - block.box[2]))}${this.border("\\brdrb", block.border)}\\fs2 ${own.before ?? ""}\\par\n`;
       }
       const spacer = `${start(own)}\\sl${-twips(Math.max(1, before))}\\slmult0\\fs2 ${own.before ?? ""}\\par\n`;
       const depth = (more.depth ?? 0) + 1;

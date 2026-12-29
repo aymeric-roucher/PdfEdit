@@ -142,9 +142,9 @@ function formOf(paragraph: Paragraph): Item[] {
     if (piece !== "\t") parts[count]!.runs.push({ text: piece, style: { ...style, underline: false } });
     else parts[count++]!.lined = style.underline;
   }
-  return parts.flatMap(({ from, to, runs: own, lined }): Item[] => [
+  return parts.flatMap(({ from, to, runs: own, lined }, index): Item[] => [
     ...(lined ? [lineOf([from, at, to, at + 0.6], { color: runs[0]!.style.color, width: 0.6, dotted: lined === "dotted" })] : []),
-    ...(own.length ? [{ kind: "text" as const, box: [from, top, to, bottom] as Box, angle: 0, paragraphs: [{ ...paragraph, box: [from, top, to, bottom] as Box, right: to, indent: 0, tabs: [], runs: own }] }] : []),
+    ...(own.length ? [{ kind: "text" as const, box: [from, top, to, bottom] as Box, angle: 0, paragraphs: [{ ...paragraph, box: [from, top, to, bottom] as Box, right: to, indent: index ? 0 : paragraph.indent, list: index ? undefined : paragraph.list, tabs: [], runs: own }] }] : []),
   ]);
 }
 
