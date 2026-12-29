@@ -156,6 +156,8 @@ function joinDots(drawings: Drawings): void {
 function rectangle(outline: Outline, box: Box): { radius: number; ring: boolean } | undefined {
   const edge = 0.3;
   let straight = 0;
+  // The side of a frame, cut at its corners.
+  if (!outline.curved && outline.points.length < 7 && Math.min(wide(box), tall(box)) < 2 * THIN && Math.max(wide(box), tall(box)) > 5 * Math.min(wide(box), tall(box))) return { radius: 0, ring: false };
   for (const [[x0, y0], [x1, y1]] of outline.lines) {
     const flat = Math.abs(y0 - y1) < edge && (Math.abs(y0 - box[1]) < edge || Math.abs(y0 - box[3]) < edge);
     const upright = Math.abs(x0 - x1) < edge && (Math.abs(x0 - box[0]) < edge || Math.abs(x0 - box[2]) < edge);
@@ -165,6 +167,33 @@ function rectangle(outline: Outline, box: Box): { radius: number; ring: boolean 
   const once = 2 * (wide(box) + tall(box)), ring = straight > 1.1 * once, around = ring ? 2 * once : once;
   if (!outline.curved) return straight > 0.7 * around ? { radius: 0, ring } : undefined;
   return straight > 0.4 * around ? { radius: (around - straight) / (ring ? 16 : 8), ring } : undefined;
+}
+
+interface Filled {
+  whole: Box;
+  shape: { radius: number; ring: boolean };
+  turn: number; // 1 or -1, the way around
+}
+
+/** The rectangles that a shape paints, each with its holes: a contour in another one is a hole, by the rule of the shape. */
+function withHoles(rectangles: Filled[], evenOdd: boolean): { one: Filled; holes: Box[] }[] {
+  const size = ({ whole }: Filled): number => wide(whole) * tall(whole);
+  const around = rectangles.map((one) => rectangles.filter((other) => other !== one && size(other) > size(one) && other.whole.every((edge, index) => (index < 2 ? edge < one.whole[index]! + 0.05 : edge > one.whole[index]! - 0.05))));
+  const isPainted = (index: number): boolean => (evenOdd ? around[index]!.length % 2 === 0 : around[index]!.reduce((sum, { turn }) => sum + turn, rectangles[index]!.turn) !== 0);
+  const painted = rectangles.flatMap((one, index) => (isPainted(index) ? [{ one, holes: [] as Box[] }] : []));
+  for (const [index, { whole }] of rectangles.entries()) {
+    if (!isPainted(index)) painted.filter(({ one }) => around[index]!.includes(one)).toSorted((a, b) => size(a.one) - size(b.one))[0]?.holes.push(whole);
+  }
+  return painted;
+}
+
+/** What is left of a rectangle with holes: lines and smaller rectangles. */
+function stripsOf(whole: Box, holes: Box[]): Box[] {
+  const rows = [...new Set([whole[1], whole[3], ...holes.flatMap((hole) => [hole[1], hole[3]])])].toSorted((a, b) => a - b);
+  return rows.slice(1).flatMap((bottom, index) => {
+    const top = rows[index]!, open = holes.filter((hole) => hole[1] < bottom && hole[3] > top).toSorted((a, b) => a[0] - b[0]);
+    return [whole[0], ...open.map((hole) => hole[2])].map((left, at): Box => [left, top, open[at]?.[0] ?? whole[2], bottom]);
+  }).filter((strip) => wide(strip) > 0.05 && tall(strip) > 0.05);
 }
 
 /** The lines, boxes, drawings and pictures of a page. */
@@ -182,22 +211,38 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
   const unit = ([a, b, c, d, e, f]: mupdf.Matrix): Box => boundsOf([[e, f], [a + e, b + f], [c + e, d + f], [a + c + e, b + d + f]]);
   /** White shows over another color. */
   const isSeen = (paint: string, box: Box): boolean => paint !== "#ffffff" || drawings.panels.some((under) => under.fill && under.fill !== "#ffffff" && under.box.every((edge, index) => (index < 2 ? edge < box[index]! + 1 : edge > box[index]! - 1)));
+  /** A frame around the ground that was just painted belongs to it. */
+  const frame = (box: Box, border: Border, radius: number): void => {
+    const same = drawings.panels.at(-1);
+    if (same && !same.border && same.box.every((edge, index) => Math.abs(edge - box[index]!) < 1)) same.border = border;
+    else drawings.panels.push({ box: drawn(box), border, radius });
+  };
+  const fill = (whole: Box, color: string, { radius, ring }: Filled["shape"]): void => {
+    const box = seen(whole);
+    if (!box) return;
+    if (tall(box) < THIN && wide(box) > 2 * tall(box)) drawings.rules.push({ flat: true, at: (box[1] + box[3]) / 2, from: box[0], to: box[2], width: tall(box), color, dotted: false });
+    else if (wide(box) < THIN && tall(box) > 2 * wide(box)) drawings.rules.push({ flat: false, at: (box[0] + box[2]) / 2, from: box[1], to: box[3], width: wide(box), color, dotted: false });
+    else if (isSeen(color, box)) drawings.panels.push({ box: drawn(box), ...(ring ? { border: { color, width: 0.25, dotted: false } } : { fill: color }), radius });
+  };
   const device = new mupdf.Device({
-    fillPath(path, _evenOdd, matrix, space, color, alpha) {
+    fillPath(path, evenOdd, matrix, space, color, alpha) {
       const paint = hex(toRgb(space, color as number[]), alpha);
       const parts = outlines(path, matrix).filter((outline) => outline.points.length > 1);
-      const rectangles = parts.map((outline) => ({ whole: boundsOf(outline.points), shape: rectangle(outline, boundsOf(outline.points)) }));
-      if (rectangles.some(({ shape }) => !shape)) {
+      const rectangles = parts.flatMap(({ points }, index): Filled[] => {
+        const whole = boundsOf(points), shape = rectangle(parts[index]!, whole);
+        return shape ? [{ whole, shape, turn: Math.sign(points.reduce((sum, [x, y], at) => sum + x * points.at(at - 1)![1] - points.at(at - 1)![0] * y, 0)) }] : [];
+      });
+      if (rectangles.length < parts.length) {
         const box = seen(boundsOf(parts.flatMap((outline) => outline.points)));
         if (box && isSeen(paint, box)) drawings.arts.push({ box: drawn(box), filled: true, color: paint });
         return;
       }
-      for (const { whole, shape } of rectangles) {
-        const box = seen(whole);
-        if (!box) continue;
-        if (tall(box) < THIN && wide(box) > 2 * tall(box)) drawings.rules.push({ flat: true, at: (box[1] + box[3]) / 2, from: box[0], to: box[2], width: tall(box), color: paint, dotted: false });
-        else if (wide(box) < THIN && tall(box) > 2 * wide(box)) drawings.rules.push({ flat: false, at: (box[0] + box[2]) / 2, from: box[1], to: box[3], width: wide(box), color: paint, dotted: false });
-        else if (isSeen(paint, box)) drawings.panels.push({ box: drawn(box), ...(shape!.ring ? { border: { color: paint, width: 0.25, dotted: false } } : { fill: paint }), radius: shape!.radius });
+      for (const { one: { whole, shape }, holes } of withHoles(rectangles, evenOdd)) {
+        const sides = holes.length === 1 ? whole.map((edge, index) => Math.abs(edge - holes[0]![index]!)) : [];
+        const box = seen(whole), width = Math.max(...sides);
+        if (!holes.length) fill(whole, paint, shape);
+        else if (sides.length && width < 4 * THIN && width - Math.min(...sides) < 0.3) { if (box && isSeen(paint, box)) frame(box, { color: paint, width, dotted: false }, shape.radius); }
+        else for (const strip of stripsOf(whole, holes)) fill(strip, paint, { radius: 0, ring: false });
       }
     },
     strokePath(path, stroke, matrix, space, color, alpha) {
@@ -211,9 +256,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
         if (!box || (!outline.lines.length && !outline.curved)) continue;
         const radius = outline.closed ? rectangle(outline, whole)?.radius : undefined;
         if (radius !== undefined && wide(box) > THIN && tall(box) > THIN) {
-          const same = drawings.panels.at(-1);
-          if (same && !same.border && same.box.every((edge, index) => Math.abs(edge - box[index]!) < 1)) same.border = { color: paint, width, dotted };
-          else drawings.panels.push({ box: drawn(box), border: { color: paint, width, dotted }, radius });
+          frame(box, { color: paint, width, dotted }, radius);
           continue;
         }
         const straight = !outline.curved && outline.lines.every(([[x0, y0], [x1, y1]]) => Math.abs(x0 - x1) < 0.3 || Math.abs(y0 - y1) < 0.3);

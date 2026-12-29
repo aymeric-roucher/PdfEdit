@@ -13,6 +13,7 @@ import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
 import { readCsv, writeCsv } from "../src/ops/csv";
 import { pdfOps } from "../src/ops/pdf";
+import { numberOf, placeOf } from "../src/ops/draw";
 import { cadToSvg } from "../src/ops/to-pdf/cad";
 import { emfToSvg } from "../src/ops/to-pdf/office/emf";
 import { compute } from "../src/ops/to-pdf/office/formulas";
@@ -951,6 +952,20 @@ test.each<[what: string, drawing: Uint8Array, shapes: number]>([
   const start = performance.now();
   expect(emfToSvg(drawing)?.match(/<(path|text) /g)?.length ?? 0).toBe(shapes);
   expect(performance.now() - start).toBeLessThan(500);
+});
+
+test("the places kept for drawings say their number once written in a PDF", () => {
+  const numbers = [...Array.from({ length: 1000 }, (_, at) => at + 1), ...Array.from({ length: 258 }, (_, at) => 65279 + at)];
+  const buffer = new mupdf.Buffer();
+  const writer = new mupdf.DocumentWriter(buffer, "pdf", "compress=yes");
+  for (const number of numbers) {
+    writer.beginPage([0, 0, 100, 100]).fillImage(placeOf(number), [100, 0, 0, 100, 0, 0], 1);
+    writer.endPage();
+  }
+  writer.close();
+  const pdf = openPdf(buffer.asUint8Array().slice());
+  const read = numbers.map((_, page) => { let found: number | undefined; pdf.findPage(page).get("Resources", "XObject").forEach((picture) => { found = numberOf(pdf, picture); }); return found; });
+  expect(read).toEqual(numbers);
 });
 
 test("thousands of short strokes are read at once, and dashes among them are one line", () => {
