@@ -7,7 +7,7 @@ import { DropZone } from "../ui/DropZone";
 import { Unlock } from "../ui/FileList";
 import { say, useSaid } from "../ui/live";
 import { ResultView } from "../ui/ResultView";
-import { goOn, startAgain, useResult, useShown } from "../ui/router";
+import { goOn, mayGoOn, startAgain, useResult, useShown } from "../ui/router";
 import { useFiles, type OpenFile } from "../ui/useFiles";
 import "./shared.css";
 
@@ -85,6 +85,7 @@ export function useRun() {
   useEffect(() => () => running.current?.abort(), [shown]);
 
   async function run(work: (report: Report, signal: AbortSignal) => Promise<Result | null>): Promise<void> {
+    if (!mayGoOn()) return;
     setProblem("");
     setProgress({ fraction: 0 });
     say("Working");
@@ -128,7 +129,7 @@ export function ActionBar({ run, label, disabled = false, onAction, children }: 
 }
 
 /** The result of a screen, with a way back to what was being done. Starting over empties the tool, or does `onAgain`. */
-export const Done = ({ run, onAgain }: { run: Run; onAgain?: () => void }) => <ResultView result={run.result!} onAgain={onAgain ? () => { onAgain(); goOn(); } : startAgain} />;
+export const Done = ({ run, onAgain }: { run: Run; onAgain?: () => void }) => <ResultView result={run.result!} onAgain={onAgain ? () => { if (!mayGoOn()) return; onAgain(); goOn(); } : startAgain} />;
 
 /** An icon with its word below. */
 export function ToolButton({ icon: Icon, label, title, onClick, disabled, pressed }: { icon: LucideIcon; label: string; title?: string; onClick: () => void; disabled?: boolean; pressed?: boolean }) {

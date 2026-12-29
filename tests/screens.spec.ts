@@ -411,3 +411,46 @@ test("the home page says that a file is locked, and offers first what a file ask
     await expect(page.locator(".chosen .lead")).toContainText(words);
   }
 });
+
+test("changes left in the editor behind are not dropped without a question", async ({ page }) => {
+  const questions: string[] = [];
+  let answer = false;
+  page.on("dialog", (dialog) => { questions.push(dialog.message()); void (answer ? dialog.accept() : dialog.dismiss()); });
+  await page.goto("/flatten-pdf");
+  await give(page, pdf("a.pdf", makePdf(2)));
+  await press(page, "Flatten");
+  await press(page, "Edit PDF");
+  const typed = page.locator(".text-box", { hasText: "Zut" }).first();
+  await page.locator(".text-box").first().click();
+  await page.keyboard.type("Zut");
+  await page.goBack();
+  await expect(page.locator("main:not([hidden]) .result")).toBeVisible();
+  expect(questions).toEqual([]); // nothing is lost yet: forward brings them back
+  await press(page, "Compress PDF");
+  await page.goBack();
+  await press(page, "Flatten"); // the result would take the place of the editor
+  await expect(page.locator("main:not([hidden]) .files")).toBeVisible();
+  expect(questions).toEqual(Array(2).fill("Leave without saving your changes?"));
+  await page.goForward();
+  await page.goForward();
+  await expect(typed).toBeVisible();
+  await page.goBack();
+  answer = true;
+  await press(page, "Compress PDF");
+  await expect(page).toHaveURL(/compress-pdf/);
+  expect(questions).toHaveLength(3);
+  await press(page, "Compress"); // nothing more to lose, and no question
+  await expect(page.locator("main:not([hidden]) .result")).toBeVisible();
+  expect(questions).toHaveLength(3);
+});
+
+test("what is said ends each sentence with one point", async ({ page }) => {
+  await page.goto("/protect-pdf");
+  await give(page, pdf("a.pdf", makePdf(1)));
+  await page.getByLabel("Password", { exact: true }).fill("lilas");
+  await page.locator("summary").click();
+  await page.getByRole("switch", { name: "Readers may print" }).click();
+  await press(page, "Protect");
+  await expect(said(page)).toContainText("without the limits. Open it once");
+  await expect(said(page)).not.toContainText("..");
+});

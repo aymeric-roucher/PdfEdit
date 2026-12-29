@@ -11,7 +11,7 @@ import { canPreview, LivePreview } from "./LivePreview";
 import { accepts, arePictures, shorten } from "./files";
 import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
-import { startAgain, useResult, useShown } from "./router";
+import { mayGoOn, startAgain, useResult, useShown } from "./router";
 import { useFiles } from "./useFiles";
 
 /** Files are cut by chapter when they have some. */
@@ -47,6 +47,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const waiting = files.some((file) => file.state === "opening"), locked = files.find((file) => file.state === "locked");
 
   async function run(): Promise<void> {
+    if (!mayGoOn()) return;
     setProblem("");
     setProgress({ fraction: 0 });
     say("Working");

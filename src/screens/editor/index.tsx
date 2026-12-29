@@ -8,7 +8,7 @@ import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
 import { say } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
-import { startAgain, useBack, useResult, useShown } from "../../ui/router";
+import { leaveUnsaved, mayGoOn, startAgain, useBack, useResult, useShown, useUnsaved } from "../../ui/router";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
 import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar, useTold } from "./Bars";
@@ -96,7 +96,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useTold(problem || message);
 
   async function save(chosen?: string[]): Promise<void> {
-    if (saving) return;
+    if (saving || !mayGoOn()) return;
     (document.activeElement as HTMLElement | null)?.blur();
     setSaving(true);
     setProblem("");
@@ -154,7 +154,8 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     if (editor.keys) put(); else if (matchMedia("(pointer: coarse)").matches) say("Tap where to put your signature, on any page"); // the bar shows it
   }, [editor.tool]);
 
-  const leave = () => !editor.unsaved || confirm("Leave without saving your changes?");
+  const leave = () => !editor.unsaved || leaveUnsaved();
+  useUnsaved(() => editor.unsaved);
 
   // The page behind does not scroll. On a phone the keyboard takes a part of the screen: the editor fits in what is left.
   useEffect(() => {

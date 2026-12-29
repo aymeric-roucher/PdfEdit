@@ -7,7 +7,7 @@ import { READ, translatorsFor, WRITTEN } from "../smart/models";
 import { hasWords, keepCodes, piecesOf, spansFrom, uncut } from "../smart/translate";
 import type { Tool } from "../types";
 import { ResultView } from "../ui/ResultView";
-import { startAgain, useResult } from "../ui/router";
+import { mayGoOn, startAgain, useResult } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
 import type { Editor } from "./editor/store";
@@ -123,7 +123,7 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
     <div className="beside">
       <div className="ask">
         {step === "choose" && !result && (
-          <form className="panel" onSubmit={(event) => { event.preventDefault(); setStep("work"); }}>
+          <form className="panel" onSubmit={(event) => { event.preventDefault(); if (mayGoOn()) setStep("work"); }}>
             <label>From <select value={from} onChange={(event) => { const next = event.target.value; setFrom(next); if (next === to) setTo(WRITTEN.includes(from) ? from : WRITTEN.find((code) => code !== next)!); }}>{READ.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
             <label>To <select value={to} onChange={(event) => setTo(event.target.value)}>{WRITTEN.filter((code) => code !== from).map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
             {foreign > 0 && <p className="muted">{foreign === 1 ? "1 paragraph is" : `${foreign} paragraphs are`} in another language, and will stay as {foreign === 1 ? "it is" : "they are"}.</p>}

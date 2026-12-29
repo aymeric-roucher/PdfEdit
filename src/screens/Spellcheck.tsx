@@ -6,7 +6,7 @@ import { isForeign, languageName, mainLanguage } from "../smart/language";
 import { around, DICTIONARIES, loadDictionary, mistakesIn } from "../smart/spelling";
 import type { Tool } from "../types";
 import { ResultView } from "../ui/ResultView";
-import { startAgain, useResult } from "../ui/router";
+import { mayGoOn, startAgain, useResult } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
 import { areasOf, replaceMatches } from "./editor/FindPanel";
@@ -81,6 +81,7 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   const marks = useMemo(() => { const block = place && editor.object(place); return block?.kind === "text" && place!.page === (page ?? 0) ? areasOf(block as TextBlock, place!.start, place!.end) : []; }, [place, page, version]);
 
   async function download(): Promise<void> {
+    if (!mayGoOn()) return;
     setSaving(true);
     const { bytes } = await editor.save().finally(() => setSaving(false));
     setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, "-corrected.pdf"), bytes, type: "application/pdf" }], page: editor.changedPage });

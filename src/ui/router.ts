@@ -12,6 +12,7 @@ export interface Page {
   carried: InputFile[]; // brought from the page before, and not taken yet
   isKept: boolean; // it has something to come back to
   files: { bytes: Uint8Array }[]; // what it holds
+  isUnsaved?: () => boolean; // changes that would be lost with it
 }
 /** One entry of the history of the browser, known by its place there. The browser itself only holds this number. */
 interface Step { page: number; path: string; result?: Result }
@@ -35,7 +36,7 @@ function forget(): void {
     return [...held].reduce((sum, bytes) => sum + bytes.length, 0);
   };
   weight(pages[0]!);
-  const kept = behind.filter((page, index) => weight(page) < HEAVY && index < KEPT || !index);
+  const kept = behind.filter((page, index) => weight(page) < HEAVY && index < KEPT || !index || page.isUnsaved?.());
   pages = [pages[0]!, ...kept];
   const results = [...steps].filter(([, step]) => step.result).sort(([one], [other]) => Math.abs(one - at) - Math.abs(other - at));
   for (const [index, [, step]] of results.entries()) if (index > KEPT || !pages.some(({ id }) => id === step.page)) delete step.result;
@@ -59,6 +60,24 @@ function push(step: Step, address = step.path): void {
   arrive();
 }
 
+export const leaveUnsaved = (): boolean => confirm("Leave without saving your changes?");
+
+/** Going on from here drops what forward would come back to. To ask first, when changes would be lost there. */
+export function mayGoOn(): boolean {
+  const left = new Set([...steps].filter(([place]) => place <= at).map(([, { page }]) => page));
+  return !pages.some(({ id, isUnsaved }) => !left.has(id) && isUnsaved?.()) || leaveUnsaved();
+}
+
+/** Tell when a page has changes that are not saved. */
+export function useUnsaved(isUnsaved: () => boolean): void {
+  const { id } = useContext(PageContext);
+  useEffect(() => {
+    const set = (value?: () => boolean) => { const page = present().find((one) => one.id === id); if (page) page.isUnsaved = value; };
+    set(isUnsaved);
+    return () => set();
+  }, []);
+}
+
 /** Whether a page goes on when its tool changes, with its files. */
 function isSamePage(from: string, to: string): boolean {
   const [one, other] = [from, to].map((path) => toolById.get(path.slice(1)));
@@ -68,6 +87,7 @@ function isSamePage(from: string, to: string): boolean {
 /** Go to a page without reloading, with files to open there. */
 export function go(address: string, files: InputFile[] = []): void {
   const { pathname, hash } = new URL(address, location.href), [now] = present();
+  if (!mayGoOn()) return;
   if (!files.length && isSamePage(now!.path, pathname)) push({ page: now!.id, path: pathname }, address);
   else open(pathname, files, address);
   scrollTo(0, 0);
@@ -81,6 +101,7 @@ function open(path: string, files: InputFile[], address = path): void {
 
 /** The same tool, empty. One can still come back to what was there. */
 export function startAgain(): void {
+  if (!mayGoOn()) return;
   open(pathNow(), []);
   scrollTo(0, 0);
 }
@@ -125,6 +146,7 @@ export function useBack(close: () => boolean): void {
   useEffect(() => {
     const [now] = pages;
     if (now!.id !== id || now!.isKept) return;
+    if (!mayGoOn()) return void close();
     goOn();
     const place = at;
     const back = () => { if (at < place && pages[0]!.id === id && !close()) history.forward(); };
