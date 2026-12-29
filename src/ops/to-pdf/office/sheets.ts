@@ -73,10 +73,9 @@ function runningHtml(text: string, name: string, file: string, notes: Set<string
   return runningOf(Object.entries(parts));
 }
 
-/** Numbers and dates as the reader writes them, since a workbook leaves it to the computer it is opened on. The library writes them as in the United States. */
+/** Numbers as the reader writes them, since a workbook leaves it to the computer it is opened on. The library writes them as in the United States. */
 const marks = (): { group: string; decimal: string } => { const parts = new Intl.NumberFormat(navigator.language).formatToParts(12345.6); const of = (type: string): string => parts.find((part) => part.type === type)!.value.replace("\u202f", "\u00a0"); return { group: of("group"), decimal: of("decimal") }; };
-export function localized(text: string, format: string, value: number, date1904: boolean): string {
-  if (format === "m/d/yy") return new Intl.DateTimeFormat(navigator.language, { dateStyle: "short", timeZone: "UTC" }).format(Math.round((value - (date1904 ? 24107 : 25569)) * 86400000));
+export function localized(text: string, format: string): string {
   const { group, decimal } = marks();
   if (decimal === "." && group === ",") return text;
   // Signs written in the format itself, as in "dd.mm.yyyy", stay as they are.
@@ -255,7 +254,7 @@ async function computed(book: WorkBook, waiting: string[]): Promise<Computed> {
 /** Read a workbook as pages: a section for each sheet, with its values as the program shows them. */
 export async function sheets(file: InputFile): Promise<Flow> {
   const { utils } = await import("xlsx");
-  const { numberIn, quoted } = await import("./numbers");
+  const { dateIn, numberIn, quoted } = await import("./numbers");
   const notes = new Set<string>();
   const kind = kindOf(file);
   const pack = /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? new Package(file) : undefined;
@@ -329,9 +328,11 @@ export async function sheets(file: InputFile): Promise<Flow> {
 
     const numberText = (cell: CellObject, text: string): string => {
       const [format, value, date1904] = [String(cell.z ?? "General"), cell.v as number, book.Workbook?.WBProps?.date1904 ?? false];
+      const date = dateIn(format, value, date1904);
+      if (date !== undefined) return date;
       const made = format === "General" ? text : numberIn(format, value, date1904);
       if (made === undefined) notes.add(`The number format ${format} is not known here: its numbers are shown without it.`);
-      return localized(quoted(format) === format && !format.includes("%") ? text : made ?? text, quoted(format), value, date1904);
+      return localized(quoted(format) === format && !format.includes("%") ? text : made ?? text, quoted(format));
     };
     // Formats without widths get columns as wide as what they hold.
     const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; const text = cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); return cell?.t === "n" ? numberText(cell, text) : text; };

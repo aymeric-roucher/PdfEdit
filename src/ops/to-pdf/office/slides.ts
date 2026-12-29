@@ -22,10 +22,23 @@ function besideLegend(chart: HTMLElement): { left: number; right: number; top: n
   return free;
 }
 
+/** Invisible signs before a justified text with tabs. */
+const JUSTIFIED = "\u2060\u2061\u2060";
+/** The library only sets the tabs of paragraphs that start at the left and say where the tabs stop: the others are written so, and justified afterwards. A hanging indent is a stop too. */
+const withTabs = (xml: string): string => xml.replace(/<a:p>(?:(?!<\/a:p>)[^])*?\t(?:(?!<\/a:p>)[^])*<\/a:p>/g, (paragraph) => {
+  const own = /<a:pPr[^>]*>/.exec(paragraph)?.[0] ?? "";
+  const hanging = /\bindent="-/.test(own) && !paragraph.includes("<a:tabLst>") && /\bmarL="(\d+)"/.exec(own)?.[1];
+  let made = paragraph;
+  if (hanging) made = made.replace(own, `${own.replace(/\/?>$/, ">")}<a:tabLst><a:tab pos="${hanging}" algn="l"/></a:tabLst>${own.endsWith("/>") ? "</a:pPr>" : ""}`);
+  return /\balgn="just"/.test(own) ? made.replace(/\balgn="just"/, 'algn="l"').replace(/<a:t>/, `<a:t>${JUSTIFIED}`) : made;
+});
+
 /** Lay out a PowerPoint presentation, a page for each slide. */
 export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
   const pack = new Package(file); // says when the file is protected or damaged
-  const presentation = buildPresentation(await parseZip(file.bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS));
+  const parts = await parseZip(file.bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS);
+  for (const [name, xml] of parts.slides) parts.slides.set(name, withTabs(xml));
+  const presentation = buildPresentation(parts);
   const shown = presentation.slides.filter(({ hidden }) => !hidden);
   if (!shown.length) throw new UserError(`${file.name} has no slide to show.`);
   for (const name of pack.names(/^ppt\/slide(s|layouts|masters)\/[^/]+\.xml$/)) {
@@ -92,6 +105,12 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       image.style.width ||= `${canvas.width}px`;
       image.style.height ||= `${canvas.height}px`;
       canvas.replaceWith(image);
+    }
+    for (const text of handle.element.querySelectorAll<HTMLElement>("span")) {
+      if (text.style.whiteSpace === "pre") text.style.whiteSpace = "pre-wrap"; // with tabs, the library keeps it on one line
+      if (!text.childElementCount || !text.textContent!.startsWith(JUSTIFIED)) continue;
+      text.firstChild!.textContent = text.firstChild!.textContent!.slice(JUSTIFIED.length);
+      text.parentElement!.style.textAlign = "justify";
     }
     // Rows grow with their text, and a text can go past its box: PowerPoint shows all of it.
     for (const box of handle.element.querySelectorAll<HTMLElement>("div, td")) {

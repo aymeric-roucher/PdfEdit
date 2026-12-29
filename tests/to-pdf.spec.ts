@@ -43,6 +43,43 @@ async function planned(): Promise<Uint8Array> {
   for (let row = 0; row < 90; row++) wide.addRow(Array.from({ length: 30 }, (_, column) => `${row}-${column}`));
   return new Uint8Array(await book.xlsx.writeBuffer() as ArrayBuffer);
 }
+/** The first of October 2026, a little before half past two, in many formats. */
+const DATES: [format: string, text: string][] = [
+  ["dd.mm.yy", "01.10.26"],
+  ["d. mmm yy", "1. Oct 26"],
+  ["[$-407]d. mmmm yyyy;@", "1. Oktober 2026"],
+  ["[$-40C]dddd d mmmm yyyy", "jeudi 1 octobre 2026"],
+  ["[$-415]d mmmm yyyy", "1 października 2026"],
+  ["[$-de-CH]ddd dd.mm.yyyy hh:mm", "Do 01.10.2026 14:29"],
+  ["hh.mm.ss", "14.29.46"],
+  ["[h]:mm", "1111118:29"],
+  ["mm:ss.0", "29:45.6"],
+  ["h.mm AM/PM", "2.29 PM"],
+  ["yyyy. m. d.", "2026. 10. 1."],
+  ["yyyy年m月d日", "2026年10月1日"],
+  ["TT.MM.JJJJ", "01.10.2026"],
+  ["jj/mm/aaaa", "01/10/2026"],
+  ["[$-F800]dddd, mmmm dd, yyyy", "Thursday, October 1, 2026"],
+  ["m/d/yy", "10/1/26"],
+  ["0.00", "46296.60"],
+];
+function dated(): Uint8Array {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, { ...Object.fromEntries(DATES.map(([z], at) => [`A${at + 1}`, { t: "n", v: 46296.604, z }])), "!ref": `A1:A${DATES.length}` }, "Dates");
+  return new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
+}
+/** Paragraphs with a tab and a hanging indent, justified or not, that go over several lines. */
+async function hanging(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  for (const at of [0, 1, 2]) slide.addText("mark", { x: 1, y: 1 + at, w: 4, h: 1, fontSize: 12, margin: 0 });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  const looks = ['algn="just"', 'algn="l"', 'algn="just"'];
+  let at = 0;
+  const path = "ppt/slides/slide1.xml";
+  parts[path] = strToU8(strFromU8(parts[path]!).replace(/<a:p>.*?<\/a:p>/gs, () => `<a:p><a:pPr ${looks[at]} marL="457200" indent="-457200"><a:buNone/>${at === 2 ? "" : '<a:tabLst><a:tab pos="457200" algn="l"/></a:tabLst>'}</a:pPr><a:r><a:rPr lang="en-US" sz="1200"/><a:t>${++at}.1\t${"Hanging words ".repeat(8)}end</a:t></a:r></a:p>`));
+  return zipSync(parts);
+}
 /** Amounts in formats that the library does not know. */
 function priced(): Uint8Array {
   const book = utils.book_new();
@@ -242,6 +279,8 @@ const cases: Case[] = [
   { tool: "word-to-pdf", name: "columns.docx", content: word('<w:p><w:r><w:rPr><w:sz w:val="2000000000"/></w:rPr><w:t>A</w:t></w:r></w:p><w:sectPr><w:cols w:num="2000000000"/></w:sectPr>'), pages: [/^A$/] },
   { tool: "zip-to-pdf", name: "names.zip", content: zipSync({ "a.txt": strToU8("A"), "b\u202efdp.exe": strToU8("?"), [`${"n".repeat(400)}.bar`]: strToU8("?") }), pages: [/^A/], note: /here: bfdp\.exe, n{26}…n{10}\.bar\.$/ },
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
+  { tool: "excel-to-pdf", name: "dates.xlsx", content: dated(), pages: [new RegExp(`^${DATES.map(([, text]) => text.replace(/[.[\]]/g, "\\$&")).join(" ")}$`)] },
+  { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[616, 223], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
