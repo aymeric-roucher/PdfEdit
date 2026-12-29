@@ -43,6 +43,20 @@ async function planned(): Promise<Uint8Array> {
   for (let row = 0; row < 90; row++) wide.addRow(Array.from({ length: 30 }, (_, column) => `${row}-${column}`));
   return new Uint8Array(await book.xlsx.writeBuffer() as ArrayBuffer);
 }
+/** A chart whose days are plain numbers in it, and dates in the cells that it calls. */
+function charted(): Uint8Array {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, { A1: { t: "n", v: 46356, z: "dd/mm/yyyy" }, B1: { t: "n", v: 812 }, "!ref": "A1:B1" }, "Sales");
+  const parts = unzipSync(new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer));
+  const link = (type: string, target: string): Uint8Array => strToU8(`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="x/${type}" Target="${target}"/></Relationships>`);
+  const numbers = (kind: string, cell: string, value: number): string => `<c:${kind}><c:numRef><c:f>Sales!$${cell}$1</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="1"/><c:pt idx="0"><c:v>${value}</c:v></c:pt></c:numCache></c:numRef></c:${kind}>`;
+  parts["xl/worksheets/sheet1.xml"] = strToU8(strFromU8(parts["xl/worksheets/sheet1.xml"]!).replace("</worksheet>", '<drawing xmlns:r="r" r:id="r1"/></worksheet>'));
+  return zipSync({
+    ...parts, "xl/worksheets/_rels/sheet1.xml.rels": link("drawing", "../drawings/drawing1.xml"), "xl/drawings/_rels/drawing1.xml.rels": link("chart", "../charts/chart1.xml"),
+    "xl/drawings/drawing1.xml": strToU8('<d:wsDr xmlns:d="d" xmlns:a="a" xmlns:c="c" xmlns:r="r"><d:twoCellAnchor><d:from><d:col>0</d:col><d:row>2</d:row></d:from><d:to><d:col>5</d:col><d:row>20</d:row></d:to><d:graphicFrame><a:graphic><a:graphicData><c:chart r:id="r1"/></a:graphicData></a:graphic></d:graphicFrame></d:twoCellAnchor></d:wsDr>'),
+    "xl/charts/chart1.xml": strToU8(`<c:chartSpace xmlns:c="c"><c:chart><c:plotArea><c:barChart><c:ser><c:tx><c:v>Income</c:v></c:tx>${numbers("cat", "A", 46356)}${numbers("val", "B", 812)}</c:ser></c:barChart></c:plotArea><c:legend/></c:chart></c:chartSpace>`),
+  });
+}
 /** The first of October 2026, a little before half past two, in many formats. */
 const DATES: [format: string, text: string][] = [
   ["dd.mm.yy", "01.10.26"],
@@ -387,6 +401,10 @@ const cases: Case[] = [
   { tool: "html-to-pdf", name: "thick.html", content: '<body style="margin:0"><p style="margin:0;font:bold 100px/120px Arial">一粗', pages: [/^一粗$/], colors: [[[85, 89], "000"]] },
   { tool: "csv-to-pdf", name: "japanese.csv", content: Uint8Array.from([0x95, 0x69, 0x96, 0xbc, 0x2c, 0x90, 0x94, 0x97, 0xca]), pages: [/^品名 数量$/], note: /read as Japanese/ },
   { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },
+  { tool: "excel-to-pdf", name: "charted.xlsx", content: charted(), pages: [/^30\/11\/2026 812 .*Income.* 30\/11\/2026/] },
+  { tool: "rtf-to-pdf", name: "lines.rtf", content: "{\\rtf1\\paperw6000\\margl1000 One\\u8232 ?Two\\par}", pages: [/^One Two$/], lefts: { Two: 50 } },
+  { tool: "html-to-pdf", name: "scripted.html", content: '<table><tr><th>Day<script>document.write("<tr><td>1 Jan")</script></table><details open><summary>More</summary>Words</details>', pages: [/^Day ▾ ?More Words$/], note: /a part of its content with scripts/ },
+  { tool: "odt-to-pdf", name: "empty.fodt", content: "<x/>", pages: [], refused: /empty\.fodt is damaged/ },
   { tool: "email-to-pdf", name: "remote.eml", content: 'From: a@b.c\nSubject: S\nContent-Type: text/html\n\nHello <img src="https://example.com/x.png">', pages: [/Hello/], note: /one picture is on the web and not in the file/ },
 ];
 

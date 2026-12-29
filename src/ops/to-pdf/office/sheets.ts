@@ -3,6 +3,7 @@ import { UserError, type InputFile } from "../../../types";
 import { kindOf } from "../../../engine/kind";
 import type { CellObject, WorkBook } from "xlsx";
 import { chart, type Values } from "./chart";
+import { dateIn } from "./dates";
 import { contrast, drawnColor, themeOf, tinted, type Theme } from "./color";
 import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
 import { escape, PAGE, PAGES, runningOf, type Flow, type Running, type Section } from "./flow";
@@ -254,7 +255,7 @@ async function computed(book: WorkBook, waiting: string[]): Promise<Computed> {
 /** Read a workbook as pages: a section for each sheet, with its values as the program shows them. */
 export async function sheets(file: InputFile): Promise<Flow> {
   const { utils } = await import("xlsx");
-  const { dateIn, numberIn, quoted } = await import("./numbers");
+  const { numberIn, quoted } = await import("./numbers");
   const notes = new Set<string>();
   const kind = kindOf(file);
   const pack = /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? new Package(file) : undefined;
@@ -276,12 +277,12 @@ export async function sheets(file: InputFile): Promise<Flow> {
     if (left.length) notes.add(`${left.length === 1 ? "One formula" : `${left.length} formulas`} could not be computed here as Excel does, and ${left.length === 1 ? "is" : "are"} left empty: ${list(left)}. Open the file in your spreadsheet program and save it, then convert it again.`);
   }
   /** The values that a chart takes from the sheets, such as 'My sales'!$B$2:$B$9. */
-  const cells = (reference: string): (string | undefined)[] => {
+  const cells = (reference: string, isShown = false): (string | undefined)[] => {
     const [, name, area] = /^\(?'?(.*?)'?!([^,!]+)/.exec(reference) ?? [];
     const sheet = book.Sheets[name?.replaceAll("''", "'") ?? ""];
     if (!sheet || !area) return [];
     const { s, e } = utils.decode_range(area.replaceAll("$", ""));
-    return Array.from({ length: Math.min(5000, (e.r - s.r + 1) * (e.c - s.c + 1)) }, (_, at) => { const wide = e.c - s.c + 1; const cell = sheet[utils.encode_cell({ r: s.r + Math.floor(at / wide), c: s.c + (at % wide) })]; return cell?.v === undefined ? undefined : String(cell.v); });
+    return Array.from({ length: Math.min(5000, (e.r - s.r + 1) * (e.c - s.c + 1)) }, (_, at) => { const wide = e.c - s.c + 1; const cell = sheet[utils.encode_cell({ r: s.r + Math.floor(at / wide), c: s.c + (at % wide) })]; return cell?.v === undefined ? undefined : (isShown && cell.t === "n" ? dateIn(String(cell.z ?? "General"), cell.v as number, book.Workbook?.WBProps?.date1904 ?? false) : undefined) ?? String(cell.v); });
   };
   const looks = open ?? (pack ? readLooks(pack, file, notes, cells) : new Map<string, Looks>());
   if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts, borders, headers, footers, pictures and charts, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors, borders, headers, footers, pictures and charts, save the file as .xlsx first.`);

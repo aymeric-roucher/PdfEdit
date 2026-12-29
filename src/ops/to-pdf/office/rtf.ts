@@ -88,7 +88,7 @@ export function rtf(file: InputFile): Flow {
     const target = current();
     const font = fonts.get(state.text.f!)?.name ?? "";
     if (words.includes("\t")) target.tabs = true;
-    const html = escape(signs(words, font)).replaceAll("\t", `<span class="pdf-tab"></span>`).replaceAll("\n", "<br>");
+    const html = escape(signs(words, font)).replaceAll("\t", `<span class="pdf-tab"></span>`).replace(/[\n\u2028]/g, "<br>");
     const styled = `<span style="${escape(textCss(state.text))}">${html}</span>`;
     target.line += state.link ? `<a href="${escape(state.link)}">${styled}</a>` : styled;
   }

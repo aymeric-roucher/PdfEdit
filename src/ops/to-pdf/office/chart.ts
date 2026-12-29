@@ -1,9 +1,10 @@
 import { drawnColor, type Theme } from "./color";
+import { dateIn } from "./dates";
 import { attr, inside, kid, kids, number } from "./dom";
 import { escape } from "./flow";
 
-/** Finds the values of cells, for the charts that do not keep them. */
-export type Values = (reference: string) => (string | undefined)[];
+/** Finds the values of cells, for the charts that do not keep them, or what is read in these cells. */
+export type Values = (reference: string, isShown?: boolean) => (string | undefined)[];
 interface Series { name: string; values: (number | undefined)[]; places: number[]; color: string; points: Map<number, string>; kind: string }
 
 /** Draw a chart from the values kept in the file: bars, lines, areas, points, pies. Gives nothing for the other kinds. */
@@ -28,9 +29,11 @@ export function chart(root: Element, width: number, height: number, theme: Theme
     const values = points(kid(one, "val") ?? kid(one, "yVal")).map((value) => (value === undefined || value === "" ? undefined : Number(value)));
     const names = points(kid(one, "cat") ?? kid(one, "xVal"));
     const code = inside(kid(one, "cat"), "formatCode")?.textContent ?? "";
-    if (names.length > labels.length) labels = names.map((name) => (/[dmy]/i.test(code.replace(/general/i, "")) && Number(name) ? new Date((Number(name) - 25569) * 86400000).toLocaleDateString(undefined, { timeZone: "UTC" }) : name ?? ""));
+    // Some programs keep dates as plain numbers in the chart: the cells say what they are.
+    const shown = cells?.(inside(kid(one, "cat"), "f")?.textContent ?? "", true) ?? [];
+    if (names.length > labels.length) labels = names.map((name, index) => (Number(name) ? dateIn(code, Number(name), false) : undefined) ?? (shown.length === names.length ? shown[index] : undefined) ?? name ?? "");
     series.push({
-      name: points(kid(one, "tx"))[0] ?? `Series ${series.length + 1}`, values, places: names.map((name, index) => (name !== undefined && Number.isFinite(Number(name)) ? Number(name) : index + 1)), color: colorOf(one) ?? accent(number(attr(kid(one, "idx"), "val"))),
+      name: kid(one, "tx", "v")?.textContent ?? points(kid(one, "tx"))[0] ?? `Series ${series.length + 1}`, values, places: names.map((name, index) => (name !== undefined && Number.isFinite(Number(name)) ? Number(name) : index + 1)), color: colorOf(one) ?? accent(number(attr(kid(one, "idx"), "val"))),
       points: new Map(kids(one, "dPt").flatMap((point) => { const color = colorOf(point); return color ? [[number(attr(kid(point, "idx"), "val")), color]] : []; })), kind: plot.localName.replace(/3D|Chart/g, ""),
     });
   }

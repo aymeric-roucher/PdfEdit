@@ -1,5 +1,6 @@
 import { attr, inside, kid, kids } from "./dom";
-import { dateIn, numberIn } from "./numbers";
+import { dateIn } from "./dates";
+import { numberIn } from "./numbers";
 
 interface Said { percent?: number; dataIndex?: number; name?: string }
 interface Label { show?: boolean; position?: string; offset?: [number, number]; formatter?: string | ((said: Said) => string); fontSize?: number; fontFamily?: string; overflow?: "none" }

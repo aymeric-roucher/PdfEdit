@@ -94,6 +94,12 @@ export async function embed(html: string, base: string, read: Read): Promise<Doc
   await Promise.all(work);
   return document;
 }
+/** Scripts are not run. Those that write in the page are told, and all of them when the page has almost no text without them. */
+function scriptNotes(html: string, document: Document): string[] {
+  const scripts = [...html.matchAll(/<script\b(?![^>]*json)[^>]*>([^]*?)<\/script>/gi)].map(([, script]) => script!);
+  if ((document.body.textContent ?? "").trim().length < 200 && scripts.length) return ["This page has very little text of its own: it probably writes a part of its content with scripts, which are not run here. If something is missing, open it in your browser and print it to PDF."];
+  return scripts.some((script) => /document\.write|\.(innerHTML|outerHTML)\s*\+?=|insertAdjacent|insertRow|\.(append|appendChild|replaceChildren)\(/.test(script)) ? ["This page writes a part of its content with scripts, which are not run here. If something is missing, open it in your browser and print it to PDF."] : [];
+}
 export const written = (document: Document): string => `<!doctype html>${document.documentElement.outerHTML}`;
 
 const LOCAL = "http://file.invalid/"; // the address given to the files that come together
@@ -163,9 +169,10 @@ export async function html(file: InputFile, options: Options): Promise<Web> {
     path = pages[0]!;
     source = files.get(path)!;
   }
-  const document = await embed(decodeHtml(source), localAddress(path), reader(files));
+  const html = decodeHtml(source);
+  const document = await embed(html, localAddress(path), reader(files));
   asPrinted(document);
-  return { pages: [{ html: written(document) }], paper: ownPaper(document, options), notes: [...guessNotes(source), ...missingNotes(document, files.size ? "" : undefined)] };
+  return { pages: [{ html: written(document) }], paper: ownPaper(document, options), notes: [...guessNotes(source), ...scriptNotes(html, document), ...missingNotes(document, files.size ? "" : undefined)] };
 }
 
 /** Footnotes, that Markdown writes as [^name] in the text and "[^name]: words" further down. */
@@ -255,15 +262,15 @@ export async function webPage(address: string, options: Options): Promise<Web & 
   if (!main) throw new UserError(`The page ${url.href} could not be read. Check its address. Some sites also refuse visits that do not come from a browser: open the page and print it to PDF instead.`);
   if (!/html/.test(main.type!)) throw new UserError(`${url.href} is not a web page. Download it, then use "Anything to PDF".`);
   const charset = /charset=([\w-]+)/i.exec(main.type!)?.[1];
-  const document = await embed(charset ? decodeText(main.bytes, charset) : decodeHtml(main.bytes), main.address, read);
+  const html = charset ? decodeText(main.bytes, charset) : decodeHtml(main.bytes);
+  const document = await embed(html, main.address, read);
   for (const link of document.querySelectorAll("a[href]")) {
     const href = link.getAttribute("href")!;
     if (!href.startsWith("#")) link.setAttribute("href", URL.parse(href, main.address)?.href ?? "");
   }
-  const words = (document.body.textContent ?? "").trim().length;
   return {
     pages: [{ html: written(document) }], paper: paperOf(options, 36), name: (document.title.trim() || url.hostname).replace(/[\\/:*?"<>|\s]+/g, " ").slice(0, 80),
-    notes: words < 200 ? ["This page has very little text of its own: it is probably written by its scripts, which are not run here. If something is missing, open it in your browser and print it to PDF."] : [],
+    notes: scriptNotes(html, document),
   };
 }
 

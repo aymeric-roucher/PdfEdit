@@ -217,6 +217,7 @@ function markerOf(item: HTMLElement, type: string): string {
   if (type === "disc") return "•";
   if (type === "circle") return "◦";
   if (type === "square") return "▪";
+  if (type.startsWith("disclosure")) return type.endsWith("open") ? "▾" : "▸";
   const list = item.parentElement as HTMLOListElement;
   const siblings = [...list.children].filter(({ tagName }) => tagName === "LI") as HTMLLIElement[];
   let number = list.start || 1;

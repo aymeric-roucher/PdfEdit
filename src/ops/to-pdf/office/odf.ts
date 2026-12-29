@@ -54,7 +54,9 @@ class Reader {
       if (/^(gradient|fill-image)$/.test(one.localName)) this.fills.set(name, one);
     }
     this.outline ??= kid(kid(roots[0] ?? content, "styles"), "outline-style");
-    this.body = kid(content, "body")!.firstElementChild!;
+    const body = kid(content, "body")?.firstElementChild;
+    if (!body) throw new UserError(`${file.name} is damaged: it has no content.`);
+    this.body = body;
     this.title = (flat ? kid(content, "meta") : kid(this.pack!.xml("meta.xml"), "meta"))?.getElementsByTagNameNS("*", "title")[0]?.textContent ?? "";
   }
 
