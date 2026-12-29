@@ -323,7 +323,7 @@ function shown(tool: string, { bytes }: { bytes: Uint8Array }): string {
   return Object.values(Sheets).flatMap((sheet) => Object.values(sheet).map((cell: XLSX.CellObject) => cell.w ?? "")).join("\n");
 }
 
-/** A table with a box in each cell: colored, outlined, or two in one. Under it a form, an outlined box whose lines inside do not go to its bottom. */
+/** A table with a box in each cell: colored, outlined, or two in one. Under it a form, an outlined box whose lines inside do not go to its bottom, with texts across its edges. */
 function boxesInCells(): Uint8Array {
   const pdf = new mupdf.PDFDocument();
   const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
@@ -331,7 +331,7 @@ function boxesInCells(): Uint8Array {
   const lines = [...[40, 200, 360, 520].map((x) => `${x} 600 m ${x} 780 l S`), ...[600, 660, 720, 780].map((y) => `40 ${y} m 520 ${y} l S`)];
   const colored = [0, 1, 2].flatMap((row) => [0, 1].map((column) => `0.9 0.9 1 rg ${45 + 160 * column} ${604 + 60 * row} 150 52 re f ${text(60 + 160 * column, 626 + 60 * row, `Stop ${"ABCDEF"[2 * row + column]} at 1${row}:${column}5`)}`));
   const outlined = `370 610 140 40 re S ${text(380, 632, "Only on")} ${text(380, 618, "weekdays")} 0.9 1 0.9 rg 365 665 70 50 re 445 665 70 50 re f ${text(370, 690, "Quay left")} ${text(450, 690, "Quay right")} ${text(370, 750, "Plain")}`;
-  const form = `40 400 480 120 re S 40 490 m 520 490 l S 40 460 m 520 460 l S 180 520 m 180 460 l S 360 520 m 360 460 l S ${text(50, 500, "Date")} ${text(190, 500, "To")} ${text(370, 500, "From")} ${text(50, 440, "Message")}`;
+  const form = `40 400 480 120 re S 40 490 m 520 490 l S 40 460 m 520 460 l S 180 520 m 180 460 l S 360 520 m 360 460 l S ${text(50, 500, "Date")} ${text(190, 500, "To")} ${text(370, 500, "From")} ${text(50, 440, "Message")} ${text(250, 517.1, "Caption")} ${text(8, 474, "Outer words inside")}`;
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, [...lines, ...colored, outlined, form].join("\n")));
   return pdf.saveToBuffer("").asUint8Array().slice();
 }

@@ -397,7 +397,8 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
     rules: freeRules.filter((rule) => rule.flat && holds(grow(box, 1, -3), [(rule.from + rule.to) / 2, rule.at]) && rule.to - rule.from < width(box) - 6),
   });
   const take = (box: Box): void => {
-    pieces = pieces.filter((piece) => !holds(box, middle(piece.box)));
+    // The words of a line that are beyond its edges stay.
+    pieces = pieces.flatMap((piece) => (holds(box, middle(piece.box)) && cutAt(piece, box).length ? [...cutAt(piece, [-Infinity, box[1], box[0], box[3]]), ...cutAt(piece, [box[2], box[1], Infinity, box[3]])] : [piece]));
     blocks = blocks.filter((block) => !holds(box, middle(block.box)));
     freePanels = freePanels.filter((panel) => !holds(grow(box, 2), middle(panel.box)));
     freeRules = freeRules.filter((rule) => !holds(grow(box, 3), rule.flat ? [(rule.from + rule.to) / 2, rule.at] : [rule.at, (rule.from + rule.to) / 2]));
