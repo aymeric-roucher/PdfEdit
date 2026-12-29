@@ -74,7 +74,7 @@ function barsOf(shapes: Shape[], side: 0 | 1): Shape[][] {
 }
 
 /** The charts of a page, by their numbers along an axis or by their bars. Each one is a whole, with its lines, its labels and its legend. */
-export function findCharts<Text extends Label>({ rules, panels, arts }: Drawings, texts: Text[], page: Box): Chart<Text>[] {
+export function findCharts<Text extends Label>({ rules, panels, arts, images }: Drawings, texts: Text[], page: Box): Chart<Text>[] {
   const isWords = (box: Box): boolean => texts.some((text) => isIn(text.box, box) && !NUMBER.test(text.text));
   const fills: Shape[] = panels.filter((panel) => panel.fill && panel.box[2] - panel.box[0] < 0.7 * (page[2] - page[0]) && !isWords(panel.box)).map(({ box, fill }) => ({ box, color: fill! }));
   const lines: Shape[] = rules.map((rule) => ({ box: rule.flat ? [rule.from, rule.at - rule.width / 2, rule.to, rule.at + rule.width / 2] : [rule.at - rule.width / 2, rule.from, rule.at + rule.width / 2, rule.to], color: rule.color }));
@@ -141,6 +141,12 @@ export function findCharts<Text extends Label>({ rules, panels, arts }: Drawings
     // Several bars of one color or more stand side by side, and others may stand on them.
     const own = shapes.filter(({ box }) => bars.some((bar) => box[3] < bar.box[3] + 1 && box[0] > bar.box[0] - 1 && box[2] < bar.box[2] + 1 && box[3] > bar.box[1] - page[3] / 4));
     found.push({ box: around(own.map((shape) => shape.box)), own });
+  }
+  for (const box of images.filter((image) => span(image, 0) > 60 && span(image, 1) > 60)) {
+    // A map of colors, between the names or the numbers of its rows and of its columns.
+    const left = texts.filter((text) => isShort(text) && text.box[2] < box[0] + 1 && text.box[2] > box[0] - 2 * text.size && middle(text.box, 1) > box[1] && middle(text.box, 1) < box[3]);
+    const under = texts.filter((text) => isShort(text) && text.box[1] > box[3] - 1 && text.box[1] < box[3] + 1.5 * text.size && middle(text.box, 0) > box[0] - text.size && middle(text.box, 0) < box[2] + text.size);
+    if (left.length > 2 && under.length > 2) found.push({ box: around([box, ...left.map((text) => text.box)]), own: [{ box, color: "" }] });
   }
   // Parts of a circle, or other shapes of several colors: with a legend they are a chart. A quarter of a circle is read as a panel with a round corner. Rectangles may be the cells of a table.
   const quarters = panels.filter(({ box, radius }) => radius > 0.2 * Math.max(span(box, 0), span(box, 1)));

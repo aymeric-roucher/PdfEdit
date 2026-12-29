@@ -897,21 +897,21 @@ function joinJustified(items: Item[]): Item[] {
 
 /** A bullet or a number goes with the text beside it. */
 function joinMarkers(items: Item[]): Item[] {
-  const gone = new Set<Item>();
-  const texts = items.filter(isPiece);
-  return items.map((item): Item => {
-    if (!item.piece) return item;
+  const joined = new Map<Item, Item | undefined>();
+  const texts = items.filter(isPiece).toSorted((a, b) => a.box[0] - b.box[0]);
+  const marks = (text: string): boolean => BULLET.test(text) || NUMBERED.test(text);
+  const isNumber = (piece: Piece): boolean => /^\d+$/.test(textOf(piece)); // of an axis or a row: it marks no other number
+  for (const item of texts) {
     const { piece } = item;
-    const marks = (text: string): boolean => BULLET.test(text) || NUMBERED.test(text);
     const beside = texts.filter((other) => other !== item && near(other.piece.baseline, piece.baseline, 0.25 * piece.size));
-    const right = marks(textOf(piece)) ? beside.filter((other) => other.box[0] > item.box[2]).toSorted((a, b) => a.box[0] - b.box[0])[0] : undefined;
-    const left = marks(inOrder(piece.glyphs, true).map((glyph) => glyph.text).join("")) ? beside.filter((other) => other.box[2] < item.box[0] && isRtl(other.piece.glyphs)).toSorted((a, b) => b.box[2] - a.box[2])[0] : undefined;
+    const right = marks(textOf(piece)) ? beside.find((other) => other.box[0] > item.box[2]) : undefined;
+    const left = marks(inOrder(piece.glyphs, true).map((glyph) => glyph.text).join("")) ? beside.findLast((other) => other.box[2] < item.box[0] && isRtl(other.piece.glyphs)) : undefined;
     const next = left ?? right;
-    if (!next || Math.max(next.box[0] - item.box[2], item.box[0] - next.box[2]) > 4 * piece.size) return item;
-    gone.add(next);
-    const joined = joinRow([piece, next.piece]);
-    return { box: joined.box, piece: joined };
-  }).filter((item) => !gone.has(item));
+    if (!next || joined.has(item) || joined.has(next) || (isNumber(piece) && isNumber(next.piece)) || Math.max(next.box[0] - item.box[2], item.box[0] - next.box[2]) > 4 * piece.size) continue;
+    const whole = joinRow([piece, next.piece]);
+    joined.set(item, { box: whole.box, piece: whole }).set(next, undefined);
+  }
+  return items.flatMap((item) => (joined.has(item) ? joined.get(item) ?? [] : [item]));
 }
 
 /** Texts at the same height, with a tab or a space between them. */
