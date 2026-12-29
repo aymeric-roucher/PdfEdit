@@ -1,6 +1,6 @@
 {
-  "name": "EveryPDF",
-  "short_name": "EveryPDF",
+  "name": "EveryPDF.io",
+  "short_name": "EveryPDF.io",
   "description": "Every PDF tool, free, in your browser.",
   "start_url": "/",
   "display": "standalone",

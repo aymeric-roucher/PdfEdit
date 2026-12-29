@@ -42,7 +42,7 @@ async function page(path: string, name: string, description: string, things: obj
 export async function pages(): Promise<Page[]> {
   const about = `Edit, sign, merge, compress and convert PDFs for free, with ${TOOLS.length} tools that run in your browser. No account, no limits, no watermark, no upload.`;
   const all = [
-    await page("/", HOME_TITLE, about, [{ "@type": "WebSite", name: SITE.name, url: HOME }, application(SITE.name, about, HOME)]),
+    await page("/", HOME_TITLE, about, [{ "@type": "WebSite", name: SITE.name, alternateName: "EveryPDF", url: HOME }, application(SITE.name, about, HOME)]),
     await page("/not-found", "This page does not exist", "This page does not exist", []),
   ];
   for (const tool of TOOLS) {
