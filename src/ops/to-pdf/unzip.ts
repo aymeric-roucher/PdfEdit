@@ -1,5 +1,5 @@
 import { unzipSync, type UnzipOptions } from "fflate";
-import { encodingOf } from "../../engine/decode";
+import { decodeText, encodingOf } from "../../engine/decode";
 import { UserError, type InputFile } from "../../types";
 
 /** Names are read as Latin when the ZIP does not say that they are UTF-8. Those made on a Mac are, and do not say it. Others are in the encoding of a country. */
@@ -7,7 +7,7 @@ function namesOf(names: string[]): Map<string, string> {
   const unsure = names.filter((name) => /^[\x00-\xff]*[\x80-\xff][\x00-\xff]*$/.test(name));
   const bytesOf = (text: string): Uint8Array => Uint8Array.from(text, (letter) => letter.charCodeAt(0));
   const { charset } = encodingOf(bytesOf(unsure.join("\n")));
-  return new Map(charset === "windows-1252" ? [] : unsure.map((name) => [name, new TextDecoder(charset).decode(bytesOf(name))]));
+  return new Map(charset === "windows-1252" ? [] : unsure.map((name) => [name, decodeText(bytesOf(name), charset)]));
 }
 
 /** The files inside a ZIP, or inside a document that is one. */

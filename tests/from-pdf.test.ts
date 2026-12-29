@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 import { expect, test, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout } from "../src/engine/layout";
-import { readText } from "../src/engine/decode";
+import { decodeText, readText } from "../src/engine/decode";
 import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
 import { readCsv, writeCsv } from "../src/ops/csv";
@@ -178,23 +178,24 @@ test("the formulas of a workbook without results are computed as Excel does, or 
   expect(expected.map(([formula], at) => [formula, left.includes(`S!F${at + 1}`) ? undefined : (sheet[`F${at + 1}`] as XLSX.CellObject).w])).toEqual(expected);
 });
 
-/** A text in an old encoding, of which TextDecoder tells the letters. */
+/** A text in an old encoding, from the letters that each byte or pair of bytes gives. */
 function encoded(text: string, charset: string): Uint8Array {
   const codes = new Map<string, number[]>();
   for (let one = 255; one >= 0; one--) {
-    for (let two = 255; one > 127 && two > 31; two--) codes.set(new TextDecoder(charset).decode(Uint8Array.of(one, two)), [one, two]);
-    codes.set(new TextDecoder(charset).decode(Uint8Array.of(one)), [one]);
+    for (let two = 255; one > 127 && two > 31; two--) codes.set(decodeText(Uint8Array.of(one, two), charset), [one, two]);
+    codes.set(decodeText(Uint8Array.of(one), charset), [one]);
   }
   return Uint8Array.from([...text].flatMap((letter) => codes.get(letter)!));
 }
 
 test.each<[charset: string, guessed: string | undefined, ...texts: string[]]>([
   ["utf-8", undefined, "Plain", "\ufeffété"],
-  ["windows-1252", undefined, "Nom,Prénom\nLefèvre,Élodie", "é", "À 5 €", "GARÇON ÉLÈVE", "Ärger", "ÄÖÜäöüß", "año", "ações não", "Smørrebrød på Ærø", "Íþróttir í Þórshöfn", "It’s “here” – 25 °C, 3 m³", "L’été à Köln, el niño, coração, Ålesund"],
-  ["windows-1250", "Central European", "Zażółć gęślą jaźń", "Příliš žluťoučký kůň", "Árvíztűrő tükörfúrógép"],
+  ["windows-1252", undefined, "Nom,Prénom\nLefèvre,Élodie", "é", "À 5 €", "GARÇON ÉLÈVE", "Ärger", "ÄÖÜäöüß", "año", "ações não", "Smørrebrød på Ærø", "Íþróttir í Þórshöfn", "It’s “here” – 25 °C, 3 m³", "L’été à Köln, el niño, coração, Ålesund", "The word—often used—isn’t “bad”: x—y, A–Z", "Coûte 5 €", "Più", "Œuvre", "3 m³"],
+  ["ibm850", "Western", "Déclaration de créance\nA régler avant l'été", "Hôtel de Ville", "Größe und Prüfung", "El niño llegó mañana"], ["macintosh", "Western", "Déclaration de créance\nÀ régler avant l’été", "La clé est à côté, déjà reçue"],
+  ["windows-1250", "Central European", "Zażółć gęślą jaźń", "Příliš žluťoučký kůň", "Árvíztűrő tükörfúrógép", "Święto"],
   ["windows-1254", "Turkish", "Adı,Yaş\nAyşe,25"], ["windows-1251", "Cyrillic", "Имя,Возраст\nИван,25", "ДОГОВОР АРЕНДЫ"], ["koi8-u", "Cyrillic", "Привет, мир"], ["windows-1253", "Greek", "Όνομα,Ηλικία\nΓιώργος,25"],
   ["windows-1255", "Hebrew", "חוזה שכירות בלתי מוגנת"], ["windows-1256", "Arabic", "الاسم,العمر\nمحمد,25"], ["windows-874", "Thai", "ชื่อ,อายุ\nสมชาย,25"],
-  ["gb18030", "Simplified Chinese", "姓名,年龄\n王小明,25", "价格", "日期\n2027年1月5日"], ["big5", "Traditional Chinese", "產品,數量\n茶葉,20", "臺北市信義區"],
+  ["gb18030", "Simplified Chinese", "姓名,年龄\n王小明,25", "价格", "日期\n2027年1月5日"], ["big5", "Traditional Chinese", "產品,數量\n茶葉,20", "臺北市信義區", "發票"],
   ["shift_jis", "Japanese", "りんご,120\nバナナ,80", "2027年度 予算案"], ["euc-jp", "Japanese", "お支払条件：月末締め翌月末払い"], ["euc-kr", "Korean", "이름,나이\n김민수,25", "주식회사 한빛"],
 ])("a text in %s is read as it was written, and one is told when it is a guess", (charset, guessed, ...texts) => {
   for (const text of texts) {
@@ -204,6 +205,12 @@ test.each<[charset: string, guessed: string | undefined, ...texts: string[]]>([
     expect(readText(bytes, charset).notes).toEqual([]);
   }
 });
+
+test.each([["windows-1250", "Győr"], ["windows-1250", "są"], ["gb18030", "是"], ["windows-1254", "şehir"]])("one word in %s cannot decide, and one is told: %s", (charset, text) => {
+  expect(readText(encoded(text, charset)).notes).toEqual([expect.stringContaining("too few letters to tell for sure")]);
+});
+
+test("the letters of DOS are those of its table", () => expect(decodeText(Uint8Array.of(0x82, 0x85, 0x87, 0xe1, 0xa4, 0x9b), "ibm850")).toBe("éàçßñø"));
 
 test.each<[format: string, value: number, shown: string | undefined]>([
   ["£#,##0.00", 1234.5, "£1,234.50"], ["¥#,##0", 1234, "¥1,234"], ["#,##0.00 zł", -1234.5, "-1,234.50 zł"], ["CHF #,##0.00", 1234.5, "CHF 1,234.50"], ["£#,##0;[Red]-£#,##0", -5, "-£5"], ['_-₹* #,##0.00_-;_-₹* "-"??_-', 2, " ₹2.00 "],

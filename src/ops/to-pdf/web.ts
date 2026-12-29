@@ -1,4 +1,4 @@
-import { decodeText, encodingOf, guessNote, readText } from "../../engine/decode";
+import { decodeText, encodingOf, readText } from "../../engine/decode";
 import { PAPERS, type Paper } from "../../engine/html";
 import { UserError, type InputFile, type Options } from "../../types";
 import { extension } from "../../ui/files";
@@ -29,7 +29,7 @@ export function paperOf(options: Options, margin = 50): Paper {
 
 const charsetOf = (bytes: Uint8Array): string | undefined => /<(?:meta|\?xml)[^>]+(?:charset|encoding)\s*=\s*["']?([\w-]+)/i.exec(new TextDecoder("latin1").decode(bytes.subarray(0, 2048)))?.[1];
 export const decodeHtml = (bytes: Uint8Array): string => decodeText(bytes, charsetOf(bytes));
-const guessNotes = (bytes: Uint8Array): string[] => { const guessed = charsetOf(bytes) ? undefined : encodingOf(bytes).guessed; return guessed ? [guessNote(guessed)] : []; };
+const guessNotes = (bytes: Uint8Array): string[] => (charsetOf(bytes) ? [] : encodingOf(bytes).notes);
 
 const dataUrl = async (bytes: Uint8Array, type: string): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
