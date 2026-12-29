@@ -11,8 +11,9 @@ const readFile = (url: URL): Uint8Array<ArrayBuffer> => new Uint8Array(process.g
 export interface FontNews { letters: "" | "loading" | "lost" }
 const tell = (letters: FontNews["letters"]) => postMessage({ letters } satisfies FontNews);
 
+let anew = false; // the browser may keep something else under this address
 /** The font, or null when what comes is not it. */
-function download(anew: boolean): Uint8Array | null {
+function download(): Uint8Array | null {
   const request = new XMLHttpRequest();
   request.open("GET", FONT, false);
   request.responseType = "arraybuffer";
@@ -24,7 +25,8 @@ function download(anew: boolean): Uint8Array | null {
     throw error;
   }
   const bytes = new Uint8Array(request.response as ArrayBuffer);
-  return request.status === 200 && bytes.length === place.size ? bytes : null;
+  anew = request.status !== 200 || bytes.length !== place.size;
+  return anew ? null : bytes;
 }
 
 let missing = false;
@@ -35,9 +37,9 @@ export function checkLetters(): void {
 
 /** A tool stops when the font does not come. The viewer waits for it: the files that it holds open must not keep pages without letters. */
 function get(): Uint8Array {
-  tell("loading");
   for (let tries = 0; ; tries++) {
-    const bytes = download(tries > 0);
+    tell("loading");
+    const bytes = download();
     if (bytes) {
       tell("");
       return bytes;
