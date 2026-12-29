@@ -597,10 +597,11 @@ test("an address that does not exist has the search of the tools", async ({ page
 for (const path of ["/create-pdf", "/create-invoice", "/scan-to-pdf", "/compare-pdf"]) test(`nothing jumps when the tool comes: ${path}`, async ({ page }) => {
   await page.addInitScript(() => {
     const seen = Object.assign(window, { shift: 0, isEarly: false });
-    new MutationObserver(() => { // the text under the tool would be pushed down by the tool
+    requestAnimationFrame(function look() { // the text under the tool would be pushed down by the tool. In a frame, the styles have come
       const [header, guide] = [document.querySelector("main > header"), document.querySelector(".guide")].map((element) => element?.getBoundingClientRect());
       seen.isEarly ||= Boolean(guide?.height) && guide!.top - header!.bottom < 200;
-    }).observe(document, { childList: true, subtree: true });
+      requestAnimationFrame(look);
+    });
     new PerformanceObserver((list) => { for (const entry of list.getEntries()) seen.shift += (entry as PerformanceEntry & { value: number }).value; }).observe({ type: "layout-shift", buffered: true });
   });
   await page.route(/screens\/\w+\.tsx|assets\/\w+-.*\.js/, async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
