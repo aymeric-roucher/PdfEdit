@@ -1256,6 +1256,8 @@ function flushLeft(group: Piece[]): boolean {
   const [first, second] = group;
   const slack = 0.2 * first!.size, indent = first!.box[0] - (second ?? first)!.box[0];
   if (group.length === 2 && !/^[\p{Lu}\d]/u.test(textOf(second!)) && indent > 0.5 * first!.size && indent < 3 * first!.size) return near(first!.box[2], second!.box[2], slack);
+  // A long line that starts before the next one, and ends with it, is the first one of a term and what it means.
+  if (group.length === 2 && indent < -first!.size && indent > -6 * first!.size && width(first!.box) > 25 * first!.size && near(first!.box[2], second!.box[2], slack)) return true;
   return spread((group.length > 2 ? group.slice(1) : group).map((line) => line.box[0])) < slack;
 }
 const isRaised = (piece: Piece): boolean => piece.glyphs.some((glyph) => glyph.style.rise);

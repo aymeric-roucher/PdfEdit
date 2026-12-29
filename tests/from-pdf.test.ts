@@ -710,6 +710,8 @@ test("a small square of the color of the text before it is the mark of a list", 
 test("the items of a list start at the left, even when their middles are one under the other", () => {
   const items: Placed[] = [[60, 100, "1."], [74, 100, "Counting at the door."], [58.1, 116, "2."], [72.1, 116, "Survey of 400 people."], [40, 160, "The visitors were counted at each of the doors of the museum all year long."]];
   expect(paragraphsOf(readDocument(openPdf(place([items]))).pages[0]!.blocks).map((paragraph) => paragraph.align)).toEqual(["left", "left", "left"]);
+  const term: Placed[] = [[500, 100, "Automatic draft deadline requires the deadline option to be enabled in the settings, the way", "right"], [500, 112, "of counting to be one of the two that are written in the first list of this part below", "right"]];
+  expect(paragraphsOf(readDocument(openPdf(place([term]))).pages[0]!.blocks).map(({ align, indent }) => [align === "right", indent < -10])).toEqual([[false, true]]);
 });
 
 test.each([true, false])("bars beside their numbers stay in the table, behind the text, with lines between the rows: %s", (isRuled) => {
@@ -881,6 +883,6 @@ test("a text of a slide has smaller letters when its font is replaced by a wider
   const sizes = (): number[] => slidesOf(layout).slides[0]!.items.flatMap((item) => (item.kind === "text" ? item.paragraphs.flatMap(({ runs }) => runs.map(({ style }) => style.size)) : []));
   expect(sizes()).toEqual([11]);
   for (const { runs } of paragraphsOf(layout.pages[0]!.blocks)) for (const { style } of runs) style.font = "Calluna";
-  expect(sizes()[0]).toBeGreaterThan(8.5);
+  expect(sizes()[0]).toBeGreaterThan(8);
   expect(sizes()[0]).toBeLessThan(11);
 });

@@ -40,10 +40,10 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
 /** A text whose font can be replaced by a wider one has smaller letters when it would take more lines than on the page, and go over the next text. */
 function fit(paragraph: Paragraph, room: number): Paragraph {
   if (isUsual(paragraph) || paragraph.angle || paragraph.tabs.length) return paragraph;
-  const wider = 1.08; // than the usual font that is measured
+  const wider = 1.16; // than the usual font that is measured
   const takes = (scale: number): number => linesIn(paragraph.runs.map(({ text, style }) => ({ text, size: wider * scale * style.size, bold: style.bold })), room);
   let scale = 1;
-  while (scale > 0.72 && takes(scale) > paragraph.lines.length) scale -= 0.02;
+  while (scale > 0.68 && takes(scale) > paragraph.lines.length) scale -= 0.02;
   return scale === 1 ? paragraph : { ...paragraph, runs: paragraph.runs.map((run) => ({ ...run, style: { ...run.style, size: Math.round(10 * scale * run.style.size) / 10 } })) };
 }
 
