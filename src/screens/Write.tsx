@@ -166,7 +166,7 @@ export default function Write({ tool }: { tool: Tool }) {
   }
 
   if (run.result) return <Done run={run} onAgain={() => {}} />;
-  if (!ready) return <p className="muted center-text">Opening your draft</p>;
+  if (!ready) return <p className="space muted center-text">Opening your draft</p>;
   return (
     <div className="write">
       <div className="tool-bar" role="toolbar" aria-label="Writing" onMouseDown={(event) => { if ((event.target as Element).closest("button")) event.preventDefault(); }}>

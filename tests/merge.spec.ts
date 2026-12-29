@@ -298,3 +298,21 @@ for (const [shape, width, height] of [["portrait", 300, 900], ["landscape", 900,
     })), `${window} px wide`).toBe(true);
   }
 });
+
+test("page numbers: from closer, only the added number has a color", async ({ page }) => {
+  const made = new mupdf.PDFDocument(), font = made.addSimpleFont(new mupdf.Font("Helvetica"));
+  made.insertPage(0, made.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, "BT /F 12 Tf 320 30 Td (888) Tj ET"));
+  await page.goto("/page-numbers");
+  await page.getByTestId("file-input").setInputFiles({ name: "a.pdf", mimeType: "application/pdf", buffer: Buffer.from(made.saveToBuffer("").asUint8Array()) });
+  const strip = page.locator(".closer");
+  await expect(strip.locator("canvas")).toHaveCount(2);
+  await expect.poll(async () => {
+    const pixels = new mupdf.Image(await strip.screenshot()).toPixmap(), data = pixels.getPixels(), size = pixels.getNumberOfComponents() + pixels.getAlpha(), kinds = { black: false, colored: false };
+    for (let at = 0; at < data.length; at += size) {
+      const [red, , blue] = [data[at]!, data[at + 1]!, data[at + 2]!];
+      if (red < 60 && blue < 60) kinds.black = true;
+      if (red - blue > 80) kinds.colored = true;
+    }
+    return kinds;
+  }).toEqual({ black: true, colored: true });
+});

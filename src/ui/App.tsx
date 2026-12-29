@@ -75,9 +75,9 @@ function Home() {
           if (summary.locked) say("This file has a password");
           else if (summary.pages.length) void engine().isScan(key).then((isScan) => { if (isScan) setScan(files[0]!); });
         }} />}<div><h1>What do you want to do?</h1>
-        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p></div></header>
+        <p className="lead">{files.length > 1 ? `With your ${files.length} files.` : <>With <span className="given-name" title={files[0]!.name}>{shorten(files[0]!.name)}.</span></>} {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p></div></header>
         <ToolSearch title="Suggested" query={query} onQuery={setQuery} files={files} fits={(tool) => takes(tool, files)}><Links items={[...first, ...entryLinks(fit.slice(0, left))]} files={files} /></ToolSearch>
-        {fit.length > left && !searching && <section><h2>Other tools</h2><Links items={entryLinks(fit.slice(left))} files={files} /></section>}
+        {fit.length > left && !searching && <section className="brief"><h2>Other tools</h2><Links items={entryLinks(fit.slice(left))} files={files} /></section>}
       </main>
     );
   }
@@ -94,7 +94,7 @@ function Home() {
         <HeroPicture />
       </div>}
       <ToolSearch id="tools" title="Everyday" query={query} onQuery={setQuery}><Links items={entryLinks(EVERYDAY)} /></ToolSearch>
-      {!searching && SECTIONS.slice(1).map((section) => <section key={section}><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
+      {!searching && SECTIONS.slice(1).map((section) => <section key={section} className="brief"><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
       {!searching && <AllTools />}
       {!searching && <section className="guide"><div className="questions"><h2>Questions</h2><div>{QUESTIONS.map(([question, answer]) => <article key={question}><h3>{question}</h3><p>{answer}</p></article>)}</div></div></section>}
     </main>

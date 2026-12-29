@@ -579,8 +579,10 @@ test("a scan that cannot be converted takes its file along to text recognition, 
   await expect(page).toHaveURL(/ocr-pdf/);
   const shown = page.locator("main:not([hidden])");
   await expect(shown.locator(".file-name")).toHaveText("scan.pdf");
+  await expect(shown.locator(".stage .note")).toContainText("back to PDF to Word");
   await shown.getByRole("button", { name: /^Recognize/ }).last().click();
   await expect(shown.locator(".result")).toContainText("The new file has no password", { timeout: 60_000 });
+  await expect(shown.getByRole("button", { name: "Go on with PDF to Word" })).toBeVisible();
   await press(page, "Compress PDF");
   await shown.getByRole("button", { name: /^Compress/ }).click();
   await expect(shown.locator(".result")).toContainText("The new file has no password");
@@ -590,4 +592,22 @@ test("an address that does not exist has the search of the tools", async ({ page
   await page.goto("/nothing-here");
   await page.getByRole("searchbox").fill("merge");
   await expect(page.locator(".tools a").first()).toContainText("Merge PDF");
+});
+
+for (const path of ["/create-pdf", "/create-invoice", "/scan-to-pdf", "/compare-pdf"]) test(`nothing jumps when the tool comes: ${path}`, async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen = Object.assign(window, { shift: 0, isEarly: false });
+    new MutationObserver(() => { // the text under the tool would be pushed down by the tool
+      const [header, guide] = [document.querySelector("main > header"), document.querySelector(".guide")].map((element) => element?.getBoundingClientRect());
+      seen.isEarly ||= Boolean(guide?.height) && guide!.top - header!.bottom < 200;
+    }).observe(document, { childList: true, subtree: true });
+    new PerformanceObserver((list) => { for (const entry of list.getEntries()) seen.shift += (entry as PerformanceEntry & { value: number }).value; }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.route(/screens\/\w+\.tsx|assets\/\w+-.*\.js/, async (route) => { await new Promise((done) => setTimeout(done, 300)); await route.continue(); });
+  await page.goto(path);
+  await expect(page.locator(".guide h2").first()).toBeAttached();
+  await page.waitForTimeout(1000);
+  const { shift, isEarly } = await page.evaluate(() => { const { shift, isEarly } = window as unknown as { shift: number; isEarly: boolean }; return { shift, isEarly }; });
+  expect(isEarly).toBe(false);
+  expect(shift).toBeLessThan(0.02);
 });

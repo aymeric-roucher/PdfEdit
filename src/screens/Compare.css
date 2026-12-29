@@ -1,5 +1,7 @@
 .screen-compare {
-  .compare-hint { margin-top: 12px; }
+  /* It lies at the bottom of the box, which keeps the height it had before. */
+  .compare-hint { display: flex; align-items: flex-end; justify-content: center; height: 0; padding-inline: 16px; font-size: 0.9rem; translate: 0 -14px; pointer-events: none; }
+  .drop:has(.problem) + .compare-hint { height: auto; translate: none; margin-top: 12px; }
   .chosen-files { display: grid; gap: 10px; margin-bottom: 14px; }
   .pane { flex: 1; min-width: 0; display: flex; flex-direction: column; }
   .pane + .pane { border-left: 1px solid var(--line); }

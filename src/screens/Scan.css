@@ -1,6 +1,8 @@
 .screen-scan {
   .scan-start { display: grid; gap: 16px; justify-items: center; }
-  .scan-start .drop:not(.compact) { width: 100%; min-height: 200px; }
+  /* With the button under it, as high as the box that waits for it. */
+  .scan-start > .drop:not(.compact) { width: 100%; min-height: 260px; }
+  .scan-start.drop { display: flex; gap: 0; }
   .scan-problem { margin-bottom: 16px; }
   .shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 14px; }
   .shots li { display: grid; justify-items: center; gap: 6px; padding: 12px 8px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; }

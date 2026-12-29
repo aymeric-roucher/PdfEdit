@@ -243,7 +243,7 @@ export default function Scan({ tool }: { tool: Tool }) {
       {camera && <Finder count={shots.length} onPhoto={async (photo) => { const shot = await shotOf(photo); setShots((all) => [...all, shot]); }} onClose={(why = "") => { setCamera(false); setProblem(why); }} />}
       {problem && <p className="note scan-problem">{problem}</p>}
       {!shots.length ? (
-        <div className="scan-start">
+        <div className={`scan-start ${TOUCH ? "drop" : ""}`}>
           {!TOUCH && <DropZone accept={tool.accept} multiple onFiles={addFiles} />}
           <button type="button" className={`button ${TOUCH ? "primary large" : ""}`} onClick={() => { setProblem(""); setCamera(true); }}><Camera aria-hidden /> Use the camera</button>
           {TOUCH && <DropZone compact label="Add photos" accept={tool.accept} multiple onFiles={addFiles} />}

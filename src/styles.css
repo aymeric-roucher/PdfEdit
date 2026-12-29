@@ -108,7 +108,7 @@ main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; 
 .variants a:hover { background: var(--soft); }
 .variants a[aria-current] { background: var(--ink); color: white; }
 .variants select { width: auto; font-weight: 600; }
-.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-weight: 650; cursor: pointer; text-decoration: none; transition: background 0.15s, box-shadow 0.15s; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-width: 44px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-weight: 650; cursor: pointer; text-decoration: none; transition: background 0.15s, box-shadow 0.15s; }
 .button:hover { border-color: var(--accent); }
 .button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .button.primary:hover { background: color-mix(in srgb, var(--accent) 86%, black); box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 30%, transparent); }
@@ -224,7 +224,10 @@ section[id] { scroll-margin-top: calc(var(--header) + 20px); }
 .home > h1, .home .lead { overflow-wrap: anywhere; }
 .given { display: flex; align-items: center; gap: 24px; }
 .given .page-image { flex: none; width: 90px; height: auto; max-height: 130px; object-fit: contain; border-radius: 6px; box-shadow: 0 1px 4px #0003; }
+.given > div { min-width: 0; }
 .given .lead { margin-top: 6px; }
+.given .link { margin-block: -10px; } /* large enough for a finger, without moving the lines apart */
+.given-name { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .home .given + section { margin-top: 28px; }
 .home > .said + section { margin-top: 0; }
 .fields:empty { display: none; }
@@ -233,26 +236,30 @@ section[id] { scroll-margin-top: calc(var(--header) + 20px); }
 .more .fields { padding-top: 8px; }
 .problem { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 14px 16px; border-radius: var(--radius); background: #fff1ef; color: var(--danger); overflow-wrap: anywhere; }
 .broken-page { max-width: 460px; margin: 24px auto; }
-.problem .ways { grid-column: 1 / -1; margin-top: 8px; }
+.stage > .note:first-child { margin-bottom: 20px; }
+.problem .ways { grid-column: 2; margin-top: 8px; }
 .problem .ways .button:not(.primary) { color: var(--ink); }
 .problem .link { grid-column: 2; justify-self: start; color: inherit; }
 .files li.broken { outline: 2px solid var(--danger); }
 .files li.broken small { color: var(--danger); font-weight: 600; }
 .files.single { grid-template-columns: minmax(0, 300px); justify-content: center; }
-.files.single .picture { height: auto; min-height: 170px; }
+.files.single .picture { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 170px; }
 .files.single .picture img, .files.single .picture canvas { max-height: 380px; }
 .page-image { background: white; }
-.closer { display: flex; justify-content: center; width: 100%; height: 72px; margin-top: 10px; overflow: hidden; border-radius: 6px; box-shadow: 0 1px 4px #0003;
-  &[data-place$="left"] { justify-content: flex-start; }
-  &[data-place$="right"] { justify-content: flex-end; }
-  &[data-place^="middle"] { align-items: center; }
-  &[data-place^="bottom"] { align-items: flex-end; }
+.enlarged { display: flex; align-items: center; justify-content: center; gap: 14px; width: 100%; margin-top: 12px; }
+.enlarged.wide { flex-direction: column; align-items: stretch; gap: 6px; }
+/* The page as it will be over the page as it is. What is black in the first takes the color of the tool, and what was there before is black again. */
+.closer { position: relative; isolation: isolate; display: grid; justify-content: center; width: 170px; height: 72px; overflow: hidden; border-radius: 6px; box-shadow: 0 1px 4px #0003;
+  &::after { content: ""; position: absolute; z-index: 1; inset: 0; background: var(--tint); mix-blend-mode: screen; }
+  canvas + canvas { position: relative; z-index: 2; mix-blend-mode: multiply; }
+  .wide > & { width: 100%; }
+  &[data-place$="left"] { justify-content: start; }
+  &[data-place$="right"] { justify-content: end; }
+  &[data-place^="middle"] { align-content: center; }
+  &[data-place^="bottom"] { align-content: end; }
 }
-.enlarged { justify-self: start; margin-top: 12px; }
-/* What is black there takes the color of the tool, to be seen at once. */
-.closer { position: relative; isolation: isolate; }
-.closer::after { content: ""; position: absolute; inset: 0; background: var(--tint); mix-blend-mode: screen; }
-.files.single .picture .closer canvas { flex: none; width: 640px; max-width: none; height: auto; max-height: none; box-shadow: none; }
+.files.single .picture .closer canvas { grid-area: 1 / 1; width: 900px; max-width: none; height: auto; max-height: none; box-shadow: none; }
+.files.single .picture .wide canvas { width: 640px; }
 
 .result > .page-image, .result > img { justify-self: center; max-width: 100%; max-height: 240px; border-radius: 6px; box-shadow: 0 2px 6px #0f14201f, 0 12px 32px #0f14201f; }
 .sent { overflow-wrap: anywhere; }
@@ -313,6 +320,13 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 }
 
 @media (max-width: 600px) {
+  /* Two in a row, by their names. The first ones keep their words. */
+  .brief .tools { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .brief .tools a { align-items: center; gap: 10px; min-height: 64px; padding: 10px; border-radius: 14px; }
+  .brief .tools b { font-size: 0.95rem; line-height: 1.25; }
+  .brief .tools small { display: none; }
+  .brief .badge { width: 36px; height: 36px; border-radius: 10px; }
+  .brief .badge svg.lucide { width: 20px; height: 20px; }
   .index ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .choices-next { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .given { gap: 16px; align-items: flex-start; }
@@ -337,6 +351,9 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
   :focus-visible { outline-color: ButtonText; }
   button:disabled, .action-bar .button.large:disabled { opacity: 1; border-color: GrayText; color: GrayText; }
   .closer::after { display: none; }
+  svg.lucide { color: inherit !important; }
+  .files li, .top .all { border: 1px solid; }
+  .button.primary:not(:disabled) { forced-color-adjust: none; border-color: ButtonText; background: ButtonText; color: ButtonFace; }
   progress { forced-color-adjust: none; accent-color: Highlight; }
   input[role="switch"] { forced-color-adjust: none; background-color: Canvas; box-shadow: inset 0 0 0 2px ButtonText; }
   input[role="switch"]::after { background: ButtonText; }
