@@ -169,6 +169,7 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .text-host.active .text-box:hover { outline-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .text-host:is(.active, .marking) .text-box:focus { outline: 1.5px solid var(--accent); background: none; }
   .option-bar .progress { display: flex; align-items: center; gap: 12px; }
+  .option-bar .progress > progress { width: 100px; }
   .stop, .read-line { position: absolute; margin: 0; padding: 0; border: 0; border-radius: 2px; background: none; pointer-events: none; }
   :is(.stop, .read-line):focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
   .text-end { position: absolute; outline: none; }
@@ -246,6 +247,9 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
     .option-bar .size input { width: 52px; }
     .option-bar:has(.scan-hint) { flex-wrap: wrap; padding: 8px 12px; mask-image: none; }
     .option-bar > .scan-hint { flex: 1 0 100%; }
+    .option-bar:has(.progress) { padding-right: 12px; mask-image: none; }
+    .option-bar > .progress { flex: 1; }
+    .option-bar > .progress > span { flex: 1; line-height: 1.25; }
     .option-bar:has(.note-text) { mask-image: none; padding-right: 12px; }
     .option-bar > .note-text { flex: 1 1 0; min-width: 0; }
     .option-bar .note-text textarea { flex: 1; min-width: 0; }

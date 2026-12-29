@@ -220,7 +220,7 @@ test("protect asks for one password, and an empty one says what to do", async ({
   await page.locator("summary").click();
   await page.getByRole("switch", { name: "Readers may print" }).click();
   await page.getByRole("button", { name: "Protect", exact: true }).click();
-  await expect(page.locator(".result")).toContainText("Your own password was made for you");
+  await expect(page.locator(".result")).toContainText("Your own password, made for you");
 });
 
 for (const [button, path, name] of [["Turn it into a PDF", "convert-to-pdf", "photo.png"], ["Make it lighter", "compress-images", "photo.png"]] as const) test(`a wrong file goes on with a tool that takes it: ${button}`, async ({ page }) => {
