@@ -8,7 +8,7 @@ import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlin
 import { shrink } from "../src/engine/edit-shrink";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
-import { pagesOf, countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
+import { pagesOf, countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold, selectText } from "../src/screens/editor/objects";
@@ -672,6 +672,22 @@ test.each([...LISTINGS, ["the page has its own list", listing({})] as const])("a
   const { bytes: saved, after } = await save(editor, { [id]: null });
   expect(everything(saved)).not.toContain("PIXELS");
   expect(after.page(0).objects).toMatchObject({ "text:0": { kind: "text" } });
+});
+
+const BOXED: RedactObject = { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" };
+test.each<[string, (picture: PictureObject) => PictureObject | null, PageChanges]>([
+  ["deleted under a box", () => null, { zone: BOXED }], ["replaced", (picture) => ({ ...picture, image: "new" }), {}], ["replaced under a box", (picture) => ({ ...picture, image: "new" }), { zone: BOXED }],
+])("a picture of a list that pages share leaves the file when it is %s", async (_, change, more) => {
+  const editor = new EditDocument(LISTINGS[0]![1]), [id, picture] = Object.entries(editor.page(0).objects).find((entry): entry is [string, PictureObject] => entry[1].kind === "picture")!;
+  const other = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 4, 4], false);
+  other.clear(200);
+  const { bytes } = await save(editor, { [id]: change(picture), ...more }, {}, { new: other.asPNG().slice() });
+  expect(everything(bytes)).not.toContain("PIXELS");
+});
+
+test("words deleted from a drawing leave the file when pages share its list", async () => {
+  const editor = new EditDocument(listing({ 7: FORM("", line(SECRET)), 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>` }, "/X2 Do ")), [id] = Object.entries(editor.page(0).objects).find(([, object]) => object.kind === "text" && object.fragments.some(({ text }) => text.includes(SECRET)))!;
+  expect(everything((await save(editor, { [id]: null })).bytes)).not.toContain(SECRET);
 });
 
 const CROPPED = "q 400 600 60 100 re W n 120 0 0 100 340 600 cm /X1 Do Q ";

@@ -182,7 +182,10 @@ export class EditDocument {
       return [[object.image, model.pictures.get(origin.id)!]];
     })));
     for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images, copied);
-    dropUnlisted(document, new Set(pages.flatMap(({ number, objects }) => Object.keys(objects).flatMap((id) => { const picture = models.get(number)!.pictures.get(id); return picture ? drawnBy(picture) : []; }))));
+    dropUnlisted(document, new Set(pages.flatMap(({ number, objects }) => {
+      const { objects: before, pictures, content } = models.get(number)!, changed = Object.keys(objects).filter((id) => before[id]);
+      return changed.length ? [...changed.flatMap((id) => (pictures.has(id) ? drawnBy(pictures.get(id)!) : [])), ...content.streams.flatMap(({ form }) => (form ? [form.asIndirect()] : []))] : [];
+    })));
     fillFields(document, changes.values);
     const showing = this.uncovered(changes.pages, images);
     const zones = pages.flatMap(({ number, objects }) => {
