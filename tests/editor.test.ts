@@ -771,6 +771,10 @@ test.each<[string, Uint8Array, string[]]>([
   ["photos with the same mask", listing({ ...NEXT, 6: [`${IMAGE[0]}/SMask 14 0 R`, IMAGE[1]!], 14: VARIED, 16: GRAY("/SMask 14 0 R") }), []],
   ["photos with the same mask, in two objects", listing({ ...NEXT, 6: [`${IMAGE[0]}/SMask 14 0 R`, IMAGE[1]!], 14: VARIED, 16: GRAY("/SMask 17 0 R"), 17: VARIED }), []],
   ["plain colors with the same mask", listing({ ...NEXT, 6: GRAY("/SMask 14 0 R"), 14: VARIED, 16: [`${IMAGE[0]}/SMask 14 0 R`, "0".repeat(120)] }), ["as the mask of a picture on page 2"]],
+  ...([["black where the box is, and red beside it", ("\0".repeat(6) + "P".repeat(6)).repeat(10), "as the mask of a picture on page 2"], ["black above and red below", "\0".repeat(60) + "P".repeat(60), "in a stamp or comment on page 2"]] as const).map(([name, layer, told]): [string, Uint8Array, string[]] => {
+    const colors = (mask: number): Part => [`${IMAGE[0]}/SMask ${mask} 0 R`, layer];
+    return [`a scan in layers whose words are in its mask, ${name}`, STAMPED(FORM("/Resources<</XObject<</X1 16 0 R>>>>", PLACED), { 6: colors(17), 16: colors(18), 17: VARIED, 18: VARIED }), [told]];
+  }),
   ["a photo whose mask is a picture of the next page", listing({ ...NEXT, 6: [`${IMAGE[0]}/SMask 16 0 R`, IMAGE[1]!], 16: VARIED }), ["The same picture as under the black on page 1 is also on page 2"]],
 ])("a mask that is also on the next page, with %s", async (_, bytes, told) => {
   expect((await savedUnder(bytes)).warnings).toEqual(told.map((words) => expect.stringContaining(words)));
