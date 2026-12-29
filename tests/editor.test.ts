@@ -301,6 +301,21 @@ test.each([
   expect(withPicture({ zone }, "ink", { kind: "ink", strokes: [[[100, 120], [200, 120]]], color: "#000000", width: 1, opacity: 1, content: false }, "ink", true)).toMatchObject({ zone: { pictures: [{ id: "ink", name: "drawing" }] } });
 });
 
+test.each([["Ann", "Annabelle"], ["750", "1750"], ["5", "5"]])("“%s” leaves a box where “%s” stays", async (first, second) => {
+  const pdf = new EditDocument(written(`BT /F1 12 Tf 60 500 Td (${first}) Tj ET BT /F1 12 Tf 200 500 Td (${second}) Tj ET `)), y = pdf.find(0, second).found.at(-1)!.areas[0]!.y;
+  const texts = Object.entries(pdf.page(0).objects).filter((entry): entry is [string, TextBlock] => entry[1].kind === "text"), [id, block] = texts.find(([, text]) => text.left < 100 && textOf(text).trim() === first)!;
+  const zone: RedactObject = { kind: "redact", areas: [{ x: 50, y: y - 5, w: 230, h: 24 }], term: "", texts: [], under: "", pictures: [] }, after = { ...block, baseline: block.baseline + 80 };
+  const { warnings, notes } = await save(pdf, { zone, [id]: after, ...withText({ ...pdf.page(0).objects, zone }, id, block, after, [], true) });
+  expect(warnings[0]).toContain("no longer all under the black on page 1");
+  expect(notes.join(" ")).not.toContain("Removed for good");
+});
+
+test("a word with a raised number is still under its bar when another text moves", async () => {
+  const pdf = new EditDocument(new Uint8Array(readFileSync("tests/fixtures/latex.pdf"))), { found } = pdf.find(0, "Razzhigaev1,"), [id, block] = find(pdf, "Psychometrics, the science");
+  const { warnings } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Razzhigaev1,", texts: [], under: "", pictures: [] }, [id]: further(block, 3) });
+  expect(warnings.join(" ")).not.toContain("no longer all under");
+});
+
 test.each([
   ["before, with the same first letter", "Ask Louis now", "Ask LLouis now", 5, "Louis"], ["in it", "Ask Louis now", "Ask Loxuis now", 7, "Loxuis"], ["right after it", "Ask Louis now", "Ask Louise now", 10, "Louise"], ["after a space", "Ask Louis now", "Ask Louis e now", 11, "Louis"],
   ["over it", "Ask Louis now", "Ask L now", 5, "L"], ["over more than it", "Ask Louis now", "A", 1, ""], ["over its start", "Ask Louis now", "Ask Zuis now", 5, "Zuis"], ["the word is deleted", "Ask Louis now", "Ask  now", 4, ""], ["letters before it are deleted", "Ask Louis now", "Louis now", 0, "Louis"],

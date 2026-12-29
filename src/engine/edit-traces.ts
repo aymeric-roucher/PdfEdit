@@ -106,8 +106,12 @@ const same = (word: string): string => fold(plain(word)).replace(/[^\p{L}\p{N}]/
 const holds = (word: string, inner: string): boolean => formsOf(word).some((text) => formsOf(inner).some((part) => letters(text).includes(letters(part))));
 const letters = (text: string): string => text.replace(/[^\p{L}\p{N}]/gu, "");
 
-/** Whether a text has each of some words, wherever its lines end. */
-export const hasWords = (text: string, words: string): boolean => words.split(/\s+/).every((word) => same(text).includes(same(word)));
+/** Whether a text has each of some words, once for each time. What is left when the whole words are taken out has to be the same letters: a raised number can be read before or after its word. */
+export function hasWords(text: string, words: string): boolean {
+  const [found, left] = [text, words].map((all) => all.split(/\s+/).map(same).filter(Boolean)) as [string[], string[]];
+  const missing = left.filter((word) => { const at = found.indexOf(word); if (at >= 0) found.splice(at, 1); return at < 0; }), sorted = (all: string[]) => [...all.join("")].sort().join("");
+  return !missing.length || sorted(missing) === sorted(found);
+}
 
 /** The words worth looking for inside longer ones. */
 const LONG = 5, MOST = 12; // letters, and places before they are only counted
