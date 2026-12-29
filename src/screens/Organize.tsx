@@ -339,6 +339,7 @@ export default function Organize({ tool }: { tool: Tool }) {
               <ToolButton icon={Redo2} label="Redo" disabled={!future.length} onClick={redo} />
             </div>
           )}
+          {more && <p className="muted keys">With the keyboard: arrows go from page to page, Space selects, Alt and an arrow moves, R turns, Delete deletes.</p>}
           {(more || extracting) && (
             <div className="choose">
               <button type="button" className="button" onClick={() => choose(items.map(({ id }) => id))}>All</button>
@@ -358,7 +359,6 @@ export default function Organize({ tool }: { tool: Tool }) {
           ))}
           {width > 0 && <li className="add"><button type="button" style={{ minHeight: width * 1.35 }} onClick={() => pick(null)}><FileUp aria-hidden /> Add files</button></li>}
         </ul>
-        <p className="muted keys">With the keyboard: arrows go from page to page, Space selects, Alt and an arrow moves, R turns, Delete deletes.</p>
         <ActionBar run={run} label={extracting ? (selected.length ? `Extract ${plural(selected.length, "page")}` : "Choose pages to extract") : removed ? `Save without ${plural(removed, "page")}` : tool.action}
           disabled={extracting ? !selected.length : !kept.length} onAction={() => (extracting ? make(selected, suffixOf(selected), each) : make(kept, "-organized", false))}>
           {selected.length > 1 && <label className="apart"><input type="checkbox" checked={each} onChange={(event) => setEach(event.target.checked)} /> One file per page</label>}

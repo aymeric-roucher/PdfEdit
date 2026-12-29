@@ -31,7 +31,10 @@
   .organize-screen .choose .button { padding: 8px 12px; }
   .organize-screen .choose input { width: 110px; }
   .organize-screen .hint { text-align: center; margin-bottom: 12px; }
-  .organize-screen .keys { text-align: center; font-size: 0.9rem; margin-top: 16px; }
+  .organize-screen .keys { order: 1; width: 100%; padding: 4px 8px; font-size: 0.9rem; }
+  /* As wide as the window: no page shows beside the button. */
+  .action-bar { bottom: 0; width: auto; padding: 10px 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
+  .action-bar::before { content: ""; position: absolute; z-index: -1; inset: 0 calc(50% - 50vw); background: var(--card); border-top: 1px solid var(--line); }
   .apart { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; }
 
   @media (hover: none) { .organize-screen .keys { display: none; } }
