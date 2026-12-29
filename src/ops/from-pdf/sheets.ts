@@ -1,4 +1,4 @@
-import { paragraphsOf, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
+import { paragraphsOf, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout, type Table } from "../../engine/layout";
 import type { InputFile, Options } from "../../types";
 import { cellText, flowOf, isRtl, linesIn, readable, sameTable, withoutLines } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
@@ -57,6 +57,7 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
       const style = paragraph?.runs[0]!.style;
       return { text: content, column: 0, rowSpan: 1, columnSpan: 1, bold: paragraph?.runs.every((run) => run.style.bold || !run.text.trim()) ?? false, italic: style?.italic ?? false, size: style?.size ?? layout.bodySize, color: style?.color ?? "#000000", font: style?.font ?? layout.bodyFont, align: "left", angle: 0, borders: {}, ...more };
     };
+    let last: Table | undefined;
     const add = (all: Block[], fill?: string): void => {
       for (const block of all) {
         if (block.kind === "paragraph") {
@@ -67,15 +68,20 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
         } else if (block.kind === "table" && block.frame) {
           add(block.cells[0]!.blocks, block.cells[0]!.fill);
         } else if (block.kind === "table") {
-          if (rows.length) rows.push({ height: 12, cells: [] });
-          for (const [index, edge] of block.columns.slice(1).entries()) widths[index] = Math.max(widths[index] ?? 0, edge - block.columns[index]!);
+          // The totals right under a table are in its last columns.
+          const isTotal = last && block.box[1] - last.box[3] < 20 && Math.abs(block.box[2] - last.box[2]) < 8 && block.columns.length < last.columns.length && block.box[0] > last.columns[1]!;
+          const shift = isTotal ? last!.columns.length - block.columns.length : 0;
+          if (isTotal) rows.pop();
+          else last = block;
+          if (rows.length && !isTotal) rows.push({ height: 12, cells: [] });
+          for (const [index, edge] of block.columns.slice(1).entries()) widths[index + shift] = Math.max(widths[index + shift] ?? 0, edge - block.columns[index]!);
           for (const [row, bottom] of block.rows.slice(1).entries()) {
             rows.push({
               height: bottom - block.rows[row]!,
               cells: block.cells.filter((cell) => cell.row === row).map((cell) => {
                 const content = cellText(cell);
                 const [first] = paragraphsOf(cell.blocks);
-                const shape = { column: cell.column, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, fill: cell.fill, borders: cell.borders };
+                const shape = { column: cell.column + shift, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, fill: cell.fill, borders: cell.borders };
                 return first ? { ...text(first, shape, content), align: first.align, angle: first.angle, value: readNumber(content, conventions), date: readDate(content, conventions) } : text(block.cells[0]!.blocks[0] ?? block, { ...shape, bold: false }, "");
               }),
             });

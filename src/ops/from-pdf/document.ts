@@ -103,14 +103,15 @@ export class Lists {
     const known = this.open.get(level), { color } = paragraph.runs[0]!.style;
     const roman = /^[ivx]+$/.test(number) && (number === "i" || known?.level.format === "roman");
     const format = !ordered ? "bullet" : /\d/.test(number) ? "decimal" : roman ? "roman" : "letter";
+    const left = (paragraph.rtl ? place.right - paragraph.box[2] : paragraph.box[0] - place.left) - paragraph.indent;
     const value = format === "decimal" ? Number(number) : format === "roman" ? romanValue(number) : format === "letter" ? number.toLowerCase().charCodeAt(0) - 96 : 1;
-    if (known && known.level.format === format && known.level.color === color && known.level.before === before && known.level.after === after && (ordered ? known.next === value : known.level.marker === marker)) {
+    if (known && known.level.format === format && known.level.color === color && Math.abs(known.level.left - left) < 6 && known.level.before === before && known.level.after === after && (ordered ? known.next === value : known.level.marker === marker)) {
       known.next++;
     } else {
       const parent = this.open.get(level - 1)?.list;
       const joins = parent !== undefined && value === 1 && !this.found[parent]!.some((other) => other.level === level);
       const list = joins ? parent : this.found.push([]) - 1;
-      const added: ListLevel = { level, format, marker, before, after, start: value, left: (paragraph.rtl ? place.right - paragraph.box[2] : paragraph.box[0] - place.left) - paragraph.indent, hanging: Math.max(9, -paragraph.indent), color };
+      const added: ListLevel = { level, format, marker, before, after, start: value, left, hanging: Math.max(9, -paragraph.indent), color };
       this.found[list]!.push(added);
       this.open.set(level, { list, level: added, next: value + 1 });
     }

@@ -77,6 +77,8 @@ class Writer {
     // Word counts from the side where the lines start.
     const [left, right] = rtl ? [sides.right, sides.left] : [sides.left, sides.right];
     const item = paragraph.list && this.lists.use(paragraph, place);
+    // Some programs take the two sides from one place only.
+    const own = item && right ? this.lists.found[item.list]!.find((other) => other.level === item.level)! : undefined;
     return new Text({
       heading: level ? HEADINGS[level - 1] : undefined,
       alignment: ALIGN[alignOf(paragraph)],
@@ -84,7 +86,7 @@ class Writer {
       bidirectional: rtl,
       numbering: item && { reference: `list-${item.list}`, level: item.level },
       spacing: { before: twips(before), after: 0, line: twips(line), lineRule: exact ? LineRuleType.EXACT : LineRuleType.AT_LEAST },
-      indent: { ...(left && !item ? { left: twips(left) } : {}), ...(right ? { right: twips(right) } : {}), ...(first ? { [first > 0 ? "firstLine" : "hanging"]: twips(Math.abs(first)) } : {}) },
+      indent: { ...(own ? { left: twips(own.left), hanging: twips(own.hanging) } : left && !item ? { left: twips(left) } : {}), ...(right ? { right: twips(right) } : {}), ...(first ? { [first > 0 ? "firstLine" : "hanging"]: twips(Math.abs(first)) } : {}) },
       tabStops: tabs.map((tab) => ({ type: tab.align === "right" ? TabStopType.RIGHT : TabStopType.LEFT, position: twips(tabPlace(paragraph, tab.at, place)) })),
       children: [...(more.before ?? []), ...this.children(paragraph, more.page)],
     });

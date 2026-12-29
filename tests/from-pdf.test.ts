@@ -902,6 +902,33 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
   for (const pattern of expected) expect(slide).toMatch(pattern);
 });
 
+const GOODS = [["B-12", "Raised bed, larch", "4", "86.00", "344.00"], ["S-03", "Topsoil, bulk bag", "6", "52.50", "315.00"], ["T-40", "Hand trowel, small", "24", "3.95", "94.80"]];
+test.each<[what: string, drawn: string[], expected: [cell: string, value: string | number][]]>([
+  ["the totals under a table are in its last columns", [
+    ...["Ref", "Item", "Qty", "Price", "Total"].map((title, column) => write([63, 97, 425, 460, 509][column]!, 612, title)),
+    ...GOODS.flatMap((row, index) => row.map((text, column) => write([63, 97, 437, 456, 499][column]!, 592 - 18 * index, text))),
+    ...[["Subtotal", 447, "753.80", 500], ["VAT 20 %", 441, "150.76", 500], ["To pay", 455, "904.56", 500]].flatMap(([name, x, value, at], row) => [write(Number(x), 530 - 16 * row, String(name)), write(Number(at), 530 - 16 * row, String(value))]), "0.5 w 438 510 m 539 510 l S",
+  ], [["E2", 344], ["D5", "Subtotal"], ["E5", 753.8], ["D6", "VAT 20 %"], ["E6", 150.76], ["D7", "To pay"], ["E7", 904.56]]],
+  ["the titles under a title across the columns have a cell each", ["0.5 w 40 600 420 100 re S 140 600 m 140 700 l S",
+    write(230, 688, "Age of the gardener"), ...["Under 30", "30 to 39", "40 to 49"].map((title, column) => write(160 + 100 * column, 674, title)),
+    ...["Too much work", "Moved away", "Health", "Other"].flatMap((name, row) => [write(44, 656 - 14 * row, name), ...[0, 1, 2].map((column) => write(180 + 100 * column, 656 - 14 * row, `${row + 1}${column}.5`))]),
+  ], [["C1", "Age of the gardener"], ["B2", "Under 30"], ["C2", "30 to 39"], ["D2", "40 to 49"], ["A3", "Too much work"], ["D3", 12.5]]],
+])("in Excel, %s", async (_, drawn, expected) => {
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load((await convert("pdf-to-excel", "goods", drawnPages(drawn))).files[0]!.bytes as never);
+  expect(expected.map(([cell]) => [cell, book.worksheets[0]!.getCell(cell).value])).toEqual(expected);
+});
+
+test("in Word, the lists of two cells start each at its place", async () => {
+  const drawn = ["0.5 w 40 600 510 100 re S 40 670 m 550 670 l S 290 600 m 290 700 l S", ...[["Risks", "Late delivery", "Few drivers"], ["Answers", "Two suppliers, with penalties", "Hiring starts in January"]].flatMap(([title, ...items], column) => [write(50 + 300 * column, 680, title!), ...items.flatMap((item, row) => [write(54 + 300 * column, 650 - 16 * row, "\\225"), write(64 + 300 * column, 650 - 16 * row, item)])])];
+  const parts = unzipSync((await convert("pdf-to-word", "slide", drawnPages(drawn))).files[0]!.bytes);
+  const [text, lists] = ["word/document.xml", "word/numbering.xml"].map((part) => strFromU8(parts[part]!)) as [string, string];
+  const used = Array.from(text.matchAll(/<w:numId w:val="(\d+)"/g), ([, id]) => id);
+  expect([used.length, new Set(used).size]).toEqual([4, 2]);
+  const [first, second] = Array.from(lists.matchAll(/<w:lvl w:ilvl="0"[^]*?w:left="(\d+)"/g), ([, left]) => Number(left) / 20).slice(-2);
+  expect(second! - first!).toBeCloseTo(50, 0); // farther from the edge of its cell
+});
+
 const HEADS = [["Item", 62], ["Description", 122], ["Qty", 300], ["Unit", 340]] as const;
 test("in Excel, titles stand above their columns, numbers are numbers and white texts can be read", async () => {
   const drawn = [
