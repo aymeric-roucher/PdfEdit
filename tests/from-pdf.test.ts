@@ -8,6 +8,7 @@ import { expect, test, vi } from "vitest";
 import * as XLSX from "xlsx";
 import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout, type Paragraph, type Table } from "../src/engine/layout";
 import { decodeText, readText } from "../src/engine/decode";
+import { readDrawings } from "../src/engine/drawings";
 import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
 import { readCsv, writeCsv } from "../src/ops/csv";
@@ -950,4 +951,13 @@ test.each<[what: string, drawing: Uint8Array, shapes: number]>([
   const start = performance.now();
   expect(emfToSvg(drawing)?.match(/<(path|text) /g)?.length ?? 0).toBe(shapes);
   expect(performance.now() - start).toBeLessThan(500);
+});
+
+test("thousands of short strokes are read at once, and dashes among them are one line", () => {
+  const dashes = Array.from({ length: 20 }, (_, at) => `${100 + 5 * at} 400.5 m ${103 + 5 * at} 400.5 l S`);
+  const strokes = Array.from({ length: 12000 }, (_, at) => [20 + ((at * 7919) % 5600) / 10, 20 + ((at * 104729) % 3700) / 10]).map(([x, y]) => `${x} ${y} m ${x! + 3} ${y} l S`);
+  const page = openPdf(drawnPages(["0.5 w", ...strokes, ...dashes])).loadPage(0);
+  const start = performance.now();
+  expect(readDrawings(page, [0, 0, 595, 842]).rules).toContainEqual(expect.objectContaining({ from: 100, to: 198, dotted: true }));
+  expect(performance.now() - start).toBeLessThan(1500);
 });

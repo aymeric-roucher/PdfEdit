@@ -100,13 +100,28 @@ function joinDashes(rules: Rule[]): Rule[] {
   const long = (rule: Rule): number => rule.to - rule.from;
   const isDash = (rule: Rule): boolean => long(rule) < 10 * rule.width;
   const lines: Rule[][] = [];
+  // The lines that can still go on, by their direction, color and place. The dashes come from the left: a line that is too far behind one is too far behind all the next.
+  const open = new Map<string, { line: number; at: number; to: number; long: number }[]>();
+  const keyOf = (rule: Rule, beside: number): string => `${rule.flat} ${Math.floor(rule.at) + beside} ${rule.color}`;
   for (const rule of rules.filter(isDash).toSorted((a, b) => a.from - b.from)) {
-    const line = lines.find((own) => {
-      const last = own.at(-1)!, gap = rule.from - last.to;
-      return last.flat === rule.flat && last.color === rule.color && Math.abs(last.at - rule.at) < 0.3 && Math.abs(long(last) - long(rule)) < 0.15 * long(rule) && gap > 0.3 && gap < 1.5 * long(rule);
-    });
-    if (line) line.push(rule);
-    else lines.push([rule]);
+    const own = long(rule);
+    let found = lines.length;
+    for (const key of [-1, 0, 1].map((beside) => keyOf(rule, beside))) {
+      const near = open.get(key);
+      if (!near) continue;
+      const ahead = near.filter((last) => rule.from - last.to < 2 * last.long);
+      open.set(key, ahead);
+      for (const last of ahead) {
+        const gap = rule.from - last.to;
+        if (last.line < found && Math.abs(last.at - rule.at) < 0.3 && Math.abs(last.long - own) < 0.15 * own && gap > 0.3 && gap < 1.5 * own) found = last.line;
+      }
+    }
+    const line = (lines[found] ??= []);
+    const before = line.at(-1);
+    if (before) open.set(keyOf(before, 0), open.get(keyOf(before, 0))!.filter((last) => last.line !== found));
+    line.push(rule);
+    const key = keyOf(rule, 0), last = { line: found, at: rule.at, to: rule.to, long: own };
+    if (!open.get(key)?.push(last)) open.set(key, [last]);
   }
   return [...rules.filter((rule) => !isDash(rule)), ...lines.flatMap((line) => (line.length > 3 ? [{ ...line[0]!, to: line.at(-1)!.to, dotted: true }] : line))];
 }
