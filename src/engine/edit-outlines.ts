@@ -99,7 +99,7 @@ class Pen {
 }
 
 const latin = (bytes: Uint8Array, at: number, length: number): string => String.fromCharCode(...bytes.subarray(at, at + length));
-const latinAll = (bytes: Uint8Array): string => { let text = ""; for (let at = 0; at < bytes.length; at += 8192) text += latin(bytes, at, 8192); return text; };
+export const latinAll = (bytes: Uint8Array): string => { let text = ""; for (let at = 0; at < bytes.length; at += 8192) text += latin(bytes, at, 8192); return text; };
 
 function readTrueType(bytes: Uint8Array): FontFile {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -172,7 +172,7 @@ function readTrueType(bytes: Uint8Array): FontFile {
   return { em, names, code, cid: (cid) => cid, outline, width: (glyph) => view.getUint16(table("hmtx") + 4 * Math.min(glyph, metrics - 1)) };
 }
 
-function readMaps(view: DataView, start: number): { platform: number; encoding: number; glyphs: Map<number, number> }[] {
+export function readMaps(view: DataView, start: number): { platform: number; encoding: number; glyphs: Map<number, number> }[] {
   return Array.from({ length: view.getUint16(start + 2) }, (_, index) => {
     const entry = start + 4 + 8 * index, at = start + view.getUint32(entry + 4), glyphs = new Map<number, number>(), format = view.getUint16(at);
     if (format === 0) for (let code = 0; code < 256; code++) glyphs.set(code, view.getUint8(at + 6 + code));
@@ -196,7 +196,7 @@ function readMaps(view: DataView, start: number): { platform: number; encoding: 
   });
 }
 
-function readIndex(bytes: Uint8Array, start: number): { items: Uint8Array[]; end: number } {
+export function readIndex(bytes: Uint8Array, start: number): { items: Uint8Array[]; end: number } {
   const count = bytes[start]! * 256 + bytes[start + 1]!;
   if (!count) return { items: [], end: start + 2 };
   const size = bytes[start + 2]!, data = start + 2 + size * (count + 1);
@@ -204,7 +204,7 @@ function readIndex(bytes: Uint8Array, start: number): { items: Uint8Array[]; end
   return { items: Array.from({ length: count }, (_, index) => bytes.subarray(data + offset(index), data + offset(index + 1))), end: data + offset(count) };
 }
 
-function readDictionary(bytes: Uint8Array): Map<number, number[]> {
+export function readDictionary(bytes: Uint8Array): Map<number, number[]> {
   const entries = new Map<number, number[]>();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let values: number[] = [];
@@ -249,7 +249,7 @@ function readCompact(bytes: Uint8Array): FontFile {
   };
 }
 
-function readChoices(bytes: Uint8Array, start: number, count: number): number[] {
+export function readChoices(bytes: Uint8Array, start: number, count: number): number[] {
   if (!bytes[start]) return [...bytes.subarray(start + 1, start + 1 + count)];
   const short = (at: number) => bytes[at]! * 256 + bytes[at + 1]!, choices: number[] = [];
   for (let range = 0; range < short(start + 1); range++) {
@@ -259,7 +259,7 @@ function readChoices(bytes: Uint8Array, start: number, count: number): number[] 
   return choices;
 }
 
-function readCharset(bytes: Uint8Array, start: number, count: number): number[] {
+export function readCharset(bytes: Uint8Array, start: number, count: number): number[] {
   if (start < 3) return Array.from({ length: count }, (_, index) => index);
   const short = (at: number) => bytes[at]! * 256 + bytes[at + 1]!, identifiers = [0], format = bytes[start]!;
   for (let at = start + 1; identifiers.length < count; at += 2 + format) {
@@ -269,9 +269,16 @@ function readCharset(bytes: Uint8Array, start: number, count: number): number[] 
   return identifiers;
 }
 
+/** What the program of a letter needs: other programs, and other letters by their standard code. */
+export interface Needs {
+  shared: Set<number>;
+  local: Set<number>;
+  letters: Set<number>;
+}
+
 type Six = [number, number, number, number, number, number];
 
-function runCompact(program: Uint8Array, shared: Uint8Array[], local: Uint8Array[], usual: number, nominal: number, tolerance: number): { outline: Outline; width: number } {
+export function runCompact(program: Uint8Array, shared: Uint8Array[], local: Uint8Array[], usual: number, nominal: number, tolerance: number, needs?: Needs): { outline: Outline; width: number } {
   const pen = new Pen(tolerance), stack: number[] = [], memory: number[] = [];
   let hints = 0, width: number | null = null;
   const bias = (list: Uint8Array[]) => (list.length < 1240 ? 107 : list.length < 33900 ? 1131 : 32768);
@@ -316,12 +323,13 @@ function runCompact(program: Uint8Array, shared: Uint8Array[], local: Uint8Array
           break;
         }
         case 10: case 29: {
-          const list = byte === 10 ? local : shared, called = list[stack.pop()! + bias(list)];
+          const list = byte === 10 ? local : shared, index = stack.pop()! + bias(list), called = list[index];
+          needs?.[byte === 10 ? "local" : "shared"].add(index);
           if (called && run(called)) return true;
           continue;
         }
         case 11: return false;
-        case 14: takeWidth(length === 1 || length === 5); return true;
+        case 14: takeWidth(length === 1 || length === 5); if (length > 3) for (const code of stack.slice(-2)) needs?.letters.add(code); return true;
         case 12: if (escape(code[at++]!)) break; continue;
       }
       stack.length = 0;
@@ -359,7 +367,7 @@ function runCompact(program: Uint8Array, shared: Uint8Array[], local: Uint8Array
 }
 
 /** Type 1 fonts hide their letters under a simple cipher. */
-function decrypt(bytes: Uint8Array, key: number, skip: number): Uint8Array {
+export function decrypt(bytes: Uint8Array, key: number, skip: number): Uint8Array {
   let state = key;
   return bytes.map((byte) => {
     const plain = byte ^ (state >> 8);
@@ -368,25 +376,38 @@ function decrypt(bytes: Uint8Array, key: number, skip: number): Uint8Array {
   }).subarray(skip);
 }
 
-function readType1(data: Uint8Array): FontFile {
+/** The parts of a Type 1 font: what is in clear, then its programs, with their place in what is hidden. */
+export function openType1(data: Uint8Array): { text: string; body: Uint8Array; inside: string; skip: number; programs: { name: string | null; number: number; start: number; from: number; end: number; code: Uint8Array }[] } {
   const bytes = data[0] === 128 ? withoutSegments(data) : data, text = latinAll(bytes);
   let start = text.indexOf("eexec") + 5;
   while ([9, 10, 13, 32].includes(bytes[start]!)) start++;
   let hidden = bytes.subarray(start);
   if (/^[0-9a-f\s]{8}/i.test(latin(hidden, 0, 8))) hidden = Uint8Array.from(latinAll(hidden).replace(/[^0-9a-f]/gi, "").match(/../g)!, (pair) => parseInt(pair, 16));
   const body = decrypt(hidden, 55665, 4), inside = latinAll(body), skip = Number(/\/lenIV\s+(\d+)/.exec(inside)?.[1] ?? 4);
-  const subroutines: Uint8Array[] = [], order: [string, Uint8Array][] = [];
+  const programs: ReturnType<typeof openType1>["programs"] = [];
   const letters = inside.indexOf("/CharStrings"), program = /(?:dup\s+(\d+)|\/([^\s/{}()[\]<>%]+))\s+(\d+)\s+(?:RD|-\||\S+)\s/g;
   program.lastIndex = Math.max(0, inside.indexOf("/Subrs"));
   for (let match = program.exec(inside); match; match = program.exec(inside)) {
     const [, number, name, length] = match, from = program.lastIndex, end = from + Number(length);
     if (name !== undefined && match.index <= letters) { program.lastIndex = match.index + 1; continue; }
     const code = decrypt(body.subarray(from, end), 4330, skip);
-    if (name === undefined) subroutines[Number(number)] = code; else order.push([name, code]);
+    programs.push({ name: name ?? null, number: Number(number ?? -1), start: match.index, from, end, code });
     program.lastIndex = end;
   }
+  return { text: text.slice(0, start), body, inside, skip, programs };
+}
+
+/** The letters of a Type 1 font, by their number. */
+export function orderOf(programs: ReturnType<typeof openType1>["programs"]): [string, Uint8Array][] {
+  const order = programs.flatMap(({ name, code }): [string, Uint8Array][] => (name === null ? [] : [[name, code]]));
   const blank = order.findIndex(([name]) => name === ".notdef");
   if (blank > 0) [order[0], order[blank]] = [order[blank]!, order[0]!]; // MuPDF swaps them, for it to be number 0
+  return order;
+}
+
+function readType1(data: Uint8Array): FontFile {
+  const { text, programs } = openType1(data), order = orderOf(programs), subroutines: Uint8Array[] = [];
+  for (const { name, number, code } of programs) if (name === null) subroutines[number] = code;
   const matrix = /\/FontMatrix\s*\[\s*([\d.eE+-]+)/.exec(text), em = matrix ? 1 / Number(matrix[1]) : 1000;
   const names = new Map<string, number>(), byName = new Map(order.map(([name], glyph) => [name, glyph]));
   for (const [name, glyph] of byName) { const character = characterOf(name); if (character && !names.has(character)) names.set(character, glyph); }
@@ -395,12 +416,12 @@ function readType1(data: Uint8Array): FontFile {
 }
 
 /** The names of the parts of an accented letter, by their number. */
-function standardName(code: number): string {
+export function standardName(code: number): string {
   const accents: Record<number, string> = { 193: "grave", 194: "acute", 195: "circumflex", 196: "tilde", 197: "macron", 198: "breve", 199: "dotaccent", 200: "dieresis", 202: "ring", 203: "cedilla", 205: "hungarumlaut", 206: "ogonek", 207: "caron", 245: "dotlessi" };
   return accents[code] ?? String.fromCharCode(code);
 }
 
-function withoutSegments(data: Uint8Array): Uint8Array {
+export function withoutSegments(data: Uint8Array): Uint8Array {
   const parts: Uint8Array[] = [];
   for (let at = 0; data[at] === 128 && data[at + 1]! < 3; ) {
     const length = data[at + 2]! + data[at + 3]! * 256 + data[at + 4]! * 65536;
@@ -410,7 +431,7 @@ function withoutSegments(data: Uint8Array): Uint8Array {
   return Uint8Array.from(parts.flatMap((part) => [...part]));
 }
 
-function runType1(program: Uint8Array, subroutines: Uint8Array[], standard: (code: number) => Uint8Array, tolerance: number): { outline: Outline; width: number } {
+export function runType1(program: Uint8Array, subroutines: Uint8Array[], standard: (code: number) => Uint8Array, tolerance: number, needs?: Needs): { outline: Outline; width: number } {
   const pen = new Pen(tolerance), s: number[] = [], pushed: number[] = [];
   let width = 0, side = 0, flex: number[] | null = null;
   const move = (dx: number, dy: number) => { if (flex) flex.push(dx, dy); else pen.move(dx, dy); };
@@ -433,7 +454,7 @@ function runType1(program: Uint8Array, subroutines: Uint8Array[], standard: (cod
         case 8: pen.curve(...(s.slice(0, 6) as Six)); break;
         case 30: pen.curve(0, s[0]!, s[1]!, s[2]!, s[3]!, 0); break;
         case 31: pen.curve(s[0]!, 0, s[1]!, s[2]!, 0, s[3]!); break;
-        case 10: { const called = subroutines[s.pop()!]; if (called && run(called)) return true; continue; }
+        case 10: { const index = s.pop()!, called = subroutines[index]; needs?.local.add(index); if (called && run(called)) return true; continue; }
         case 11: return false;
         case 14: return true;
         case 12: {
@@ -447,6 +468,7 @@ function runType1(program: Uint8Array, subroutines: Uint8Array[], standard: (cod
             for (const [part, x, y] of [[letter, 0, 0], [accent, origin - accentSide + dx, dy]] as const) {
               s.length = 0;
               [pen.x, pen.y] = [x, y];
+              needs?.letters.add(part);
               run(standard(part));
             }
             width = whole;
@@ -468,7 +490,7 @@ function runType1(program: Uint8Array, subroutines: Uint8Array[], standard: (cod
       pen.curve(rx + ax, ry + ay, ...(rest.slice(0, 4) as [number, number, number, number]));
       pen.curve(...(rest.slice(4, 10) as Six));
       pushed.push(args[2]!, args[1]!);
-    } else if (number === 3) pushed.push(3);
+    } else if (number === 3) { needs?.local.add(args[0]!); pushed.push(3); }
     else if (number !== 2) pushed.push(...args.reverse());
   }
   run(program);
@@ -515,14 +537,14 @@ export function compose(name: string, sources: Source[], characters: Iterable<st
   return writeFont(name, glyphs);
 }
 
-class Writer {
+export class Writer {
   bytes: number[] = [];
   u8(...values: number[]): this { for (const value of values) this.bytes.push(value & 255); return this; }
   u16(...values: number[]): this { for (const value of values) this.bytes.push((value >> 8) & 255, value & 255); return this; }
   u32(...values: number[]): this { for (const value of values) this.bytes.push((value >>> 24) & 255, (value >> 16) & 255, (value >> 8) & 255, value & 255); return this; }
 }
 
-function checksum(bytes: ArrayLike<number>): number {
+export function checksum(bytes: ArrayLike<number>): number {
   let total = 0;
   for (let at = 0; at < bytes.length; at += 4) total = (total + (((bytes[at]! << 24) | ((bytes[at + 1] ?? 0) << 16) | ((bytes[at + 2] ?? 0) << 8) | (bytes[at + 3] ?? 0)) >>> 0)) >>> 0;
   return total;

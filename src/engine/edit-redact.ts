@@ -3,6 +3,7 @@ import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { bandsOf, inkOf, inkOn, MARGIN } from "./edit-ink";
+import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
 import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
 import { prune, remember } from "./structure";
@@ -21,6 +22,7 @@ export interface Redaction {
   hadText: boolean; // whether something could be read under the zones
   isDoubtful: boolean; // whether what was read there may be wrong
   zones: Zones;
+  fonts: Set<number>; // of what changed
   bars: Bars; // the black that is drawn at the end
   ink: Zones; // around the letters under the zones that are seen in a picture or a drawing
 }
@@ -105,8 +107,8 @@ function hasContent(pattern: mupdf.PDFObject): boolean {
 }
 
 /** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */
-function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: string[]; isDoubtful: boolean; ink: Zones } {
-  const dead = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>(), ink: Zones = [];
+function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: string[]; isDoubtful: boolean; ink: Zones; fonts: number[] } {
+  const dead = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>(), ink: Zones = [], fonts: number[] = [];
   const pages = zones.map(({ page }) => document.findPage(page)), memory = remember(pages);
   let isDoubtful = false;
   for (const { page: number, areas } of zones) {
@@ -117,6 +119,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
     isDoubtful ||= isDoubtfulUnder(page, areas);
     const shown = [...page.getAnnotations(), ...page.getWidgets()], taken = takeCovered(document, object, areas, transform);
     covered.push(...taken);
+    fonts.push(...fontsUnder(document, object), ...taken.flatMap((annotation) => looksOf(annotation).flatMap((look) => fontsUnder(document, look))));
     for (const annotation of shown) if (taken.some((other) => numberOf(other) && numberOf(other) === numberOf(annotation.getObject())) && annotation.getObject().get("AP", "N").isIndirect()) lines.push(...lettersOf(annotation.toDisplayList()).map(({ text }) => text).join("").split("\n").filter((line) => line.trim()));
     const content = readContent(document, page), isUnder = ({ box }: { box: Rect }) => areas.some((area) => overlap(area, box));
     page.destroy();
@@ -157,7 +160,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
   for (const { page: number } of zones) keepUsed(document, number, dead);
   prune(document, undefined, memory);
   removeAnnotations(document, covered, notes);
-  return { lines, notes: [...notes], isDoubtful, ink };
+  return { lines, notes: [...notes], isDoubtful, ink, fonts };
 }
 
 /** Take the comments, links and fields that a zone touches out of the page, with the ones that answer them. */
@@ -268,14 +271,14 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redacti
     return { page, areas: all.flatMap(({ areas }) => areas), drawn: all.flatMap(({ isDrawn, areas }) => (isDrawn ? areas : [])) };
   });
   const whole = wholeOn(document, first), drawn = zones.flatMap(({ page, object }) => barsOf(document, page, object).map((corners) => ({ page, corners })));
-  const { lines, notes, isDoubtful, ink } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
+  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
-  if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); }
+  if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
   if (whole.length) notes.push(`A picture under a zone is also on page${whole.length > 1 ? "s" : ""} ${list(whole.map(String), 5)}, where it stays whole.`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
-  return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, ink };
+  return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, ink, fonts: new Set(fonts) };
 }
 
 /** The black of an object. The areas of words that were found follow their letters, whose number and widths would tell them: they never show. */
@@ -290,7 +293,7 @@ function barsOf(document: Pdf, number: number, { areas, bars, term }: RedactObje
 function cover(document: Pdf, bars: Bars): void {
   for (const [number, group] of Map.groupBy(bars, ({ page }) => page)) {
     const page = document.loadPage(number);
-    for (const { corners: [a, b, c, d] } of group) page.createAnnotation("Redact").setQuadPoints([[...a, ...b, ...d, ...c]]);
+    for (const [a, b, c, d] of group.map(({ corners }) => corners.map((point) => point.map((value) => Math.round(100 * value) / 100)) as Corners)) page.createAnnotation("Redact").setQuadPoints([[...a, ...b, ...d, ...c]]);
     page.applyRedactions(true, mupdf.PDFPage.REDACT_IMAGE_NONE, mupdf.PDFPage.REDACT_LINE_ART_NONE, mupdf.PDFPage.REDACT_TEXT_NONE);
     page.update();
     page.destroy();
@@ -308,7 +311,7 @@ function removed(objects: RedactObject[]): string {
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
-export function check(bytes: Uint8Array, { words, zones, bars, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[]): Told {
+export function check(bytes: Uint8Array, { words, zones, bars, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[], listed: string[]): Told {
   const count = objects.length, document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
@@ -333,6 +336,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, ink, notes, hadTe
   return {
     warnings: [
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
+      ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be made smaller, so the file still lists the letters that the removed words used. With the length of a black bar, they can help to guess a short word.`] : []),
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),
       ...traces.slice(0, 12).map(({ where, text }) => `Still there: ${where.charAt(0).toLowerCase()}${where.slice(1)} (${text})`),
       ...(traces.length > 12 ? [`Still there: ${traces.length - 12} other places.`] : []),
@@ -350,6 +354,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, ink, notes, hadTe
         : words.hasOrdinary ? "There were only ordinary words under the zone, so nothing else was searched in the file. Use “Find words” to look for them."
         : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
         : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
+      "The length of a black bar still shows how long the words were.",
       ...(looked.length ? ["Words inside pictures, initials and other spellings were not searched: look at the pages once more."] : []),
     ],
     details: [

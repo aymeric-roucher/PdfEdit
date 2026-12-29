@@ -2,6 +2,7 @@ import { copyDictionary, erase, readContent, transformRect, type Content, type M
 import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
+import { forgetLetters } from "./edit-letters";
 import { check, redact } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
 import { findOnPage, hiddenOn, plainOf, type Trace } from "./edit-traces";
@@ -136,9 +137,9 @@ export class EditDocument {
   /** The PDF with its changes, and what the person should know about it. */
   async save(changes: Changes, images: Record<string, Uint8Array>, chosen?: string[]): Promise<{ bytes: Uint8Array } & Told> {
     const { document, redaction, zones } = await this.make(changes, images, chosen);
-    const bytes = savePdf(document, "garbage=3,compress=yes");
+    const listed = redaction ? forgetLetters(document, redaction.fonts) : [], bytes = savePdf(document, "garbage=3,compress=yes");
     document.destroy();
-    return { bytes, ...(redaction ? check(bytes, redaction, zones.map(({ object }) => object)) : { notes: [], warnings: [], details: [] }) };
+    return { bytes, ...(redaction ? check(bytes, redaction, zones.map(({ object }) => object), listed) : { notes: [], warnings: [], details: [] }) };
   }
 
   /** The letters of a page, without its paragraphs, or nothing when they do not say enough. */

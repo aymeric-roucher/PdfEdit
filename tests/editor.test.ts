@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
 import type { Rect } from "../src/engine/edit-content";
+import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlines";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
@@ -667,7 +668,7 @@ test.each(Object.keys(WAYS).flatMap((way) => [0, 7, 45, 90, 270].flatMap((angle)
     expect(text).toContain("Mr");
     expect(text).toContain("vive");
     expect(text).not.toMatch(/[mnt]{2}/);
-    const contents = page.getObject().get("Contents"), before = openPdf(written(WAYS[way]!(`Mr ${name} vive`, matrix), {}, { page: `/Rotate ${turn}` })).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels(), after = page.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels();
+    const contents = page.getObject().get("Contents"), before = openPdf(written(WAYS[way]!(`Mr ${name} vive`, matrix), {}, { page: `/Rotate ${turn}` })).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels().slice(), after = page.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels().slice();
     expect(before.every((value, index) => after[index]! < value + 40), "what stays is where it was").toBe(true);
     return (contents.isArray() ? Array.from({ length: contents.length }, (_, index) => contents.get(index)) : [contents]).map((stream) => stream.readStream().asString()).join("\n").replace(/\d+\.\d+/g, (value) => Number(value).toFixed(2));
   }));
@@ -683,4 +684,75 @@ test.each(["+352 621 123 456", "+49 171 234 567 89", "0171 234 567 89", "+33 6 1
     const found = new EditDocument(written(lines([`Call Anna on ${parts[0]}`, `${parts[1]} in the morning`]))).find(0, "", ["phone"]).found;
     expect(found.map(({ word }) => digits(word)), parts.join(" / ")).toEqual([digits(phone)]);
   }
+});
+
+/** What each embedded font of a file lists, and what the pages write with it. Fonts are told apart by the letters before their name. */
+function fontsOf(bytes: Uint8Array): { name: string; kind: string; meanings: string; file: FontFile | null; drawn: Map<number, string> }[] {
+  const document = openPdf(bytes), drawn = new Map<string, Map<number, string>>(), fonts: ReturnType<typeof fontsOf> = [];
+  const see = (text: mupdf.Text) => text.walk({ showGlyph: (font, _matrix, glyph, letter) => { const name = font.getName().replace(/ /g, ""); drawn.set(name, (drawn.get(name) ?? new Map<number, string>()).set(glyph, String.fromCodePoint(Math.max(letter, 0)))); } });
+  const device = new mupdf.Device({ fillText: see, strokeText: see, clipText: see, ignoreText: see });
+  for (let index = 0; index < document.countPages(); index++) document.loadPage(index).run(device, mupdf.Matrix.identity);
+  for (let number = 1; number < document.countObjects(); number++) {
+    const font = document.newIndirect(number);
+    if (!font.isDictionary() || font.get("Type").toString() !== "/Font" || font.get("Subtype").toString().startsWith("/CIDFont")) continue;
+    const inner = font.get("DescendantFonts", 0), descriptor = (inner.isDictionary() ? inner : font).get("FontDescriptor"), key = ["FontFile", "FontFile2", "FontFile3"].find((one) => descriptor.get(one).isStream()), meanings = font.get("ToUnicode");
+    const name = font.get("BaseFont").isName() ? font.get("BaseFont").asName() : "", file = key ? readFont(descriptor.get(key).readStream().asUint8Array().slice()) : null;
+    fonts.push({ name, kind: `${font.get("Subtype")} ${key}`, meanings: meanings.isStream() ? [...readMeanings(meanings.readStream().asUint8Array().slice()).values()].join("") : "", file, drawn: drawn.get(name) ?? new Map() });
+  }
+  return fonts;
+}
+
+const FORGOTTEN: [name: string, words: string[]][] = [
+  ["chrome", ["Facture", "Conseil"]], ["report", ["Rapport", "interruption"]], ["libreoffice", ["Facture", "Conseil"]], ["macos", ["Réunion", "synthèse"]], ["latex", ["MindShift", "Psychological"]],
+  ["scripts/compact", ["MindShift", "Psychological"]], ["scripts/compactasian", ["中文", "契約書"]], ["scripts/japanese", ["田中"]], ["scripts/hindi", ["signed", "today"]], ["scripts/arabicjust", ["السيد"]], ["scripts/hebrew", ["כהן"]],
+];
+test.each(FORGOTTEN)("the fonts of %s forget the letters that nothing writes any more", async (name, words) => {
+  const bytes = sample(name), pdf = new EditDocument(bytes), before = new Set(fontsOf(bytes).map((font) => font.name));
+  const zones = words.flatMap((term) => pdf.find(0, term).found.map((found) => ({ kind: "redact" as const, areas: found.areas, bars: found.bars, term })));
+  expect(zones.length).toBeGreaterThan(0);
+  const saved = await save(pdf, Object.fromEntries(zones.map((zone, index) => [`zone${index}`, zone])));
+  expect(saved.warnings.filter((warning) => warning.includes("made smaller"))).toEqual([]);
+
+  const fonts = fontsOf(saved.bytes), changed = fonts.filter((font) => font.file && !before.has(font.name)), page = openPdf(saved.bytes).loadPage(0).toStructuredText("").asText().normalize("NFKC");
+  expect(changed.length).toBeGreaterThan(0);
+  for (const font of changed) {
+    if (!font.drawn.size) continue; // its name is too long for MuPDF
+    const written = [...font.drawn.values()].join("").normalize("NFKC") + page.replace(/[^\u0600-\u06ff\u0900-\u097f]/g, "");
+    expect([...font.meanings.normalize("NFKC")].filter((letter) => !written.includes(letter) && letter.trim()), `${font.name} lists`).toEqual([]);
+    // Accented letters are made of others, that have to stay.
+    const shape = (glyph: number) => font.file!.outline(glyph).map((contour) => JSON.stringify(contour.map(({ x, y, on }) => [x - contour[0]!.x, y - contour[0]!.y, on])));
+    const wanted = [...font.drawn.keys()].filter((glyph) => glyph >= 0).map((glyph) => (font.kind.startsWith("/Type0") ? font.file!.cid(glyph) : glyph)), shapes = new Set(wanted.flatMap(shape));
+    const kept = Array.from({ length: Math.max(...wanted) + 600 }, (_, glyph) => glyph).filter((glyph) => glyph && !wanted.includes(glyph) && font.file!.outline(glyph).length);
+    expect(kept.filter((glyph) => !shape(glyph).every((contour) => shapes.has(contour))), `${font.name} still draws`).toEqual([]);
+  }
+  const [old, now] = [bytes, saved.bytes].map((one) => openPdf(one).loadPage(0).toPixmap(mupdf.Matrix.scale(2, 2), mupdf.ColorSpace.DeviceGray, false)) as [mupdf.Pixmap, mupdf.Pixmap], width = old.getWidth(), after = now.getPixels().slice();
+  const isCovered = (x: number, y: number) => zones.some(({ bars }) => bars.some((corners) => [x, y].every((place, axis) => { const sides = corners.map((point) => 2 * point[axis]!); return place > Math.min(...sides) - 4 && place < Math.max(...sides) + 4; })));
+  expect(old.getPixels().slice().reduce((sum, value, index) => sum + (Math.abs(value - after[index]!) > 8 && !isCovered(index % width, Math.floor(index / width)) ? 1 : 0), 0), "what stays is the same").toBe(0);
+});
+
+const MEANINGS = "1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfrange <20> <7E> <0020> endbfrange";
+test.each([
+  ["the name alone in its font", "BT /F1 14 Tf 60 700 Td (Hello) Tj /F2 14 Tf 60 0 Td (Margaret) Tj ET", "", 0, null],
+  ["the name in the font of the text", "BT /F2 14 Tf 60 700 Td (Hello ) Tj (Margaret) Tj ET", "", 0, "Helo"],
+  ["a font that is not known", "BT /F2 14 Tf 60 700 Td (Hello ) Tj (Margaret) Tj ET", "/Broken", 1, "Helo"],
+] as const)("after a redaction, a font lists only what is written: %s", async (_, content, kind, warned, left) => {
+  const damaged = kind ? "/FontDescriptor<</Type/FontDescriptor/FontName/Helvetica/Flags 32/FontFile3 8 0 R>>" : "";
+  const pdf = new EditDocument(written(content, {
+    3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R>>",
+    6: `<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding/ToUnicode 7 0 R${damaged}>>`, 7: ["", MEANINGS], 8: ["/Subtype/Type1C", "no font"],
+  }));
+  const { found } = pdf.find(0, "Margaret"), { bytes, warnings } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Margaret" } });
+  expect(found).toHaveLength(1);
+  expect(warnings.filter((warning) => warning.includes("still lists the letters"))).toHaveLength(warned);
+  const document = openPdf(bytes), fonts = document.loadPage(0).getObject().getInheritable("Resources").get("Font", "F2");
+  expect(fonts.isNull() ? null : [...new Set([...readMeanings(fonts.get("ToUnicode").readStream().asUint8Array().slice()).values()].join("").trim())].sort().join("")).toBe(left && [...left].sort().join(""));
+});
+
+test("a drawing or a mark for each letter goes away with its letter", async () => {
+  const letters = [..."Margaret"], parts = Object.fromEntries(letters.map((letter, index): [number, Part] => [20 + index, [`/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>>>`, `BT /F1 14 Tf ${60 + 12 * index} 700 Td (${letter}) Tj ET`]]));
+  const pdf = new EditDocument(written(letters.map((_, index) => `/Span <</MCID ${index}>> BDC q /L${index} Do Q EMC `).join(""), parts, { resources: `/XObject<<${letters.map((_, index) => `/L${index} ${20 + index} 0 R`).join("")}>>` })), { found } = pdf.find(0, "Margaret");
+  expect(found).toHaveLength(1);
+  const { bytes } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Margaret" } });
+  expect(everything(bytes)).not.toMatch(/\/L\d Do|MCID|\bL\d\b/);
+  expect(openPdf(bytes).loadPage(0).toStructuredText("").asText()).toContain("NEIGHBOR");
 });

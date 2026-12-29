@@ -206,7 +206,7 @@ export const cornersOf = ([x0, y0, x1, y1]: Rect): [number, number][] => [[x0, y
 export const transformRect = (matrix: Matrix, rect: Rect): Rect => around(cornersOf(rect).map(([x, y]) => apply(matrix, x, y)));
 export const intersect = (a: Rect, b: Rect | null): Rect => (b ? [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])] : a);
 
-const numbers = (object: mupdf.PDFObject): number[] => Array.from({ length: object.length }, (_, index) => object.get(index).asNumber());
+export const numbers = (object: mupdf.PDFObject): number[] => Array.from({ length: object.length }, (_, index) => object.get(index).asNumber());
 const hex = (rgb: number[]): string => `#${rgb.map((share) => Math.round(255 * Math.min(1, Math.max(0, share))).toString(16).padStart(2, "0")).join("")}`;
 
 function colorOf(args: Arg[]): string {
@@ -217,7 +217,7 @@ function colorOf(args: Arg[]): string {
   return "#000000";
 }
 
-interface Metrics {
+export interface Metrics {
   codes: (text: Uint8Array) => [start: number, end: number, code: number][];
   width: (code: number) => number; // in thousandths
 }
@@ -253,7 +253,7 @@ function readCharacterMap(data: Uint8Array): { codes: Metrics["codes"]; cid: (co
   };
 }
 
-function compositeMetrics(font: mupdf.PDFObject): Metrics {
+export function compositeMetrics(font: mupdf.PDFObject): Metrics & { cid: (code: number) => number } {
   const inner = font.get("DescendantFonts", 0), encoding = font.get("Encoding");
   const map = encoding.isStream() ? readCharacterMap(encoding.readStream().asUint8Array()) : { codes: code16, cid: (code: number) => code };
   const usual = inner.get("DW").isNumber() ? inner.get("DW").asNumber() : 1000;
@@ -270,10 +270,10 @@ function compositeMetrics(font: mupdf.PDFObject): Metrics {
       index += 3;
     }
   }
-  return { codes: map.codes, width: (code) => widths.get(map.cid(code)) ?? usual };
+  return { codes: map.codes, cid: map.cid, width: (code) => widths.get(map.cid(code)) ?? usual };
 }
 
-function simpleMetrics(font: mupdf.PDFObject): Metrics {
+export function simpleMetrics(font: mupdf.PDFObject): Metrics {
   const codes = (text: Uint8Array): [number, number, number][] => Array.from(text, (code, index) => [index, index + 1, code]);
   const widths = font.get("Widths"), first = font.get("FirstChar").valueOf() as number;
   if (widths.isArray()) {
@@ -285,6 +285,15 @@ function simpleMetrics(font: mupdf.PDFObject): Metrics {
   const known = new mupdf.Font(font.get("BaseFont").asName());
   const letters = new TextDecoder("windows-1252");
   return { codes, width: (code) => 1000 * known.advanceGlyph(known.encodeCharacter(letters.decode(Uint8Array.of(code)))) };
+}
+
+/** The codes in a text of a font, or nothing when the font reads them in a way that is not known here. */
+export function codesIn(font: mupdf.PDFObject): ((text: Uint8Array) => number[]) | null {
+  const encoding = font.get("Encoding"), isComposite = font.get("Subtype").toString() === "/Type0";
+  if (!isComposite) return (text) => [...text];
+  if (encoding.isStream() ? !encoding.get("UseCMap").isNull() || latin1.decode(encoding.readStream().asUint8Array()).includes("usecmap") : !/^\/Identity-[HV]$/.test(encoding.toString())) return null;
+  const { codes } = compositeMetrics(font);
+  return (text) => codes(text).map(([, , code]) => code);
 }
 
 interface State {
@@ -557,7 +566,7 @@ const FILLS = ["g", "rg", "k", "cs"], STROKES = ["G", "RG", "K", "CS"];
 const REPLACED = new Map<string, string[]>([...["Tf", "Tc", "Tw", "Tz", "Ts", "Tr"].map((name): [string, string[]] => [name, [name]]), ...FILLS.map((name): [string, string[]] => [name, FILLS]), ...STROKES.map((name): [string, string[]] => [name, STROKES]), ...["sc", "scn"].map((name): [string, string[]] => [name, [...FILLS, "sc", "scn"]]), ...["SC", "SCN"].map((name): [string, string[]] => [name, [...STROKES, "SC", "SCN"]])]);
 
 /** The texts of a stream without some letters, and without a sign of them: what follows a hole is placed on its own, so that the file only tells where the hole starts and ends. */
-function withoutSigns({ ops, lines }: Stream, all: Glyph[], gone: Set<Glyph>, change: (op: number, text: string) => void): void {
+function withoutSigns({ ops, lines }: Stream, all: Glyph[], gone: Set<Glyph>, change: (op: number, text: string) => void): Set<number> {
   const byOp = Map.groupBy(all, ({ op }) => op), removed = new Set<number>(), place = (matrix: Matrix): string => `${matrix.map((value) => (Math.abs(value) < 1e-6 ? "0" : String(+value.toFixed(8)))).join(" ")} Tm`;
   for (let from = ops.findIndex(({ name }) => name === "BT"); from >= 0; from = ops.findIndex(({ name }, index) => index > from && name === "BT")) {
     const next = ops.findIndex(({ name }, index) => index > from && name === "ET"), to = next < 0 ? ops.length : next;
@@ -590,8 +599,12 @@ function withoutSigns({ ops, lines }: Stream, all: Glyph[], gone: Set<Glyph>, ch
       change(index, pieces.join(" "));
     }
   }
-  // What was set or opened for the letters that went away would still count them.
-  const isDrawn = ({ name }: Op, index: number) => PAINTS.has(name) || (SHOWS.has(name) && !removed.has(index));
+  return removed;
+}
+
+/** Forget what was set or opened for what was removed: it would still count the letters. Says whether something is still drawn. */
+function tidy({ ops }: Stream, removed: Set<number>, change: (op: number, text: string) => void): boolean {
+  const isDrawn = ({ name }: Op, index: number) => (PAINTS.has(name) || SHOWS.has(name)) && !removed.has(index);
   for (let from = 0; from < ops.length; from++) {
     let to = from;
     while (to < ops.length && !isDrawn(ops[to]!, to)) to++;
@@ -604,10 +617,10 @@ function withoutSigns({ ops, lines }: Stream, all: Glyph[], gone: Set<Glyph>, ch
       if (!["Q", "ET", "EMC"].includes(name)) continue;
       const start = open.pop();
       if (start === undefined) continue;
-      const first = ops[start]!, given = first.args[1];
+      const first = ops[start]!;
       if (name === "Q" && first.name === "q") for (let inner = start; inner <= index; inner++) { if (!["BDC", "BMC", "EMC", "MP", "DP"].includes(ops[inner]!.name)) idle.add(inner); }
       if (name === "ET" && first.name === "BT") for (let inner = start; inner <= index; inner++) { if (inner === start || inner === index || MOVES.has(ops[inner]!.name)) idle.add(inner); }
-      if (name === "EMC" && (first.name === "BMC" || (first.name === "BDC" && given instanceof Map && !given.has("MCID")))) idle.add(start).add(index);
+      if (name === "EMC" && (first.name === "BMC" || first.name === "BDC")) idle.add(start).add(index);
     }
     const later = new Set<string>();
     for (const index of between.toReversed()) {
@@ -619,6 +632,7 @@ function withoutSigns({ ops, lines }: Stream, all: Glyph[], gone: Set<Glyph>, ch
     }
     for (const index of idle) change(index, "");
   }
+  return ops.some(isDrawn);
 }
 
 /** Rewrite a page without some of what it draws. Only the operators concerned change. */
@@ -632,7 +646,8 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
   for (const { stream, from, to } of erased.strokes) for (let op = from; op <= to; op++) change(stream, op, "");
   for (const { stream, op } of erased.paints ?? []) change(stream, op, stream.ops[op]!.name === "sh" ? "" : "n");
   const byOp = Map.groupBy(erased.glyphs, ({ stream }) => stream);
-  if (erased.isSecret) for (const [stream, glyphs] of Map.groupBy(content.glyphs, ({ stream }) => stream)) { if (byOp.has(stream)) withoutSigns(stream, glyphs, erased.glyphs, (op, text) => change(stream, op, text)); }
+  const removed = new Map<Stream, Set<number>>();
+  if (erased.isSecret) for (const [stream, glyphs] of Map.groupBy(content.glyphs, ({ stream }) => stream)) { if (byOp.has(stream)) removed.set(stream, withoutSigns(stream, glyphs, erased.glyphs, (op, text) => change(stream, op, text))); }
   else for (const [stream, glyphs] of byOp) {
     for (const [op, gone] of Map.groupBy(glyphs, (glyph) => glyph.op)) change(stream, op, withoutLetters(stream.ops[op]!, gone.sort((a, b) => a.part - b.part || a.start - b.start)));
   }
@@ -645,6 +660,14 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
   for (const stream of content.streams.toReversed()) {
     const mine = changes.get(stream);
     if (!mine) continue;
+    const isEmpty = removed.has(stream) && !tidy(stream, removed.get(stream)!, (op, text) => change(stream, op, text));
+    if (isEmpty && stream.form) { // one form can hold one letter
+      const { stream: parent, op } = stream.parent!;
+      change(parent, op, "");
+      if (!removed.has(parent)) removed.set(parent, new Set());
+      removed.get(parent)!.add(op);
+      continue;
+    }
     const buffer = new mupdf.Buffer();
     let at = 0;
     for (const [op, text] of [...mine].sort(([a], [b]) => a - b)) {
