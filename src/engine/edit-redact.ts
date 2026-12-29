@@ -7,6 +7,7 @@ import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
 import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, hasWords, ordinaryIn, redraw, removeFiles, search, wordsOf, zonesOn, type Search, type Trace, type Words } from "./edit-traces";
 import type { Uncovered } from "./edit-shown";
+import { dropUnlisted } from "./leftovers";
 import { prune, remember } from "./structure";
 
 /** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
@@ -146,7 +147,7 @@ function hasContent(pattern: mupdf.PDFObject): boolean {
 
 /** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */
 function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: string[]; isDoubtful: boolean; ink: Zones; fonts: number[] } {
-  const dead = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>(), ink: Zones = [], fonts: number[] = [];
+  const dead = new Set<number>(), cut = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>(), ink: Zones = [], fonts: number[] = [];
   const pages = zones.map(({ page }) => document.findPage(page)), memory = remember(pages);
   let isDoubtful = false;
   for (const { page: number, areas } of zones) {
@@ -166,7 +167,9 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
     for (const { pattern } of patterns) dead.add(numberOf(pattern!));
     // MuPDF would move the end of some lines. Here the letters leave a gap of their width, and MuPDF only has to remove the rest.
     const glyphs = content.glyphs.filter((glyph) => { const { x, y, size } = glyph; return under.some(({ origin }) => Math.abs(origin[0] - x) < 0.02 * size + 0.02 && Math.abs(origin[1] - y) < 0.02 * size + 0.02) || (!glyph.text && areas.some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1)); });
-    const changed = [...paints, ...glyphs, ...content.pictures.filter(isUnder)];
+    const pictures = content.pictures.filter(isUnder), changed = [...paints, ...glyphs, ...pictures];
+    for (const { stream, op } of pictures) { const name = stream.ops[op]!.args.at(-1); if (name instanceof Name) cut.add(numberOf(stream.resources.get("XObject", name.value))); }
+    for (const { stream } of changed) for (let from: Stream | undefined = stream; from?.form; from = from.parent?.stream) cut.add(numberOf(from.form));
     // What only changes a little is not seen as different later, so its marks are noted now.
     for (const [stream, ops] of Map.groupBy(changed, ({ stream }) => stream)) if (!stream.form) touched.set(numberOf(object), new Set(groupsAround(stream, new Set(ops.map(({ op }) => op))).flatMap(({ number: mark }) => (mark === null ? [] : [mark]))));
     erase(document, object, content, { glyphs: new Set(glyphs), pictures: new Set(), strokes: new Set(), paints: patterns, touched: changed, isSecret: true });
@@ -196,6 +199,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
   }
   for (const page of pages) for (const key of ["Thumb", "PieceInfo"]) page.delete(key);
   for (const { page: number } of zones) keepUsed(document, number, dead);
+  dropUnlisted(document, new Set([...cut, ...dead].filter(Boolean)));
   prune(document, undefined, memory);
   removeAnnotations(document, covered, notes);
   return { lines, notes: [...notes], isDoubtful, ink, fonts };

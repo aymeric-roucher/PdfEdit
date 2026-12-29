@@ -36,7 +36,9 @@ function paintedWith(operations: Operation[]): Set<string> {
 }
 
 /** Takes from a page, and from the drawings that it places, the resources that nothing in them uses. Other pages may share them, so each gets lists of its own. */
-export function dropUnused(pdf: Pdf, page: Obj): void {
+export const dropUnused = (pdf: Pdf, page: Obj): void => dropUnusedBy(pdf, page, page.getInheritable("Resources"), pageContent(page));
+
+function dropUnusedBy(pdf: Pdf, drawing: Obj, own: Obj, drawn: Uint8Array): void {
   const seen = new Set<number>();
   /** Reads what is drawn with the resources of a holder, and what that draws in turn. */
   const settle = (holder: Obj, resources: Obj, contents: Uint8Array[]): void => {
@@ -86,7 +88,32 @@ export function dropUnused(pdf: Pdf, page: Obj): void {
     }
     if (dropped) holder.put("Resources", kept);
   };
-  settle(page, page.getInheritable("Resources"), [pageContent(page)]);
+  settle(drawing, own, [drawn]);
+}
+
+/** Takes some pictures, drawings and patterns, given by their numbers, out of all the lists of the pages, of their stamps and of what these draw, wherever they are named without being drawn: with one list for several pages, what was taken off a page could still be read. */
+export function dropUnlisted(pdf: Pdf, gone: Set<number>): void {
+  if (!gone.size) return;
+  const known = new Map<number, boolean>();
+  const reaches = (value: Obj): boolean => {
+    const number = numberOf(value);
+    if (gone.has(number)) return true;
+    if (known.has(number)) return known.get(number)!;
+    if (number) known.set(number, false); // while it is read
+    const found = (value.isDictionary() && entries(value).some(([key, inner]) => key !== "Parent" && key !== "P" && reaches(inner))) || (value.isArray() && items(value).some(reaches));
+    if (number) known.set(number, found);
+    return found;
+  };
+  const pages = Array.from({ length: pdf.countPages() }, (_, index) => pdf.findPage(index)), held = pages.filter((page) => reaches(page.getInheritable("Resources")));
+  const looks = (value: Obj): Obj[] => (value.isStream() ? [value] : value.isDictionary() ? entries(value).flatMap(([, inner]) => looks(inner)) : []);
+  // A list above the pages is read by all of them: each page takes it, and it goes away there.
+  const above = pages.flatMap((page) => { const nodes: Obj[] = []; for (let node = page.get("Parent"); node.isDictionary(); node = node.get("Parent")) nodes.push(node); return nodes; }).filter((node) => node.get("Resources").isDictionary());
+  if (above.some((node) => reaches(node.get("Resources")))) {
+    for (const page of pages) if (!page.get("Resources").isDictionary()) page.put("Resources", page.getInheritable("Resources"));
+    for (const node of above) node.delete("Resources");
+  }
+  for (const page of held) dropUnused(pdf, page);
+  for (const page of pages) for (const annotation of items(page.get("Annots"))) for (const look of looks(annotation.get("AP"))) if (reaches(look.get("Resources"))) dropUnusedBy(pdf, look, look.get("Resources"), look.readStream().asUint8Array().slice());
 }
 
 /** The streams that draw a page: its own, and all the drawings and pictures that its resources give. */

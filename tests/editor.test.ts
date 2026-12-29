@@ -651,6 +651,30 @@ test("says on which other pages a picture under a zone stays whole", async () =>
   expect(warnings.join(" ")).toContain("The same picture as under the black on page 1 is also on page 2.");
 });
 
+const PIXELS = "SECRETPIXELS", IMAGE: Part = ["/Type/XObject/Subtype/Image/Width 12/Height 10/ColorSpace/DeviceGray/BitsPerComponent 8", PIXELS.repeat(10)], IMAGE_ZONE = { x: 45, y: 95, w: 65, h: 110 }, PLACED = "q 120 0 0 100 50 600 cm /X1 Do Q ";
+const LISTED = "/Resources 13 0 R", FORM = (keys: string, content: string): Part => [`/Type/XObject/Subtype/Form/BBox[0 0 600 800]${keys}`, content];
+/** Two pages, with the picture on the first one. The list of the resources is the object 13. */
+const listing = (parts: Record<number, Part>, first = PLACED): Uint8Array => written(first, {
+  2: "<</Type/Pages/Kids[3 0 R 11 0 R]/Count 2>>", 3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 4 0 R>>`, 6: IMAGE, 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<<>>/Contents 12 0 R>>", 12: ["", "0 0 5 5 re f"], 13: "<</Font<</F1 5 0 R>>/XObject<</X1 6 0 R/X2 7 0 R>>/Pattern<</P1 8 0 R>>/ExtGState<</G1 9 0 R>>>>",
+  7: FORM("", "0 0 9 9 re f"), 8: "null", 9: "null", ...parts,
+});
+const LISTINGS: [string, Uint8Array][] = [
+  ["the list is shared by the pages", listing({ 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>` })],
+  ["the list is above the pages", listing({ 2: `<</Type/Pages/Kids[3 0 R 11 0 R]/Count 2${LISTED}>>`, 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 4 0 R>>", 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 12 0 R>>" })],
+  ["a drawing of the next page has the list", listing({ 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</XObject<</Y 14 0 R>>>>/Contents 12 0 R>>", 12: ["", "/Y Do"], 14: FORM(LISTED, "0 0 5 5 re f") })],
+  ["a pattern of the next page has the list", listing({ 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Pattern<</Y 14 0 R>>>>/Contents 12 0 R>>", 12: ["", "/Pattern cs /Y scn 0 0 99 99 re f"], 14: [`/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 9 9]/XStep 9/YStep 9${LISTED}`, "0 0 5 5 re f"] })],
+  ["a stamp of the next page has the list", listing({ 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<<>>/Contents 12 0 R/Annots[15 0 R]>>", 14: FORM(LISTED, "0 0 5 5 re f"), 15: "<</Type/Annot/Subtype/Stamp/Rect[300 300 400 400]/AP<</N 14 0 R>>>>" })],
+  ["the picture is in a drawing that both pages list", listing({ 7: FORM("/Resources<</XObject<</X1 6 0 R>>>>", PLACED), 13: "<</Font<</F1 5 0 R>>/XObject<</X2 7 0 R>>>>", 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>` }, "/X2 Do ")],
+];
+test.each(LISTINGS)("nothing of a covered picture stays in the file when %s", async (_, bytes) => {
+  expect(everything(bytes)).toContain(PIXELS);
+  const { bytes: saved, notes, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" } });
+  expect(everything(saved)).not.toContain(PIXELS);
+  expect(everything(saved)).toContain("PIXELS"); // what was not covered
+  expect(notes[0]).toContain("Removed for good");
+  expect(after.page(0).objects).toMatchObject({ "text:0": { kind: "text" } });
+});
+
 test.each(["chrome", "columns", "latex", "libreoffice", "macos", "report", "scripts/arabic", "scripts/hebrew", "scripts/chinese", "scripts/vertical"])("a search leaves out no page that has the words: %s", (name) => {
   const pdf = new EditDocument(sample(name));
   pdf.sizes.forEach((_, page) => {
