@@ -45,7 +45,7 @@ export function SignDialog({ editor }: { editor: Editor }) {
   const dialog = useRef<HTMLDialogElement>(null), pad = useRef<SVGSVGElement>(null), file = useRef<HTMLInputElement>(null);
   const [way, setWay] = useState<"draw" | "type" | "picture">("draw"), [saved, setSaved] = useState(kept), [keep, setKeep] = useState(false), [fresh, setFresh] = useState(false), isNew = fresh || !saved.length;
   const [strokes, setStrokes] = useState<[number, number][][]>([]), [color, setColor] = useState<string>(INKS[0][0]), [text, setText] = useState(""), [font, setFont] = useState<string>(HANDS[0][0]), [picture, setPicture] = useState(""), [problem, setProblem] = useState("");
-  useEffect(() => { dialog.current!.showModal(); }, []);
+  useEffect(() => { dialog.current!.showModal(); dialog.current!.focus(); }, []);
   useEffect(() => { if (fresh) dialog.current!.querySelector<HTMLElement>("[role=tab]")!.focus(); }, [fresh]);
   useEffect(() => { if (way === "type") for (const [hand] of HANDS) void editor.fonts.load(`site:${hand}-Regular`).then(() => editor.notify()); }, [way]);
   const store = (list: Saved[]) => { setSaved(list); if (list.length) localStorage.setItem(KEY, JSON.stringify(list)); else localStorage.removeItem(KEY); };
@@ -86,7 +86,7 @@ export function SignDialog({ editor }: { editor: Editor }) {
 
   const inks = <span className="colors" role="group" aria-label="Ink">{INKS.map(([ink, name]) => <button key={ink} type="button" className="swatch" aria-label={name} aria-pressed={color === ink} style={{ "--swatch": ink } as React.CSSProperties} onClick={() => setColor(ink)} />)}</span>;
   return (
-    <dialog ref={dialog} className="sign-dialog" aria-label="Your signature" onClose={() => { editor.signing = null; editor.set({ panel: "", ...(editor.tool === "sign" ? { tool: editor.after } : {}) }); }}>
+    <dialog ref={dialog} tabIndex={-1} className="sign-dialog" aria-label="Your signature" onClose={() => { editor.signing = null; editor.set({ panel: "", ...(editor.tool === "sign" ? { tool: editor.after } : {}) }); }}>
       <header><h2>{isNew ? "Your signature or initials" : `Your saved signature${saved.length > 1 ? "s" : ""}`}</h2><button type="button" className="icon" aria-label="Close" onClick={() => dialog.current!.close()}><X aria-hidden /></button></header>
       <div className="dialog-body">
         {!isNew && (

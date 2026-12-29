@@ -247,7 +247,7 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
   return (
     <div className={`frame ${text ? "around-text" : ""} ${canMove(object) ? "" : "still"}`} data-frame style={{ ...at(frame.x, frame.y), width: `calc(var(--pt) * ${frame.w})`, height: `calc(var(--pt) * ${frame.h})` }}
       onPointerDown={canMove(object) && !text ? drag : undefined}>
-      {text && <button type="button" tabIndex={-1} className={`grip ${frame.x * editor.zoom > 44 ? "beside" : ""}`} aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
+      {text && <button type="button" tabIndex={-1} className={`grip ${frame.x * editor.zoom > (matchMedia("(pointer: coarse)").matches ? 76 : 44) ? "beside" : ""}`} aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
       {text && !object.angle && [false, true].map((right) => <span key={String(right)} className={`handle side ${right ? "e" : "w"}`} onPointerDown={(event) => widen(event, right)} />)}
       {text && !object.angle && !object.wraps && <span className="handle corner" title="Drag to make it larger or smaller" onPointerDown={(event) => resize(event, 1, 1)} />}
       {line ? object.points.map(([x, y], index) => <span key={index} className="handle" style={{ left: `calc(var(--pt) * ${x - frame.x})`, top: `calc(var(--pt) * ${y - frame.y})` }}

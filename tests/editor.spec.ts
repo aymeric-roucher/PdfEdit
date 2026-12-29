@@ -268,6 +268,7 @@ for (const way of ["Draw", "Type", "Picture"] as const) test(`signature: ${way}`
   // The next time, it is offered first, and another one is one press away.
   await open(page, "/sign-pdf", sample("macos"));
   await expect(dialog.getByRole("heading", { name: "Your saved signature" })).toBeVisible();
+  await expect(dialog).toBeFocused(); // and no button in it, which would look chosen
   await dialog.getByRole("button", { name: "New signature" }).click();
   await expect(dialog.getByRole("tab", { name: "Draw" })).toBeFocused();
   await dialog.getByRole("button", { name: "Close" }).click();

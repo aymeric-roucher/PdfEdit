@@ -112,6 +112,7 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
 
   .sign-dialog { width: min(480px, 100vw - 24px); max-height: calc(100dvh - 24px); margin: auto; padding: 16px 20px 20px; border: 1px solid var(--line); border-radius: 20px; background: var(--card); color: var(--ink); user-select: none; -webkit-user-select: none; }
   .sign-dialog[open] { display: flex; flex-direction: column; gap: 14px; }
+  .sign-dialog:focus-visible { outline: none; }
   .sign-dialog > * { flex: none; }
   .dialog-body { flex: 0 1 auto; min-height: 0; display: grid; grid-auto-rows: max-content; gap: 14px; margin: -6px; padding: 6px; overflow-y: auto; }
   .sign-dialog header { gap: 12px; }
@@ -214,6 +215,7 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .editor-shell {
     .icon { width: 44px; height: 44px; }
     .action, .option-bar :is(select.font, .size input, .named input, .background input), .page-number input { min-height: 44px; }
+    .option-bar select.language { min-height: 44px; }
     .option-bar .background input { width: 44px; }
     .swatch { width: 44px; height: 44px; }
     .swatch::before { width: 26px; height: 26px; }
@@ -221,6 +223,9 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   }
   :is(.editor-shell, .side-page) .handle::after { inset: -18px; }
   :is(.editor-shell, .side-page) .grip::after { content: ""; position: absolute; inset: -8px; }
+  /* Away from the room that the handle of the side takes for a finger. */
+  .frame .grip { bottom: calc(100% + 28px); }
+  .frame .grip.beside { bottom: auto; left: -66px; }
 }
 
 /* The options of a text stay on one row. */
