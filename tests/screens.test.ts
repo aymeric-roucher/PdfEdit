@@ -2,11 +2,13 @@ import { readFileSync } from "node:fs";
 import { unzipSync } from "fflate";
 import { describe, expect, test, vi } from "vitest";
 import { diff } from "../src/engine/diff";
+import { boxOf, rotate, type HiddenLetter } from "../src/engine/edit-types";
 import { openPdf } from "../src/engine/pdf";
 import { archiveChecks, claimedLevel } from "../src/ops/archive";
 import { readEinvoice } from "../src/ops/einvoice";
 import { createInvoice } from "../src/ops/invoice";
 import { totals, type Invoice } from "../src/ops/invoice-model";
+import { selectText } from "../src/screens/editor/objects";
 import { pack } from "../src/ui/pack";
 import { findPaper, straighten, type Corners } from "../src/engine/scan-image";
 
@@ -124,4 +126,25 @@ test("a ZIP keeps files of the same name, and only compresses what gains from it
   const sizes: Record<string, number> = {};
   unzipSync(made, { filter: ({ name, size }) => { sizes[name] = size; return false; } });
   expect([sizes["a.pdf"], sizes["b.JPG"], sizes["c.txt"]! < 200]).toEqual([5000, 5000, true]);
+});
+
+/** Lines of letters 6 wide and 10 high: where each starts, its baseline, and its words, from right to left if asked. */
+const written = (lines: [x: number, baseline: number, words: string][], angle = 0, isBack = false, size = 10): HiddenLetter[] => lines.flatMap(([x, baseline, words], line) => [...words].map((text, index) => {
+  const from = x + 6 * (isBack ? words.length - 1 - index : index), corners = [rotate(from, baseline - 0.8 * size, angle), rotate(from + 6, baseline + 0.22 * size, angle)] as [[number, number], [number, number]];
+  return { box: boxOf(corners), text, line: `text ${line}`, from, to: from + 6, baseline, size, angle };
+}));
+const CONTRACT: [number, number, string][] = [[50, 100, "The parties agree to all of this"], [50, 113, "and sign here"], [50, 126, "the second of the two copies kept"]];
+const COLUMNS: [number, number, string][] = [[50, 100, "one column with words"], [50, 113, "its end"], [250, 100, "the other column"], [250, 113, "has more words"]];
+
+test.each<[string, HiddenLetter[], [number, number], [number, number], string]>([
+  ["past the end of a line under a longer one", written(CONTRACT), [51, 109], [190, 106], "and sign here"],
+  ["from the gap under the line above", written(CONTRACT), [51, 103.2], [112, 110], "and sign he"],
+  ["down to a part of the next line", written(CONTRACT), [75, 110], [66, 123], "sign here the"],
+  ["past the end of the last line of a column", written(COLUMNS), [51, 97], [190, 110], "one column with words its end"],
+  ["in the second column, from its margin", written(COLUMNS), [246, 102.5], [420, 97], "the other column"],
+  ["on a page that is turned", written(CONTRACT, 90), rotate(51, 109, 90), rotate(190, 106, 90), "and sign here"],
+  ["from right to left, past the end", written([[50, 100, "abcdefghijklmnop"], [104, 113, "qrstuvw"]], 0, true), [144, 110], [60, 107], "qrstuvw"],
+])("a marker keeps to the line where the finger is: %s", (_, letters, from, to, words) => {
+  expect(selectText(letters, from, to).text).toBe(words);
+  expect(selectText(letters, from, to, true).text).toContain(words); // a redaction never takes less
 });

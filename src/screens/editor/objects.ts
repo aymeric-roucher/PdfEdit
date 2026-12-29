@@ -68,15 +68,39 @@ export function lettersOf(texts: [string, TextBlock][]): HiddenLetter[] {
   })));
 }
 
-/** The text from one place to another, as the lines that a marker would cover. */
-export function selectText(letters: HiddenLetter[], from: [number, number], to: [number, number]): { areas: Box[]; text: string; zones: ReturnType<typeof redactionOver> } {
+interface Line { letters: number[]; from: number; to: number; middle: number; size: number } // along the text, and across it
+
+/** The letters under the start and the end of a gesture. Each point keeps to a line, even past its end or in the gap beside it, and does not go to a longer line above nor to another column. */
+function ends(letters: HiddenLetter[], angle: number, from: [number, number], to: [number, number]): [number, number] {
+  const lines = [...Map.groupBy([...letters.keys()].filter((index) => letters[index]!.angle === angle), (index) => letters[index]!.line).values()].map((indexes): Line => {
+    const all = indexes.map((index) => letters[index]!), size = Math.max(...all.map((letter) => letter.size));
+    return { letters: indexes, from: Math.min(...all.map((letter) => letter.from)), to: Math.max(...all.map((letter) => letter.to)), middle: all[0]!.baseline - 0.3 * size, size };
+  });
+  const [start, end] = [from, to].map(([x, y]) => rotate(x, y, -angle)) as [[number, number], [number, number]];
+  const along = (line: { from: number; to: number }, [u]: [number, number]) => Math.max(line.from - u, 0, u - line.to), across = ({ middle, size }: Line, [, v]: [number, number]) => Math.abs(v - middle) - size / 2; // below 0 on the line
+  const isShared = (a: Line, b: Line) => a.from < b.to && b.from < a.to;
+  /** Another column is at this point, or on the way to it. */
+  const isBeyond = (line: Line, at: [number, number]) => lines.some((other) => !isShared(line, other) && across(other, at) < other.size && along(other, at) < along(line, at) && (along(other, at) < other.size || line.to < at[0] === other.to < at[0]));
+  const nearest = (at: [number, number], all = lines) => all.filter((line) => !isBeyond(line, at)).toSorted((a, b) => across(a, at) - across(b, at) || along(a, at) - along(b, at))[0];
+  /** Between two lines, the one of the other end of the gesture. */
+  const settle = (at: [number, number], line: Line, other: Line) => (across(line, at) > 0 && across(other, at) < other.size / 2 && isShared(line, other) && !isBeyond(other, at) ? other : line);
+  const first = settle(start, nearest(start)!, nearest(end)!), beside = nearest(end, lines.filter((line) => isShared(line, first)));
+  const last = settle(end, beside && across(beside, end) < beside.size ? beside : nearest(end)!, first);
+  const letterAt = (line: Line, at: [number, number]) => line.letters.reduce((best, index) => (along(letters[index]!, at) < along(letters[best]!, at) ? index : best));
+  return [letterAt(first, start), letterAt(last, end)];
+}
+
+/** The text from one place to another, as the lines that a marker would cover. `isWide` also takes the letters that are the closest to both places: what is redacted is rather too much than too little. */
+export function selectText(letters: HiddenLetter[], from: [number, number], to: [number, number], isWide = false): { areas: Box[]; text: string; zones: ReturnType<typeof redactionOver> } {
   const nearest = ([x, y]: [number, number]) => letters.reduce((best, { box }, index) => {
     const dx = Math.max(box.x - x, 0, x - box.x - box.w), dy = Math.max(box.y - y, 0, y - box.y - box.h), distance = dx + 4 * dy;
     return distance < best.distance ? { distance, index } : best;
   }, { distance: Infinity, index: -1 });
-  const first = nearest(from), last = nearest(to);
+  const first = nearest(from);
   if (first.index < 0 || first.distance > 60) return { areas: [], text: "", zones: { areas: [], bars: [] } };
-  const chosen = letters.slice(Math.min(first.index, last.index), Math.max(first.index, last.index) + 1), lines = [...Map.groupBy(chosen, ({ line }) => line).values()];
+  const taken = ends(letters, letters[first.index]!.angle, from, to);
+  if (isWide) taken.push(first.index, nearest(to).index);
+  const chosen = letters.slice(Math.min(...taken), Math.max(...taken) + 1), lines = [...Map.groupBy(chosen, ({ line }) => line).values()];
   return { areas: lines.map((line) => around(line.map(({ box }) => box))), text: lines.map((line) => line.map(({ text }) => text).join("")).join(" "), zones: redactionOver(lines) };
 }
 

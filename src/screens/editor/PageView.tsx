@@ -336,7 +336,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
     if (tool === "link") return { object: { kind: "link", areas: [box], url: "https://", page: 0 } };
     if (tool === "redact") return { object: { kind: "redact", areas: [box], term: "" } };
     if (tool === "highlight" || tool === "underline" || tool === "strike" || tool === "redact-text") {
-      const { areas, text, zones } = selectText(editor.letters(page), start, end), h = Math.max(LINE, box.h), all = areas.length ? areas : [tool === "redact-text" ? { ...box, y: box.y + (box.h - h) / 2, h } : box];
+      const { areas, text, zones } = selectText(editor.letters(page), start, end, tool === "redact-text"), h = Math.max(LINE, box.h), all = areas.length ? areas : [tool === "redact-text" ? { ...box, y: box.y + (box.h - h) / 2, h } : box];
       return { text, object: editor.marked(all, text, zones) };
     }
     return { object: { kind: "cover", box, color: "#00000022" } };
