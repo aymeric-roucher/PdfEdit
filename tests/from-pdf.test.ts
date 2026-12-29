@@ -341,7 +341,7 @@ test("the turned titles of a table are in their cells, and turned in Excel", asy
 });
 
 test.each([
-  ["runs in a spreadsheet, and gets a quote mark", "'", ['=HYPERLINK("http://evil.test","x")', "=1+1", " =1+1", "@SUM(1+1)", "+1+cmd|X", "-2+3+cmd|' /C calc'!A0", "-SUM(A1:A9)", "-A1", "+1\n=1+1", "\uff1d1+1"]],
+  ["runs in a spreadsheet, and gets a quote mark", "'", ['=HYPERLINK("http://evil.test","x")', "=1+1", " =1+1", "@SUM(1+1)", "+1+cmd|X", "-2+3+cmd|' /C calc'!A0", "-SUM(A1:A9)", "-A1", "\uff1d1+1"]],
   ["is a number or a sign, and stays", "", ["-12,50", "+1 234.50 €", "-1\u202f234,50\u00a0€", "-$1,234.50", "- 12.00 CHF", "-EUR 12.00", "-", "--", "+/-", "+33 6 12 34 56 78", "+33 (0)6 12 34 56 78", "-5 %", "-3 °C", "-1.2E-05", "01/02/2026", "2026-02-01", "12,50-"]],
 ])("a cell that %s", async (_, before, values) => {
   const read = (bytes: Uint8Array): string[] => readCsv(new TextDecoder().decode(bytes)).map(([cell]) => cell!);
@@ -352,6 +352,13 @@ test.each([
   const texts = shown.flatMap((value, row) => [[44, value], [204, "word"]].map(([x, words]) => `BT /F 9 Tf ${x} ${486 + 20 * (shown.length - row)} Td (${words}) Tj ET`));
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, [...lines, ...texts].join("\n")));
   expect(read((await convert("pdf-to-csv", "cells", pdf.saveToBuffer("").asUint8Array().slice())).files[0]!.bytes)).toEqual(shown.map((value) => before + value));
+});
+
+test.each([
+  ["x;=cmd|'/C calc'!A0", "x;'=cmd|'/C calc'!A0"], ["x,=1+1", "x,'=1+1"], ["x\t=1+1", "x\t'=1+1"], ["+1\n=1+1", "'+1\n'=1+1"], ["12;+1+cmd|X", "12;'+1+cmd|X"], ['x;"=1+1"', "x;'\"=1+1\""],
+  ["1;-2", "1;-2"], ["-12,50 €", "-12,50 €"], ["Paris, +33 6 12 34 56 78", "Paris, +33 6 12 34 56 78"], ["a@b.fr, c@d.fr", "a@b.fr, c@d.fr"], ["a = b; c-d", "a = b; c-d"],
+])("a formula behind another separator gets its own quote mark: %j", (value, expected) => {
+  for (const separator of ["comma", "semicolon"]) expect(readCsv(`sep=${separator === "comma" ? "," : ";"}\n${new TextDecoder().decode(writeCsv([["a", value]], separator))}`)).toEqual([["a", expected]]);
 });
 
 test("a thin outline drawn as a filled ring is an outline, not a dark box", () => {

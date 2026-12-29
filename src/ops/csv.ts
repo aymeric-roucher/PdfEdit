@@ -35,9 +35,10 @@ const isFormula = (cell: string): boolean => /^\s*[=@＝＠＋－]/.test(cell) |
 /** A table as a CSV file. The mark at its start tells Excel how the accents are written. */
 export function writeCsv(rows: string[][], separator: string): Uint8Array<ArrayBuffer> {
   const sign = separator === "semicolon" ? ";" : ",";
-  // The quote mark keeps a formula a text.
+  // The quote mark keeps a formula a text. A spreadsheet of another country cuts the file at another sign, even inside a value: what comes after one is held too.
   const cell = (value: string) => {
-    const safe = isFormula(value) ? `'${value}` : value;
+    const [first, ...others] = value.split(/([;,\t\r\n])/);
+    const safe = [isFormula(value) ? `'${first}` : first, ...others.map((part) => (isFormula(part.replace(/^[\s"]+/, "")) ? `'${part}` : part))].join("");
     return /["\n\r]/.test(safe) || safe.includes(sign) ? `"${safe.replaceAll('"', '""')}"` : safe;
   };
   return new TextEncoder().encode(`\ufeff${rows.map((row) => row.map(cell).join(sign)).join("\r\n")}\r\n`);
