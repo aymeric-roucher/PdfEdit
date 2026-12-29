@@ -3,13 +3,14 @@ import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
 import { forgetLetters } from "./edit-letters";
-import { comparing, coveredBy, originOf, shownAs, shownIn, sourceOf, uncovered, type Shown, type Uncovered } from "./edit-shown";
+import { comparing, coveredBy, drawnBy, originOf, shownAs, shownIn, sourceOf, uncovered, type Shown, type Uncovered } from "./edit-shown";
 import { check, redact, type Redaction } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
 import { boxOf as inkRect } from "./edit-ink";
 import { findOnPage, hiddenOn, lettersOf, plainOf, type Letter, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
 import { boxOf, contains, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Box, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type RedactObject, type StampObject, type TextBlock, type Told } from "./edit-types";
+import { dropUnlisted } from "./leftovers";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
 
 interface PageModel {
@@ -181,6 +182,7 @@ export class EditDocument {
       return [[object.image, model.pictures.get(origin.id)!]];
     })));
     for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images, copied);
+    dropUnlisted(document, new Set(pages.flatMap(({ number, objects }) => Object.keys(objects).flatMap((id) => { const picture = models.get(number)!.pictures.get(id); return picture ? drawnBy(picture) : []; }))));
     fillFields(document, changes.values);
     const showing = this.uncovered(changes.pages, images);
     const zones = pages.flatMap(({ number, objects }) => {

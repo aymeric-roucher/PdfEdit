@@ -42,6 +42,12 @@ const named = (id: string): Source => ({ id, length: 0, bytes: () => new Uint8Ar
 /** A picture of the file. */
 export const sourceOf = (object: mupdf.PDFObject): Source => ({ id: `file ${object.asIndirect()}`, length: object.get("Length").asNumber(), bytes: () => object.readRawStream().asUint8Array().slice() });
 
+/** The number of the object that a picture is drawn from, or nothing when it is written in the page itself. */
+export function drawnBy({ stream, op }: Picture): number[] {
+  const name = stream.ops[op]!.args.at(-1), number = name instanceof Name ? stream.resources.get("XObject", name.value).asIndirect() : 0;
+  return number ? [number] : [];
+}
+
 function sourceIn({ stream, op }: Picture): Source {
   const { args, start, end } = stream.ops[op]!, name = args.at(-1), bytes = stream.bytes.slice(start, end);
   return name instanceof Name ? sourceOf(stream.resources.get("XObject", name.value)) : { id: `inline ${bytes.length} ${start}`, length: bytes.length, bytes: () => bytes };

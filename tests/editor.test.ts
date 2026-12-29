@@ -667,6 +667,13 @@ const LISTINGS: [string, Uint8Array][] = [
   ["a stamp has a drawing that names itself and the list", listing({ 7: FORM(LISTED, "0 0 9 9 re f"), 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R/Annots[15 0 R]>>`, 13: "<</Font<</F1 5 0 R>>/XObject<</X2 7 0 R/X1 6 0 R>>>>", 14: FORM("/Resources<</XObject<</X2 7 0 R>>>>", "/X2 Do"), 15: "<</Type/Annot/Subtype/Stamp/Rect[300 300 400 400]/AP<</N 14 0 R>>>>" })],
   ["the picture is in a drawing that both pages list", listing({ 7: FORM("/Resources<</XObject<</X1 6 0 R>>>>", PLACED), 13: "<</Font<</F1 5 0 R>>/XObject<</X2 7 0 R>>>>", 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>` }, "/X2 Do ")],
 ];
+test.each([...LISTINGS, ["the page has its own list", listing({})] as const])("a picture deleted without a box leaves the file when %s", async (_, bytes) => {
+  const editor = new EditDocument(bytes), [id] = Object.entries(editor.page(0).objects).find(([, object]) => object.kind === "picture")!;
+  const { bytes: saved, after } = await save(editor, { [id]: null });
+  expect(everything(saved)).not.toContain("PIXELS");
+  expect(after.page(0).objects).toMatchObject({ "text:0": { kind: "text" } });
+});
+
 const CROPPED = "q 400 600 60 100 re W n 120 0 0 100 340 600 cm /X1 Do Q ";
 test.each([
   ["on another page", listing({ 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>`, 12: ["", CROPPED] }), 2], ["on the same page", listing({}, PLACED + CROPPED), 1],
