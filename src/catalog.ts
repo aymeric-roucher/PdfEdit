@@ -1,5 +1,5 @@
 import {
-  BadgeCheck, BookOpen, Bookmark, Camera, ClipboardList, Combine, Crop, Eraser, EyeOff, FileInput, FileOutput, FilePlus, GitCompare, Glasses, Hash, Image, Info, Languages, LayoutGrid, Lock, MessageCircle, Palette, PenLine, QrCode, RotateCw, ScanText, Scissors, Shrink, Signature, Stamp, Workflow, Wrench, type LucideIcon,
+  BadgeCheck, BookOpen, Bookmark, Camera, ClipboardList, Combine, Crop, Eraser, EyeOff, FileInput, FileOutput, FilePlus, GitCompare, Glasses, Hash, Headphones, Image, Info, Languages, LayoutGrid, Lock, MessageCircle, Palette, PenLine, QrCode, RotateCw, ScanText, Scissors, Shrink, Signature, Stamp, Workflow, Wrench, type LucideIcon,
 } from "lucide-react";
 import { toolById, TOOLS } from "./tools";
 import type { Tool } from "./types";
@@ -55,7 +55,8 @@ export const CATALOG: Entry[] = [
   entry("Finish", ScanText, "Improve a scan", "Make its text searchable, straighten it, clean it, drop blank pages.", ["ocr-pdf", "deskew-pdf", "clean-scan", "remove-blank-pages", "scanned-look"], "What to do"),
   entry("Finish", Wrench, "Repair PDF", "Recover a PDF that no longer opens.", ["repair-pdf"]),
 
-  entry("Understand", Glasses, "Read", "Read, search and print, or listen.", ["pdf-reader", "pdf-to-speech", "search-pdfs"], "What to do"),
+  entry("Understand", Glasses, "Read", "Read, search and print.", ["pdf-reader", "search-pdfs"], "What to do"),
+  entry("Understand", Headphones, "Read PDF aloud", "Listen to a PDF, at your own speed.", ["pdf-to-speech"]),
   entry("Understand", GitCompare, "Compare", "See what changed between two versions.", ["compare-pdf"]),
   entry("Understand", MessageCircle, "Ask a PDF", "Ask questions, get a summary, a quiz or a mind map.", ["chat-pdf", "summarize-pdf", "quiz-pdf", "mind-map"]),
   entry("Understand", Languages, "Translate and transcribe", "Translate a PDF, find its spelling mistakes, or turn a recording into text.", ["translate-pdf", "spellcheck-pdf", "speech-to-text"], "What to do"),

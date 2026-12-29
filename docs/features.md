@@ -98,7 +98,7 @@ Read on the sites' own pages on 28 December 2026. 105 features over 20 sites, mo
 | Text to outlines | 1 | LightPDF | Text to outlines |
 | Search in many PDFs | 1 | PDF24 | Search in PDFs |
 | Document information | 1 | PDF24 | PDF information |
-| Read aloud | 1 | PDF2Go | Read aloud |
+| Read aloud | 1 | PDF2Go | Read PDF aloud |
 | PDF to one long picture | 1 | LightPDF | PDF to long image |
 | Photo collage | 1 | PDF24 | Photo collage |
 | Links | 0 | Not named on their pages | Edit links |

@@ -8,7 +8,7 @@ import { WORDS } from "../src/words";
 test("every tool belongs to one entry, and there are few entries", () => {
   const ids = CATALOG.flatMap((entry) => entry.tools.map((tool) => tool.id));
   expect(ids.toSorted()).toEqual(TOOLS.map((tool) => tool.id).toSorted());
-  expect(CATALOG.length).toBeLessThanOrEqual(32);
+  expect(CATALOG.length).toBeLessThanOrEqual(33);
 });
 
 /** What people type, and the tool they want: "phrase > tool" when it must be the first, "phrase ~ tool" when it must be among the first three. */
@@ -65,6 +65,7 @@ yellow highlight > annotate-pdf
 website to pdf > webpage-to-pdf
 kindle ~ pdf-to-epub
 listen > pdf-to-speech
+read pdf aloud > pdf-to-speech
 ask questions > chat-pdf
 file is broken > repair-pdf
 wont open > repair-pdf

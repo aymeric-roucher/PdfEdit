@@ -208,7 +208,7 @@ export const TOOLS: Tool[] = [
   { id: "search-pdfs", name: "Search in PDFs", group: "View", accept: PDF, action: "Search", blurb: "Look for words in many PDFs at once.", fields: [{ id: "text", label: "Text to find", kind: "text", default: "" }] },
   { id: "pdf-info", name: "PDF information", group: "View", accept: PDF, action: "Show information", blurb: "See the size, fonts, security and word count of a PDF." },
   { id: "check-pdfa", name: "Check PDF/A", group: "View", accept: PDF, action: "Check", blurb: "Look for what keeps a PDF from being a valid archive." },
-  { id: "pdf-to-speech", name: "Read aloud", group: "View", accept: PDF, max: 1, action: "Read", screen: "speech", blurb: "Listen to a PDF, at your own speed." },
+  { id: "pdf-to-speech", name: "Read PDF aloud", group: "View", accept: PDF, max: 1, action: "Read", screen: "speech", blurb: "Listen to a PDF, at your own speed." },
 
   // Create
   { id: "create-pdf", name: "Create PDF", group: "Create", accept: [], max: 0, action: "Create PDF", screen: "write", blurb: "Write a document and save it as a PDF." },
