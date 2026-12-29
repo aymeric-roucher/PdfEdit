@@ -1,22 +1,32 @@
-import type { Paper } from "../../../engine/html";
+import { marginsOf, type Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { contrast } from "./color";
 import { pictureUrl } from "./dom";
-import { escape, equalColumns, inColumns, lineHeight, PAGE, PAGES, RULE, signs, type Flow, type Running, type Section } from "./flow";
+import { escape, equalColumns, inColumns, lineHeight, onSheet, PAGE, PAGES, PLACED, placed, RULE, signs, type Drawing, type Flow, type Running, type Section } from "./flow";
 
 type Settings = Record<string, number>;
 /** What a group changes, and gives back when it ends. */
-interface State { text: Settings; paragraph: Settings; stops: string[]; into: string; link?: string; skipLetters: number }
+interface State { text: Settings; paragraph: Settings; stops: string[]; into: string; link?: string; skipLetters: number; depth: number }
 interface Cell { css: string[]; right: number; merge?: "start" | "go"; down?: "start" | "go" }
 interface Row { cells: Cell[]; html: string[]; left: number; height: number; heading: boolean; gap: number }
+/** A table being read, inside the cell of the one before it. */
+interface Level { text: string; row: Row; cell: Cell; rows: Row[] }
 
 const PAGES_OF_CHARSET: Record<number, string> = { 128: "shift_jis", 129: "euc-kr", 134: "gbk", 136: "big5", 161: "windows-1253", 162: "windows-1254", 163: "windows-1258", 177: "windows-1255", 178: "windows-1256", 186: "windows-1257", 204: "windows-1251", 222: "windows-874", 238: "windows-1250" };
 const PAGES_OF_CODE: Record<number, string> = { 932: "shift_jis", 936: "gbk", 949: "euc-kr", 950: "big5", 10000: "macintosh", 65001: "utf-8" };
 const SIGNS: Record<string, string> = { emdash: "\u2014", tab: "\t", endash: "–", bullet: "•", lquote: "‘", rquote: "’", ldblquote: "“", rdblquote: "”", emspace: "\u2003", enspace: "\u2002", line: "\n", zwj: "\u200d", zwnj: "\u200c", ltrmark: "\u200e", rtlmark: "\u200f" };
-const SKIPPED = /^(fonttbl|colortbl|stylesheet|info|generator|listtable|listoverridetable|rsidtbl|themedata|colorschememapping|latentstyles|datastore|xmlnstbl|mmathPr|pgptbl|filetbl|revtbl|objdata|objclass|nonshppict|sp|picprop|blipuid|fldrslt_|bkmkend|pntxtb|pntxta|atnid|atnauthor|annotation|atrfstart|atrfend|template|operator|author|title|company|ftnsep|ftnsepc|ftncn|aftnsep|aftnsepc|aftncn|wgrffmtfilter|pnseclvl|xe|tc|passwordhash|userprops|docvar|falt|panose)$/;
+const SKIPPED = /^(fonttbl|colortbl|stylesheet|info|generator|listtable|listoverridetable|rsidtbl|themedata|colorschememapping|latentstyles|datastore|xmlnstbl|mmathPr|pgptbl|filetbl|revtbl|objdata|objclass|nonshppict|sp|picprop|blipuid|fldrslt_|bkmkend|pntxtb|pntxta|atnid|atnauthor|annotation|atrfstart|atrfend|template|operator|author|title|company|ftnsep|ftnsepc|ftncn|aftnsep|aftnsepc|aftncn|wgrffmtfilter|pnseclvl|xe|tc|nonesttables|shprslt|passwordhash|userprops|docvar|falt|panose)$/;
 /** Signs that join or part the letters beside them. */
 const JOINS = /^(zwj|zwnj|ltrmark|rtlmark)$/;
 const twips = (value: number | undefined): number => (value ?? 0) / 20;
+
+const OLD_PICTURE = "A picture in an old Windows format (WMF or EMF) is not shown.";
+const urlOf = (hex: string, png: boolean): string | undefined => {
+  const digits = hex.replace(/[^0-9a-f]/gi, "");
+  return pictureUrl(png ? "x.png" : "x.jpg", Uint8Array.from({ length: digits.length >> 1 }, (_, index) => Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16)));
+};
+/** What is in the line of a paragraph, without the drawings that have their own place. */
+const inLine = (line: string): string => line.replace(/<span data-(placed|page-top).*?<\/span>/g, "");
 
 /** Read an RTF document. */
 export function rtf(file: InputFile): Flow {
@@ -34,15 +44,15 @@ export function rtf(file: InputFile): Flow {
   const usualFont = Number(/\\deff(\d+)/.exec(source)?.[1] ?? 0);
   const outlines = new Map<number, number>([...table("stylesheet").matchAll(/\\s(\d+)\b([^{};]*)/g)].flatMap(([, id, rest]) => { const level = /\\outlinelevel(\d)/.exec(rest!)?.[1]; return level ? [[Number(id), Number(level)] as [number, number]] : []; }));
 
-  const fresh = (): State => ({ text: { f: usualFont, fs: 24 }, paragraph: {}, stops: [], into: "body", skipLetters: 1 });
+  const fresh = (): State => ({ text: { f: usualFont, fs: 24 }, paragraph: {}, stops: [], into: "body", skipLetters: 1, depth: 1 });
   let state = fresh();
   const above: State[] = [];
   let unicodeSkip = 0;
   let units = ""; // the letters given by their codes, not written yet
 
   // Where the text goes: the body, a header, a note...
-  interface Place { html: string; line: string; row?: Row; rows: { row: Row; settings: string }[]; break: boolean; tabs: boolean }
-  const place = (): Place => ({ html: "", line: "", rows: [], break: false, tabs: false });
+  interface Place { html: string; loose: string; line: string; rows: Row[]; break: boolean; tabs: boolean }
+  const place = (): Place => ({ html: "", loose: "", line: "", rows: [], break: false, tabs: false });
   const places = new Map<string, Place>([["body", place()]]);
   const current = (): Place => { let found = places.get(state.into); if (!found) places.set(state.into, (found = place())); return found; };
   const texts = new Map<string, string>(); // the raw text of fields and pictures
@@ -98,20 +108,24 @@ export function rtf(file: InputFile): Flow {
     if (target.break || paragraph.pagebb) css.push("break-before:page");
     if (paragraph.cbpat && colors[paragraph.cbpat]) css.push(`background:${colors[paragraph.cbpat]}`, `color:${contrast(colors[paragraph.cbpat]!)}`);
     for (const [side, name] of [["t", "top"], ["b", "bottom"], ["l", "left"], ["r", "right"]] as const) if (paragraph[`brdr${side}`]) css.push(`border-${name}:${Math.max(0.5, twips(paragraph[`brdr${side}w`] ?? 10))}pt solid ${colors[paragraph[`brdr${side}cf`] ?? 0] ?? "#000"}`);
+    if (target.line.includes(PLACED)) css.push("position:relative");
     const stops = [...state.stops, ...(first < 0 ? [`${left},left,`] : [])].sort((one, other) => Number.parseFloat(one) - Number.parseFloat(other)).join(";");
     const level = paragraph.outlinelevel ?? outlines.get(paragraph.s ?? -1);
     const tag = level !== undefined && level < 6 && state.into === "body" ? `h${level + 1}` : "div";
-    const html = `<${tag} class="p" style="${escape(css.join(";"))}"${target.tabs ? ` data-stops="${stops}|${twips(document.deftab ?? 720)}"` : ""}>${target.line || "<br>"}</${tag}>`;
+    const html = `<${tag} class="p" style="${escape(css.join(";"))}"${target.tabs ? ` data-stops="${stops}|${twips(document.deftab ?? 720)}"` : ""}>${target.line}${/<(img|br)|pdf-tab/.test(inLine(target.line)) || inLine(target.line).replace(/<[^>]*>/g, "") ? "" : "<br>"}</${tag}>`;
     Object.assign(target, { line: "", break: false, tabs: false });
     return html;
   }
   /** Close the table above, when the text goes on without it. */
   function endTable(target: Place): void {
-    if (!target.rows.length) return;
+    if (target.rows.length) target.html += tableOf(target.rows);
+    target.rows = [];
+  }
+  function tableOf(rows: Row[]): string {
     // The edges of all the rows cut the table in columns.
-    const edges = [...new Set(target.rows.flatMap(({ row }) => [row.left, ...row.cells.map(({ right }) => right)]))].sort((one, other) => one - other).filter((edge, index, all) => index === 0 || edge - all[index - 1]! > 2);
+    const edges = [...new Set(rows.flatMap((row) => [row.left, ...row.cells.map(({ right }) => right)]))].sort((one, other) => one - other).filter((edge, index, all) => index === 0 || edge - all[index - 1]! > 2);
     const at = (edge: number): number => edges.findIndex((one) => Math.abs(one - edge) <= 2);
-    const lines = target.rows.map(({ row }, index) => {
+    const lines = rows.map((row, index) => {
       let left = row.left;
       const html = row.cells.map((cell, position) => {
         const from = left;
@@ -120,7 +134,7 @@ export function rtf(file: InputFile): Flow {
         let end = cell.right;
         for (let next = position + 1; row.cells[next]?.merge === "go"; next++) end = row.cells[next]!.right;
         let deep = 1;
-        if (cell.down === "start") while (target.rows[index + deep]?.row.cells.some((other) => other.down === "go" && Math.abs(other.right - cell.right) <= 2)) deep++;
+        if (cell.down === "start") while (rows[index + deep]?.cells.some((other) => other.down === "go" && Math.abs(other.right - cell.right) <= 2)) deep++;
         const across = Math.max(1, at(end) - at(from));
         return `<td colspan="${across}" rowspan="${deep}" style="padding:0 ${twips(row.gap)}pt;${cell.css.join(";")}">${row.html[position] ?? ""}</td>`;
       }).join("");
@@ -129,16 +143,25 @@ export function rtf(file: InputFile): Flow {
     });
     const rest = lines.findIndex(({ heading }) => !heading);
     const [head, body] = rest < 0 ? [[], lines] : [lines.slice(0, rest), lines.slice(rest)];
-    target.html += `<table style="table-layout:fixed;width:${twips(edges.at(-1)! - edges[0]!)}pt;margin-left:${twips(edges[0])}pt"><colgroup>${edges.slice(1).map((edge, index) => `<col style="width:${twips(edge - edges[index]!)}pt">`).join("")}</colgroup>${head.length ? `<thead>${head.map(({ html }) => html).join("")}</thead>` : ""}<tbody>${body.map(({ html }) => html).join("")}</tbody></table>`;
-    target.rows = [];
+    return `<table style="table-layout:fixed;width:${twips(edges.at(-1)! - edges[0]!)}pt;margin-left:${twips(edges[0])}pt"><colgroup>${edges.slice(1).map((edge, index) => `<col style="width:${twips(edge - edges[index]!)}pt">`).join("")}</colgroup>${head.length ? `<thead>${head.map(({ html }) => html).join("")}</thead>` : ""}<tbody>${body.map(({ html }) => html).join("")}</tbody></table>`;
   }
 
-  let cellText = "";
-  let cell: Cell = { css: [], right: 0 };
-  let row: Row = { cells: [], html: [], left: 0, height: 0, heading: false, gap: 108 };
-  let border: { set(css: string): void; width: number; color?: string; kind: string } | undefined;
+  const levels: Level[] = [];
+  const levelAt = (depth: number): Level => {
+    while (levels.length < depth) levels.push({ text: "", row: { cells: [], html: [], left: 0, height: 0, heading: false, gap: 108 }, cell: { css: [], right: 0 }, rows: [] });
+    return levels[depth - 1]!;
+  };
+  /** The cell where the text goes. The tables inside it that are over are put in it. */
+  const inCell = (): Level => {
+    const depth = Math.max(1, state.paragraph.itap ?? 1);
+    const own = levelAt(depth);
+    while (levels.length > depth) { const { rows } = levels.pop()!; if (rows.length) levels.at(-1)!.text += tableOf(rows); }
+    return own;
+  };
+  let border: { set(css: string): void; width: number; color?: string; code: number; kind: string } | undefined;
   const putBorder = (): void => { if (border) border.set(border.kind === "none" ? "" : `${Math.max(0.25, border.width)}pt ${border.kind} ${border.color ?? "#000"}`); };
 
+  const paperOf = (settings: Settings): Paper => ({ width: twips(settings.pgwsxn ?? settings.paperw ?? 12240), height: twips(settings.pghsxn ?? settings.paperh ?? 15840), margin: 0, exact: true, margins: [Math.abs(twips(settings.margtsxn ?? settings.margt ?? 1440)), twips(settings.margrsxn ?? settings.margr ?? 1800), Math.abs(twips(settings.margbsxn ?? settings.margb ?? 1440)), twips(settings.marglsxn ?? settings.margl ?? 1800)] });
   function endSection(): void {
     const target = places.get("body")!;
     const saved = state.into;
@@ -147,10 +170,10 @@ export function rtf(file: InputFile): Flow {
     endTable(target);
     state.into = saved;
     const settings = { ...document, ...section };
-    const paper: Paper = { width: twips(settings.pgwsxn ?? settings.paperw ?? 12240), height: twips(settings.pghsxn ?? settings.paperh ?? 15840), margin: 0, exact: true, margins: [Math.abs(twips(settings.margtsxn ?? settings.margt ?? 1440)), twips(settings.margrsxn ?? settings.margr ?? 1800), Math.abs(twips(settings.margbsxn ?? settings.margb ?? 1440)), twips(settings.marglsxn ?? settings.margl ?? 1800)] };
+    const paper = paperOf(settings);
     const running = (kind: string): Running => Object.fromEntries((["default", "first", "even"] as const).flatMap((which) => {
       const found = places.get(kind + { default: "", first: "f", even: "l" }[which]) ?? (which === "default" ? places.get(`${kind}r`) : undefined);
-      return found?.html ? [[which, { html: found.html, loose: "" }]] : [];
+      return found?.html || found?.loose ? [[which, { html: found.html, loose: found.loose }]] : [];
     }));
     const count = settings.cols ?? 1;
     const inner = paper.width - paper.margins![1] - paper.margins![3];
@@ -166,19 +189,21 @@ export function rtf(file: InputFile): Flow {
   function word(name: string, value: number | undefined): void {
     const on = value ?? 1;
     const { text, paragraph } = state;
+    const level = levelAt(state.depth);
+    const { row, cell } = level;
     if (JOINS.test(name)) { units += SIGNS[name]; return; }
     if (name in SIGNS) { write(SIGNS[name]!); return; }
     switch (name) {
       case "par": {
         const target = current();
-        if (paragraph.intbl) { cellText += endParagraph(); break; }
+        if (paragraph.intbl) { inCell().text += endParagraph(); break; }
         endTable(target);
         target.html += endParagraph();
         break;
       }
-      case "cell": case "nestcell": cellText += endParagraph(); if (name === "cell") { row.html.push(cellText); cellText = ""; } break;
-      case "row": current().rows.push({ row: { ...row, cells: row.cells, html: row.html }, settings: "" }); row = { ...row, html: [] }; break;
-      case "trowd": row = { cells: [], html: row.html, left: 0, height: 0, heading: false, gap: 108 }; cell = { css: [], right: 0 }; border = undefined; break;
+      case "cell": case "nestcell": { const own = inCell(); own.row.html.push(own.text + endParagraph()); own.text = ""; break; }
+      case "row": case "nestrow": (name === "row" ? current().rows : level.rows).push(row); level.row = { ...row, html: [] }; break;
+      case "trowd": level.row = { cells: [], html: row.html, left: 0, height: 0, heading: false, gap: 108 }; level.cell = { css: [], right: 0 }; border = undefined; break;
       case "trleft": row.left = on; break;
       case "trgaph": row.gap = on; break;
       case "trrh": row.height = on; break;
@@ -192,14 +217,14 @@ export function rtf(file: InputFile): Flow {
       case "clvertalb": cell.css.push("vertical-align:bottom"); break;
       case "clbrdrt": case "clbrdrb": case "clbrdrl": case "clbrdrr": {
         const [side, owner] = [{ t: "top", b: "bottom", l: "left", r: "right" }[name.at(-1)!]!, cell];
-        border = { width: 0.5, kind: "none", set: (css) => { owner.css = owner.css.filter((rule) => !rule.startsWith(`border-${side}`)); if (css) owner.css.push(`border-${side}:${css}`); } };
+        border = { width: 0.5, code: 0, kind: "none", set: (css) => { owner.css = owner.css.filter((rule) => !rule.startsWith(`border-${side}`)); if (css) owner.css.push(`border-${side}:${css}`); } };
         break;
       }
-      case "brdrt": case "brdrb": case "brdrl": case "brdrr": { const own = paragraph; border = { width: 0.5, kind: "none", set: (css) => { if (css) { own[name] = 1; own[`${name}w`] = border!.width * 20; } } }; break; }
+      case "brdrt": case "brdrb": case "brdrl": case "brdrr": { const own = paragraph; border = { width: 0.5, code: 0, kind: "none", set: (css) => { if (css) { own[name] = 1; own[`${name}w`] = border!.width * 20; own[`${name}cf`] = border!.code; } } }; break; }
       case "brdrs": case "brdrdot": case "brdrdash": case "brdrdb": case "brdrth": case "brdrhair": if (border) { border.kind = name === "brdrdot" ? "dotted" : name === "brdrdash" ? "dashed" : name === "brdrdb" ? "double" : "solid"; putBorder(); } break;
       case "brdrw": if (border) { border.width = twips(on); putBorder(); } break;
-      case "brdrcf": if (border) { border.color = colors[on]; putBorder(); } break;
-      case "cellx": cell.right = on; row.cells.push(cell); cell = { css: [], right: 0 }; border = undefined; break;
+      case "brdrcf": if (border) { border.color = colors[on]; border.code = on; putBorder(); } break;
+      case "cellx": cell.right = on; row.cells.push(cell); level.cell = { css: [], right: 0 }; border = undefined; break;
       case "pard": state.paragraph = {}; state.stops = []; border = undefined; break;
       case "plain": state.text = { f: usualFont, fs: 24 }; break;
       case "sectd": section = {}; break;
@@ -223,12 +248,45 @@ export function rtf(file: InputFile): Flow {
       case "jpegblip": picture.kind = 2; break;
       case "picw": case "pich": case "picwgoal": case "pichgoal": case "picscalex": case "picscaley": picture[name] = on; break;
       default:
-        if (/^(fi|li|ri|lin|rin|sb|sa|sl|slmult|keep|keepn|pagebb|intbl|rtlpar|cbpat|outlinelevel|s)$/.test(name)) paragraph[name] = on;
+        if (/^(fi|li|ri|lin|rin|sb|sa|sl|slmult|keep|keepn|pagebb|intbl|itap|rtlpar|cbpat|outlinelevel|s)$/.test(name)) paragraph[name] = on;
         else if (name === "ltrpar") paragraph.rtlpar = 0;
         else if (/^(f|fs|b|i|ul|strike|striked|cf|cb|highlight|chcbpat|super|sub|caps|scaps|v|deleted|revised|expndtw)$/.test(name)) text[name] = on;
         else if (/^(pgwsxn|pghsxn|marg[lrtb]sxn|headery|footery|titlepg|cols|colsx|sbknone|pgnrestart|pgnstarts)$/.test(name)) section[name] = on;
         else if (/^(paperw|paperh|marg[lrtb]|deftab)$/.test(name)) document[name] = on;
     }
+  }
+
+  /** A drawing that has its own place. Its text, if any, is read with the rest. */
+  function shape(start: number): void {
+    const group = groupAt(start);
+    const property = (name: string): string | undefined => { const at = group.indexOf(`{\\sn ${name}}`); return at < 0 ? undefined : group.slice(group.indexOf("{\\sv", at) + 5, group.indexOf("}", group.indexOf("{\\sv", at))).trim(); };
+    const side = (name: string): number => twips(Number(new RegExp(`\\\\shp${name}(-?\\d+)`).exec(group)?.[1]));
+    const [left, top, right, bottom] = [side("left"), side("top"), side("right"), side("bottom")];
+    const kind = Number(property("shapeType"));
+    const from = group.indexOf("{\\pict", group.indexOf("{\\sn pib}"));
+    const bytes = group.includes("{\\sn pib}") && from >= 0 ? groupAt(start + from).slice(0, -1) : "";
+    // The digits of the picture are after its last word or group.
+    const hex = bytes.slice(bytes.lastIndexOf("}") + 1).replace(/^(\{?\\[a-z]+(-?\d+)? ?|\s)*/, "");
+    let html = "";
+    if (!/\\shpleft/.test(group)) notes.add("Some drawn shapes are not shown."); // it is in a group, that places it in its own way
+    else if (/\\(png|jpeg)blip/.test(bytes) && hex && !/[^0-9a-f\s]/i.test(hex)) html = `<img src="${urlOf(hex, bytes.includes("\\pngblip"))}" style="display:block;width:100%;height:100%">`;
+    else if (bytes) notes.add(OLD_PICTURE);
+    else if (kind === 1 && !group.includes("\\shptxt")) {
+      const ink = (name: string, usual: number): string => { const value = Number(property(name) ?? usual); return `rgb(${value & 255},${(value >> 8) & 255},${(value >> 16) & 255})`; };
+      const line = property("fLine") === "0" ? "" : `border:${Number(property("lineWidth") ?? 9525) / 12700}pt solid ${ink("lineColor", 0)};`;
+      html = `<div style="box-sizing:border-box;width:100%;height:100%;${line}${property("fFilled") === "0" ? "" : `background:${ink("fillColor", 0xffffff)}`}"></div>`;
+    } else if (!group.includes("\\shptxt")) notes.add("Some drawn shapes are not shown.");
+    if (!html) return;
+    const paper = paperOf({ ...document, ...section });
+    const [topMargin, rightMargin, , leftMargin] = marginsOf(paper);
+    // Newer programs tell where the place is counted from in a property, and ask to ignore the old word for it.
+    const [across, down] = [property("posrelh") ?? (/\\shpbxpage/.test(group) ? "1" : "2"), property("posrelv") ?? (/\\shpbypage/.test(group) ? "1" : /\\shpbymargin/.test(group) ? "0" : "2")];
+    const wrap = Number(/\\shpwr(\d)/.exec(group)?.[1]);
+    const drawing: Drawing = {
+      html, x: across === "1" ? left - leftMargin : left, y: down === "1" ? top - topMargin : top, width: right - left, height: bottom - top, inner: paper.width - leftMargin - rightMargin, onPage: down === "0" || down === "1",
+      wrap: wrap === 1 ? "above" : wrap === 2 || wrap === 4 ? "around" : "none", behind: /\\shpfblwtxt1/.test(group), order: Number(/\\shpz(\d+)/.exec(group)?.[1] ?? 0),
+    };
+    if (drawing.onPage && /^(header|footer)/.test(state.into)) current().loose += onSheet(drawing, paper); else current().line += placed(drawing);
   }
 
   function endGroup(): void {
@@ -247,14 +305,13 @@ export function rtf(file: InputFile): Flow {
         return;
       }
       if (into.startsWith("pict")) {
-        const hex = (texts.get(into) ?? "").replace(/[^0-9a-f]/gi, "");
+        const hex = texts.get(into) ?? "";
         texts.delete(into);
         state = parent;
-        const bytes = Uint8Array.from({ length: hex.length >> 1 }, (_, index) => Number.parseInt(hex.slice(index * 2, index * 2 + 2), 16));
-        const url = picture.kind ? pictureUrl(picture.kind === 1 ? "x.png" : "x.jpg", bytes) : undefined;
+        const url = picture.kind && urlOf(hex, picture.kind === 1);
         const [width, height] = [twips((picture.picwgoal ?? (picture.picw ?? 0) * 15) * ((picture.picscalex ?? 100) / 100)), twips((picture.pichgoal ?? (picture.pich ?? 0) * 15) * ((picture.picscaley ?? 100) / 100))];
         if (url) current().line += `<img src="${url}" style="${width && height ? `width:${width}pt;height:${height}pt` : "max-width:100%"}">`;
-        else if (hex) notes.add("A picture in an old Windows format (WMF or EMF) is not shown.");
+        else if (hex) notes.add(OLD_PICTURE);
         return;
       }
       if (into.startsWith("bookmark")) { const name = texts.get(into) ?? ""; texts.delete(into); state = parent; current().line += `<span id="${escape(name.trim())}"></span>`; return; }
@@ -305,6 +362,8 @@ export function rtf(file: InputFile): Flow {
       if (kind && SKIPPED.test(kind)) { token.lastIndex = match.index + groupAt(match.index).length; state = above.pop()!; }
       else if (kind === "fldinst") state.into = `instr${above.length}`;
       else if (kind === "fldrslt" && state.paragraph.filled) { token.lastIndex = match.index + groupAt(match.index).length; state = above.pop()!; delete state.paragraph.filled; }
+      else if (kind === "shp") shape(match.index);
+      else if (kind === "nesttableprops") state.depth = Math.max(1, state.paragraph.itap ?? 1);
       else if (kind === "pict") { state.into = `pict${above.length}`; picture = {}; }
       else if (kind === "bkmkstart") state.into = `bookmark${above.length}`;
       else if (kind === "footnote") { state.into = `note${above.length}`; state.paragraph = {}; }

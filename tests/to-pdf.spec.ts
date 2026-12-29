@@ -113,6 +113,25 @@ function sided(shown: boolean): Uint8Array {
   parts["word/document.xml"] = strToU8(strFromU8(parts["word/document.xml"]!).replace("<w:body>", '<w:background w:color="FF0000"/><w:body>'));
   return zipSync(parts);
 }
+/** A picture placed from the edges of the page, before the second of two short lines. */
+const placed = `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text">
+  <office:automatic-styles><style:page-layout style:name="P"><style:page-layout-properties fo:page-width="300pt" fo:page-height="200pt" fo:margin="50pt"/></style:page-layout>
+    <style:style style:name="I" style:family="paragraph"><style:paragraph-properties fo:margin-left="30pt"/></style:style>
+    ${["run-through", "parallel"].map((wrap) => `<style:style style:name="${wrap}" style:family="graphic"><style:graphic-properties style:wrap="${wrap}" style:run-through="background" style:horizontal-pos="from-left" style:horizontal-rel="page" style:vertical-pos="from-top" style:vertical-rel="page"/></style:style>`).join("")}</office:automatic-styles>
+  <office:master-styles><style:master-page style:name="Standard" style:page-layout-name="P"/></office:master-styles>
+  <office:body><office:text><text:p>One</text:p><text:p text:style-name="I">${[["run-through", 10, 150], ["parallel", 200, 60]].map(([style, x, y]) => `<draw:frame draw:style-name="${style}" text:anchor-type="char" svg:x="${x}pt" svg:y="${y}pt" svg:width="40pt" svg:height="40pt"><draw:image><office:binary-data>${PIXEL}</office:binary-data></draw:image></draw:frame>`).join("")}Two</text:p></office:text></office:body></office:document>`;
+/** Small letters in paragraphs whose own letters are large, on lines of 20 points, then on lines of at least 50 points. */
+const high = placed.replace(/<style:style.*<\/style:style>/s, ["fo:line-height=\"20pt\"", "style:line-height-at-least=\"50pt\""].map((line, at) => `<style:style style:name="H${at}" style:family="paragraph"><style:paragraph-properties ${line}/><style:text-properties fo:font-size="40pt"/></style:style>`).join("") + '<style:style style:name="S" style:family="text"><style:text-properties fo:font-size="8pt"/></style:style>')
+  .replace(/<office:text>.*<\/office:text>/s, `<office:text>${[0, 0, 0, 0, 0, 1, 1, 1].map((at) => `<text:p text:style-name="H${at}"><text:span text:style-name="S">line${at}</text:span></text:p>`).join("")}</office:text>`);
+/** A picture and a blue rectangle at their places on the page, and a table inside the cell of another one. */
+const shapedText = ((): string => {
+  const shape = (left: number, top: number, rest: string): string => `{\\shp{\\*\\shpinst\\shpleft${left}\\shptop${top}\\shpright${left + 800}\\shpbottom${top + 800}\\shpbxpage\\shpbypage\\shpwr3\\shpfblwtxt1${rest}}}`;
+  const property = (name: string, value: string | number): string => `{\\sp{\\sn ${name}}{\\sv ${value}}}`;
+  const drawn = shape(200, 3000, property("shapeType", 75) + property("pib", `{\\pict\\pngblip\\picwgoal800\\pichgoal800 ${Buffer.from(PIXEL, "base64").toString("hex")}}`)) + shape(5000, 3000, property("shapeType", 1) + property("fillColor", 0xff0000) + property("fLine", 0));
+  const inner = (texts: string[]): string => `${texts.map((text) => `\\pard\\intbl\\itap2 ${text}\\nestcell{\\nonesttables\\par}`).join("")}{\\*\\nesttableprops\\trowd\\trgaph0\\cellx1000\\cellx2000\\nestrow}{\\nonesttables\\par}`;
+  const outer = "\\trowd\\trgaph0\\cellx2000\\cellx4000";
+  return `{\\rtf1\\paperw6000\\paperh4000\\margl1000\\margr1000\\margt1000\\margb400\\fs20{\\colortbl;\\red255\\green0\\blue0;} ${drawn}\\brdrb\\brdrs\\brdrw80\\brdrcf1 Text\\par\\pard ${outer}${inner(["Mon", "Tue"])}${inner(["Wed", "Thu"])}\\pard\\intbl Below\\cell Beside\\cell${outer}\\row\\pard End\\par}`;
+})();
 async function spoken(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
@@ -217,6 +236,9 @@ const cases: Case[] = [
   { tool: "word-to-pdf", name: "space.docx", content: word('<w:p><w:pPr><w:spacing w:before="2000000000"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>'), pages: [], refused: /would make about [\d,]+ pages/ },
   { tool: "word-to-pdf", name: "sided.docx", content: sided(true), pages: [/^(wide ){12}end Thin( many words){12}$/, /^Next flowing .*last$/], colors: [[[1, 1], "f00"], [[398, 198], "f00"]], lefts: { wide: 20, Thin: 310 }, within: 381 },
   { tool: "word-to-pdf", name: "plain.docx", content: sided(false), pages: [/^wide/, /^Next/], colors: [[[1, 1], "fff"]] },
+  { tool: "odt-to-pdf", name: "placed.fodt", content: placed, pages: [/^One Two$/], colors: [[[12, 152], "f88"], [[48, 188], "f88"], [[202, 80], "f88"], [[62, 190], "fff"]], lefts: { One: 50, Two: 80 } },
+  { tool: "odt-to-pdf", name: "high.fodt", content: high, pages: [/^(line0 ?){5}$/, /^line1 line1$/, /^line1$/] },
+  { tool: "rtf-to-pdf", name: "shapes.rtf", content: shapedText, pages: [/^Text Mon Tue Wed Thu Below Beside End$/], colors: [[[12, 152], "f88"], [[48, 188], "f88"], [[252, 152], "00f"], [[288, 188], "00f"], [[150, 63], "f00"]], lefts: { Mon: 50, Tue: 100, Wed: 50, Thu: 100, Below: 50, Beside: 150, End: 50 } },
   { tool: "word-to-pdf", name: "columns.docx", content: word('<w:p><w:r><w:rPr><w:sz w:val="2000000000"/></w:rPr><w:t>A</w:t></w:r></w:p><w:sectPr><w:cols w:num="2000000000"/></w:sectPr>'), pages: [/^A$/] },
   { tool: "zip-to-pdf", name: "names.zip", content: zipSync({ "a.txt": strToU8("A"), "b\u202efdp.exe": strToU8("?"), [`${"n".repeat(400)}.bar`]: strToU8("?") }), pages: [/^A/], note: /here: bfdp\.exe, n{26}…n{10}\.bar\.$/ },
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },

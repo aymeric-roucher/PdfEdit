@@ -1,10 +1,10 @@
-import { layOut, type Paper, type Scene } from "../../../engine/html";
+import { layOut, marginsOf, type Paper, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { contrast } from "./color";
 import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from "./dom";
 import { MOST_CELLS, tooMany } from "../../xls-to-xlsx";
 import type { Look as CellLook, Looks } from "./sheets";
-import { equalColumns, escape, inColumns, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
+import { equalColumns, escape, onSheet, PLACED, placed, type Drawing, inColumns, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
 
 type Look = Record<string, Record<string, string>>; // the settings of a style by kind: text, paragraph, graphic...
 
@@ -95,7 +95,8 @@ class Reader {
     const lines = [text["text-underline-style"] && text["text-underline-style"] !== "none" && "underline", ((text["text-line-through-style"] && text["text-line-through-style"] !== "none") || (text["text-line-through-type"] && text["text-line-through-type"] !== "none")) && "line-through"].filter(Boolean);
     if (lines.length) css.push(`text-decoration:${lines.join(" ")}`);
     const [place, part] = (text["text-position"] ?? "").split(" ");
-    if (place && place !== "0%") css.push(`vertical-align:${place === "super" ? "33%" : place === "sub" ? "-14%" : place}`, `font-size:${part ?? "58%"}`, "line-height:0");
+    // The place is a part of the size of the letters beside, and the CSS counts it in these smaller letters.
+    if (place && place !== "0%") css.push(`vertical-align:${(place === "super" ? 33 : place === "sub" ? -14 : number(place)) / number(part ?? "58%")}em`, `font-size:${part ?? "58%"}`, "line-height:0");
     if (text["text-transform"]) css.push(`text-transform:${text["text-transform"]}`);
     if (text["font-variant"] === "small-caps") css.push("text-transform:uppercase", "font-size:80%");
     if (text["letter-spacing"] && text["letter-spacing"] !== "normal") css.push(`letter-spacing:${length(text["letter-spacing"])}pt`);
@@ -139,7 +140,7 @@ class Reader {
           const end = attr(child, "note-class") === "endnote";
           const id = `n${++this.noteCount}`;
           const label = escape(kid(child, "note-citation")?.textContent ?? "");
-          html += `<span style="font-size:58%;vertical-align:33%;line-height:0"${end ? "" : ` data-call="${id}"`}>${label}</span>`;
+          html += `<span style="font-size:58%;vertical-align:.57em;line-height:0"${end ? "" : ` data-call="${id}"`}>${label}</span>`;
           const text = this.blocks([...(kid(child, "note-body")?.children ?? [])], 0).replace(/(<(?:div|h\d)[^>]*>)/, `$1${label} `);
           if (end) this.endnotes.push(text); else this.footnotes.push(`<div data-note="${id}" style="display:flow-root;clear:both;padding-top:2pt">${this.footnotes.length > this.ruled ? "" : RULE}${text}</div>`);
           break;
@@ -153,8 +154,10 @@ class Reader {
     return html;
   }
 
-  private inner = 400; // the width of the text, in points
-  setWidth(width: number): void { this.inner = width; }
+  private paper: Paper = { width: 400, height: 400, margin: 0 };
+  private get inner(): number { const [, right, , left] = marginsOf(this.paper); return this.paper.width - right - left; } // the width of the text, in points
+  setPaper(paper: Paper): void { this.paper = paper; }
+  loose: string[] = []; // the drawings of a header or a footer that have their place on the sheet
 
   /** A picture or box in the line, or beside the text. */
   private anchored(frame: Element): string {
@@ -164,13 +167,22 @@ class Reader {
     const kind = attr(frame, "anchor-type") ?? "paragraph";
     const box = `position:relative;width:${width}pt;height:${height}pt;text-indent:0;text-align:left;break-inside:avoid`;
     if (kind === "as-char") return `<span style="display:inline-block;vertical-align:baseline;${box}">${html}</span>`;
-    const side = graphic["horizontal-pos"];
-    const left = side === "center" ? (this.inner - width) / 2 : side === "right" ? this.inner - width : x;
-    const wrap = graphic.wrap ?? "none";
-    if (wrap === "run-through") return `<span style="position:absolute;left:${left}pt;top:${y}pt;${box.replace("position:relative;", "")}">${html}</span>`;
-    if (wrap === "none") return `<span style="display:block;${box};margin:${y}pt 0 4pt ${left}pt">${html}</span>`;
-    const right = side === "right" || left + width / 2 > this.inner / 2;
-    return `<span style="float:${right ? "right" : "left"};${box};margin:${side === "from-left" || y ? y : 0}pt ${right ? Math.max(0, this.inner - left - width) : 6}pt 4pt ${right ? 6 : left}pt">${html}</span>`;
+    const [top, end, bottom, start] = marginsOf(this.paper);
+    const [relX, relY] = ["horizontal-rel", "vertical-rel"].map((name) => graphic[name] ?? (kind === "page" ? "page" : "paragraph"));
+    // The part of the page that the place is told from: where it starts, from the margin, and its size.
+    const [fromX, wide] = relX === "page" ? [-start, this.paper.width] : relX === "page-start-margin" ? [-start, start] : relX === "page-end-margin" ? [this.inner, end] : [0, this.inner];
+    const [fromY, high] = relY === "page" ? [-top, this.paper.height] : [0, this.paper.height - top - bottom];
+    const onPage = relY === "page" || relY === "page-content";
+    const [across, down] = [graphic["horizontal-pos"], graphic["vertical-pos"]];
+    const drawing: Drawing = {
+      html, width, height, inner: this.inner, onPage, behind: graphic["run-through"] === "background", order: number(attr(frame, "z-index")),
+      x: fromX + (across === "center" ? (wide - width) / 2 : across === "right" ? wide - width : across === "left" ? 0 : x),
+      y: fromY + (onPage && down === "middle" ? (high - height) / 2 : onPage && down === "bottom" ? high - height : onPage && down === "top" ? 0 : y),
+      wrap: graphic.wrap === "run-through" ? "none" : (graphic.wrap ?? "none") === "none" ? "above" : "around",
+    };
+    if (!onPage || !this.inMaster) return placed(drawing);
+    this.loose.push(onSheet(drawing, this.paper));
+    return "";
   }
 
   paragraph(element: Element, extra: { css?: string; prefix?: string; stop?: number; ownMargin?: boolean; family?: string; base?: Record<string, string>; page?: string } = {}): string {
@@ -189,6 +201,7 @@ class Reader {
     css.push(this.backCss(own["background-color"]), this.textCss(text).replace(/(vertical-align|line-height|text-decoration|background):[^;]*;?/g, ""));
     const high = own["line-height"];
     if (high?.endsWith("%")) css.push(`line-height:${lineHeight(number(high) / 100, this.font(text))}`); else if (high && high !== "normal") css.push(`line-height:${length(high)}pt`);
+    const least = length(own["line-height-at-least"]);
     css.push(this.boxCss(own));
     if (own["break-before"] === "page" && !this.inTable) css.push("break-before:page");
     if (own["break-after"] === "page" && !this.inTable) css.push("break-after:page");
@@ -197,7 +210,12 @@ class Reader {
     if (extra.css) css.push(extra.css);
     const underlined = /text-decoration:[^;]*/.exec(this.textCss(text))?.[0];
     let html = this.inline(element, extra.page);
-    if (html.includes("position:absolute")) css.push("position:relative");
+    // Lines are as high as the letters they have, not as those of the paragraph, when none are in it.
+    const size = /<span style="[^"]*font-size:([\d.]+)pt/.exec(html)?.[1];
+    const bare = [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim());
+    if (size && !bare) css.push(`font-size:${size}pt`);
+    if (least > 1.2 * (size && !bare ? Number(size) : length(text["font-size"] ?? "12pt"))) css.push(`line-height:${least}pt`);
+    if (html.includes(PLACED)) css.push("position:relative");
     if (underlined) html = `<span style="${underlined}">${html}</span>`;
     let stops = "";
     if (html.includes("pdf-tab") || extra.prefix?.includes("pdf-tab")) {
@@ -441,16 +459,17 @@ export function odt(file: InputFile): Flow {
     const side = (which: string): number => length(own[`margin-${which}`] ?? own.margin ?? "2cm") + length(own[`padding-${which}`] ?? own.padding);
     const paper: Paper = { width: length(own["page-width"] ?? "21cm"), height: length(own["page-height"] ?? "29.7cm"), margin: 0, exact: true, margins: [side("top"), side("right"), side("bottom"), side("left")] };
     const inner = paper.width - paper.margins![1] - paper.margins![3];
-    reader.setWidth(inner);
+    reader.setPaper(paper);
     const running = (kind: "header" | "footer"): Running => {
       const settings = attributes(kid(layout, `${kind}-style`, "header-footer-properties"));
       const gap = length(settings[kind === "header" ? "margin-bottom" : "margin-top"]);
       const write = (holder: Element | undefined): { html: string; loose: string } | undefined => {
         if (!holder || attr(holder, "display") === "false") return undefined;
         reader.inMaster = true;
+        reader.loose = [];
         const html = reader.blocks(kids(holder), 0);
         reader.inMaster = false;
-        return { html: `<div style="padding-${kind === "header" ? "bottom" : "top"}:${gap}pt;min-height:${Math.max(0, length(settings["min-height"] ?? settings.height) - gap)}pt">${html}</div>`, loose: "" };
+        return { html: `<div style="padding-${kind === "header" ? "bottom" : "top"}:${gap}pt;min-height:${Math.max(0, length(settings["min-height"] ?? settings.height) - gap)}pt">${html}</div>`, loose: reader.loose.join("") };
       };
       const [usual, even, special] = [write(kid(next ?? master, kind)), write(kid(next ?? master, `${kind}-left`)), next ? write(kid(master, kind)) : write(kid(master, `${kind}-first`))];
       return { ...(usual && { default: usual }), ...(even && { even }), ...(special && { first: special }) };

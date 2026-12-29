@@ -123,6 +123,22 @@ export function numbered(number: number, format = "decimal"): string {
 /** The height of lines that are `times` as high as the font asks. */
 export const lineHeight = (times: number, font: string): string => (Math.abs(times - 1) < 0.01 ? "normal" : (times * FAMILIES[familyOf(font)].line).toFixed(3));
 
+/** A drawing that is not in the line. `x` is from the left margin, and `y` from the top margin of the page or from its paragraph. `inner` is the width of the text. */
+export interface Drawing { html: string; x: number; y: number; width: number; height: number; inner: number; onPage: boolean; wrap: "none" | "above" | "around"; behind: boolean; order: number }
+export const PLACED = '<span data-placed'; // a paragraph that holds one is the origin of its place
+
+/** Put a drawing under or over the text, above it or beside it. */
+export function placed({ html, x, y, width, height, inner, onPage, wrap, behind, order }: Drawing): string {
+  const size = `width:${width}pt;height:${height}pt;text-indent:0;text-align:left;break-inside:avoid`;
+  if (wrap === "none") return `${onPage ? `<span data-page-top="${y}" data-behind="${behind}" data-order="${order}"` : PLACED} style="display:block;position:absolute;left:${x}pt;top:${onPage ? 0 : y}pt;${size}">${html}</span>`;
+  const above = onPage ? 0 : y;
+  if (wrap === "above") return `<span style="display:block;position:relative;${size};margin:${above}pt 0 4pt ${x}pt">${html}</span>`;
+  const right = x + width / 2 > inner / 2;
+  return `<span style="float:${right ? "right" : "left"};position:relative;${size};margin:${above}pt ${right ? Math.max(0, inner - x - width) : 6}pt 4pt ${right ? 6 : x}pt">${html}</span>`;
+}
+/** The same in a header or a footer, at its place on the sheet. */
+export const onSheet = ({ html, x, y, width, height }: Drawing, paper: Paper): string => `<div style="position:absolute;left:${x + marginsOf(paper)[3]}pt;top:${y + marginsOf(paper)[0]}pt;width:${width}pt;height:${height}pt">${html}</div>`;
+
 /** A column of text: its place from the left margin and its width, in points. */
 export interface Column { left: number; width: number }
 
