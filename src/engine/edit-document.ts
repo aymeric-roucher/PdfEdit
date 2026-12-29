@@ -3,12 +3,12 @@ import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
 import { forgetLetters } from "./edit-letters";
-import { shownOf } from "./edit-follow";
+import { comparing, coveredBy, shownAs, shownIn, sourceOf, uncovered, type Shown, type Uncovered } from "./edit-shown";
 import { check, redact, type Redaction } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
 import { findOnPage, hiddenOn, plainOf, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
-import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type StampObject, type TextBlock, type Told } from "./edit-types";
+import { boxOf, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type RedactObject, type StampObject, type TextBlock, type Told } from "./edit-types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
 
 interface PageModel {
@@ -174,14 +174,38 @@ export class EditDocument {
     await saved.add(this.fonts, drawn);
     for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images);
     fillFields(document, changes.values);
-    const isMoved = pages.some(({ objects }) => Object.values(objects).some((object) => object && !["text", "field", "redact"].includes(object.kind)));
+    const showing = this.uncovered(changes.pages, images);
     const zones = pages.flatMap(({ number, objects }) => {
       const isShifted = Object.entries(objects).some(([id, object]) => [object, models.get(number)!.objects[id]].some((one) => one?.kind === "text" || one?.kind === "field"));
-      return Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object, isShifted, showing: isMoved ? shownOf(object, number, changes.pages) : [] }] : []));
+      return Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object, isShifted, showing: showing.get(object) ?? [] }] : []));
     });
     const same = JSON.stringify(changes), redaction = redact(document, zones, chosen, (this.looked?.changes === same && this.looked.redaction) || undefined);
     this.looked = { changes: same, redaction };
     return { document, redaction, zones };
+  }
+
+  /** For each zone, the pictures and drawings whose hidden part shows somewhere in the file with its changes. */
+  private uncovered(pages: Changes["pages"], images: Record<string, Uint8Array>): Map<RedactObject, Uncovered[]> {
+    const zones = Object.entries(pages).flatMap(([page, objects]) => Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: Number(page), object }] : [])));
+    if (!zones.length) return new Map();
+    const shown = (page: number, id: string, object: EditorObject) => shownAs(page, id, object, (from, own) => this.model(from).pictures.get(own)!, images);
+    const changed = new Map(Object.keys(pages).map(Number).map((page) => { // each page is read once
+      const objects: Objects = Object.fromEntries(Object.entries({ ...this.model(page).objects, ...pages[page] }).filter((entry): entry is [string, EditorObject] => entry[1] !== null));
+      return [page, { objects, shown: Object.entries(objects).flatMap(([id, object]) => shown(page, id, object)) }];
+    }));
+    const hidden = zones.map(({ page, object: zone }) => ({ zone, parts: [...zone.pictures, ...coveredBy(page, changed.get(page)!.objects, zone.areas)].flatMap(({ page: from, id, object, areas }) => shown(from, id, object).map((one) => ({ shown: one, areas }))) }));
+    const wanted = [...new Map(hidden.flatMap(({ parts }) => parts.map(({ shown: { source } }) => [source.id, source] as const))).values()], isSame = comparing();
+    if (!wanted.length) return new Map();
+    const black = new Map([...Map.groupBy(zones, ({ page }) => page)].map(([page, group]) => [page, group.flatMap(({ object }) => object.areas)]));
+    const isWanted = (image: mupdf.PDFObject): boolean => { const source = sourceOf(image); return wanted.some((one) => isSame(source, one)); }, isInline = wanted.some(({ id }) => id.startsWith("inline"));
+    const all = this.sizes.flatMap((_, number): Shown[] => {
+      if (changed.has(number)) return changed.get(number)!.shown;
+      if (!isInline && !holds(this.document.findPage(number).getInheritable("Resources"), isWanted)) return [];
+      const page = this.document.loadPage(number), { pictures } = readContent(this.document, page);
+      page.destroy();
+      return pictures.map((picture) => shownIn(number, picture));
+    });
+    return new Map(hidden.map(({ zone, parts }) => [zone, uncovered(parts, all, black, isSame)]));
   }
 
   private apply(document: Pdf, saved: SavedFonts, model: PageModel, number: number, objects: PageChanges, images: Record<string, Uint8Array>): void {
@@ -252,6 +276,17 @@ export class EditDocument {
       again.destroy();
     }
   }
+}
+
+/** Whether some resources, or the ones of the drawings in them, hold a picture. */
+function holds(resources: mupdf.PDFObject, isWanted: (image: mupdf.PDFObject) => boolean, seen = new Set<number>()): boolean {
+  let isHeld = false;
+  resources.get("XObject").forEach((value) => {
+    if (isHeld || seen.has(value.asIndirect())) return;
+    seen.add(value.asIndirect());
+    isHeld = value.get("Subtype").toString() === "/Image" ? isWanted(value) : holds(value.get("Resources"), isWanted, seen);
+  });
+  return isHeld;
 }
 
 const push = (document: Pdf, page: mupdf.PDFObject, annotation: mupdf.PDFObject): void => {

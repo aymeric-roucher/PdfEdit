@@ -1,4 +1,4 @@
-import { contains, countLines, redactionOver, rotate, textOf, touches, withLinks, type Box, type EditorObject, type FieldObject, type Objects, type PageChanges, type RedactObject, type Spot, type TextBlock } from "./edit-types";
+import { contains, countLines, redactionOver, rotate, textOf, touches, withLinks, type Box, type FieldObject, type Objects, type PageChanges, type RedactObject, type Spot, type TextBlock } from "./edit-types";
 
 /** The black bars follow the words that they were laid on, when their text changes. */
 
@@ -94,35 +94,4 @@ export function withText(objects: Objects, id: string, before: TextBlock, after:
 /** The same with a field that has a value: the zones drawn by hand stay when it moves, and what they had is checked when the file is saved. */
 export function withField(objects: Objects, { box }: FieldObject, value: string): PageChanges {
   return Object.fromEntries(Object.entries(objects).flatMap(([name, zone]) => (value && zone.kind === "redact" && !zone.term && !zone.under && zone.areas.some((area) => touches(area, box)) ? [[name, { ...zone, under: `${wordsUnder(zone.areas, objects)} ${value}`.trim() }]] : [])));
-}
-
-const shared = (a: Box, b: Box): Box => { const x = Math.max(a.x, b.x), y = Math.max(a.y, b.y); return { x, y, w: Math.min(a.x + a.w, b.x + b.w) - x, h: Math.min(a.y + a.h, b.y + b.h) - y }; };
-const EDGE = 1; // what may show at the edge of a zone, in points
-const overlaps = (a: Box, b: Box): boolean => { const { w, h } = shared(a, b); return w >= Math.min(EDGE, a.w, b.w) && h >= Math.min(EDGE, a.h, b.h); };
-
-const NAMES: Partial<Record<EditorObject["kind"], string>> = { picture: "picture", ink: "drawing", shape: "drawing", symbol: "drawing", stamp: "stamp", note: "note" };
-const boxAround = (points: [number, number][]): Box => { const xs = points.map(([x]) => x), ys = points.map(([, y]) => y), x = Math.min(...xs), y = Math.min(...ys); return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y }; };
-const placeOf = (object: EditorObject): Box | null => ("box" in object ? object.box : object.kind === "ink" ? boxAround(object.strokes.flat()) : object.kind === "shape" ? boxAround(object.points) : null);
-
-/** The same with a picture, a drawing or a note that changes, or that is copied as `to`. A bar that follows its words is not there for the picture behind them. */
-export function withPicture(objects: Objects, id: string, object: EditorObject, to: string, isLaid: boolean): PageChanges {
-  const name = NAMES[object.kind], place = placeOf(object);
-  if (!name || !place) return {};
-  return Object.fromEntries(Object.entries(objects).flatMap(([key, zone]) => {
-    if (zone.kind !== "redact" || zone.texts.length || zone.pictures.some((picture) => picture.id === to)) return [];
-    const box = zone.pictures.find((picture) => picture.id === id)?.box ?? (isLaid ? place : null);
-    return box && zone.areas.some((area) => overlaps(area, box)) ? [[key, { ...zone, pictures: [...zone.pictures, { id: to, box, name }] }]] : [];
-  }));
-}
-
-/** The pictures that show a part of what a zone covered, and their pages. */
-export function shownOf({ areas, pictures }: RedactObject, page: number, pages: Record<number, PageChanges>): { name: string; page: number }[] {
-  return pictures.flatMap(({ id, box, name }) => Object.entries(pages).flatMap(([other, objects]) => {
-    const object = objects[id], now = object && placeOf(object);
-    const isShown = now && areas.filter((area) => overlaps(area, box)).some((area) => {
-      const { x, y, w, h } = shared(area, box), wide = box.w && now.w / box.w, high = box.h && now.h / box.h, part = { x: now.x + (x - box.x) * wide, y: now.y + (y - box.y) * high, w: w * wide, h: h * high };
-      return Number(other) !== page || !areas.some((area) => { const both = shared(area, part); return both.w > part.w - EDGE && both.h > part.h - EDGE; });
-    });
-    return isShown ? [{ name, page: Number(other) }] : [];
-  }));
 }

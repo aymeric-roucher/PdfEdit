@@ -140,7 +140,15 @@ export interface RedactObject {
   term: string; // the text found, also removed from the hidden parts of the file
   texts: { id: string; start: number; end: number }[]; // the letters of the texts that it follows, counted without the spaces: none when it stays where it is
   under: string; // the words that have to be under it when they are not `term`: what they became, or what a zone drawn by hand had before a text changed
-  pictures: { id: string; box: Box; name: string }[]; // the pictures, drawings and notes that it covered and that changed since, or their copies, with the place that they had under it
+  pictures: Covered[]; // that it hid each time it was laid
+}
+
+/** A picture, a drawing, a stamp or a note under a zone, as it was when the zone was laid on these areas. */
+export interface Covered {
+  page: number;
+  id: string;
+  object: EditorObject;
+  areas: Box[];
 }
 
 /** A shape on the page: its corners, from the top left of its text, clockwise. */

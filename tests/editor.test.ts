@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
-import { coveredIn, editOf, withField, withPicture, withText } from "../src/engine/edit-follow";
+import { coveredIn, editOf, withField, withText } from "../src/engine/edit-follow";
+import { coveredBy } from "../src/engine/edit-shown";
 import type { Rect } from "../src/engine/edit-content";
 import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlines";
 import { shrink } from "../src/engine/edit-shrink";
@@ -284,21 +285,31 @@ test.each([[20, 0], [20, 90], [12, 30]])("a bar follows its word by %i points at
 });
 
 test.each([
-  ["moved out", { x: 300, y: 100, w: 100, h: 100 }, 0, [1]], ["moved under the box with what it hid", { x: 97, y: 98, w: 100, h: 100 }, 0, []], ["enlarged", { x: 100, y: 100, w: 200, h: 200 }, 0, [1]],
-  ["on the next page", { x: 100, y: 100, w: 100, h: 100 }, 1, [2]], ["deleted", null, 0, []], ["copied beside", "copy", 0, [1]],
-] as const)("a picture that was under a box: %s", async (_, to, number, pages) => {
-  const document = openPdf(written("")), pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 50, 50], false);
-  pixmap.getPixels().fill(90);
-  document.graftPage(-1, document, 0);
-  const image = pixmap.asPNG(), pdf = new EditDocument(savePdf(document)), picture = { kind: "picture", box: { x: 100, y: 100, w: 100, h: 100 }, image: "a" } as const;
-  const zone: RedactObject = { kind: "redact", areas: [{ x: 95, y: 95, w: 60, h: 60 }], term: "", texts: [], under: "", pictures: [] }, away = to === "copy" ? { ...picture, box: { ...picture.box, x: 300 } } : to && { ...picture, box: to };
-  const followed = withPicture({ picture, zone }, "picture", picture, number || to === "copy" ? "other" : "picture", true), page: PageChanges = { zone, picture, ...followed }, changes: Changes = { pages: { 0: page, 1: {} }, values: {} };
-  if (to === "copy") page.other = away; else if (number) { page.picture = null; changes.pages[1] = { other: away }; } else page.picture = away;
-  const { warnings, notes } = await pdf.save(changes, { a: image }, []);
-  expect(warnings.filter((words) => words.startsWith("The picture"))).toEqual(pages.map((page) => expect.stringContaining(`Look at page ${page} before you share this file`)));
+  ["as it was", {}, [], ""], ["moved out", { 0: { "picture:0": [300, 100, 100] } }, [1], "changed"], ["moved under the box with what it hid", { 0: { "picture:0": [97, 98, 100] } }, [], ""], ["enlarged", { 0: { "picture:0": [100, 100, 200] } }, [1], "changed"],
+  ["deleted", { 0: { "picture:0": null } }, [], ""], ["on two other pages, by a copy that is gone", { 0: { "picture:0": null }, 1: { b: [100, 100, 100, "0 picture:0"] }, 2: { c: [50, 60, 30, "0 picture:0"] } }, [2, 3], "changed"],
+  ["copied beside", { 0: { b: [300, 100, 100, "0 picture:0"] } }, [1], "also"], ["copied, then the box moved by a point", { 0: { b: [300, 100, 100, "0 picture:0"] }, by: 1 }, [1], "also"], ["uncovered by the box itself", { by: 80 }, [], ""],
+  ["also on the next page, twice in the file", { twin: true }, [2], "also"], ["with another one that no box touches, on each page", { other: true }, [], ""], ["given again from its own file", { 2: { d: [10, 10, 50, "added"] } }, [3], "also"],
+] as [string, { by?: number; twin?: boolean; other?: boolean } & Record<number, Record<string, [x: number, y: number, size: number, image?: string] | null>>, number[], string][])("a picture that was under a box: %s", async (_, { by = 0, twin, other, ...objects }, pages, how) => {
+  const document = new mupdf.PDFDocument(), jpeg = (shade: number) => { const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 50, 50], false); pixmap.getPixels().forEach((_, index, all) => { all[index] = (shade * index) % 251; }); return pixmap.asJPEG(90, false).slice(); };
+  const image = () => document.addImage(new mupdf.Image(jpeg(7))), logo = document.addImage(new mupdf.Image(jpeg(3))), first = image(), drawn = "q 100 0 0 100 100 600 cm /P Do Q ";
+  for (const [index, content] of [drawn, twin ? drawn : "", ""].entries()) document.insertPage(-1, document.addPage([0, 0, 600, 800], 0, { XObject: { P: index ? image() : first, L: logo } }, `${content}${other ? "q 60 0 0 60 400 20 cm /L Do Q" : ""}`));
+  const pdf = new EditDocument(savePdf(document)), laid = [{ x: 95, y: 95, w: 60, h: 60 }], zone: RedactObject = { kind: "redact", areas: by ? [{ ...laid[0]!, x: 95 - by }] : laid, term: "", texts: [], under: "", pictures: coveredBy(0, pdf.page(0).objects, laid) };
+  const changes: Changes = { pages: Object.fromEntries(Object.entries(objects).map(([page, all]) => [page, Object.fromEntries(Object.entries(all).map(([id, one]) => [id, one && { kind: "picture", box: { x: one[0], y: one[1], w: one[2], h: one[2] }, image: one[3] ?? "" }]))])), values: {} };
+  changes.pages[0] = { ...changes.pages[0], zone };
+  const { warnings, notes } = await pdf.save(changes, { "0 picture:0": pdf.picture(0, "picture:0", 3), added: jpeg(7) }, []), told = warnings.filter((words) => words.includes("picture"));
+  expect(told).toEqual(pages.length ? [expect.stringContaining(`Look at page${pages.length > 1 ? "s" : ""} ${pages.join(" and ")} before you share this file`)] : []);
+  expect(told.join()).toContain(how);
   expect(notes.some((words) => words.startsWith("Removed for good"))).toBe(!pages.length);
-  expect(withPicture({ picture, zone }, "picture", picture, "picture", false)).toEqual({}); // it only passes over the box
-  expect(withPicture({ zone }, "ink", { kind: "ink", strokes: [[[100, 120], [200, 120]]], color: "#000000", width: 1, opacity: 1, content: false }, "ink", true)).toMatchObject({ zone: { pictures: [{ id: "ink", name: "drawing" }] } });
+});
+
+test("a drawing, a stamp or a note under a box is told when it shows elsewhere", async () => {
+  const pdf = new EditDocument(written("")), color = "#ff0000", box = { x: 60, y: 85, w: 40, h: 20 }, zone: RedactObject = { kind: "redact", areas: [ZONE], term: "", texts: [], under: "", pictures: [] };
+  const ink = (y: number): EditorObject => ({ kind: "ink", strokes: [[[60, y], [80, y + 5], [100, y]]], color, width: 2, opacity: 1, content: true }), shape = (y: number): EditorObject => ({ kind: "shape", shape: "rectangle", points: [[60, y], [100, y + 20]], color, fill: color, width: 1, opacity: 1 });
+  const note = (y: number): EditorObject => ({ kind: "note", box: { ...box, y }, text: "secret", color }), symbol = (y: number): EditorObject => ({ kind: "symbol", symbol: "check", box: { ...box, y }, color });
+  for (const [make, name] of [[ink, "drawing"], [shape, "drawing"], [note, "note"], [symbol, ""]] as const) {
+    const { warnings } = await pdf.save({ pages: { 0: { zone, one: make(85), two: make(300) } }, values: {} }, {}, []);
+    expect(warnings.filter((words) => words.startsWith("The same"))).toEqual(name ? [expect.stringContaining(`The same ${name} as under the black on page 1 is also on page 1.`)] : []);
+  }
 });
 
 test.each([["Ann", "Annabelle"], ["750", "1750"], ["5", "5"]])("“%s” leaves a box where “%s” stays", async (first, second) => {
@@ -594,8 +605,9 @@ test("says when a drawing stays whole under the black", async () => {
 test("says on which other pages a picture under a zone stays whole", async () => {
   const drawn = "q 600 0 0 800 0 0 cm /X1 Do Q ", next = (number: number) => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</XObject<</X1 6 0 R>>>>/Contents ${number} 0 R>>`;
   const bytes = written(drawn, { 2: "<</Type/Pages/Kids[3 0 R 7 0 R 9 0 R]/Count 3>>", 6: ["/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8", "w"], 7: next(8), 8: ["", drawn], 9: next(10), 10: ["", "0 0 5 5 re f"] }, { resources: "/XObject<</X1 6 0 R>>" });
-  const { notes } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
-  expect(notes.join(" ")).toContain("A picture under a zone is also on page 2, where it stays whole.");
+  const { notes, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
+  expect(notes.join(" ")).not.toContain("Removed for good");
+  expect(warnings.join(" ")).toContain("The same picture as under the black on page 1 is also on page 2.");
 });
 
 test.each(["chrome", "columns", "latex", "libreoffice", "macos", "report", "scripts/arabic", "scripts/hebrew", "scripts/chinese", "scripts/vertical"])("a search leaves out no page that has the words: %s", (name) => {
@@ -924,8 +936,10 @@ test.each([["the same words", "Margaret", true], ["other words", "NEIGHBOR", fal
   await asked.traces(changesOf(asked, "Margaret"), {});
   reads.mockClear();
   const saved = await asked.save(changes, {}, traces), count = reads.mock.calls.length;
+  const other = new EditDocument(bytes);
+  other.page(0); // as the one that was asked
   reads.mockClear();
-  await new EditDocument(bytes).save(changes, {}, traces);
+  await other.save(changes, {}, traces);
   expect(count < reads.mock.calls.length).toBe(isKept);
   reads.mockRestore();
   const textOf = (file: Uint8Array) => openPdf(file).loadPage(0).toStructuredText("").asText();

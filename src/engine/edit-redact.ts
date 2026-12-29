@@ -6,7 +6,7 @@ import { bandsOf, boxOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
 import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, hasWords, ordinaryIn, redraw, removeFiles, search, wordsOf, zonesOn, type Search, type Trace, type Words } from "./edit-traces";
-import type { shownOf } from "./edit-follow";
+import type { Uncovered } from "./edit-shown";
 import { prune, remember } from "./structure";
 
 /** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
@@ -15,7 +15,7 @@ export interface Zone {
   page: number;
   object: RedactObject;
   isShifted: boolean; // whether a text or a field of its page changed: its words may be elsewhere
-  showing: ReturnType<typeof shownOf>; // the pictures that were under it and no longer are
+  showing: Uncovered[]; // what it hides of a picture and that shows elsewhere
 }
 
 export interface Redaction {
@@ -43,7 +43,7 @@ interface Slipped {
   page: number;
   object: RedactObject;
   words: string; // that had to be there: none for a picture
-  picture: { name: string; page: number } | null; // and where it is now
+  picture: Uncovered | null;
 }
 
 const overlap = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -104,7 +104,7 @@ function linesIn(letters: Letter[], areas: Rect[]): string[] {
 function slippedFrom(document: Pdf, zones: Zone[]): { slipped: Slipped[]; cut: { page: number; areas: Rect[]; bars: Corners[] }[] } {
   const slipped: Slipped[] = [], cut: { page: number; areas: Rect[]; bars: Corners[] }[] = [];
   for (const { page: number, object, isShifted, showing } of zones) {
-    slipped.push(...showing.map((picture) => ({ page: number, object, words: "", picture })));
+    if (!object.texts.length) slipped.push(...showing.map((picture) => ({ page: number, object, words: "", picture }))); // over words, the picture is only what they are written on
     const words = object.under || object.term;
     if (!isShifted || !words || !object.areas.length) continue;
     const page = document.loadPage(number), letters = inOrder(lettersOf(page)), areas = object.areas.map(toRect), gone = new Set(lettersUnder(letters, areas));
@@ -277,30 +277,6 @@ function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
   page.destroy();
 }
 
-/** Whether some resources, or the ones of the drawings in them, hold a picture. */
-function holds(resources: mupdf.PDFObject, pictures: Set<number>, seen = new Set<number>()): boolean {
-  let isHeld = false;
-  resources.get("XObject").forEach((value) => {
-    const number = numberOf(value);
-    if (isHeld || seen.has(number)) return;
-    seen.add(number);
-    isHeld = pictures.has(number) || holds(value.get("Resources"), pictures, seen);
-  });
-  return isHeld;
-}
-
-/** The pages, from 1, where a picture that a zone cuts is also drawn, without a zone: it stays whole there. */
-function wholeOn(document: Pdf, zones: Zones): number[] {
-  const picturesOn = (index: number): { number: number; isCut: boolean }[] => {
-    const page = document.loadPage(index), areas = zones.filter(({ page: other }) => other === index).flatMap(({ areas: all }) => all), { pictures } = readContent(document, page);
-    page.destroy();
-    return pictures.flatMap(({ stream, op, box }) => { const name = stream.ops[op]!.args.at(-1); return name instanceof Name ? [{ number: numberOf(stream.resources.get("XObject", name.value)), isCut: areas.some((area) => overlap(area, box)) }] : []; });
-  };
-  const cut = new Set(zones.flatMap(({ page }) => picturesOn(page).filter(({ number, isCut }) => number && isCut).map(({ number }) => number)));
-  if (!cut.size) return [];
-  return Array.from({ length: document.countPages() }, (_, index) => index).filter((index) => holds(document.findPage(index).getInheritable("Resources"), cut) && picturesOn(index).some(({ number, isCut }) => !isCut && cut.has(number))).map((index) => index + 1);
-}
-
 /** Remove the zones, then the same words in the places that are chosen: by default, the hidden copies that nothing needs. `known` was found with the same zones. */
 export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: Pick<Redaction, "words" | "matches">): Redaction | null {
   if (!zones.length) return null;
@@ -310,13 +286,14 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   });
   const { slipped, cut } = slippedFrom(document, zones);
   for (const { page, areas } of cut) first.find((zone) => zone.page === page)!.areas.push(...areas);
-  const whole = wholeOn(document, first), drawn = zones.flatMap(({ page, object }) => barsOf(document, page, object).map((corners) => ({ page, corners })));
+  const drawn = zones.flatMap(({ page, object }) => barsOf(document, page, object).map((corners) => ({ page, corners })));
   drawn.push(...cut.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners }))));
   const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first), words = known?.words ?? wordsOf([...lines, ...slipped.flatMap(({ words: left }) => left || [])], zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more, matches } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual), false, known?.matches);
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
-  if (whole.length) notes.push(`A picture under a zone is also on page${whole.length > 1 ? "s" : ""} ${list(whole.map(String), 5)}, where it stays whole.`);
+  const whole = new Set(zones.filter(({ object }) => object.texts.length).flatMap(({ showing }) => showing.flatMap(({ pages }) => pages)));
+  if (whole.size) notes.push(`A picture under a zone is also on ${onPages([...whole].sort((a, b) => a - b))}, where it stays whole.`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
   return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, ink, fonts: new Set(fonts) };
@@ -351,6 +328,9 @@ function removed(objects: RedactObject[]): string {
   return [...(named.length ? [list(named, 5)] : []), ...(drawn ? [`what was under ${drawn === 1 ? "the black box" : `the ${drawn} black boxes`}${named.length ? " that you drew" : ""}`] : [])].join(", and ");
 }
 
+/** The pages are counted from 0. */
+const onPages = (pages: number[]): string => `page${pages.length > 1 ? "s" : ""} ${pages.length > 1 ? `${pages.slice(0, -1).map((page) => page + 1).join(", ")} and ` : ""}${pages.at(-1)! + 1}`;
+
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
@@ -380,7 +360,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
     warnings: [
       ...new Set(slipped.map(({ page, words: left, picture }) => {
         const isMany = /\s/.test(left.trim());
-        return picture ? `The ${picture.name} under the black on page ${page + 1} changed after you covered it. Look at page ${picture.page + 1} before you share this file: what you still see there was not removed.`
+        return picture ? `${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${onPages(picture.pages)}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${onPages(picture.pages)} before you share this file: what you still see there was not removed.`
           : `${quoted(left)} ${isMany ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${isMany ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`;
       })),
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),

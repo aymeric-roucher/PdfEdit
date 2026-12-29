@@ -712,6 +712,23 @@ for (const [name, texts, from, to, gone, typed] of [
   await expect(page.locator(".result")).not.toContainText("no longer");
 });
 
+for (const kind of ["written", "recognized on a scan"]) test(`a number found by its digits is still under its bar when another text moves: ${kind}`, async ({ page }) => {
+  const document = new mupdf.PDFDocument();
+  document.insertPage(0, document.addPage([0, 0, 595, 842], 0, { Font: { F: document.addSimpleFont(new mupdf.Font("Helvetica")) } }, `BT /F 14 Tf ${kind === "written" ? 0 : 3} Tr 60 700 Td (Total 48,500.00, paid) Tj ET BT 0 Tr /F 14 Tf 60 500 Td (Another paragraph) Tj ET`));
+  const sheet = await open(page, "/redact-pdf", Buffer.from(savePdf(document)));
+  await page.getByRole("button", { name: "Find words" }).click();
+  await page.getByRole("textbox", { name: "Find", exact: true }).fill("48500");
+  await page.locator(".find-panel .panel-end .button.primary").click();
+  await page.locator(".find-panel").getByRole("button", { name: "Close" }).click();
+  await choose(page, "Edit");
+  await sheet.locator(".text-box", { hasText: "Another paragraph" }).click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" more");
+  await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).first().click()]);
+  await expect(page.locator(".result")).toContainText("Removed for good: “48500”");
+  await expect(page.locator(".result")).not.toContainText("no longer");
+});
+
 test("a word that leaves a box drawn by hand is told", async ({ page }) => {
   const sheet = await open(page, "/redact-pdf", sample("chrome")), block = starting(pdfOf(sample("chrome")), "Le présent document"), { text, xs } = block.fragments[0]!, at = text.indexOf("établi");
   await drag(page, sheet, [xs[at]! - 1, block.baseline - 9], [xs[at + 6]! + 1, block.baseline + 2]);
@@ -726,17 +743,32 @@ test("a word that leaves a box drawn by hand is told", async ({ page }) => {
   expect(saved).not.toMatch(/étab|tabli|abli\b/); // the whole word, not only the letters that are still under the box
 });
 
-for (const way of ["dragged away", "dragged over a box and away", "duplicated", "cut and pasted", "moved, then back with undo"]) test(`a picture under a black box is ${way}`, async ({ page }) => {
+for (const way of ["dragged away", "dragged over a box and away", "duplicated", "cut and pasted", "moved, then back with undo", "pasted, undone, then pasted on another page", "copied, then the box moves by one point"]) test(`a picture under a black box is ${way}`, async ({ page }) => {
   const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 50, 50], false), document = new mupdf.PDFDocument();
   pixmap.getPixels().fill(90);
   document.insertPage(0, document.addPage([0, 0, 595, 842], 0, { XObject: { P: document.addImage(new mupdf.Image(pixmap)) }, Font: { F: document.addSimpleFont(new mupdf.Font("Helvetica")) } }, "BT /F 14 Tf 60 40 Td (Hello) Tj ET q 100 0 0 100 100 600 cm /P Do Q"));
+  for (const number of [1, 2]) document.insertPage(number, document.addPage([0, 0, 595, 842], 0, {}, ""));
   const sheet = await open(page, "/redact-pdf", Buffer.from(savePdf(document))), isUnder = way !== "dragged over a box and away", isTold = isUnder && way !== "moved, then back with undo"; // the picture is from 142 to 242
   await drag(page, sheet, isUnder ? [90, 130] : [90, 330], isUnder ? [150, 200] : [250, 420]);
   await choose(page, "Edit");
   await clickAt(sheet, 180, 220);
   if (way === "duplicated") await page.getByRole("button", { name: "Duplicate" }).click();
   else if (way === "cut and pasted") for (const key of ["ControlOrMeta+c", "Delete", "ControlOrMeta+v"]) { await page.keyboard.press(key); await page.waitForTimeout(300); }
-  else if (way === "moved, then back with undo") for (const key of ["Shift+ArrowRight", "ControlOrMeta+z"]) await page.keyboard.press(key);
+  else if (way === "pasted, undone, then pasted on another page") {
+    await page.keyboard.press("ControlOrMeta+c");
+    for (const number of [1, 2]) {
+      await page.locator(`.sheet[data-page="${number}"]`).evaluate((next) => next.scrollIntoView({ block: "center" }));
+      await page.waitForTimeout(500);
+      await page.keyboard.press("ControlOrMeta+v");
+      await expect(page.locator(`.sheet[data-page="${number}"] .object`)).toHaveCount(1);
+      if (number === 1) await page.keyboard.press("ControlOrMeta+z");
+    }
+  } else if (way === "copied, then the box moves by one point") {
+    await page.getByRole("button", { name: "Duplicate" }).click();
+    await page.waitForTimeout(300);
+    await clickAt(sheet, 100, 140);
+    await page.keyboard.press("ArrowLeft");
+  } else if (way === "moved, then back with undo") for (const key of ["Shift+ArrowRight", "ControlOrMeta+z"]) await page.keyboard.press(key);
   else {
     const { x, y, width } = (await sheet.boundingBox())!, at = (left: number, top: number): [number, number] => [x + (left * width) / 595, y + (top * width) / 595];
     await page.mouse.move(...at(180, 220));
@@ -747,7 +779,7 @@ for (const way of ["dragged away", "dragged over a box and away", "duplicated", 
   }
   await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).first().click()]);
   await expect(page.locator(".result")).toBeVisible();
-  await expect(page.locator(".warning").filter({ hasText: "The picture under the black on page 1 changed after you covered it" })).toHaveCount(isTold ? 1 : 0);
+  await expect(page.locator(".warning").filter({ hasText: /The (same )?picture (as )?under the black on page 1/ })).toHaveCount(isTold ? 1 : 0);
   await expect(page.getByText("Removed for good: what was under the black box.")).toHaveCount(isTold ? 0 : 1);
 });
 

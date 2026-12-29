@@ -31,7 +31,7 @@ export function reframe<T extends EditorObject>(object: T, to: Box): T {
     case "shape": return { ...object, points: object.points.map(point) };
     case "ink": return { ...object, strokes: object.strokes.map((stroke) => stroke.map(point)), width: object.content && from.w ? (object.width * to.w) / from.w : object.width };
     case "mark": case "link": return { ...object, areas: object.areas.map(area) };
-    case "redact": { const zone: RedactObject = { kind: "redact", areas: (object.bars?.map(boundsOf) ?? object.areas).map(area), term: "", texts: [], under: "", pictures: [] }; return zone as T; } // it left its words: now all that it touches goes away
+    case "redact": { const zone: RedactObject = { kind: "redact", areas: (object.bars?.map(boundsOf) ?? object.areas).map(area), term: "", texts: [], under: "", pictures: object.pictures }; return zone as T; } // it left its words: now all that it touches goes away
     default: return { ...object, box: to };
   }
 }

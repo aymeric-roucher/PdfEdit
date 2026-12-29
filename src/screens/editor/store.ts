@@ -1,7 +1,8 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
 import { contains, countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
-import { coveredIn, editOf, laidOver, lettersIn, withField, withPicture, withText, type Edit } from "../../engine/edit-follow";
+import { coveredIn, editOf, laidOver, lettersIn, withField, withText, type Edit } from "../../engine/edit-follow";
+import { coveredBy } from "../../engine/edit-shown";
 import { runTool } from "../../engine/client";
 import { known } from "../../ui/Boundary";
 import { say } from "../../ui/live";
@@ -208,7 +209,7 @@ export class Editor {
 
   /** Change objects. Changes with the same key, close in time, are undone together. */
   commit(pages: Record<number, PageChanges>, values: Record<string, string> = {}, merge = ""): void {
-    this.record(this.applied(this.changes, pages, values), merge);
+    this.record(this.applied(this.changes, pages, values, this.goesOn(merge)), merge);
   }
 
   /** Whether a change is a part of the last one. */
@@ -224,12 +225,17 @@ export class Editor {
     this.notify();
   }
 
-  private applied(changes: Changes, pages: Record<number, PageChanges>, values: Record<string, string> = {}): Changes {
+  /** `isPart`: of the last change, whose places in between do not count. */
+  private applied(changes: Changes, pages: Record<number, PageChanges>, values: Record<string, string> = {}, isPart = false): Changes {
     const next = { pages: { ...changes.pages }, values: { ...changes.values, ...values } };
     for (const [page, objects] of Object.entries(pages)) {
       const all: PageChanges = { ...next.pages[Number(page)], ...objects }, before = this.contents.get(Number(page))?.objects ?? {};
       for (const [id, object] of Object.entries(all)) if (object === before[id] || (object === null && !before[id])) delete all[id]; // as it was, or it never was in the PDF
       next.pages[Number(page)] = all;
+      for (const [id, zone] of Object.entries(objects)) { // a zone remembers what it hides each time it is laid, but not the picture behind words that it follows
+        const last = changes.pages[Number(page)]?.[id], areas = last?.kind === "redact" ? last.areas : null;
+        if (zone?.kind === "redact" && !zone.texts.length && zone.areas !== areas) all[id] = { ...zone, pictures: [...zone.pictures.filter((one) => !isPart || one.areas !== areas), ...coveredBy(Number(page), this.objects(Number(page), next), zone.areas)] };
+      }
     }
     return next;
   }
@@ -237,7 +243,7 @@ export class Editor {
   /** `edits` are what changed in the words of a text. */
   change({ page, id }: Place, object: EditorObject | null, merge = "", edits: Edit[] = []): void {
     const before = this.object({ page, id }), objects = this.objects(page), key = merge && (merge.startsWith("drag") ? merge : `${page} ${merge}`), isLaid = !this.goesOn(key);
-    const others = before?.kind === "text" && (object === null || object.kind === "text") ? withText(objects, id, before, object, edits, isLaid) : before?.kind === "field" ? (isLaid ? withField(objects, before, this.value(before.name, page)) : {}) : before ? withPicture(objects, id, before, id, isLaid) : {};
+    const others = before?.kind === "text" && (object === null || object.kind === "text") ? withText(objects, id, before, object, edits, isLaid) : before?.kind === "field" ? (isLaid ? withField(objects, before, this.value(before.name, page)) : {}) : {};
     this.commit({ [page]: { [id]: object, ...others } }, {}, key);
   }
 
@@ -249,7 +255,7 @@ export class Editor {
 
   /** Take an object to another page, as a part of a gesture. `object` is as it will be there. */
   cross(from: Place, page: number, object: EditorObject, merge: string): Place {
-    const to = { page, id: this.original(from) ? crypto.randomUUID() : from.id }, before = this.object(from)!, objects = this.objects(from.page), others = before.kind === "text" ? withText(objects, from.id, before, null, [], !this.goesOn(merge)) : withPicture(objects, from.id, before, to.id, !this.goesOn(merge)), brought: PageChanges = { [to.id]: object };
+    const to = { page, id: this.original(from) ? crypto.randomUUID() : from.id }, before = this.object(from)!, objects = this.objects(from.page), others = before.kind === "text" ? withText(objects, from.id, before, null, [], !this.goesOn(merge)) : {}, brought: PageChanges = { [to.id]: object };
     for (const [id, zone] of Object.entries(objects)) if (zone.kind === "redact" && zone.texts.some((part) => part.id === from.id)) { // the bar goes with its words
       const own = zone.texts.filter((part) => part.id === from.id).map((part) => ({ ...part, id: to.id })), isWhole = own.length === zone.texts.length;
       if (isWhole) others[id] = null;
@@ -266,16 +272,13 @@ export class Editor {
     return place;
   }
 
-  /** A zone over words that were chosen follows them. The words of a scan do not move. */
+  /** A zone over words that were chosen follows them. The words of a scan do not move. It has to stay over the words that it really covers, which can be longer than the ones that were searched. */
   held(page: number, zone: RedactObject): RedactObject {
-    const { areas, term } = zone, isScan = (this.contents.get(page)?.hidden ?? []).some(({ box: { x, y, w, h } }) => areas.some((area) => contains(area, x + w / 2, y + h / 2)));
-    return term && !isScan ? { ...zone, texts: this.texts(page).flatMap(([id, block]) => coveredIn(id, block, areas)) } : zone;
-  }
-
-  /** Copies of an object. What a black box hides of a picture shows in them. */
-  private withSource(from: Place, source: EditorObject, copies: Record<number, PageChanges>): Record<number, PageChanges> {
-    const objects = this.objects(from.page), zones = Object.values(copies).flatMap((all) => Object.keys(all)).reduce<PageChanges>((changed, id) => ({ ...changed, ...withPicture({ ...objects, ...changed } as Objects, from.id, source, id, true) }), {});
-    return { ...copies, [from.page]: { ...zones, ...copies[from.page] } };
+    const { areas, term } = zone, scanned = (this.contents.get(page)?.hidden ?? []).filter(({ box: { x, y, w, h } }) => areas.some((area) => contains(area, x + w / 2, y + h / 2)));
+    if (!term) return zone;
+    if (scanned.length) return { ...zone, under: scanned.map(({ text }) => text).join("") };
+    const texts = this.texts(page).flatMap(([id, block]) => coveredIn(id, block, areas));
+    return { ...zone, texts, under: laidOver(zone, texts, this.objects(page)).under };
   }
 
   /** A text where nothing was written goes away. If it was just added, undo does not bring it back. */
@@ -330,7 +333,7 @@ export class Editor {
 
   copy(): void {
     const object = this.object(this.selected);
-    if (object) copied = { object: this.free(object, this.selected!), editor: this, from: this.selected!, source: object };
+    if (object) copied = { object: this.free(object, this.selected!), editor: this };
   }
 
   /** The same object, that does not depend on what is in the PDF. */
@@ -338,21 +341,21 @@ export class Editor {
     if (object.kind === "picture" && !object.image) return { ...object, image: `${page} ${id}` };
     if (object.kind === "text") return { ...object, spans: spansOf(this.fonts, object).map((span) => ({ ...span, style: { ...span.style, link: "" } })), fragments: object.fragments.map((fragment) => ({ ...fragment, style: { ...fragment.style, link: "" } })) };
     if (object.kind === "field") return object.type === "radio" ? { ...object, choice: this.freeName(object.choice) } : { ...object, name: this.freeName(object.name) };
-    return object;
+    return object.kind === "redact" ? { ...object, pictures: [] } : object;
   }
 
   async paste(): Promise<void> {
     if (!copied) return;
-    const { object, editor, from, source } = copied;
-    if (object.kind === "picture" && !this.pictures[object.image]) {
-      const known = editor.pictures[object.image], [page, id] = object.image.split(" ");
+    const { editor } = copied, own = copied.object, object = own.kind === "picture" && editor !== this ? { ...own, image: `${editor.key} ${own.image}` } : own; // each file has a first picture on its first page
+    if (own.kind === "picture" && object.kind === "picture" && !this.pictures[object.image]) {
+      const known = editor.pictures[own.image], [page, id] = own.image.split(" ");
       if (known) this.pictures[object.image] = known;
       else await this.keepPicture(object.image, await editor.engine.editPicture(editor.key, Number(page), id!, 3));
     }
     const { width, height } = this.sizes[this.page]!, frame = frameOf(object), inside = frame.x + 12 < width && frame.y + 12 < height;
     const place = { page: this.page, id: crypto.randomUUID() }, made = this.free(move(object, inside ? 12 : 0, inside ? 12 : 0), { page: this.page, id: "" }), copies = { [place.page]: { [place.id]: made.kind === "redact" ? this.held(this.page, made) : made } };
-    this.commit(editor === this ? this.withSource(from, source, copies) : copies);
-    copied = { object: made, editor: this, from: place, source: made };
+    this.commit(copies);
+    copied = { object: made, editor: this };
     this.set({ selected: place, typing: null, tool: "edit" });
   }
 
@@ -369,7 +372,7 @@ export class Editor {
     const object = this.free(now, place), { width, height } = this.sizes[page]!, frame = frameOf(object);
     const copies: Record<number, PageChanges> = {};
     this.sizes.forEach((size, other) => { if (other !== page) copies[other] = { [crypto.randomUUID()]: reframe(object, { ...frame, x: (frame.x * size.width) / width, y: (frame.y * size.height) / height }) }; });
-    this.commit(this.withSource(place, now, copies));
+    this.commit(copies);
     this.set({ message: `Added to the ${this.sizes.length - 1} other page${this.sizes.length > 2 ? "s" : ""}.` });
   }
 
@@ -596,7 +599,7 @@ export class Editor {
   }
 
   private images(): Record<string, Uint8Array> {
-    const used = new Set(Object.values(this.changes.pages).flatMap((page) => Object.values(page)).flatMap((object) => (object?.kind === "picture" && object.image ? [object.image] : [])));
+    const used = new Set(Object.values(this.changes.pages).flatMap((page) => Object.values(page)).flatMap((object) => (object?.kind === "redact" ? [object, ...object.pictures.map((covered) => covered.object)] : [object])).flatMap((object) => (object?.kind === "picture" && object.image ? [object.image] : [])));
     return Object.fromEntries([...used].map((name) => [name, this.pictures[name]!.bytes]));
   }
 
@@ -653,7 +656,7 @@ export class Editor {
   }
 }
 
-let copied: { object: EditorObject; editor: Editor; from: Place; source: EditorObject } | null = null;
+let copied: { object: EditorObject; editor: Editor } | null = null;
 export const hasCopied = (): boolean => copied !== null;
 
 /** PDFs take JPEG and PNG. The browser turns the other pictures into PNG. */
