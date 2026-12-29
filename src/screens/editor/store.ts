@@ -102,7 +102,7 @@ export class Editor {
   // Pages
 
   load(page: number): Promise<PageContent> {
-    if (!this.loading.has(page)) this.loading.set(page, this.engine.editPage(this.key, page).then((content) => { this.contents.set(page, content); return content; }));
+    if (!this.loading.has(page)) this.loading.set(page, this.engine.editPage(this.key, page).then((content) => { this.contents.set(page, content); if (page === this.page) this.notify(); /* the bar says what this page is */ return content; }));
     return this.loading.get(page)!;
   }
 
