@@ -348,9 +348,9 @@ const cases: Case[] = [
     content: ['From: Ann <ann@example.com>', "To: bob@example.com", "Subject: Hello", "Date: Mon, 1 Jan 2024 10:00:00 +0000", 'Content-Type: multipart/mixed; boundary="x"', "", "--x", "Content-Type: text/html", "", '<p>Dear Bob</p><img src="cid:p">', "--x", "Content-Type: image/png", "Content-ID: <p>", "Content-Transfer-Encoding: base64", "", PIXEL, "--x", "Content-Type: text/plain", 'Content-Disposition: attachment; filename="notes.txt"', "", "notes", "--x--", ""].join("\r\n"),
   },
   {
-    tool: "epub-to-pdf", name: "a.epub", pages: [/Chapter .*بية/],
+    tool: "epub-to-pdf", name: "a.epub", pages: [/Chapter • ○ inner .*بية/], lefts: { Chapter: 33 },
     content: zipSync({
-      mimetype: strToU8("application/epub+zip"), "a.xhtml": strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Chapter</h1><p>العربية</p></body></html>'),
+      mimetype: strToU8("application/epub+zip"), "a.xhtml": strToU8('<html xmlns="http://www.w3.org/1999/xhtml"><head><style>@page { margin: 10px }</style></head><body><h1>Chapter</h1><ul><li><ul><li>inner</li></ul></li></ul><p>العربية</p></body></html>'),
       "META-INF/container.xml": strToU8('<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="c.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'),
       "c.opf": strToU8('<package xmlns="http://www.idpf.org/2007/opf" version="2.0"><metadata/><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>'),
     }),

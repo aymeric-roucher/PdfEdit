@@ -57,7 +57,9 @@ const book: Convert = async (file, options) => {
   for (const { family, file: name } of fontsFor(pages.map((page) => new TextDecoder().decode(page)).join(""))) {
     if (!/(JP|KR|TC|SC)-/.test(name)) fonts.set(family, new mupdf.Font(family.replace(/ /g, ""), await loadFont(name))); // MuPDF has its own for those
   }
-  mupdf.installLoadFontFunction((_name: string, script: string) => fonts.get(`Noto Sans ${script}`) ?? null);
+  const signs = new mupdf.Font("DejaVuSans", await loadFont("DejaVuSans.ttf")); // the circle of a list in a list is not in the usual fonts
+  mupdf.installLoadFontFunction((_name: string, script: string) => fonts.get(`Noto Sans ${script}`) ?? (script === "Latin" ? signs : null));
+  mupdf.setUserCSS("@page { margin: 3em 2em }"); // many books leave the margins to the reading program, and their text would touch the edge of the sheet
   const source = mupdf.Document.openDocument(file.bytes, "application/epub+zip");
   const [width, height] = PAPERS[String(options.paper ?? "a5")]!;
   source.layout(width, height, Number(options.size ?? 11));
