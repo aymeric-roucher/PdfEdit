@@ -3,12 +3,15 @@ import { useEffect } from "react";
 
 let words: string[] = [], timer = 0;
 
+/** Sentences one after the other, with a point after those that have none. */
+export const inSentences = (all: string[]): string => all.reduce((text, next) => `${text}${/[.!?]$/.test(text) ? "" : "."} ${next}`);
+
 /** Tell something in the only live region of the page. What comes together is told together. */
 export function say(message: string): void {
   words.push(message);
   clearTimeout(timer);
   timer = window.setTimeout(() => {
-    const region = document.getElementById("said")!, next = words.join(". ");
+    const region = document.getElementById("said")!, next = inSentences(words);
     words = [];
     region.textContent = next === region.textContent ? `${next}\u00a0` : next; // the same words are only told again if they change
   }, 100);
