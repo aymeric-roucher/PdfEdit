@@ -1,5 +1,5 @@
 import { height, width, type Block, type Box, type Cell, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { alignOf, Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, withoutEdges, type Part, type Place } from "./document";
+import { drawnOn, alignOf, Lists, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Part, type Place } from "./document";
 import { ALIGN, borderProperties, fontProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { documentOp, escapeXml, localeOf, withPageNumber } from "./shared";
 
@@ -40,7 +40,7 @@ class Writer {
     const stops = tabs.length ? xml("style:tab-stops", {}, tabs.map((tab) => xml("style:tab-stop", { "style:position": pt(tabPlace(paragraph, tab.at, place) - (paragraph.rtl ? right : left)), "style:type": tab.align === "right" ? "right" : undefined })).join("")) : "";
     const style = this.style({
       "fo:text-align": ALIGN[alignOf(paragraph)], "fo:margin-top": pt(before), "fo:margin-left": list ? undefined : pt(left), "fo:margin-right": pt(right), "fo:text-indent": list ? undefined : pt(first),
-      ...(line ? { [exact ? "fo:line-height" : "style:line-height-at-least"]: pt(line) } : {}), "style:writing-mode": paragraph.rtl ? "rl-tb" : undefined,
+      [exact ? "fo:line-height" : "style:line-height-at-least"]: pt(line), "style:writing-mode": paragraph.rtl ? "rl-tb" : undefined,
     }, more, level ? `Heading_20_${level}` : undefined, stops);
     if (level) return xml("text:h", { "text:style-name": style, "text:outline-level": level }, content);
     const written = xml("text:p", { "text:style-name": style }, content);
@@ -77,12 +77,12 @@ class Writer {
   readonly definitions = new Map<number, string>();
   private count = 0;
 
-  image(picture: Picture, floating: boolean): string {
+  image(picture: Picture, layer: "inline" | "behind" | "over"): string {
     const [across, down] = [width(picture.box), height(picture.box)];
-    const look = this.file.style("graphic", xml("style:graphic-properties", floating
-      ? { "style:wrap": "run-through", "style:run-through": "background", "style:horizontal-pos": "from-left", "style:horizontal-rel": "page", "style:vertical-pos": "from-top", "style:vertical-rel": "page" }
+    const look = this.file.style("graphic", xml("style:graphic-properties", layer !== "inline"
+      ? { "style:wrap": "run-through", "style:run-through": layer === "behind" ? "background" : "foreground", "style:horizontal-pos": "from-left", "style:horizontal-rel": "page", "style:vertical-pos": "from-top", "style:vertical-rel": "page" }
       : { "style:vertical-pos": "top", "style:vertical-rel": "baseline" }));
-    const place = floating ? { "text:anchor-type": "char", "svg:x": pt(picture.box[0]), "svg:y": pt(picture.box[1]) } : { "text:anchor-type": "as-char" };
+    const place = layer !== "inline" ? { "text:anchor-type": "char", "svg:x": pt(picture.box[0]), "svg:y": pt(picture.box[1]) } : { "text:anchor-type": "as-char" };
     return xml("draw:frame", { "draw:style-name": look, ...place, "svg:width": pt(across), "svg:height": pt(down) }, xml("draw:image", { "xlink:href": this.file.picture(picture), "xlink:type": "simple", "xlink:show": "embed", "xlink:actuate": "onLoad" }));
   }
 
@@ -95,11 +95,11 @@ class Writer {
     const written = blocks.map((block, index) => {
       const first: More = index ? { page: more.page } : more;
       if (block.kind === "paragraph") return this.paragraph(block, place, first);
-      const before = Math.max(0, block.box[1] - place.y);
+      const before = place.tight * Math.max(0, block.box[1] - place.y);
       place.y = Math.max(place.y, block.box[1]) + height(block.box);
       if (block.kind === "picture") {
         const centered = Math.abs(block.box[0] + block.box[2] - place.left - place.right) < 4;
-        return xml("text:p", { "text:style-name": this.style({ "fo:margin-top": pt(before), "fo:text-align": centered ? "center" : "start", "fo:margin-left": centered ? undefined : pt(block.box[0] - place.left) }, first) }, (first.before ?? "") + this.image(block, false));
+        return xml("text:p", { "text:style-name": this.style({ "fo:margin-top": pt(before), "fo:text-align": centered ? "center" : "start", "fo:margin-left": centered ? undefined : pt(block.box[0] - place.left) }, first) }, (first.before ?? "") + this.image(block, "inline"));
       }
       if (block.kind === "separator") {
         place.y = block.box[3] + 1;
@@ -120,7 +120,7 @@ class Writer {
 
   private cell(blocks: Block[], box: Box, centered: boolean): string {
     const y = centered && blocks.length ? Math.min(...blocks.map((block) => block.box[1])) - 2 : box[1];
-    const content = this.blocks(blocks, { left: box[0], right: box[2], y });
+    const content = this.blocks(blocks, { left: box[0], right: box[2], y, tight: 1, spare: 0 });
     return !blocks.length || blocks.at(-1)!.kind === "table" || blocks.at(-1)!.kind === "columns" ? content + this.thin(0, {}) : content;
   }
 
@@ -158,9 +158,8 @@ class Writer {
 
   /** A kind of page: its size, its margins, its header and its footer. */
   master({ page, frame }: Part, index: number): { layout: string; master: string } {
-    const sides = sidesOf(this.layout.pages, page);
-    const edge = (blocks: Block[], y: number): string => this.blocks(blocks, { left: frame.left, right: frame.right, y }, { page: sides });
-    const [head, foot] = [sides.header.map((block) => block.box), sides.footer.map((block) => block.box)];
+    const edge = (blocks: Block[], y: number): string => this.blocks(blocks, { left: frame.left, right: frame.right, y, tight: 1, spare: 0 }, { page });
+    const [head, foot] = [page.header.map((block) => block.box), page.footer.map((block) => block.box)];
     const [headTop, headBottom] = [Math.min(frame.top, ...head.map((box) => box[1])), Math.max(0, ...head.map((box) => box[3]))];
     const [footTop, footBottom] = [Math.min(page.height, ...foot.map((box) => box[1])), Math.max(frame.bottom, ...foot.map((box) => box[3]))];
     const name = `Page_${index}`;
@@ -170,7 +169,7 @@ class Writer {
         "fo:margin-left": pt(frame.left), "fo:margin-right": pt(page.width - frame.right), "fo:margin-top": pt(headTop), "fo:margin-bottom": pt(page.height - (foot.length ? footBottom : frame.bottom)),
       }) + (head.length ? xml("style:header-style", {}, xml("style:header-footer-properties", { "fo:min-height": pt(frame.top - headTop), "fo:margin-bottom": pt(Math.max(0, frame.top - headBottom - 2)) })) : "")
         + (foot.length ? xml("style:footer-style", {}, xml("style:header-footer-properties", { "fo:min-height": pt(footBottom - frame.bottom), "fo:margin-top": pt(Math.max(0, footTop - frame.bottom - 2)) })) : "")),
-      master: xml("style:master-page", { "style:name": name, "style:page-layout-name": name }, (head.length ? xml("style:header", {}, edge(sides.header, headTop)) : "") + (foot.length ? xml("style:footer", {}, edge(sides.footer, footTop)) : "")),
+      master: xml("style:master-page", { "style:name": name, "style:page-layout-name": name }, (head.length ? xml("style:header", {}, edge(page.header, headTop)) : "") + (foot.length ? xml("style:footer", {}, edge(page.footer, footTop)) : "")),
     };
   }
 }
@@ -187,13 +186,13 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
     open = undefined;
   };
   for (const part of partsOf(layout.pages, source, notes)) {
-    const { page, frame, columns, key, first, groups } = part;
-    const kind = [page.width, page.height, page.background, frame.top, frame.left].map((value) => (typeof value === "number" ? Math.round(value) : value)).join(" ");
+    const { page, frame, columns, key, sides, first, groups } = part;
+    const kind = [page.width, page.height, page.background, frame.top, frame.left, sides].map((value) => (typeof value === "number" ? Math.round(value) : value)).join(" ");
     const starts = first && last?.kind !== kind;
     if (starts) kinds.push(writer.master(part, kinds.length + 1));
     const name = `Page_${kinds.length}`;
     if (starts || last?.key !== key || !first) close();
-    let anchors = first ? [...page.backdrop, ...page.turned.map(({ picture }) => picture)].map((picture) => writer.image(picture, true)).join("") : "";
+    let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.image(picture, behind ? "behind" : "over")).join("") : "";
     if (anchors && !groups.some((group) => group.blocks.length)) groups[0]!.blocks.push({ kind: "separator", box: [frame.left, frame.top, frame.left, frame.top], border: { color: "#ffffff", width: 0 } });
     let master = starts ? name : undefined;
     if (columns && master) {

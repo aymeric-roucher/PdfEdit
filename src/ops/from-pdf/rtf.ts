@@ -1,5 +1,5 @@
 import { height, width, type Block, type Border, type Box, type Cell, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Run, type Style } from "../../engine/layout";
-import { Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
+import { drawnOn, Lists, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
 import { documentOp, encode, localeOf, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
@@ -59,7 +59,7 @@ class Writer {
     const own = item && this.lists.found[item.list]!.find((one) => one.level === item.level)!;
     return [
       own ? `{\\listtext\\pard\\plain ${escape(list.marker)}\\tab}` : "", start(more), level ? `\\s${level}\\outlinelevel${level - 1}\\keepn` : "", ALIGN[align], paragraph.rtl ? "\\rtlpar" : "",
-      `\\sb${twips(before)}\\sa0`, line ? `\\sl${exact ? -twips(line) : twips(line)}\\slmult0` : "",
+      `\\sb${twips(before)}\\sa0`, `\\sl${exact ? -twips(line) : twips(line)}\\slmult0`,
       own ? `\\ls${item.list + 1}\\ilvl${item.level}\\li${twips(own.left)}\\fi${-twips(own.hanging)}` : `\\li${twips(left)}\\fi${twips(first)}`, `\\ri${twips(right)}`,
       ...tabs.map((tab) => `${tab.align === "right" ? "\\tqr" : ""}\\tx${twips(tabPlace(paragraph, tab.at, place))}`), " ",
       more.before ?? "", ...paragraph.runs.map((run) => this.run(paragraph, run, more.page)), "\\par\n",
@@ -72,16 +72,16 @@ class Writer {
     return `{\\pict\\${type === "image/png" ? "pngblip" : "jpegblip"}\\picwgoal${twips(width(box))}\\pichgoal${twips(height(box))} ${hex}}`;
   }
 
-  /** A shape behind the text, at its place on the page. */
-  private shape(box: Box, properties: Record<string, string | number>): string {
+  /** A shape behind the text or over it, at its place on the page. */
+  private shape(box: Box, behind: boolean, properties: Record<string, string | number>): string {
     const [left, top, right, bottom] = box.map(twips) as [number, number, number, number];
-    const written = Object.entries({ ...properties, fBehindDocument: 1 }).map(([name, value]) => `{\\sp{\\sn ${name}}{\\sv ${value}}}`);
-    return `{\\shp{\\*\\shpinst\\shpleft${left}\\shptop${top}\\shpright${right}\\shpbottom${bottom}\\shpbxpage\\shpbypage\\shpwr3\\shpfblwtxt1${written.join("")}}}`;
+    const written = Object.entries({ ...properties, fBehindDocument: Number(behind) }).map(([name, value]) => `{\\sp{\\sn ${name}}{\\sv ${value}}}`);
+    return `{\\shp{\\*\\shpinst\\shpleft${left}\\shptop${top}\\shpright${right}\\shpbottom${bottom}\\shpbxpage\\shpbypage\\shpwr3\\shpfblwtxt${Number(behind)}${written.join("")}}}`;
   }
-  behind = (picture: Picture): string => this.shape(picture.box, { shapeType: 75, pib: this.image(picture) });
+  drawing = (picture: Picture, behind: boolean): string => this.shape(picture.box, behind, { shapeType: 75, pib: this.image(picture) });
   paper({ width: wide, height: tall, background }: PageLayout): string {
     const [red, green, blue] = [1, 3, 5].map((at) => parseInt(background.slice(at, at + 2), 16)) as [number, number, number];
-    return this.shape([0, 0, wide, tall], { shapeType: 1, fillColor: red + 256 * green + 65536 * blue, fFilled: 1, fLine: 0 });
+    return this.shape([0, 0, wide, tall], true, { shapeType: 1, fillColor: red + 256 * green + 65536 * blue, fFilled: 1, fLine: 0 });
   }
 
   private border = (side: string, border: Border | undefined): string => (border ? `${side}\\brdrs\\brdrw${Math.max(5, twips(border.width))}\\brdrcf${this.color(border.color)}` : "");
@@ -90,7 +90,7 @@ class Writer {
     return blocks.map((block, index) => {
       const own: More = index ? { page: more.page, depth: more.depth } : more;
       if (block.kind === "paragraph") return this.paragraph(block, place, own);
-      const before = Math.max(0, block.box[1] - place.y);
+      const before = place.tight * Math.max(0, block.box[1] - place.y);
       place.y = Math.max(place.y, block.box[1]) + height(block.box);
       if (block.kind === "picture") return `${start(own)}\\sb${twips(before)}\\li${twips(block.box[0] - place.left)} ${own.before ?? ""}${this.image(block)}\\par\n`;
       if (block.kind === "separator") {
@@ -123,7 +123,7 @@ class Writer {
         const last = cell.blocks.at(-1);
         const empty = `${start({ depth })} `;
         if (continued || !last) return empty + cellEnd;
-        const content = this.blocks(cell.blocks, { left: cell.box[0] + padding, right: cell.box[2] - padding, y: centered ? first - 2 : cell.box[1] }, { depth });
+        const content = this.blocks(cell.blocks, { left: cell.box[0] + padding, right: cell.box[2] - padding, y: centered ? first - 2 : cell.box[1], tight: 1, spare: 0 }, { depth });
         // The end of the cell is the end of its last paragraph, and a table cannot be last.
         return (last.kind === "table" || last.kind === "columns" ? content + empty : content.slice(0, -"\\par\n".length)) + cellEnd;
       });
@@ -151,20 +151,20 @@ class Writer {
 export const rtf = documentOp({ extension: "rtf", type: "application/rtf", drawsTurned: true }, (read, _options, file, notes) => {
   const layout = withoutEdges(read), writer = new Writer(layout);
   const { pages } = layout;
+  const [hasHeader, hasFooter] = [pages.some((page) => page.header.length), pages.some((page) => page.footer.length)];
   const written: string[] = [];
   let last = "";
   for (const { page, frame, columns, key, first, groups } of partsOf(pages, file, notes)) {
     if (last !== key || !first) {
-      const sides = sidesOf(pages, page);
       const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];
-      const edge = (name: string, blocks: Block[]): string => (blocks.length ? `{\\${name} ${writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2 }, { page: sides })}}` : "");
-      const footer = sides.footer.length ? Math.max(...sides.footer.map((block) => block.box[3])) + 2 : (page.height + frame.bottom) / 2;
+      const edge = (name: string, blocks: Block[]): string => `{\\${name} ${blocks.length ? writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2, tight: 1, spare: 0 }, { page }) : "\\pard\\par"}}`;
+      const footer = page.footer.length ? Math.max(...page.footer.map((block) => block.box[3])) + 2 : (page.height + frame.bottom) / 2;
       const widths = columns?.columns.map(({ box }, at, all) => `\\colno${at + 1}\\colw${twips(width(box))}${at < all.length - 1 ? `\\colsr${twips(all[at + 1]!.box[0] - box[2])}` : ""}`).join("") ?? "";
       written.push(`${last ? "\\sect" : ""}\\sectd${first ? "\\sbkpage" : "\\sbknone"}\\pgwsxn${twips(page.width)}\\pghsxn${twips(page.height)}${page.width > page.height ? "\\lndscpsxn" : ""}\\marglsxn${twips(left)}\\margrsxn${twips(page.width - right)}\\margtsxn${twips(frame.top)}\\margbsxn${twips(page.height - frame.bottom)}`
-        + `\\headery${twips(sides.header.length ? sides.header[0]!.box[1] - 2 : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${widths}` : ""}\n${edge("header", sides.header)}${edge("footer", sides.footer)}\n`);
+        + `\\headery${twips(page.header.length ? page.header[0]!.box[1] - 2 : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${widths}` : ""}\n${hasHeader ? edge("header", page.header) : ""}${hasFooter ? edge("footer", page.footer) : ""}\n`);
     }
     last = key;
-    let anchors = first ? [...page.backdrop, ...page.turned.map(({ picture }) => picture)].map((picture) => writer.behind(picture)).join("") : "";
+    let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.drawing(picture, behind)).join("") : "";
     if (first && page.background) anchors = writer.paper(page) + anchors;
     if (anchors && !groups.some((group) => group.blocks.length)) written.push(`\\pard ${anchors}\\par\n`);
     for (const { blocks, place, break: cut } of groups) {

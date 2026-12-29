@@ -16,6 +16,7 @@ import { cadToSvg } from "../src/ops/to-pdf/cad";
 import { compute } from "../src/ops/to-pdf/office/formulas";
 import { numbered } from "../src/ops/to-pdf/office/flow";
 import { numberIn } from "../src/ops/to-pdf/office/numbers";
+import { partsOf } from "../src/ops/from-pdf/document";
 import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
 import { writePdf } from "./make-pdf";
@@ -387,7 +388,8 @@ test.each([["to the sides of its page", 0], ["to its bottom", 36]])("a cover wit
   expect(readDocument(openPdf(bytes)).pages.map((page) => paragraphsOf(page.footer).map(plain))).toEqual([[], ["Settings\t2"], ["Results\t3"]]);
   const parts = unzipSync((await convert("pdf-to-word", "guide", bytes)).files[0]!.bytes), document = strFromU8(parts["word/document.xml"]!);
   expect([document.split("<w:tbl>").length - 1, document.split("<wp:anchor").length - 1]).toEqual(side ? [1, 1] : [0, 2]);
-  expect(document.match(/<w:titlePg/g)).toHaveLength(1);
+  const footers = [...document.matchAll(/<w:footerReference [^>]*r:id="(\w+)"/g)].map(([, id]) => new RegExp(`Id="${id}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${id}"`).exec(strFromU8(parts["word/_rels/document.xml.rels"]!))!.slice(1).join(""));
+  expect(footers.map((name) => strFromU8(parts[`word/${name}`]!).replace(/<[^>]+>/g, ""))).toEqual(["", expect.stringContaining("Settings"), expect.stringContaining("Results")]); // an empty one, or Word shows the one before
   expect(document).not.toContain("<w:pPr><w:sectPr>"); // an empty line after a table, that has no room
 });
 
@@ -719,4 +721,55 @@ test("the squares of a color key are signs of their color before their names", (
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, key.join(" ")));
   const [page] = readDocument(pdf).pages;
   expect(page!.blocks.map((block) => (block.kind === "paragraph" ? block.runs.map(({ text, style }) => [text.trim(), style.color]).filter(([text]) => text) : block.kind))).toEqual([[["■", "#00ff00"], ["Paid", "#000000"], ["■", "#ff0000"], ["Late", "#000000"]]]);
+});
+
+/** Pages with these drawings, in Helvetica (F), Courier (C) and Times (T). */
+function drawnPages(...pages: string[][]): Uint8Array {
+  const pdf = new mupdf.PDFDocument();
+  const Font = Object.fromEntries([["F", "Helvetica"], ["C", "Courier"], ["T", "Times-Roman"]].map(([key, name]) => [key, pdf.addSimpleFont(new mupdf.Font(name!), "Latin")]));
+  for (const drawn of pages) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font }, drawn.join(" ")));
+  return pdf.saveToBuffer("").asUint8Array().slice();
+}
+
+const INDEX = ["excluded_phases, 245", "flags, 245", "instantiate, 244", "name, 244", "phase, 245"];
+test.each<[what: string, drawn: string[], paragraphs: string[]]>([
+  ["lines of code keep their ends", ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)", "L2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"].map((text, row) => `0 g BT /C 8 Tf 90 ${600 - 10 * row} Td (${text.replace(/[()]/g, "\\$&")}) Tj ET`), ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)\nL2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"]],
+  ["entries of an index are apart", INDEX.map((text, row) => write(86, 700 - 12 * row, text)), INDEX],
+])("%s", (_, drawn, paragraphs) => expect(texts(readDocument(openPdf(drawnPages(drawn))))).toEqual(paragraphs));
+
+test("a color painted line by line behind a text is one box", () => {
+  const strips = ["local size = 1", "local gain = 2", "return size"].map((text, row) => `0.9 g 80 ${590 - 15 * row} 400 20 re f ${write(100, 596 - 15 * row, text)}`);
+  const { blocks, backdrop } = readDocument(openPdf(drawnPages(strips))).pages[0]!;
+  expect([blocks.map((block) => block.kind === "table" && [block.frame, block.cells.length]), backdrop.length]).toEqual([[[true, 1]], 0]);
+});
+
+test("a title at the top of the texts of some pages is no header", () => {
+  const pages = [["Merge", "Joins two pictures"], ["Pixel", "Reads one point"], ["Color", "Holds four numbers"]].map(([title, text]) => [write(60, 780, title!), write(60, 760, "Summary"), ...Array.from({ length: 30 }, (_, row) => write(60, 740 - 20 * row, `${text} ${row}`))]);
+  expect(readDocument(openPdf(drawnPages(...pages))).pages.map((page) => [page.header.length, paragraphsOf(page.blocks).some((paragraph) => plain(paragraph).includes("Summary"))])).toEqual(Array(3).fill([0, true]));
+});
+
+test("white titles keep the dark color that makes them readable in PowerPoint", async () => {
+  const at = [60, 200, 222, 252];
+  const titles = ["Item", "Qty", "Price", "Total"].map((title, index) => `0.1 0.2 0.4 rg ${at[index]} 700 ${(at[index + 1] ?? 300) - at[index]!} 18 re f 1 g BT /F 10 Tf ${at[index]! + 3} 706 Td (${title}) Tj ET`);
+  const rows = ["Tea", "Coffee", "Water"].map((name, row) => [name, String(row + 2), `${row}.50`, `${row + 3}.00`].map((text, index) => write(at[index]! + 3, 684 - 18 * row, text)).join(" "));
+  const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "titles", drawnPages([...titles, ...rows]))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
+  for (const title of ["Item", "Qty", "Price", "Total"]) expect(slide).toMatch(new RegExp(`<a:t>${title}</a:t>(?:(?!<a:tc[ >])[^])*?<a:tcPr[^>]*>(?:(?!</a:tcPr>)[^])*<a:solidFill><a:srgbClr val="1A3366"/></a:solidFill>\\s*</a:tcPr>`));
+});
+
+test("turned names stand over the colors of their cells in Word", async () => {
+  const cells = ["Main Street", "Twin Hill Mall"].map((name, index) => `0.1 0.3 0.7 rg ${100 + 60 * index} 600 60 100 re f 1 g BT /F 10 Tf 0 1 -1 0 ${134 + 60 * index} 612 Tm (${name}) Tj ET`);
+  const times = [0, 1, 2].map((row) => [0, 1].map((index) => write(116 + 60 * index, 584 - 18 * row, `${6 + row}:${15 + index}`)).join(" "));
+  const document = strFromU8(unzipSync((await convert("pdf-to-word", "stops", drawnPages([...cells, ...times]))).files[0]!.bytes)["word/document.xml"]!);
+  const over = document.match(/<wp:anchor[^>]*behindDoc="0"/g) ?? [];
+  expect(over.length + document.split("<w:textDirection").length - 1).toBe(2); // none is under the color
+});
+
+test("the lines of a full page are closer when its font is replaced by a wider one", () => {
+  const words = PROSE.match(/.{1,95}( |$)/g)!, bytes = drawnPages(Array.from({ length: 52 }, (_, row) => `0 g BT /T 11 Tf 60 ${790 - 14 * row} Td (${words[row % words.length]!.trim()}) Tj ET`));
+  const { pages } = readDocument(openPdf(bytes)), file = { name: "page.pdf", bytes };
+  const tight = (): number => partsOf(pages, file, [])[0]!.groups[0]!.place.tight;
+  expect(tight()).toBe(1);
+  for (const paragraph of paragraphsOf(pages[0]!.blocks)) for (const { style } of paragraph.runs) style.font = "Calluna";
+  expect(tight()).toBeGreaterThanOrEqual(0.85);
+  expect(tight()).toBeLessThan(1);
 });

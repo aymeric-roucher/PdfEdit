@@ -1,9 +1,10 @@
 /** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
-import { paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { height, paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { mupdf } from "../../engine/pdf";
 import { goesOn, joinParagraphs, joinTables, sameTable } from "./shared";
 import type { InputFile } from "../../types";
 
+const TALL = /[\u0590-\u109f]/; // the letters from Hebrew to Burmese, with signs above and below them
 const NATURAL = 1.17; // the usual height of a line, for a letter size of 1
 
 /** Where a part of the page is written, and how far down it is already. */
@@ -11,6 +12,8 @@ export interface Place {
   left: number;
   right: number;
   y: number;
+  tight: number; // from 0.85 to 1, for the space between its lines and its paragraphs
+  spare: number; // how far a line may go over its sides, when its letters are wider than on the page
 }
 
 /** The top of the first line of a paragraph, with the space above its letters. */
@@ -23,18 +26,20 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
   const single = lines.length === 1;
   const leading = single ? NATURAL * size : paragraph.leading;
   const top = topOf(paragraph);
-  const before = Math.max(0, top - place.y);
+  const before = place.tight * Math.max(0, top - place.y);
   place.y = Math.max(top, place.y) + leading * lines.length;
   const notable = (length: number): number => (length > 1.5 ? length : 0);
   const [start, end] = rtl ? [place.right - box[2], box[0] - place.left - 0.5 * size] : [box[0] - place.left, place.right - paragraph.right];
   const away = align === (rtl ? "left" : "right");
-  const spaces = [away || (align === "center" && !wraps) ? 0 : notable(start - Math.min(0, indent)), away || wraps ? notable(end) : 0] as const;
+  // Lines that end where they were cut may use the margin on their free side, instead of becoming two.
+  const over = (space: number): number => (!wraps ? -Math.max(0, Math.min(place.spare, 0.12 * width(box) + 4 - space)) : 0);
+  const spaces = [away ? over(start) : align === "center" && !wraps ? 0 : notable(start - Math.min(0, indent)), wraps ? notable(end) : away ? notable(end) : align === "center" ? 0 : over(end)] as const;
   return {
     before, left: spaces[rtl ? 1 : 0], right: spaces[rtl ? 0 : 1],
     first: paragraph.list || Math.abs(indent) < 1.5 ? 0 : indent, // before the other lines when it is negative
     // A hair less than on the page, so that a text cut in other places does not need one more page.
-    line: single ? 0 : wraps && lines.length > 2 ? 0.985 * leading : leading,
-    exact: leading < 1.22 * size,
+    line: place.tight * (wraps && lines.length > 2 ? 0.985 * leading : leading),
+    exact: place.tight * leading < 1.22 * size && !(single && TALL.test(plain(paragraph))), // the usual height depends on the font, and on that of the bullet
   };
 }
 
@@ -105,10 +110,6 @@ function romanValue(text: string): number {
   return values.reduce((sum, value, index) => sum + (value < (values[index + 1] ?? 0) ? -value : value), 0);
 }
 
-/** The page whose header and footer are used from a page on. */
-export const sidesOf = (pages: PageLayout[], page: PageLayout): PageLayout =>
-  pages.slice(pages.indexOf(page)).find((other) => other.width === page.width && (other.header.length || other.footer.length)) ?? page;
-
 const edgeText = ({ header, footer }: PageLayout): string => paragraphsOf([...header, ...footer]).map(plain).join("\n");
 const NUMBERS = /\d+/g;
 
@@ -125,16 +126,20 @@ export function labelOf(pages: PageLayout[], page: PageLayout): number {
 
 /** What the header and the footer say, whatever the page number. */
 function sidesKey(pages: PageLayout[], page: PageLayout): string {
-  const sides = sidesOf(pages, page), label = labelOf(pages, sides);
-  return edgeText(sides).replace(NUMBERS, (number) => (Number(number) === label ? "#" : number));
+  const label = labelOf(pages, page);
+  return edgeText(page).replace(NUMBERS, (number) => (Number(number) === label ? "#" : number));
 }
 
-/** Pictures and colors from one side of a page to the other and to its top or its bottom stand behind the text: they have no place between margins. */
+/** Pictures and colors from one side of a page to the other and to its top or its bottom stand behind the text, like those under the footer: they have no place between margins. */
 export function withoutEdges(layout: DocumentLayout): DocumentLayout {
   return { ...layout, pages: layout.pages.map((page) => {
     const behind: Picture[] = [];
     const blocks = page.blocks.flatMap((block): Block[] => {
       const [left, top, right, bottom] = block.box, fill = block.kind === "table" && block.frame && !block.cells[0]!.borders.top ? block.cells[0]!.fill : undefined;
+      if (block.kind === "picture" && page.footer.length && top > Math.max(...page.footer.map((side) => side.box[3]))) {
+        behind.push(block);
+        return [];
+      }
       if ((block.kind !== "picture" && !fill) || left > 2 || right < page.width - 2 || (top > 2 && bottom < page.height - 2)) return [block];
       behind.push(block.kind === "picture" ? block : { kind: "picture", box: block.box, bytes: colorPicture(fill!), type: "image/png" });
       return block.kind === "table" ? block.cells[0]!.blocks : [];
@@ -142,6 +147,11 @@ export function withoutEdges(layout: DocumentLayout): DocumentLayout {
     return { ...page, blocks, backdrop: [...behind, ...page.backdrop] };
   }) };
 }
+
+/** What is drawn at its place on a page, apart from the texts. Turned texts stand over the colors of the cells that they are in. */
+export const drawnOn = (page: PageLayout): { picture: Picture; behind: boolean }[] => [
+  ...page.backdrop.map((picture) => ({ picture, behind: true })), ...page.turned.map(({ paragraph, picture }) => ({ picture, behind: paragraph.angle === 0 })),
+];
 
 /** One pixel of a color, to be stretched over a page. */
 export function colorPicture(color: string): Uint8Array {
@@ -176,12 +186,51 @@ function frameOf(pages: PageLayout[]): Frame {
   };
 }
 
+/** The fonts that most computers have, or replace by one as wide. */
+const USUAL = /^(arial|helvetica|times|courier|georgia|verdana|calibri|cambria|carlito|caladea|tahoma|trebuchet|liberation|segoe)/i;
+const [REGULAR, BOLD] = [new mupdf.Font("Helvetica"), new mupdf.Font("Helvetica-Bold")];
+
+/** How many lines a paragraph takes when its font is replaced by the usual one. */
+function linesOf({ runs, lines, box, right, wraps }: Paragraph, limit: number): number {
+  if (runs.every(({ style }) => USUAL.test(style.font) || style.mono)) return lines.length;
+  const room = (wraps ? Math.min(right, limit) : Math.max(right, limit)) - box[0];
+  let [count, across] = [1, 0];
+  for (const { text, style } of runs) for (const word of text.split(/(?<=[\s-])/)) {
+    const font = style.bold ? BOLD : REGULAR;
+    const wide = (letters: string): number => [...letters].reduce((sum, letter) => { const glyph = font.encodeCharacter(letter.codePointAt(0)!); return sum + (glyph ? font.advanceGlyph(glyph) : 0.56); }, 0) * style.size;
+    if (across + wide(word.trimEnd()) > room) { count++; across = 0; }
+    across += wide(word);
+    if (word.endsWith("\n")) { count++; across = 0; }
+  }
+  return Math.max(count, lines.length);
+}
+
+/** How much lower the end of some blocks goes when their fonts are replaced. */
+const growth = (blocks: Block[], limit: number): number => blocks.reduce((sum, block) => {
+  if (block.kind === "paragraph") return sum + (linesOf(block, limit) - block.lines.length) * block.leading;
+  if (block.kind === "table") return sum + block.rows.slice(1).reduce((all, _, row) => all + Math.max(0, ...block.cells.filter((cell) => cell.row === row && cell.blocks.length).map((cell) => {
+    const free = height(cell.box) - Math.max(...cell.blocks.map((own) => own.box[3])) + Math.min(...cell.blocks.map((own) => own.box[1]));
+    return growth(cell.blocks, cell.box[2]) - (block.frame ? 0 : free);
+  })), 0);
+  return block.kind === "columns" ? sum + Math.max(...block.columns.map((column) => growth(column.blocks, column.box[2]))) : sum;
+}, 0);
+
+/** The lines of a page are closer to each other when it would not hold them all with another font. */
+function tightnessOf({ blocks }: PageLayout, { top, bottom, right }: Frame): number {
+  const more = growth(blocks, right), room = bottom - top - 14, // a line that breaks elsewhere than expected must fit too
+    needed = Math.max(...blocks.map((block) => block.box[3])) - top + more;
+  if (!more || needed <= room) return 1;
+  const fixed = blocks.reduce((sum, block) => ((block.kind === "table" && !block.frame) || block.kind === "picture" ? sum + block.box[3] - block.box[1] : sum), 0);
+  return Math.max(0.85, (room - fixed) / (needed - fixed));
+}
+
 /** Texts that share the number of columns, on one page. */
 export interface Part {
   page: PageLayout;
   frame: Frame;
   columns?: Columns;
   key: string; // the same for parts that can be in one section
+  sides: string; // what its header and its footer say
   first: boolean; // on its page
   groups: { blocks: Block[]; place: Place; break?: "page" | "column" }[];
 }
@@ -202,12 +251,13 @@ export function partsOf(pages: PageLayout[], file: InputFile, notes: string[]): 
       else own.push({ blocks: [block] });
     }
     if (!own.length) own.push({ blocks: [] });
+    const sides = sidesKey(pages, page), tight = tightnessOf(page, frame);
     let y = frame.top;
     for (const [index, { columns, blocks }] of own.entries()) {
       const edges = columns?.columns.flatMap(({ box }) => [Math.round(box[0] / 6), Math.round(box[2] / 6)]) ?? [];
       const part: Part = {
-        page, frame, columns, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges, sidesKey(pages, page)].join(" "),
-        groups: columns ? columns.columns.map((column) => ({ blocks: [...column.blocks], place: { left: column.box[0], right: column.box[2], y } })) : [{ blocks, place: { left: frame.left, right: frame.right, y } }],
+        page, frame, columns, sides, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges, sides].join(" "),
+        groups: columns ? columns.columns.map(({ blocks, box }, at) => ({ blocks: [...blocks], place: { left: box[0], right: box[2], y, tight, spare: Math.max(0, (columns.columns[at + 1]?.box[0] ?? page.width) - box[2] - 6) } })) : [{ blocks, place: { left: frame.left, right: frame.right, y, tight, spare: Math.max(0, page.width - frame.right - 12) } }],
       };
       const previous = parts.at(-1);
       const goes = part.first && previous?.key === part.key;
