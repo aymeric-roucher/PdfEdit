@@ -52,7 +52,8 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
       .replace(/<a:p>[^]*?<\/a:p>/g, (written) => {
         const own = describedOnce(written);
         return written.includes("<a:r>") ? indented(own, paragraphs.shift()!, scale) : own;
-      }));
+      })
+      .replace(/<a:tr h="(\d+)">[^]*?<\/a:tr>/g, (row, tall: string) => ended(row, Number(tall) / 127)));
   }
   // It also announces a master for each slide, though there is one, and puts the master of the notes after the slides.
   change("[Content_Types].xml", (types) => types.replace(/<Override PartName="\/([^"]+)"[^>]*>/g, (part, name: string) => (parts[name] ? part : "")));
@@ -68,6 +69,13 @@ function describedOnce(paragraph: string): string {
     described = true;
     return description;
   });
+}
+
+/** An empty cell has the size of the texts of its row, and never makes it taller: without a size it would take 18 points. All in hundredths of a point. */
+function ended(row: string, tall: number): string {
+  const sizes = Array.from(row.matchAll(/<a:rPr[^>]* sz="(\d+)"/g), ([, size]) => Number(size));
+  const size = Math.max(100, Math.floor(Math.min(tall / 1.25, ...(sizes.length ? [Math.max(...sizes)] : [1200]))));
+  return row.replace(/<a:endParaRPr\b[^>]*\/>/g, `<a:endParaRPr lang="en-US" sz="${size}" dirty="0"/>`);
 }
 
 /** The library knows no first line that starts further than the others, or before them. */

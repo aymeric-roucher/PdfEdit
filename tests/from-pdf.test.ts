@@ -775,6 +775,7 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
   ["the first line of a paragraph starts further, and a tab goes to its place", [
     write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
   ], [/marL="0" indent="254000"/, /<a:tab pos="1270000" algn="l"\/>/]],
+  ["an empty cell is no taller than its row", ["0.5 w", ...[0, 1, 2, 3, 4].map((row) => `60 ${702 - 12 * row} m 480 ${702 - 12 * row} l S`), ...[60, 200, 340, 480].map((x) => `${x} 702 m ${x} 654 l S`), ...[0, 1, 2, 3].flatMap((row) => [write(64, 693 - 12 * row, `Name ${row}`), ...(row ? [] : [write(204, 693, "Paid"), write(344, 693, "Due")])])], [/<a:tc>(?:(?!<\/a:tc>)[^])*?<a:p><a:endParaRPr[^>]* sz="[1-9]\d\d"/, /^(?![^]*<a:endParaRPr(?![^>]* sz="[1-9]\d\d"))/]],
 ])("in PowerPoint, %s", async (_, drawn, expected) => {
   const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "slide", drawnPages(drawn))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
   for (const pattern of expected) expect(slide).toMatch(pattern);
