@@ -17,6 +17,7 @@ function get(key: string): EditDocument {
 export const editApi = {
   editOpen(key: string, bytes: Uint8Array): { width: number; height: number }[] {
     const document = new EditDocument(bytes);
+    opened.get(key)?.close(); // the same file, with its text recognized
     opened.set(key, document);
     return document.sizes;
   },

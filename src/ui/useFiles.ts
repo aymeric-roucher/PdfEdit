@@ -10,6 +10,7 @@ export interface OpenFile extends InputFile {
   pages: { width: number; height: number }[]; // empty when it is not a PDF
   chapters: number;
   state: "opening" | "ready" | "locked" | "broken";
+  hadPassword?: boolean;
 }
 
 /** The files of a tool. PDFs are opened to show their pages, and wait for their password if they have one. */
@@ -20,20 +21,32 @@ export function useFiles() {
 
   const update = (key: string, change: Partial<OpenFile>) => setFiles((all) => all.map((file) => (file.key === key ? { ...file, ...change } : file)));
 
-  async function open({ key, name, bytes }: InputFile & { key: string }): Promise<void> {
+  async function open({ key, name, bytes, password }: InputFile & { key: string }): Promise<void> {
     keys.current.add(key);
     // A damaged file still goes to the tools: one of them repairs it.
     await openFile(key, bytes).then(
-      ({ pages, locked, chapters }) => { update(key, { bytes, pages, chapters, state: locked ? "locked" : "ready" }); if (locked) say(`${name} needs its password`); },
+      async ({ pages, locked, chapters }) => {
+        const plain = locked && password ? await engine().unlock(bytes, password) : null;
+        if (plain) return openAgain({ key, name, bytes: plain });
+        update(key, { bytes, pages, chapters, state: locked ? "locked" : "ready" });
+        if (locked) say(`${name} needs its password`);
+      },
       () => { update(key, { state: "broken" }); say(`${name} is damaged`); },
     );
   }
 
+  /** Open a file without its password. */
+  async function openAgain(file: InputFile & { key: string }): Promise<void> {
+    await engine().close(file.key);
+    update(file.key, { hadPassword: true });
+    await open(file);
+  }
+
   function add(added: InputFile[]): void {
-    const fresh = added.map((file): OpenFile => ({ ...file, key: crypto.randomUUID(), pages: [], chapters: 0, state: extension(file.name) === ".pdf" ? "opening" : "ready" }));
+    const fresh = added.map(({ name, bytes }): OpenFile => ({ name, bytes, key: crypto.randomUUID(), pages: [], chapters: 0, state: extension(name) === ".pdf" ? "opening" : "ready" }));
     setFiles((all) => [...all, ...fresh]);
     if (fresh.length) say(`${fresh.length > 1 ? `${fresh.length} files` : fresh[0]!.name} added`);
-    for (const file of fresh) if (file.state === "opening") void open(file);
+    fresh.forEach((file, index) => { if (file.state === "opening") void open({ ...file, password: added[index]!.password }); });
   }
 
   function remove(key: string): void {
@@ -52,8 +65,7 @@ export function useFiles() {
   async function unlock(key: string, password: string): Promise<boolean> {
     const file = files.find((each) => each.key === key)!, bytes = await engine().unlock(file.bytes, password);
     if (!bytes) return false;
-    await engine().close(key);
-    await open({ ...file, bytes });
+    await openAgain({ ...file, bytes });
     say(`${file.name} is open`);
     return true;
   }

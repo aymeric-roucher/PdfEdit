@@ -11,9 +11,11 @@ export interface Page {
   result?: Result; // the one to show instead of the settings
   carried: InputFile[]; // brought from the page before, and not taken yet
   isKept: boolean; // it has something to come back to
-  files: { bytes: Uint8Array }[]; // what it holds
+  files: Held[]; // what it holds
   isUnsaved?: () => boolean; // changes that would be lost with it
+  about?: () => string; // what one comes back to, in words
 }
+interface Held { bytes: Uint8Array; hadPassword?: boolean }
 /** One entry of the history of the browser, known by its place there. The browser itself only holds this number. */
 interface Step { page: number; path: string; result?: Result }
 
@@ -68,13 +70,13 @@ export function mayGoOn(): boolean {
   return !pages.some(({ id, isUnsaved }) => !left.has(id) && isUnsaved?.()) || leaveUnsaved();
 }
 
-/** Tell when a page has changes that are not saved. */
-export function useUnsaved(isUnsaved: () => boolean): void {
+/** Tell when a page has changes that are not saved, and what it has. */
+export function useUnsaved(isUnsaved: () => boolean, about: () => string): void {
   const { id } = useContext(PageContext);
   useEffect(() => {
-    const set = (value?: () => boolean) => { const page = present().find((one) => one.id === id); if (page) page.isUnsaved = value; };
-    set(isUnsaved);
-    return () => set();
+    const set = (value: Pick<Page, "isUnsaved" | "about">) => Object.assign(present().find((one) => one.id === id) ?? {}, value);
+    set({ isUnsaved, about });
+    return () => { set({ isUnsaved: undefined, about: undefined }); };
   }, []);
 }
 
@@ -106,9 +108,15 @@ export function startAgain(): void {
   scrollTo(0, 0);
 }
 
+/** What the person left with the back button, in words: going forward returns to it. */
+export const whatIsAhead = (): string | undefined => pages.find(({ id }) => id === steps.get(at + 1)?.page)?.about?.();
+
 /** The page that a component is in. */
 export const PageContext = createContext<Page>(newPage("/"));
 export const useShown = (): boolean => useContext(PageContext).shown;
+
+/** Whether a file of this page had a password, which what is made of it does not have. */
+export const useHadPassword = (): boolean => useContext(PageContext).files.some(({ hadPassword }) => hadPassword);
 
 /** The result of a page, which is a step of its own: the back button goes from it to the settings, and forward again. */
 export function useResult(): [Result | undefined, (result: Result) => void] {
@@ -125,7 +133,7 @@ export function useResult(): [Result | undefined, (result: Result) => void] {
 export const goOn = (): void => push({ page: pages[0]!.id, path: pathNow() });
 
 /** Tell what a page holds. With something brought, it is worth coming back to. */
-export function useHeld(files: { bytes: Uint8Array }[], isKept = false): void {
+export function useHeld(files: Held[], isKept = false): void {
   const { id } = useContext(PageContext);
   useEffect(() => {
     const page = present().find((one) => one.id === id)!;

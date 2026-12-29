@@ -1,7 +1,8 @@
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check, CheckSquare, Circle, CircleDot, Copy, CopyPlus, Droplet, Eraser, FormInput, Highlighter, Image as ImageIcon, Italic, Link2, List, ListChecks, Minus, MoreHorizontal, MousePointer2, MoveUpRight, Palette, PenLine, Plus, Search, Shapes, ShieldOff, Signature, Square, Stamp, StickyNote, Strikethrough, TextSelect, Trash2, Type, Underline, X, type LucideIcon } from "lucide-react";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
 import { say, useSaid } from "../../ui/live";
+import { LANGUAGE } from "../../tools";
 import { FILLING, type Editor, type ToolName } from "./store";
 
 interface Entry {
@@ -285,9 +286,25 @@ export function KeyHint({ editor, isQuiet }: { editor: Editor; isQuiet: boolean 
 
 const STAMPS = ["APPROVED", "DRAFT", "CONFIDENTIAL", "PAID", "FINAL", "COPY", "VOID", "URGENT"];
 
+/** What one can do on a page that is a picture. */
+function ScanOptions({ editor }: { editor: Editor }) {
+  const [language, setLanguage] = useState(LANGUAGE.default), { reading } = editor;
+  if (reading) return <><progress aria-label="Progress" value={reading.fraction || undefined} max={1} /><span>{reading.label}</span><Action icon={X} label="Stop" onClick={() => reading.stop.abort()} /></>;
+  if (editor.contents.get(editor.page)!.hidden.length) return <span className="hint">The words of this picture can be found, highlighted and redacted, not changed.</span>;
+  if (editor.isRead) return <span className="hint">No words were found in this picture.</span>;
+  return (
+    <>
+      <span className="hint scan-hint">This page is a picture. Recognize its text?</span>
+      <select aria-label={LANGUAGE.label} value={language} onChange={(event) => setLanguage(event.target.value)}>{LANGUAGE.choices.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
+      <button type="button" className="button primary" onClick={() => void editor.recognize(language)}>Recognize text</button>
+    </>
+  );
+}
+
 /** What the tool in hand does, and how. */
 function ToolOptions({ editor }: { editor: Editor }) {
   const { tool, look } = editor, fingers = matchMedia("(pointer: coarse)").matches, click = fingers ? "Tap" : "Click";
+  if (editor.reading || (tool === "edit" && editor.isScan(editor.page))) return <ScanOptions editor={editor} />;
   if (tool === "edit") return <span className="hint">{click} any text to change it, or a field to fill it.</span>;
   if (tool === "fill") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} a line to write on it, or a field to fill it.</span></>;
   if (tool === "text") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} where to write.</span></>;

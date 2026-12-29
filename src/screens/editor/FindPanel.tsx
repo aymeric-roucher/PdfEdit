@@ -1,11 +1,11 @@
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checksum, isOther, luhn, type Kind } from "../../engine/edit-kinds";
-import { areaOf, redactionOver, SOFT_HYPHEN, textOf, touches, type Box, type Corners, type PageChanges, type Spot, type TextBlock } from "../../engine/edit-types";
+import { areaOf, redactionOver, SOFT_HYPHEN, textOf, touches, type Box, type Corners, type EditorObject, type PageChanges, type Spot, type TextBlock } from "../../engine/edit-types";
 import { say } from "../../ui/live";
 import { useTold } from "./Bars";
 import { escape, mayHold } from "./objects";
-import type { Editor, Place } from "./store";
+import { nameOfPlace, type Editor, type Place } from "./store";
 import { layOut, replaceIn, spansOf } from "./text";
 
 const NINE_DIGITS = /(?:\d\D*){9}/;
@@ -77,6 +77,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   const [query, setQuery] = useState(""), [words, setWords] = useState(""), [matchCase, setMatchCase] = useState(false), [kinds, setKinds] = useState<Kind[]>([]);
   const [out, setOut] = useState<Set<string>>(new Set()), [current, setCurrent] = useState(0), [done, setDone] = useState(""), [busy, setBusy] = useState(false);
   const [onPages, setOnPages] = useState(NOTHING);
+  const written = useRef(new Map<string, { block: EditorObject | undefined; ranges: [number, number][] }>()); // what was just replaced, which is not offered again
   const input = useRef<HTMLInputElement>(null), count = editor.sizes.length, isAsked = query.trim() !== "" || kinds.length > 0;
 
   useEffect(() => input.current!.focus(), []);
@@ -110,7 +111,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
 
   // The pages that did not change since are not searched again.
   const known = useRef<{ key: string; pages: Map<number, { from: unknown[]; found: Match[] }> }>({ key: "", pages: new Map() });
-  const matches = useMemo(() => {
+  const all = useMemo(() => {
     const patterns = [...(query.trim() ? [new RegExp(escape(query.trim()).replace(/\s+/g, "\\s+"), matchCase ? "gu" : "giu")] : [])].map((pattern) => ({ pattern, sure: (_: string): boolean => true }));
     if (redacting) for (const [id, , , pattern, sure] of KINDS) if (kinds.includes(id)) patterns.push({ pattern, sure: sure ?? (() => true) });
     const letters = (text: string) => text.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, ""), key = JSON.stringify([query, matchCase, kinds]);
@@ -139,6 +140,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
       return found;
     }).flat();
   }, [onPages, query, matchCase, kinds, editor.changes, redacting]);
+  const matches = all.filter((match) => { const last = written.current.get(nameOfPlace(match)); return last?.block !== editor.object(match) || !last?.ranges.some(([start, end]) => start <= match.start && match.end <= end); });
   const searched = isAsked ? onPages.count : count, keyOf = ({ page, id, start }: Match) => `${page} ${id} ${start}`, chosen = matches.filter((match) => !out.has(keyOf(match)));
   const pagesOf = (pages: number[]) => `page${pages.length === 1 ? "" : "s"} ${listed(pages)}`;
   const status = searched < count ? `Reading page ${searched + 1} of ${count}` : isAsked ? `${matches.length} found` : "";
@@ -171,7 +173,13 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
 
   async function replace(list: Match[]): Promise<void> {
     setBusy(true);
+    const places = [...Map.groupBy(list, nameOfPlace)].map(([name, group]) => {
+      const [first] = group, last = written.current.get(name), before = last?.block === editor.object(first!) ? last!.ranges : [];
+      const moved = (at: number) => at + group.reduce((sum, { start, end }) => (start < at ? sum + words.length - (end - start) : sum), 0);
+      return { name, first: first!, ranges: [...before.map(([start, end]): [number, number] => [moved(start), moved(end)]), ...group.map(({ start }): [number, number] => [moved(start), moved(start) + words.length])] };
+    });
     const letters = await replaceMatches(editor, list, words);
+    for (const { name, first, ranges } of places) written.current.set(name, { block: editor.object(first), ranges });
     setBusy(false);
     toFind();
     setDone(`${list.length} replaced.${letters ? ` This PDF does not have “${letters}”: a similar font draws it.` : ""}`);
@@ -190,8 +198,8 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
     <aside className="find-panel" aria-label={redacting ? "Find and redact" : "Find and replace"}>
       <header><h2>{redacting ? "Find and redact" : "Find and replace"}</h2><button type="button" className="icon" aria-label="Close" onClick={() => editor.set({ panel: "" })}><X aria-hidden /></button></header>
       <form onSubmit={(event) => { event.preventDefault(); show(current + 1); }}>
-        <input ref={input} type="text" aria-label="Find" placeholder="Find" value={query} onChange={(event) => { setQuery(event.target.value); setDone(""); setCurrent(0); }} />
-        {!redacting && <input type="text" aria-label="Replace with" placeholder="Replace with" value={words} onChange={(event) => { setWords(event.target.value); setDone(""); }} />}
+        <input ref={input} type="text" aria-label="Find" placeholder="Find" value={query} onChange={(event) => { setQuery(event.target.value); written.current.clear(); setDone(""); setCurrent(0); }} />
+        {!redacting && <input type="text" aria-label="Replace with" placeholder="Replace with" value={words} onChange={(event) => { setWords(event.target.value); written.current.clear(); setDone(""); }} />}
         {redacting && <details className="kinds"><summary><ChevronDown aria-hidden /> Other things to find{kinds.length > 0 && ` (${kinds.length} chosen)`}</summary>{KINDS.map(([id, name]) => <label key={id} className="ticked"><input type="checkbox" checked={kinds.includes(id)} onChange={(event) => { setKinds(event.target.checked ? [...kinds, id] : kinds.filter((other) => other !== id)); setDone(""); }} /> {name}</label>)}</details>}
         <label className="ticked"><input type="checkbox" checked={matchCase} onChange={(event) => setMatchCase(event.target.checked)} /> Same capital letters</label>
         <div className="row found">

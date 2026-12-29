@@ -423,7 +423,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
   else order.current = [...order.current.filter((id) => all.has(id)), ...[...all.keys()].filter((id) => !known.has(id))];
   const typing = editor.typing?.page === page ? editor.typing.id : null;
   const selected = editor.selected?.page === page ? editor.selected : null, chosen = selected && editor.object(selected);
-  const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link";
+  const texts = tool === "edit", fields = tool === "edit" || tool === "fill", linkTool = tool === "link", isScan = ready && editor.isScan(page); // a click on a scan does not take the whole page
   return (
     <div ref={sheet} className={`sheet tool-${tool} ${isDrawing(tool) ? "drawing" : ""}`} data-page={page} style={{ width: width * editor.zoom, height: height * editor.zoom, "--pt": `${editor.zoom}px` } as React.CSSProperties}
       onPointerDownCapture={(event) => { isTaken.current = tool !== "place" && Boolean(document.activeElement?.matches(".field-box:is(input, textarea)") || (event.target as Element).closest("[data-id]")); }} onPointerDown={start} onClick={click}
@@ -436,7 +436,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
               const place = { page, id }, changed = object !== original[id];
               if (object.kind === "field" || (object.kind === "text" && (!changed || shown.objects.includes(id) || typing === id))) return null;
               if (object.kind === "link" && !linkTool && selected?.id !== id) return null;
-              if (!changed && object.kind === "picture") { const { x, y, w, h } = object.box; return texts ? <rect key={id} data-id={id} className="picture-zone" x={x} y={y} width={w} height={h} /> : null; }
+              if (!changed && object.kind === "picture") { const { x, y, w, h } = object.box; return texts && !isScan ? <rect key={id} data-id={id} className="picture-zone" x={x} y={y} width={w} height={h} /> : null; }
               if (object.kind === "text") return <Shown key={id} editor={editor} place={place} object={object} />;
               return <g key={id} data-id={id} className={`object ${object.kind} ${selected?.id === id ? "chosen" : ""}`}>{object.kind === "symbol" && <rect x={object.box.x} y={object.box.y} width={object.box.w} height={object.box.h} fill="transparent" />}<Shown editor={editor} place={place} object={object} /></g>;
             })}

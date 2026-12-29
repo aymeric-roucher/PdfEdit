@@ -197,3 +197,26 @@ test.describe("before a model is there", () => {
     expect(asked).toEqual([]);
   });
 });
+
+test("the editor recognizes the text of a scan, and keeps what was changed before", async ({ page }) => {
+  test.setTimeout(120_000);
+  await page.goto("/edit-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(makeScan(readFileSync("tests/fixtures/chrome.pdf"), {})) });
+  const sheet = page.locator(".sheet").first(), bar = page.locator(".option-bar"), tools = page.getByRole("navigation", { name: "Tools" });
+  await expect(bar).toContainText("This page is a picture. Recognize its text?");
+  await sheet.click({ position: { x: 100, y: 100 } });
+  await expect(page.locator("[data-frame]")).toHaveCount(0);
+  await tools.getByRole("button", { name: "Text", exact: true }).click();
+  await sheet.click({ position: { x: 60, y: 300 } });
+  await page.keyboard.type("Kept");
+  await tools.getByRole("button", { name: "Edit", exact: true }).click();
+  await bar.getByLabel("Language of the document").selectOption("fra");
+  await bar.getByRole("button", { name: "Recognize text" }).click();
+  await expect(page.locator(".editor-message")).toContainText("words recognized", { timeout: 100_000 });
+  await expect(bar).toContainText("The words of this picture can be found");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  const read = firstPage(readFileSync(await (await download).path())).toStructuredText("").asText();
+  expect(read).toContain("Kept");
+  expect(read).toContain("Bonjour");
+});

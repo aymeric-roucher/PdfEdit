@@ -28,7 +28,7 @@ export const protect: Op = async (files, options, { progress }) => {
       "--encrypt", `--user-password=${password}`, `--owner-password=${owner}`, "--bits=256",
       `--print=${options.print ? "full" : "none"}`, `--extract=${options.copy ? "y" : "n"}`, `--modify=${options.modify ? "all" : "none"}`, "--",
     ]);
-    made.push(pdfFile(rename(file.name, "-protected"), bytes));
+    made.push({ ...pdfFile(rename(file.name, "-protected"), bytes), ...(password && { password }) });
     progress((index + 1) / files.length);
   }
   return { files: made, notes };

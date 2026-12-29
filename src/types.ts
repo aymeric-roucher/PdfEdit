@@ -1,6 +1,7 @@
 export interface InputFile {
   name: string;
   bytes: Uint8Array;
+  password?: string; // of a PDF that was just protected, for the next tool to open it. Only in memory, and never shown
 }
 
 export interface OutputFile extends InputFile {

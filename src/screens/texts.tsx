@@ -13,7 +13,7 @@ export function useTexts(file: OpenFile): Editor | null {
     let made: Editor | null = null, alive = true;
     void (async () => {
       const sizes = await engine().editOpen(key, file.bytes);
-      made = new Editor(key, file.name, sizes, engine());
+      made = new Editor(key, file.name, file.bytes, sizes, engine());
       made.tool = "fill"; // pages are shown, and clicks do not change their texts
       for (let page = 0; page < sizes.length && alive; page++) await made.load(page);
       if (alive) setEditor(made);

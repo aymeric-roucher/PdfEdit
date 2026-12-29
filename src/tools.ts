@@ -20,7 +20,7 @@ const paper: Field = {
 const together: Field = { id: "together", label: "One PDF with all the files", kind: "toggle", default: null, many: true };
 const separator: Field = { id: "separator", label: "Between the cells", kind: "choice", default: "comma", choices: [["comma", "Comma"], ["semicolon", "Semicolon, for Excel in French, German, Spanish..."]] };
 const orientation: Field = { id: "orientation", label: "Orientation", kind: "choice", default: "auto", choices: [["auto", "Automatic"], ["portrait", "Portrait"], ["landscape", "Landscape"]] };
-const language: Field = {
+export const LANGUAGE: Extract<Field, { kind: "choice" }> = {
   id: "language", label: "Language of the document", kind: "choice", default: "eng",
   choices: [["eng", "English"], ["fra", "French"], ["spa", "Spanish"], ["deu", "German"], ["ita", "Italian"], ["por", "Portuguese"], ["nld", "Dutch"], ["pol", "Polish"], ["rus", "Russian"], ["ukr", "Ukrainian"], ["tur", "Turkish"], ["ara", "Arabic"], ["hin", "Hindi"], ["jpn", "Japanese"], ["kor", "Korean"], ["chi_sim", "Chinese (simplified)"], ["chi_tra", "Chinese (traditional)"]],
 };
@@ -169,7 +169,7 @@ export const TOOLS: Tool[] = [
   { id: "compress-pdf", name: "Compress PDF", group: "Optimize", popular: true, accept: PDF, action: "Compress", blurb: "Make a PDF lighter while keeping it sharp.",
     fields: [{ id: "level", label: "Compression", kind: "choice", default: "medium", choices: [["light", "Light, best quality"], ["medium", "Balanced"], ["strong", "Strong, smallest file"], ["target", "Under a size I choose"]] }, { id: "megabytes", label: "No larger than", kind: "number", default: 1, min: 0.05, step: 0.05, unit: "MB", when: ["level", "target"] }] },
   { id: "ocr-pdf", name: "OCR PDF", group: "Optimize", popular: true, accept: [...PDF, ...IMAGES], action: "Recognize text", blurb: "Make scans searchable, so that you can select and copy their text.",
-    fields: [language, { id: "output", label: "Result", kind: "choice", default: "pdf", choices: [["pdf", "Searchable PDF"], ["text", "Text file"]] }, { id: "skip", label: "Skip pages that already have text", kind: "toggle", default: true }] },
+    fields: [LANGUAGE, { id: "output", label: "Result", kind: "choice", default: "pdf", choices: [["pdf", "Searchable PDF"], ["text", "Text file"]] }, { id: "skip", label: "Skip pages that already have text", kind: "toggle", default: true }] },
   { id: "repair-pdf", name: "Repair PDF", group: "Optimize", accept: PDF, action: "Repair", blurb: "Recover a damaged PDF that no longer opens." },
   { id: "deskew-pdf", name: "Straighten scans", group: "Optimize", accept: PDF, action: "Straighten", blurb: "Level pages that were scanned at an angle." },
   { id: "grayscale-pdf", name: "Grayscale PDF", group: "Optimize", accept: PDF, action: "Convert", blurb: "Remove the colors, to print cheaper." },

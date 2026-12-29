@@ -8,7 +8,7 @@ import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
 import { say } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
-import { leaveUnsaved, mayGoOn, startAgain, useOwnStep, useResult, useShown, useUnsaved } from "../../ui/router";
+import { leaveUnsaved, mayGoOn, startAgain, useOwnStep, useResult, useShown, useUnsaved, whatIsAhead } from "../../ui/router";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
 import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar, useTold } from "./Bars";
@@ -33,7 +33,7 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
     if (!ready) return;
     let made: Editor | null = null, alive = true;
     void engine().editOpen(ready, file!.bytes).then((sizes) => {
-      made = new Editor(ready, file!.name, sizes, engine());
+      made = new Editor(ready, file!.name, file!.bytes, sizes, engine());
       Object.assign(made, FIRST[tool.mode ?? ""], { keys: keys.current });
       if (alive) setEditor(made); else made.close();
     });
@@ -62,7 +62,8 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
   }, [result]);
 
   const startOver = () => { for (const { key } of files) remove(key); setFiles([]); };
-  if (!file) return <DropZone accept={tool.accept} multiple={false} onFiles={add} />;
+  const ahead = whatIsAhead();
+  if (!file) return <>{ahead && <p className="row center"><button type="button" className="button primary large" onClick={() => history.forward()}><Redo2 aria-hidden /> Go back to {ahead}</button></p>}<DropZone accept={tool.accept} multiple={false} onFiles={add} /></>;
   if (file.state === "broken") return <div className="panel narrow"><p className="error">This PDF is damaged and cannot be opened here. The tool <a href="/repair-pdf">Repair PDF</a> may save it.</p><button type="button" className="button" onClick={startOver}>Choose another file</button></div>;
   if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p className="muted opening">Opening {file.name}</p>;
   return (
@@ -143,11 +144,14 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     })();
   }
 
+  editor.visible = (page) => {
+    const view = scroller.current!.getBoundingClientRect(), sheet = scroller.current!.querySelector(`[data-page="${page}"]`)!.getBoundingClientRect(), left = Math.max(sheet.left, view.left), top = Math.max(sheet.top, view.top);
+    return { x: (left - sheet.left) / editor.zoom, y: (top - sheet.top) / editor.zoom, w: (Math.min(sheet.right, view.right) - left) / editor.zoom, h: (Math.min(sheet.bottom, view.bottom) - top) / editor.zoom };
+  };
   /** Enter does what a click in the middle of the page on screen would do. */
   function put(): void {
-    const view = scroller.current!.getBoundingClientRect(), { page } = editor, sheet = scroller.current!.querySelector(`[data-page="${page}"]`)!.getBoundingClientRect();
-    const middle = (from: number, to: number, start: number, end: number) => ((Math.max(from, start) + Math.min(to, end)) / 2 - from) / editor.zoom;
-    void editor.putByKeys(page, middle(sheet.left, sheet.right, view.left, view.right), middle(sheet.top, sheet.bottom, view.top, view.bottom));
+    const { x, y, w, h } = editor.visible(editor.page);
+    void editor.putByKeys(editor.page, x + w / 2, y + h / 2);
   }
 
   // A key has no pointer to follow: the signature goes to the middle of the page on screen, ready to be moved. A finger says where.
@@ -157,7 +161,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   }, [editor.tool]);
 
   const leave = () => !editor.unsaved || leaveUnsaved();
-  useUnsaved(() => editor.unsaved);
+  useUnsaved(() => editor.unsaved, () => `${file.name}${editor.count ? `, ${editor.count} change${editor.count > 1 ? "s" : ""}` : ""}`);
 
   // The page behind does not scroll. On a phone the keyboard takes a part of the screen: the editor fits in what is left.
   useEffect(() => {

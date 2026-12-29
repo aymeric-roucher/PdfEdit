@@ -326,6 +326,23 @@ test("undo takes a new text away with its first words", async ({ page }) => {
   await expect(page.getByText("No changes yet")).toBeVisible();
 });
 
+for (const isLeft of [false, true]) test(`each undo takes one text away${isLeft ? ", also after a click where nothing was written" : ""}`, async ({ page }) => {
+  const sheet = await open(page, "/fill-pdf", sample("macos")), changes = page.locator(".document-name small"), undo = page.getByRole("button", { name: "Undo", exact: true });
+  for (const [line, words] of ["First", "Second"].entries()) {
+    await clickAt(sheet, 100, 500 + 40 * line);
+    await page.keyboard.type(words);
+    await page.waitForTimeout(1600);
+    await page.keyboard.type(" text");
+  }
+  if (isLeft) await clickAt(sheet, 100, 600);
+  for (const left of ["1 change", "No changes yet"]) {
+    await undo.click();
+    await expect(changes).toHaveText(left);
+    await expect(sheet.locator(".text-box", { hasText: "Second" })).toHaveCount(0);
+    await expect(sheet.locator(".text-box", { hasText: "First text" })).toHaveCount(left === "1 change" ? 1 : 0);
+  }
+});
+
 test("a form is made, then filled", async ({ page }) => {
   const sheet = await open(page, "/create-form", sample("macos"));
   await drag(page, sheet, [100, 500], [300, 524]);
@@ -374,6 +391,15 @@ test("find and replace, then find and redact", async ({ page }) => {
   expect(replaced).not.toContain("document");
   expect(replaced).toContain("Le présent contrat est établi");
 
+  await open(page, "/replace-text", sample("chrome")); // what holds the words again is not offered again
+  await page.getByLabel("Find", { exact: true }).fill("document");
+  await page.getByLabel("Replace with").fill("document-type");
+  await page.getByRole("button", { name: "Replace 2" }).click();
+  await expect(page.getByText("0 found")).toBeVisible();
+  await expect(page.locator(".panel-end button")).toBeDisabled();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByText("2 found")).toBeVisible();
+
   await open(page, "/redact-pdf", sample("latex"));
   await page.getByRole("button", { name: "Find words" }).click();
   await page.getByText("Other things to find").click();
@@ -395,7 +421,10 @@ test("pictures are added on every page, moved, replaced and deleted, in a file w
   await page.keyboard.press("Enter");
   const sheet = page.locator(".sheet").first(), input = page.getByTestId("picture-input");
   await expect(sheet.locator(".text-box").first()).toBeAttached();
-  await input.setInputFiles({ name: "a.png", mimeType: "image/png", buffer: red(100) });
+  await page.locator(".sheets").evaluate((view) => { view.scrollTop = 300; });
+  await input.setInputFiles({ name: "a.png", mimeType: "image/png", buffer: red(1000) });
+  await expect(page.locator("[data-frame]")).toBeInViewport({ ratio: 1 });
+  expect((await page.locator("[data-frame]").boundingBox())!.width).toBeLessThan(0.35 * (await sheet.boundingBox())!.width);
   await page.keyboard.press("Shift+ArrowUp");
   await page.getByRole("button", { name: "On every page" }).click();
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).click()]), made = readFileSync(await download.path()), added = pdfOf(made);

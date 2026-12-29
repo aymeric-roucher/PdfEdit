@@ -1,6 +1,8 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
 import { countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
+import { runTool } from "../../engine/client";
+import { known } from "../../ui/Boundary";
 import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
@@ -63,10 +65,15 @@ export class Editor {
   private readonly listeners = new Set<() => void>();
   dragging = false; // an object follows the pointer: nothing else moves the view
   readonly signatures = new Set<string>(); // the objects that sign
+  reading: { fraction: number; label: string; stop: AbortController } | null = null; // the text recognition at work
+  isRead = false; // it was done
+  private savedBytes: Uint8Array;
+  visible: (page: number) => Box = () => ({ x: 0, y: 0, w: 0, h: 0 }); // the part of a page that is on the screen
   version = 0;
 
-  constructor(readonly key: string, readonly name: string, readonly sizes: { width: number; height: number }[], readonly engine: Comlink.Remote<EngineApi>) {
+  constructor(readonly key: string, readonly name: string, private bytes: Uint8Array, readonly sizes: { width: number; height: number }[], readonly engine: Comlink.Remote<EngineApi>) {
     this.fonts = new FontShelf(key, engine);
+    this.savedBytes = bytes;
   }
 
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
@@ -76,7 +83,7 @@ export class Editor {
     for (const listener of this.listeners) listener();
   }
 
-  set(change: Partial<Pick<Editor, "tool" | "panel" | "selected" | "typing" | "range" | "zoom" | "page" | "message" | "pending" | "keys" | "aim">>): void {
+  set(change: Partial<Pick<Editor, "tool" | "panel" | "selected" | "typing" | "range" | "zoom" | "page" | "message" | "pending" | "keys" | "aim" | "reading">>): void {
     Object.assign(this, change);
     this.notify();
   }
@@ -124,6 +131,36 @@ export class Editor {
     return [...lettersOf(texts), ...(this.contents.get(page)?.hidden ?? [])];
   }
 
+  /** Whether a page is a picture, as a scanner makes them, with less text than a stamped number. */
+  isScan(page: number): boolean {
+    const { width, height } = this.sizes[page]!, all = Object.values(this.contents.get(page)?.objects ?? {});
+    const letters = all.reduce((sum, object) => sum + (object.kind === "text" ? textOf(object).length : 0), 0), covered = all.reduce((sum, object) => sum + (object.kind === "picture" ? object.box.w * object.box.h : 0), 0);
+    return letters < 50 && covered > 0.7 * width * height;
+  }
+
+  /** Read the pages that are pictures. Their words then lie under them, and the changes made before stay. */
+  async recognize(language: string): Promise<void> {
+    const stop = new AbortController(), tell = (fraction: number, label = "Getting ready to read") => { if (!stop.signal.aborted) this.set({ reading: { fraction, label, stop } }); };
+    tell(0);
+    const result = await runTool("ocr-pdf", [{ name: this.name, bytes: this.bytes }], { language, output: "pdf", skip: true }, tell, stop.signal).catch((error: Error) => {
+      if (stop.signal.aborted) return null;
+      const words = known(error);
+      this.set({ reading: null, message: words ?? `Something went wrong: ${error.message}` });
+      if (words === null) throw error;
+      return null;
+    });
+    if (stop.signal.aborted) this.set({ reading: null });
+    if (!result || stop.signal.aborted) return;
+    const [made] = result.files, pages = [...this.loading.keys()];
+    await this.engine.editOpen(this.key, made!.bytes);
+    this.bytes = made!.bytes;
+    this.isRead = true;
+    this.loading.clear();
+    this.plain.clear();
+    for (const page of pages) await this.load(page); // in the same order, which names the fonts
+    this.set({ reading: null, message: result.notes!.join(" ") });
+  }
+
   value(name: string, page: number): string {
     return this.changes.values[name] ?? this.contents.get(page)?.values[name] ?? "";
   }
@@ -156,7 +193,7 @@ export class Editor {
     return pages.reduce((sum, count) => sum + count, 0) + Object.keys(this.changes.values).length;
   }
   get unsaved(): boolean {
-    return this.changes !== this.savedAs && (Object.values(this.changes.pages).some((page) => Object.keys(page).length > 0) || Object.keys(this.changes.values).length > 0);
+    return this.bytes !== this.savedBytes || this.changes !== this.savedAs && (Object.values(this.changes.pages).some((page) => Object.keys(page).length > 0) || Object.keys(this.changes.values).length > 0);
   }
   get canUndo(): boolean { return this.past.length > 0; }
   get canRedo(): boolean { return this.future.length > 0; }
@@ -165,7 +202,7 @@ export class Editor {
   commit(pages: Record<number, PageChanges>, values: Record<string, string> = {}, merge = ""): void {
     const now = Date.now(), merged = merge && merge === this.merging.key && now - this.merging.time < 1500;
     if (!merged) this.past.push(this.changes);
-    this.merging = { key: merge, time: now };
+    if (!merged || this.merging.time !== Infinity) this.merging = { key: merge, time: now }; // a new text is undone whole
     if (merge.includes("drag")) this.message = ""; // the person knows how to move it
     this.future = [];
     const next = { pages: { ...this.changes.pages }, values: { ...this.changes.values, ...values } };
@@ -222,7 +259,11 @@ export class Editor {
     if (this.typing && !this.object(this.typing)) this.typing = null;
     this.notify();
   }
-  undo(): void { this.travel(this.past, this.future); }
+  undo(): void {
+    const { typing } = this, block = this.object(typing);
+    if (block?.kind === "text" && !this.original(typing!) && !block.spans?.some(({ text }) => text.trim())) { this.typing = null; this.leaveEmpty(typing!); } // nothing was written there
+    this.travel(this.past, this.future);
+  }
   redo(): void { this.travel(this.future, this.past); }
 
   // The selected object
@@ -299,11 +340,12 @@ export class Editor {
     return (this.pictures[name] = { bytes, url, width: image.naturalWidth, height: image.naturalHeight });
   }
 
-  /** Put a picture in the middle of a page, or where it was dropped. */
+  /** Put a picture in the middle of what one sees of a page, or where it was dropped. */
   async addPicture(file: Blob, page = this.page, at?: [number, number]): Promise<void> {
-    const name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), size = this.sizes[page]!;
-    const scale = Math.min((0.5 * size.width) / width, (0.4 * size.height) / height, 0.75), w = width * scale, h = height * scale, [x, y] = at ?? [size.width / 2, size.height / 2];
-    const place = this.add(page, { kind: "picture", box: { x: x - w / 2, y: y - h / 2, w, h }, image: name });
+    const name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), size = this.sizes[page]!, seen = this.visible(page);
+    const scale = Math.min((0.3 * size.width) / width, (0.25 * size.height) / height, (0.6 * seen.w) / width, (0.6 * seen.h) / height, 0.75), w = width * scale, h = height * scale;
+    const [x, y] = at ?? [seen.x + seen.w / 2, seen.y + seen.h / 2], within = (value: number, length: number, start: number, room: number) => Math.min(Math.max(value - length / 2, start), start + room - length);
+    const place = this.add(page, { kind: "picture", box: { x: within(x, w, seen.x, seen.w), y: within(y, h, seen.y, seen.h), w, h }, image: name });
     this.set({ selected: place, tool: "edit" });
   }
 
@@ -321,7 +363,7 @@ export class Editor {
       fragments: [], endings: [""], spans: [{ text: words, style, stretch: 0 }], background: "", locked: false,
     };
     const place = this.add(page, block);
-    if (!words) this.merging = { key: `${page} type ${place.id}`, time: Infinity }; // undone with the first words
+    if (!words) this.merging = { key: `${page} type ${place.id}`, time: Infinity };
     return place;
   }
 
@@ -505,18 +547,21 @@ export class Editor {
     const all = Object.values(this.changes.pages).flatMap((page) => Object.entries(page)).flatMap(([id, object]) => (object ? [{ id, object }] : []));
     if (all.some(({ object }) => object.kind === "redact")) return "-redacted";
     if (all.some(({ id }) => this.signatures.has(id))) return "-signed";
+    if (!all.length && this.isRead) return "-searchable";
     return this.filling || Object.keys(this.changes.values).length ? "-filled" : "-edited";
   }
 
   /** `chosen` are the places where the redacted words go away too. */
   async save(chosen: string[] = []): Promise<{ bytes: Uint8Array } & Told> {
-    const { changes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
+    const { changes, bytes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
+    this.savedBytes = bytes;
     this.notify();
     return { ...saved, warnings: [...saved.warnings, ...this.unread.warnings], notes: [...saved.notes, ...this.unread.notes] };
   }
 
   close(): void {
+    this.reading?.stop.abort();
     this.fonts.close();
     for (const { url } of Object.values(this.pictures)) URL.revokeObjectURL(url);
     void this.engine.editClose(this.key);

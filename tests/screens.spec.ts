@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import * as mupdf from "mupdf";
 import { makePdf } from "./make-pdf";
+import { makeScan } from "./scan";
 
 const pdf = (name: string, bytes: Uint8Array) => ({ name, mimeType: "application/pdf", buffer: Buffer.from(bytes) });
 const give = (page: Page, ...files: ReturnType<typeof pdf>[]) => page.getByTestId("file-input").setInputFiles(files);
@@ -60,12 +61,21 @@ test("organize: drag, delete, turn, and keep links, fields and bookmarks", async
 
 test("extract: the pages written, one file each", async ({ page }) => {
   await page.goto("/extract-pages");
-  await give(page, pdf("a.pdf", makePdf(4)));
+  await give(page, pdf("Payslips.pdf", makePdf(4)));
   await page.getByLabel("Pages to select").fill("2-3");
   await page.getByLabel("One file per page").check();
   await press(page, "Extract 2 pages");
   await expect(page.getByText("Your 2 files are ready")).toBeVisible();
-  await expect(page.locator(".outputs .file-name")).toHaveText(["a-1.pdf", "a-2.pdf"]);
+  await expect(page.locator(".outputs .file-name")).toHaveText(["Payslips-page-2.pdf", "Payslips-page-3.pdf"]);
+  await expect(page.locator(".sent")).toContainText("Payslips (2 files).zip");
+  await page.getByRole("button", { name: "Change something" }).click();
+  await page.getByLabel("One file per page").uncheck();
+  for (const [pages, button, name] of [["2-3", "Extract 2 pages", "Payslips-pages-2-3.pdf"], ["4", "Extract 1 page", "Payslips-page-4.pdf"], ["1, 3", "Extract 2 pages", "Payslips-pages.pdf"]] as const) {
+    await page.getByLabel("Pages to select").fill(pages);
+    await press(page, button);
+    await expect(page.locator(".sent")).toContainText(name);
+    await page.getByRole("button", { name: "Change something" }).click();
+  }
 });
 
 test("crop: what is outside is really removed", async ({ page }) => {
@@ -473,9 +483,29 @@ test("back leaves the editor for what was there before, and forward returns to i
   await page.goBack();
   await expect(shown.getByRole("button", { name: "Choose a file" })).toBeVisible();
   await expect(editor).toHaveCount(0);
-  await page.goForward();
+  await press(page, "Go back to a.pdf");
   await expect(editor).toBeVisible();
   await expect(page.getByRole("button", { name: "Redo", exact: true })).toBeEnabled();
   await page.goForward();
   await expect(result).toContainText("a-edited.pdf");
+});
+
+test("a scan is offered text recognition first", async ({ page }) => {
+  for (const [bytes, first] of [[makeScan(makePdf(1), {}), "OCR PDF"], [await readFile("tests/fixtures/chrome.pdf"), "Edit PDF"]] as const) {
+    await page.goto("/");
+    await give(page, pdf("a.pdf", bytes));
+    await expect(page.locator(".chosen .tools a").first()).toContainText(first);
+  }
+});
+
+test("a PDF that was just protected opens in the next tool, and its password is kept nowhere", async ({ page }) => {
+  await page.goto("/protect-pdf");
+  await give(page, pdf("a.pdf", makePdf(2)));
+  await page.getByLabel(/^Password/).first().fill("Sesame-42");
+  await press(page, "Protect");
+  await press(page, "Compress PDF");
+  const shown = page.locator("main:not([hidden])");
+  await shown.getByRole("button", { name: /^Compress/ }).click();
+  await expect(shown.locator(".result")).toContainText("The new file has no password");
+  expect(await page.evaluate(() => indexedDB.databases().then((all) => JSON.stringify([location.href, history.state, { ...localStorage }, { ...sessionStorage }, all])))).toBe(JSON.stringify([page.url(), { step: 3 }, {}, {}, []]));
 });
