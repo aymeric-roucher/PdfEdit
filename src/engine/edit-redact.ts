@@ -5,7 +5,7 @@ import { toRect } from "./edit-draw";
 import { bandsOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
-import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Trace, type Words } from "./edit-traces";
+import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, ordinaryIn, redraw, removeFiles, search, wordsOf, type Search, type Trace, type Words } from "./edit-traces";
 import { prune, remember } from "./structure";
 
 /** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
@@ -18,6 +18,7 @@ export interface Zone {
 export interface Redaction {
   words: Words;
   traces: Trace[]; // the same words, in other places
+  matches: Search["matches"]; // the ones on the pages
   notes: string[];
   hadText: boolean; // whether something could be read under the zones
   isDoubtful: boolean; // whether what was read there may be wrong
@@ -263,22 +264,22 @@ function wholeOn(document: Pdf, zones: Zones): number[] {
   return Array.from({ length: document.countPages() }, (_, index) => index).filter((index) => holds(document.findPage(index).getInheritable("Resources"), cut) && picturesOn(index).some(({ number, isCut }) => !isCut && cut.has(number))).map((index) => index + 1);
 }
 
-/** Remove the zones, then the same words in the places that are chosen: by default, the hidden copies that nothing needs. */
-export function redact(document: Pdf, zones: Zone[], chosen?: string[]): Redaction | null {
+/** Remove the zones, then the same words in the places that are chosen: by default, the hidden copies that nothing needs. `known` was found with the same zones. */
+export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: Pick<Redaction, "words" | "matches">): Redaction | null {
   if (!zones.length) return null;
   const first = [...Map.groupBy(zones, ({ page }) => page)].map(([page, group]) => {
     const all = group.map(({ object }) => ({ isDrawn: !object.term, areas: object.areas.map(toRect) }));
     return { page, areas: all.flatMap(({ areas }) => areas), drawn: all.flatMap(({ isDrawn, areas }) => (isDrawn ? areas : [])) };
   });
   const whole = wholeOn(document, first), drawn = zones.flatMap(({ page, object }) => barsOf(document, page, object).map((corners) => ({ page, corners })));
-  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first), words = wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
-  const { traces, more } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual));
+  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first), words = known?.words ?? wordsOf(lines, zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
+  const { traces, more, matches } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual), false, known?.matches);
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
   if (whole.length) notes.push(`A picture under a zone is also on page${whole.length > 1 ? "s" : ""} ${list(whole.map(String), 5)}, where it stays whole.`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
-  return { words, traces, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, ink, fonts: new Set(fonts) };
+  return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, ink, fonts: new Set(fonts) };
 }
 
 /** The black of an object. The areas of words that were found follow their letters, whose number and widths would tell them: they never show. */

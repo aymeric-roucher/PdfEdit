@@ -827,3 +827,19 @@ test.each([["/Encoding<</Type/Encoding/Differences[65/B 66/A]>>", 1], ["/Encodin
   const { warnings } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Margaret" } });
   expect(warnings.filter((warning) => warning.includes("could not be cleaned"))).toHaveLength(warned);
 });
+
+test.each([["the same words", "Margaret", true], ["other words", "NEIGHBOR", false]])("saving after the question looks again on the pages only when something changed: %s", async (_, word, isKept) => {
+  const bytes = written("BT /F1 14 Tf 60 700 Td (Dear Margaret, hello Margaret) Tj ET "), changesOf = (pdf: EditDocument, words: string) => ({ pages: { 0: { zone: { kind: "redact" as const, ...overAll(pdf.find(0, words).found.slice(0, 1)), term: words } } }, values: {} });
+  const fresh = new EditDocument(bytes), asked = new EditDocument(bytes), changes = changesOf(asked, word), reads = vi.spyOn(mupdf.PDFPage.prototype, "toStructuredText");
+  const traces = (await fresh.traces(changes, {})).map(({ id }) => id), alone = await new EditDocument(bytes).save(changes, {}, traces);
+  await asked.traces(changesOf(asked, "Margaret"), {});
+  reads.mockClear();
+  const saved = await asked.save(changes, {}, traces), count = reads.mock.calls.length;
+  reads.mockClear();
+  await new EditDocument(bytes).save(changes, {}, traces);
+  expect(count < reads.mock.calls.length).toBe(isKept);
+  reads.mockRestore();
+  const textOf = (file: Uint8Array) => openPdf(file).loadPage(0).toStructuredText("").asText();
+  expect([textOf(saved.bytes), saved.warnings, saved.notes]).toEqual([textOf(alone.bytes), alone.warnings, alone.notes]);
+  expect(textOf(saved.bytes)).not.toContain(word);
+});

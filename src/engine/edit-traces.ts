@@ -164,8 +164,8 @@ function find(raw: string, pattern: RegExp | null, xml = false): Range[] {
   }
   const read = (isSecond: boolean): string => {
     let text = "";
-    const places: number[] = [];
-    units.forEach(({ said }, place) => { const letters = fold(said, isSecond); text += letters; for (let at = 0; at < letters.length; at++) places.push(place); });
+    const places: number[] = [], folded = new Map([...new Set(units.map(({ said }) => said))].map((said) => [said, fold(said, isSecond)]));
+    units.forEach(({ said }, place) => { const letters = folded.get(said)!; text += letters; for (let at = 0; at < letters.length; at++) places.push(place); });
     for (const { 0: hit, index } of text.matchAll(pattern)) {
       const from = places[index]!, to = places[index + hit.length - 1]!, start = units[from]!.index, end = units[to]!.end;
       if (!found.some((other) => start < other[1] && other[0] < end)) found.push([start, end, units.slice(from, to + 1).map(({ said }) => said).join("")]);
@@ -450,14 +450,32 @@ export interface Search {
   blind: number[]; // the pages with words whose letters have no known code
   unread: string[]; // the attached files: what is packed inside them cannot be read
   common: Map<string, number[]>; // the words that say little, and the pages where they are read: they are only told
-  more: { page: number; areas: Rect[]; bars: Corners[] }[]; // the zones of the chosen words on the pages
+  more: Pick<Match, "page" | "areas" | "bars">[]; // the zones of the chosen words on the pages
+  matches: Match[]; // all the words on the pages
 }
 
-/** Find words everywhere in a PDF, and take out the ones that are chosen. `deep` also looks in parts that nothing can be taken out of. */
-export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Trace) => boolean, deep = false): Search {
+/** Removed words that are also elsewhere on a page. */
+interface Match {
+  page: number;
+  word: string;
+  isLonger: boolean;
+  text: string;
+  areas: Rect[];
+  bars: Corners[];
+}
+
+/** Find words everywhere in a PDF, and take out the ones that are chosen. `deep` also looks in parts that nothing can be taken out of. `known` are the words on the pages when they were already looked for. */
+export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Trace) => boolean, deep = false, known?: Match[]): Search {
   const all = patternOf([...sure, ...maybe]), isCertain = exactly(sure), told = patternOf(sure), inner = [...sure, ...maybe].filter(inLonger), longer = patternOf(inner, false), traces = new Map<string, Trace>(), answers = new Map<string, boolean>();
-  const { information, scripts, forms, files, drawn } = roles(document), changedFields = new Set<number>(), gone: Obj[] = [], unread = new Set<string>(), more: Search["more"] = [], blind: number[] = [], drawnWords: [string, Range[]][] = [], common: Search["common"] = new Map(), read = new Map<string, number>();
+  const { information, scripts, forms, files, drawn } = roles(document), changedFields = new Set<number>(), gone: Obj[] = [], unread = new Set<string>(), more: Search["more"] = [], matches: Match[] = [], blind: number[] = [], drawnWords: [string, Range[]][] = [], common: Search["common"] = new Map(), read = new Map<string, number>();
   const counted = new Map<string, Set<string>>();
+
+  /** Tell the person about removed words that a page still has. */
+  function tell(match: Match): void {
+    const { page, word, isLonger, text, areas, bars } = match, where = `The text of page ${page + 1}`, start = Math.max(0, text.indexOf(word));
+    matches.push(match);
+    if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page, areas, bars });
+  }
 
   /** Whether the person wants these words out of this place. */
   function wants(where: string, text: string, ranges: Range[], isUsual: boolean, longer = ""): boolean {
@@ -572,12 +590,10 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
     }
     visit(document.getTrailer().resolve(), () => {}, document.newDictionary(), "", 0);
   }
-  for (let index = 0; index < document.countPages(); index++) {
-    const page = document.loadPage(index), letters = lettersOf(page), ordered = inOrder(letters), zones = zonesOn(page, ordered);
-    for (const { word, isLonger, text, signs } of onPage(letters, ordered, told, patternOf(sure.filter(inLonger), false))) {
-      const where = `The text of page ${index + 1}`, start = Math.max(0, text.indexOf(word));
-      if (isLonger ? wantsLonger(where, text, [[start, start + word.length, word]]) : wants(where, text, [[0, text.length, text]], false)) more.push({ page: index, areas: zones(signs), bars: barsOver(signs) });
-    }
+  known?.forEach(tell);
+  for (let index = 0; !known && index < document.countPages(); index++) {
+    const page = document.loadPage(index), letters = lettersOf(page), ordered = inOrder(letters), hits = onPage(letters, ordered, told, patternOf(sure.filter(inLonger), false)), zones = hits.length && !deep ? zonesOn(page, ordered) : () => [];
+    for (const { word, isLonger, text, signs } of hits) tell({ page: index, word, isLonger, text, areas: zones(signs), bars: barsOver(signs) });
     if (deep && /\ufffd{2}/.test(letters.map(({ text }) => text).join(""))) blind.push(index + 1);
     for (const { word, isLonger } of deep ? onPage(letters, ordered, all, longer) : []) {
       if (!isLonger) read.set(same(word), (read.get(same(word)) ?? 0) + 1);
@@ -594,7 +610,7 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
   for (const [, file] of files) unread.add([file.get("UF"), file.get("F")].find((name) => name.isString())?.asString() ?? "without a name");
   if (gone.length) removeFiles(document, gone);
   if (changedFields.size) redraw(document, changedFields);
-  return { traces: [...traces.values()], crowded, unread: [...unread], common, more, blind };
+  return { traces: [...traces.values()], crowded, unread: [...unread], common, more, blind, matches };
 }
 
 /** Empty some objects, so that nothing that still leads to them shows what they were. */

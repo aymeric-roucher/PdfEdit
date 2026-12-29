@@ -3,7 +3,7 @@ import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
 import { forgetLetters } from "./edit-letters";
-import { check, redact } from "./edit-redact";
+import { check, redact, type Redaction } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
 import { findOnPage, hiddenOn, plainOf, type Trace } from "./edit-traces";
 import { readParagraphs, type Paragraph } from "./edit-text";
@@ -67,6 +67,8 @@ export class EditDocument {
   readonly fonts: Fonts;
   private readonly pages = new Map<number, PageModel>();
   readonly sizes: { width: number; height: number }[];
+
+  private looked: { changes: string; redaction: Redaction | null } | null = null; // the last search for removed words: a long file takes seconds
 
   constructor(private readonly bytes: Uint8Array) {
     this.document = openPdf(bytes);
@@ -172,7 +174,9 @@ export class EditDocument {
     for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images);
     fillFields(document, changes.values);
     const zones = pages.flatMap(({ number, objects }) => Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object }] : [])));
-    return { document, redaction: redact(document, zones, chosen), zones };
+    const same = JSON.stringify(changes), redaction = redact(document, zones, chosen, (this.looked?.changes === same && this.looked.redaction) || undefined);
+    this.looked = { changes: same, redaction };
+    return { document, redaction, zones };
   }
 
   private apply(document: Pdf, saved: SavedFonts, model: PageModel, number: number, objects: PageChanges, images: Record<string, Uint8Array>): void {
