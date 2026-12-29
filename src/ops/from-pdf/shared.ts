@@ -1,4 +1,4 @@
-import { cleaned, joint, paragraphsOf, plain, readDocument, tablesOf, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table, UNKNOWN } from "../../engine/layout";
+import { cleaned, holds, joint, middle, paragraphsOf, plain, readDocument, tablesOf, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table, UNKNOWN } from "../../engine/layout";
 import { openPdf, rename } from "../../engine/pdf";
 import { UserError, type InputFile, type Op, type Options } from "../../types";
 
@@ -167,12 +167,27 @@ const inOrder = (blocks: Block[]): Block[] => blocks.map((block): Block => {
   return isRtl([block]) ? fromRight(table) : table;
 });
 
-/** The whole text in reading order, without pages: columns one after the other, and paragraphs and tables cut by a page whole again. */
+/** The turned texts of a page that stand in an empty cell of a table are in it. The others are apart. */
+function withTurned({ blocks, turned }: PageLayout): { blocks: Block[]; apart: Paragraph[] } {
+  let apart = turned.map(({ paragraph }) => paragraph);
+  const placed = blocks.map((block): Block => (block.kind !== "table" || block.frame ? block : { ...block, cells: block.cells.map((cell) => {
+    const own = cell.blocks.length ? [] : apart.filter(({ angle, box }) => angle && holds(cell.box, middle(box)));
+    if (!own.length) return cell;
+    apart = apart.filter((paragraph) => !own.includes(paragraph));
+    // The first line is on the left of a text that goes up, and on the right of one that goes down.
+    return { ...cell, blocks: own.toSorted((a, b) => (a.angle < 0 ? a.box[0] - b.box[0] : b.box[0] - a.box[0])) };
+  }) }));
+  return { blocks: placed, apart };
+}
+
+/** The whole text in reading order, without pages: columns one after the other, and paragraphs and tables cut by a page whole again. The turned texts are at the end. */
 export function flowOf(pages: PageLayout[], file: InputFile, notes: string[]): Block[] {
   const flat = (blocks: Block[]): Block[] => blocks.flatMap((block) => (block.kind === "columns" && block.flowing ? block.columns.flatMap((column) => flat(column.blocks)) : [block]));
-  const blocks: Block[] = [];
+  const blocks: Block[] = [], turned: Paragraph[] = [];
   for (const page of pages) {
-    const own = [...page.backdrop.filter((picture) => !picture.shape && !isWide(picture, page)), ...flat(inOrder(page.blocks))];
+    const placed = withTurned(page);
+    turned.push(...placed.apart);
+    const own = [...page.backdrop.filter((picture) => !picture.shape && !isWide(picture, page)), ...flat(inOrder(placed.blocks))];
     // Pictures at the edge of a page or a column do not cut a sentence.
     for (const [index, block] of own.entries()) {
       const place = blocks.findLastIndex((other) => other.kind !== "picture");
@@ -182,7 +197,7 @@ export function flowOf(pages: PageLayout[], file: InputFile, notes: string[]): B
       else blocks.push(block);
     }
   }
-  return blocks;
+  return [...blocks, ...turned];
 }
 
 const isWide = (picture: Picture, page: PageLayout): boolean => (picture.box[2] - picture.box[0]) * (picture.box[3] - picture.box[1]) > 0.5 * page.width * page.height;

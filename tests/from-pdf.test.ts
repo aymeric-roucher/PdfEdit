@@ -323,6 +323,45 @@ function shown(tool: string, { bytes }: { bytes: Uint8Array }): string {
   return Object.values(Sheets).flatMap((sheet) => Object.values(sheet).map((cell: XLSX.CellObject) => cell.w ?? "")).join("\n");
 }
 
+test("the turned titles of a table are in their cells, and turned in Excel", async () => {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const lines = [...[40, 100, 160, 220].map((x) => `${x} 500 m ${x} 640 l S`), ...[500, 520, 540, 560, 640].map((y) => `40 ${y} m 220 ${y} l S`)];
+  const titles = [["Marsh", "Avenue"], ["18th", "Street"], ["Main", "Hall"]].flatMap((words, column) => words.map((word, line) => `BT /F 10 Tf 0 1 -1 0 ${68 + 60 * column + 12 * line} 566 Tm (${word}) Tj ET`));
+  const times = [0, 1, 2].flatMap((row) => [0, 1, 2].map((column) => `BT /F 10 Tf ${55 + 60 * column} ${506 + 20 * row} Td (1${row}:${column}5) Tj ET`));
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, [...lines, ...titles, ...times].join("\n")));
+  const bytes = pdf.saveToBuffer("").asUint8Array().slice();
+  expect(inside((await convert("pdf-to-csv", "times", bytes)).files[0]!)).toMatch(/^"Marsh\nAvenue","18th\nStreet","Main\nHall"\r\n12:05/);
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load((await convert("pdf-to-excel", "times", bytes)).files[0]!.bytes as never);
+  const { value, alignment } = book.worksheets[0]!.getCell("A1");
+  expect([value, alignment.textRotation]).toEqual(["Marsh\nAvenue", 90]);
+  expect(book.worksheets[0]!.rowCount).toBe(4);
+});
+
+test("a thin outline drawn as a filled ring is an outline, not a dark box", () => {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const ring = "0.1 g 100 500 m 300 500 l 300 600 l 100 600 l 100 500 l 100.2 500.2 l 100.2 599.8 l 299.8 599.8 l 299.8 500.2 l 100.2 500.2 l h f";
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, `${ring} BT /F 10 Tf 120 560 Td (A note in a box) Tj 0 -14 Td (on two lines) Tj ET`));
+  const [box] = readDocument(pdf).pages[0]!.blocks;
+  expect(box!.kind === "table" && [box!.frame, box!.cells[0]!.fill, box!.cells[0]!.borders.top?.color]).toEqual([true, undefined, "#1a1a1a"]);
+});
+
+test.each([["to the sides of its page", 0], ["to its bottom", 36]])("a cover with a color %s stays on one page in Word, without the footer of the others", async (_, side) => {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const text = (x: number, y: number, size: number, words: string): string => `0 g BT /F ${size} Tf ${x} ${y} Td (${words}) Tj ET`;
+  const pages = [`0.2 0.4 0.8 rg 0 370 595 472 re f 0.9 g ${side} 0 ${595 - 2 * side} 370 re f ${text(40, 600, 40, "User guide")} ${text(40, 80, 12, "June 2026")}`, ...["Settings", "Results"].map((title, index) => `${PROSE.match(/.{1,80}( |$)/g)!.map((line, row) => text(60, 700 - 14 * row, 11, line)).join(" ")} ${text(400, 36, 8, title)} ${text(540, 36, 8, String(index + 2))}`)];
+  for (const content of pages) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, content));
+  const bytes = pdf.saveToBuffer("").asUint8Array().slice();
+  expect(readDocument(openPdf(bytes)).pages.map((page) => paragraphsOf(page.footer).map(plain))).toEqual([[], ["Settings\t2"], ["Results\t3"]]);
+  const parts = unzipSync((await convert("pdf-to-word", "guide", bytes)).files[0]!.bytes), document = strFromU8(parts["word/document.xml"]!);
+  expect([document.split("<w:tbl>").length - 1, document.split("<wp:anchor").length - 1]).toEqual(side ? [1, 1] : [0, 2]);
+  expect(document.match(/<w:titlePg/g)).toHaveLength(1);
+  expect(document).not.toContain("<w:pPr><w:sectPr>"); // an empty line after a table, that has no room
+});
+
 /** A table with a box in each cell: colored, outlined, or two in one. Under it a form, an outlined box whose lines inside do not go to its bottom, with texts across its edges. */
 function boxesInCells(): Uint8Array {
   const pdf = new mupdf.PDFDocument();
@@ -409,6 +448,7 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: 
     [40, 50, "Mr John Example"], [390, 50, "Account 00012345"], [40, 62, "12 Lilac Street"], [390, 62, "March 2026"], [40, 95, "Date"], [90, 95, "Label"], [410, 95, "Debit"], [490, 95, "Credit"], [90, 111, "Opening balance"], [555, 111, "1204.55", "right"],
     ...[["12.30", 479], ["30.07", 555], ["47.84", 479], ["65.61", 479]].flatMap(([amount, x], row): Placed[] => [[40, 127 + 16 * row, "01/03"], [90, 127 + 16 * row, "Card payment at the bakery on the main street of town"], [Number(x), 127 + 16 * row, String(amount), "right"]]),
   ], "Date\tLabel\tDebit\tCredit\n\tOpening balance\t\t1204.55\n01/03\tCard payment at the bakery on the main street of town\t12.30\t\n01/03\tCard payment at the bakery on the main street of town\t\t30.07\n"],
+  ["the entries of a contents page", ["How do I find my route and my stop", "How much does it cost and how do I", "Where do I buy my pass for one year"].map((title, row): Placed => [72, 100 + 14 * row, `${title} ${".".repeat(60)} ${row + 2}`]), `How do I find my route and my stop ${".".repeat(60)} 2\n\nHow much does it cost and how do I ${".".repeat(60)} 3\n\n`],
   ["two lists of prices side by side", [...PRICES(40, 100), ...PRICES(320, 106)], "Tea\t2.50\nCoffee\t3.50\nFresh juice\t4.50\nWater\t5.50\n\nTea\t2.50\nCoffee\t3.50\n"],
   ["totals under a table", [
     ...["Item", "Window", "Door", "Lock"].flatMap((name, row): Placed[] => [[40, 100 + 16 * row, name], [420, 100 + 16 * row, row ? String(row) : "Qty", "right"], [429, 100 + 16 * row, row ? "120.50" : "Rate"], [555, 100 + 16 * row, row ? `${row}20.50` : "Total", "right"]]),

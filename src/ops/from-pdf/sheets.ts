@@ -16,6 +16,7 @@ export interface SheetCell {
   color: string;
   font: string;
   align: Align;
+  angle: number; // of its writing direction, 0 for usual text
   fill?: string;
   borders: Cell["borders"];
 }
@@ -45,13 +46,13 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
   const conventions = conventionsOf(every, layout.language);
 
   const sheet = (name: string, pages: PageLayout[]): Sheet => {
-    const blocks = flowOf(pages, file, notes), turned = pages.flatMap((page) => page.turned.map(({ paragraph }) => paragraph));
+    const blocks = flowOf(pages, file, notes);
     const widths: number[] = [];
     const rows: Sheet["rows"] = [];
     const text = (block: Block, more: Partial<SheetCell>, content: string): SheetCell => {
       const paragraph = paragraphsOf([block])[0];
       const style = paragraph?.runs[0]!.style;
-      return { text: content, column: 0, rowSpan: 1, columnSpan: 1, bold: paragraph?.runs.every((run) => run.style.bold || !run.text.trim()) ?? false, italic: style?.italic ?? false, size: style?.size ?? layout.bodySize, color: style?.color ?? "#000000", font: style?.font ?? layout.bodyFont, align: "left", borders: {}, ...more };
+      return { text: content, column: 0, rowSpan: 1, columnSpan: 1, bold: paragraph?.runs.every((run) => run.style.bold || !run.text.trim()) ?? false, italic: style?.italic ?? false, size: style?.size ?? layout.bodySize, color: style?.color ?? "#000000", font: style?.font ?? layout.bodyFont, align: "left", angle: 0, borders: {}, ...more };
     };
     const add = (all: Block[], fill?: string): void => {
       for (const block of all) {
@@ -72,7 +73,7 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
                 const content = cellText(cell);
                 const [first] = paragraphsOf(cell.blocks);
                 const shape = { column: cell.column, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, fill: cell.fill, borders: cell.borders };
-                return first ? { ...text(first, shape, content), align: first.align, value: readNumber(content, conventions), date: readDate(content, conventions) } : text(block.cells[0]!.blocks[0] ?? block, { ...shape, bold: false }, "");
+                return first ? { ...text(first, shape, content), align: first.align, angle: first.angle, value: readNumber(content, conventions), date: readDate(content, conventions) } : text(block.cells[0]!.blocks[0] ?? block, { ...shape, bold: false }, "");
               }),
             });
           }
@@ -81,7 +82,6 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
       }
     };
     add(blocks);
-    add(turned);
     // Long texts take the width of the tables, and as many lines as they need.
     if (!widths.length) widths.push(480);
     const wide = widths.reduce((sum, width) => sum + width, 0);

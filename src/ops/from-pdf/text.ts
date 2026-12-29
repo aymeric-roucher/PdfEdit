@@ -24,7 +24,6 @@ export const text = documentOp({ extension: "txt", type: "text/plain", pictures:
     if (block.kind === "picture" && block.words) add(block.words);
     if (block.kind === "table") add(gridOf(block, (cell) => cellText(cell).replace(/\s*\n\s*/g, " ")).map((row) => row.join("\t")).join("\n"));
   }
-  for (const { paragraph } of layout.pages.flatMap((page) => page.turned)) add(plain(paragraph));
   return encode(`${written}\n`);
 });
 
@@ -84,7 +83,6 @@ export const markdown = documentOp({ extension: "md", type: "text/markdown", pic
       parts.push(`\n${content.replace(/^(\s*)([#+-]|\d+(?=[.)]\s))/, (_, space: string, sign: string) => (/\d/.test(sign) ? `${space}${sign}\\` : `${space}\\${sign}`)).replace(/ *\n */g, "  \n")}\n`);
     }
   }
-  for (const { paragraph } of layout.pages.flatMap((page) => page.turned)) parts.push(`\n${escapeMarkdown(plain(paragraph))}\n`);
   return encode(parts.join("").trimStart());
 });
 
@@ -101,7 +99,7 @@ export const csv: Op = async (files, options, { progress }) => {
     if (!tables.length) throw new UserError(`No table was found in ${file.name}. Use "PDF to text" to get its text.`);
     sayMissing(layout, file, notes, { margins: true, words: true });
     const written = new Set(tables.flatMap((table) => paragraphsOf([table])));
-    if (paragraphsOf(flow).some((paragraph) => !written.has(paragraph)) || layout.pages.some((page) => page.turned.length)) notes.push(`${file.name}: only the tables are in the result. "PDF to Excel" and "PDF to text" also keep the texts around them.`);
+    if (paragraphsOf(flow).some((paragraph) => !written.has(paragraph))) notes.push(`${file.name}: only the tables are in the result. "PDF to Excel" and "PDF to text" also keep the texts around them.`);
     for (const [number, table] of tables.entries()) {
       const rows = gridOf(table, (cell) => quoted(cellText(cell).replace(/\u00a0|\u202f/g, " "), separator));
       // The first character tells Excel how the letters are written.

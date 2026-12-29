@@ -93,8 +93,8 @@ function outlines(path: mupdf.Path, [a, b, c, d, e, f]: mupdf.Matrix): Outline[]
 
 const boundsOf = (points: Point[]): Box => [Math.min(...points.map(([x]) => x)), Math.min(...points.map(([, y]) => y)), Math.max(...points.map(([x]) => x)), Math.max(...points.map(([, y]) => y))];
 
-/** The corner radius of a rectangle, or undefined for any other shape. */
-function rectangle(outline: Outline, box: Box): number | undefined {
+/** The corner radius of a rectangle, or undefined for any other shape. A ring goes around it twice, outside and inside. */
+function rectangle(outline: Outline, box: Box): { radius: number; ring: boolean } | undefined {
   const edge = 0.3;
   let straight = 0;
   for (const [[x0, y0], [x1, y1]] of outline.lines) {
@@ -103,9 +103,9 @@ function rectangle(outline: Outline, box: Box): number | undefined {
     if (!flat && !upright) return undefined;
     straight += Math.abs(x1 - x0) + Math.abs(y1 - y0);
   }
-  const around = 2 * (wide(box) + tall(box));
-  if (!outline.curved) return straight > 0.7 * around ? 0 : undefined;
-  return straight > 0.4 * around ? (around - straight) / 8 : undefined;
+  const once = 2 * (wide(box) + tall(box)), ring = straight > 1.1 * once, around = ring ? 2 * once : once;
+  if (!outline.curved) return straight > 0.7 * around ? { radius: 0, ring } : undefined;
+  return straight > 0.4 * around ? { radius: (around - straight) / (ring ? 16 : 8), ring } : undefined;
 }
 
 /** The lines, boxes, drawings and pictures of a page. */
@@ -125,18 +125,18 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
     fillPath(path, _evenOdd, matrix, space, color, alpha) {
       const paint = hex(toRgb(space, color as number[]), alpha);
       const parts = outlines(path, matrix).filter((outline) => outline.points.length > 1);
-      const rectangles = parts.map((outline) => ({ whole: boundsOf(outline.points), radius: rectangle(outline, boundsOf(outline.points)) }));
-      if (rectangles.some(({ radius }) => radius === undefined)) {
+      const rectangles = parts.map((outline) => ({ whole: boundsOf(outline.points), shape: rectangle(outline, boundsOf(outline.points)) }));
+      if (rectangles.some(({ shape }) => !shape)) {
         const box = seen(boundsOf(parts.flatMap((outline) => outline.points)));
         if (box && paint !== "#ffffff") drawings.arts.push({ box: drawn(box), filled: true, color: paint });
         return;
       }
-      for (const { whole, radius } of rectangles) {
+      for (const { whole, shape } of rectangles) {
         const box = seen(whole);
         if (!box) continue;
         if (tall(box) < THIN && wide(box) > 2 * tall(box)) drawings.rules.push({ flat: true, at: (box[1] + box[3]) / 2, from: box[0], to: box[2], width: tall(box), color: paint });
         else if (wide(box) < THIN && tall(box) > 2 * wide(box)) drawings.rules.push({ flat: false, at: (box[0] + box[2]) / 2, from: box[1], to: box[3], width: wide(box), color: paint });
-        else if (paint !== "#ffffff") drawings.panels.push({ box: drawn(box), fill: paint, radius: radius! });
+        else if (paint !== "#ffffff") drawings.panels.push({ box: drawn(box), ...(shape!.ring ? { border: { color: paint, width: 0.25 } } : { fill: paint }), radius: shape!.radius });
       }
     },
     strokePath(path, stroke, matrix, space, color, alpha) {
@@ -147,7 +147,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
         const whole = boundsOf(outline.points);
         const box = seen(whole);
         if (!box || (!outline.lines.length && !outline.curved)) continue;
-        const radius = outline.closed ? rectangle(outline, whole) : undefined;
+        const radius = outline.closed ? rectangle(outline, whole)?.radius : undefined;
         if (radius !== undefined && wide(box) > THIN && tall(box) > THIN) {
           const same = drawings.panels.at(-1);
           if (same && !same.border && same.box.every((edge, index) => Math.abs(edge - box[index]!) < 1)) same.border = { color: paint, width };
