@@ -340,12 +340,19 @@ export class Editor {
     return (this.pictures[name] = { bytes, url, width: image.naturalWidth, height: image.naturalHeight });
   }
 
-  /** Put a picture in the middle of what one sees of a page, or where it was dropped. */
+  /** The place of something new on what one sees of a page: the closest to the middle that covers nothing, or the middle. */
+  private freePlace(page: number, w: number, h: number): Box {
+    const { x, y, w: wide, h: high } = this.visible(page), taken = Object.values(this.objects(page)).map(frameOf).filter((box) => box.w * box.h < 0.7 * wide * high), middle = { x: x + (wide - w) / 2, y: y + (high - h) / 2, w, h };
+    const steps = Array.from({ length: 21 }, (_, step) => step / 20), places = steps.flatMap((down) => steps.map((across): Box => ({ x: x + across * (wide - w), y: y + down * (high - h), w, h })));
+    const far = (box: Box) => Math.hypot(box.x - middle.x, box.y - middle.y);
+    return places.filter((box) => !taken.some((other) => touches(box, other))).sort((a, b) => far(a) - far(b))[0] ?? middle;
+  }
+
+  /** Put a picture on what one sees of a page, or where it was dropped. */
   async addPicture(file: Blob, page = this.page, at?: [number, number]): Promise<void> {
     const name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), size = this.sizes[page]!, seen = this.visible(page);
     const scale = Math.min((0.3 * size.width) / width, (0.25 * size.height) / height, (0.6 * seen.w) / width, (0.6 * seen.h) / height, 0.75), w = width * scale, h = height * scale;
-    const [x, y] = at ?? [seen.x + seen.w / 2, seen.y + seen.h / 2], within = (value: number, length: number, start: number, room: number) => Math.min(Math.max(value - length / 2, start), start + room - length);
-    const place = this.add(page, { kind: "picture", box: { x: within(x, w, seen.x, seen.w), y: within(y, h, seen.y, seen.h), w, h }, image: name });
+    const place = this.add(page, { kind: "picture", box: at ? { x: at[0] - w / 2, y: at[1] - h / 2, w, h } : this.freePlace(page, w, h), image: name });
     this.set({ selected: place, tool: "edit" });
   }
 

@@ -48,6 +48,7 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .option-bar .named input { width: 200px; min-height: 40px; }
   .option-bar .named.short input { width: 76px; }
   .option-bar .named textarea { width: 240px; min-height: 40px; }
+  .option-bar select.language { width: auto; min-height: 40px; padding: 4px 32px 4px 12px; }
   .option-bar .background { display: flex; align-items: center; gap: 4px; }
   .option-bar .background input { width: 40px; height: 36px; border-color: var(--field); border-radius: 12px; }
   .action { display: inline-flex; align-items: center; gap: 7px; min-height: 40px; padding: 6px 10px; border: 0; border-radius: 12px; background: none; cursor: pointer; white-space: nowrap; }
@@ -242,6 +243,11 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
     .option-bar > .hint { flex: 0 1 auto; min-width: min(100%, 300px); }
     .option-bar > .style + .hint { min-width: 0; line-height: 1.25; }
     .option-bar .size input { width: 52px; }
+    .option-bar:has(.scan-hint) { flex-wrap: wrap; padding: 8px 12px; mask-image: none; }
+    .option-bar > .scan-hint { flex: 1 0 100%; }
+    .option-bar:has(.note-text) { mask-image: none; padding-right: 12px; }
+    .option-bar > .note-text { flex: 1 1 0; min-width: 0; }
+    .option-bar .note-text textarea { flex: 1; min-width: 0; }
     .option-bar .from-tablet { display: none; }
     .option-bar.for-text { justify-content: space-between; gap: 0; padding: 4px 8px; mask-image: none; }
     .option-bar .action.style, .option-bar.for-text .delete { display: grid; justify-items: center; align-content: center; gap: 0; min-width: 52px; padding: 2px 4px; font-size: 0.75rem; }

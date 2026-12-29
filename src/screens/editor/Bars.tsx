@@ -295,7 +295,7 @@ function ScanOptions({ editor }: { editor: Editor }) {
   return (
     <>
       <span className="hint scan-hint">This page is a picture. Recognize its text?</span>
-      <select aria-label={LANGUAGE.label} value={language} onChange={(event) => setLanguage(event.target.value)}>{LANGUAGE.choices.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
+      <select className="language" aria-label={LANGUAGE.label} value={language} onChange={(event) => setLanguage(event.target.value)}>{LANGUAGE.choices.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
       <button type="button" className="button primary" onClick={() => void editor.recognize(language)}>Recognize text</button>
     </>
   );
@@ -306,7 +306,7 @@ function ToolOptions({ editor }: { editor: Editor }) {
   const { tool, look } = editor, fingers = matchMedia("(pointer: coarse)").matches, click = fingers ? "Tap" : "Click";
   if (editor.reading || (tool === "edit" && editor.isScan(editor.page))) return <ScanOptions editor={editor} />;
   if (tool === "edit") return <span className="hint">{click} any text to change it, or a field to fill it.</span>;
-  if (tool === "fill") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} a line to write on it, or a field to fill it.</span></>;
+  if (tool === "fill") return <><TextOptions editor={editor} block={null} /><span className="hint">{fingers ? "Tap where to write." : "Click a line to write on it, or a field to fill it."}</span></>;
   if (tool === "text") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} where to write.</span></>;
   if (tool === "image") return <><PictureInput primary label="Choose a picture" onFile={(file) => void editor.addPicture(file)} /><span className="hint">{fingers ? "It goes on the page you see." : "Or paste it, or drop it on a page."}</span></>;
   if (tool === "place") return <span className="hint">{fingers ? "Tap where to put your signature, on any page." : "Your signature follows the pointer. Click where it goes."}</span>;

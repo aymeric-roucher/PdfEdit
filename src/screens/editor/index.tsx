@@ -63,7 +63,7 @@ export default function EditorScreen({ tool }: { tool: Tool }) {
 
   const startOver = () => { for (const { key } of files) remove(key); setFiles([]); };
   const ahead = whatIsAhead();
-  if (!file) return <>{ahead && <p className="row center"><button type="button" className="button primary large" onClick={() => history.forward()}><Redo2 aria-hidden /> Go back to {ahead}</button></p>}<DropZone accept={tool.accept} multiple={false} onFiles={add} /></>;
+  if (!file) return <>{ahead && <p className="row center go-back"><button type="button" className="button primary large" onClick={() => history.forward()}><Redo2 aria-hidden /> Go back to {ahead}</button></p>}<DropZone accept={tool.accept} multiple={false} onFiles={add} /></>;
   if (file.state === "broken") return <div className="panel narrow"><p className="error">This PDF is damaged and cannot be opened here. The tool <a href="/repair-pdf">Repair PDF</a> may save it.</p><button type="button" className="button" onClick={startOver}>Choose another file</button></div>;
   if (!editor) return file.state === "locked" ? <div className="panel narrow"><FileList files={files} sortable={false} onOrder={setFiles} onRemove={remove} onUnlock={unlock} /></div> : <p className="muted opening">Opening {file.name}</p>;
   return (

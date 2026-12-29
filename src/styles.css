@@ -266,6 +266,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 .problem p { margin: 0; text-align: left; }
 .bottom { align-items: center; }
 .bottom a { display: inline-block; padding: 10px 0; }
+.go-back { margin-bottom: 14px; }
 .drop + .problem { margin-top: 14px; }
 .field .icon { min-width: 44px; min-height: 44px; }
 .home > .row.back { margin-top: 24px; }
