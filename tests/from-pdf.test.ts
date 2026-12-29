@@ -17,6 +17,7 @@ import { compute } from "../src/ops/to-pdf/office/formulas";
 import { numbered } from "../src/ops/to-pdf/office/flow";
 import { numberIn } from "../src/ops/to-pdf/office/numbers";
 import { edgesOf, partsOf } from "../src/ops/from-pdf/document";
+import { slidesOf } from "../src/ops/from-pdf/slides";
 import { picturesOf } from "../src/ops/from-pdf/shared";
 import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
@@ -864,4 +865,13 @@ test("the lines of a full page are closer when its font is replaced by a wider o
   for (const paragraph of paragraphsOf(pages[0]!.blocks)) for (const { style } of paragraph.runs) style.font = "Calluna";
   expect(tight()).toBeGreaterThanOrEqual(0.85);
   expect(tight()).toBeLessThan(1);
+});
+
+test("a text of a slide has smaller letters when its font is replaced by a wider one, and keeps its number of lines", () => {
+  const layout = readDocument(openPdf(drawnPages(PROSE.match(/.{1,95}( |$)/g)!.map((line, row) => `0 g BT /T 11 Tf 60 ${790 - 14 * row} Td (${line.trim()}) Tj ET`))));
+  const sizes = (): number[] => slidesOf(layout).slides[0]!.items.flatMap((item) => (item.kind === "text" ? item.paragraphs.flatMap(({ runs }) => runs.map(({ style }) => style.size)) : []));
+  expect(sizes()).toEqual([11]);
+  for (const { runs } of paragraphsOf(layout.pages[0]!.blocks)) for (const { style } of runs) style.font = "Calluna";
+  expect(sizes()[0]).toBeGreaterThan(8.5);
+  expect(sizes()[0]).toBeLessThan(11);
 });

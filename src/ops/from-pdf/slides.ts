@@ -1,5 +1,5 @@
 import { height, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { picturesOf } from "./shared";
+import { isUsual, linesIn, picturesOf } from "./shared";
 
 /** Something at its place on a slide, in points, from back to front. */
 export type Item =
@@ -31,10 +31,29 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
           ...turned(true),
           ...itemsOf([...page.header, ...page.blocks, ...page.footer]),
           ...turned(false),
-        ]),
+        ].map((item) => fitted(item, page.width))),
       };
     }),
   };
+}
+
+/** A text whose font can be replaced by a wider one has smaller letters when it would take more lines than on the page, and go over the next text. */
+function fit(paragraph: Paragraph, room: number): Paragraph {
+  if (isUsual(paragraph) || paragraph.angle || paragraph.tabs.length) return paragraph;
+  const takes = (scale: number): number => linesIn(paragraph.runs.map(({ text, style }) => ({ text, size: scale * style.size, bold: style.bold })), room);
+  let scale = 1;
+  while (scale > 0.8 && takes(scale) > paragraph.lines.length) scale -= 0.02;
+  return scale === 1 ? paragraph : { ...paragraph, runs: paragraph.runs.map((run) => ({ ...run, style: { ...run.style, size: Math.round(10 * scale * run.style.size) / 10 } })) };
+}
+
+function fitted(drawn: Item, right: number): Item {
+  const item: Item = drawn.kind === "text" && !drawn.angle ? { ...drawn, box: [drawn.box[0], drawn.box[1], Math.max(drawn.paragraphs[0]!.box[2], Math.min(drawn.box[2], right - 4)), drawn.box[3]] } : drawn;
+  if (item.kind === "text") {
+    const { box, wraps } = textBox(item);
+    return { ...item, paragraphs: item.paragraphs.map((paragraph) => fit(paragraph, wraps ? box[2] - paragraph.box[0] + Math.min(0, paragraph.indent) : 1.06 * width(paragraph.box) + 4)) };
+  }
+  if (item.kind !== "table") return item;
+  return { ...item, table: { ...item.table, cells: item.table.cells.map((cell) => ({ ...cell, blocks: cell.blocks.map((block) => (block.kind === "paragraph" ? fit(block, width(cell.box) - 4) : block)) })) } };
 }
 
 const drawingOf = (picture: Picture): Item => (picture.shape ? { kind: "shape", box: picture.box, order: picture.order, ...picture.shape } : { kind: "picture", box: picture.box, order: picture.order, picture });
