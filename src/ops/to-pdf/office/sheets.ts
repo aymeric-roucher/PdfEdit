@@ -1,13 +1,14 @@
 import type { Paper } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { kindOf } from "../../../engine/kind";
-import type { CellObject, WorkBook } from "xlsx";
+import type { CellObject, Range, WorkBook } from "xlsx";
 import { chart, type Values } from "./chart";
 import { dateIn } from "./dates";
 import { contrast, drawnColor, themeOf, tinted, type Theme } from "./color";
 import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
 import { escape, PAGE, PAGES, runningOf, type Flow, type Running, type Section } from "./flow";
 import { readOds } from "./odf";
+import type { Rule } from "./conditions";
 import type { Computed } from "./formulas";
 import { isWaiting, MOST_CELLS, readBook, tooMany } from "../../xls-to-xlsx";
 import { inWorker } from "../../../engine/client";
@@ -28,6 +29,7 @@ export interface Looks {
   paper?: [number, number];
   scale?: number;
   fit?: [across: number, down: number]; // how many pages the sheet asks to fill at most, 0 for any number
+  rules: Rule[];
   gridlines: boolean;
   right: boolean;
   breaks: Set<number>; // a page starts at these rows
@@ -95,7 +97,7 @@ export function inkOf(format: string, value: number): string | undefined {
 }
 
 /** The looks of an .xlsx or .xlsm file, read from its XML. */
-function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: Values): Map<string, Looks> {
+function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: Values, areaOf: (written: string) => Range): Map<string, Looks> {
   const main = [...pack.links("").values()].find(({ type }) => type === "officeDocument")?.target ?? "xl/workbook.xml";
   const [book, links] = [pack.xml(main)!, pack.links(main)];
   const part = (type: string): Element | undefined => { const found = [...links.values()].find((link) => link.type === type); return found && pack.xml(found.target); };
@@ -145,6 +147,8 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
     const wrap = /^(1|true)$/.test(attr(place, "wrapText") ?? "") || align === "justify";
     return { css: css.join(";"), font: attr(kid(font, "name"), "val") ?? "Calibri", size: number(attr(kid(font, "sz"), "val")) || 11, wrap, turn: turn > 90 && turn !== 255 ? 90 - turn : turn === 255 ? 0 : turn, ...(align && align !== "general" && { align: { centerContinuous: "center", distributed: "center", fill: "left" }[align] ?? align }) };
   });
+  const changes = kids(kid(styles, "dxfs"));
+  const changeCss = (change: Element | undefined): string => [...fontCss(kid(change, "font")), ...fillCss(kid(change, "fill")), ...borderCss(kid(change, "border"))].join(";");
   const tables = new Map<string, Looks>();
   for (const sheet of kids(kid(book, "sheets"), "sheet")) {
     const target = links.get(attr(sheet, "id")!)!.target;
@@ -172,7 +176,19 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
         if (look) cells.set(`${rowAt} ${columnAt}`, look);
       }
     }
-    if (kids(root, "conditionalFormatting").length) notes.add("The colors of conditional formatting are not shown.");
+    // Newer programs write some rules apart, at the end, with their look inside. For a bar, only what is new is there.
+    const newer = kids(kid(root, "extLst"), "ext").flatMap((extension) => kids(kid(extension, "conditionalFormattings"), "conditionalFormatting"));
+    const bars = new Map(newer.flatMap((group) => kids(group, "cfRule")).map((rule) => [attr(rule, "id"), rule]));
+    const known = new Set([...root.getElementsByTagNameNS("*", "cfRule")].flatMap((rule) => kid(rule, "extLst", "ext", "id")?.textContent ?? []));
+    const rules = [...kids(root, "conditionalFormatting"), ...newer].flatMap((group) => {
+      const areas = (attr(group, "sqref") ?? kid(group, "sqref")?.textContent ?? "").split(/\s+/).filter(Boolean).map(areaOf);
+      return kids(group, "cfRule").filter((rule) => !known.has(attr(rule, "id") ?? "")).map((element): Rule => {
+        const [look, bar] = [attr(element, "dxfId"), bars.get(kid(element, "extLst", "ext", "id")?.textContent ?? undefined)];
+        const drawn = kid(element, "colorScale") ?? kid(element, "dataBar");
+        const colors = [...kids(drawn, "color"), ...kids(drawn, "fillColor").slice(0, 1), ...kids(kid(bar, "dataBar") ?? drawn, "negativeFillColor")];
+        return { element, areas, css: changeCss(look === undefined ? kid(element, "dxf") : changes[Number(look)]), colors: colors.map((color) => colorOf(color) ?? "#ffffff"), bar: bar ?? (attr(element, "id") ? element : undefined) };
+      });
+    });
     const [format, setup] = [kid(root, "sheetFormatPr"), kid(root, "pageSetup")];
     const view = kid(root, "sheetViews", "sheetView");
     const drawingLink = own.get(attr(kid(root, "drawing"), "id") ?? "")?.target;
@@ -193,7 +209,7 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
       ...(attr(setup, "orientation") && { landscape: attr(setup, "orientation") === "landscape" }), ...(SIZES[attr(setup, "paperSize") ?? ""] && { paper: SIZES[attr(setup, "paperSize")!]! }),
       ...(attr(setup, "scale") && !fits && { scale: number(attr(setup, "scale")) / 100 }),
       ...(fits && { fit: [number(attr(setup, "fitToWidth") ?? "1"), number(attr(setup, "fitToHeight") ?? "1")] }),
-      gridlines: /^(1|true)$/.test(attr(kid(root, "printOptions"), "gridLines") ?? ""), right: /^(1|true)$/.test(attr(view, "rightToLeft") ?? ""),
+      rules, gridlines: /^(1|true)$/.test(attr(kid(root, "printOptions"), "gridLines") ?? ""), right: /^(1|true)$/.test(attr(view, "rightToLeft") ?? ""),
       breaks: new Set(kids(kid(root, "rowBreaks"), "brk").map((one) => number(attr(one, "id")) + 1)),
     });
   }
@@ -256,6 +272,7 @@ async function computed(book: WorkBook, waiting: string[]): Promise<Computed> {
 export async function sheets(file: InputFile): Promise<Flow> {
   const { utils } = await import("xlsx");
   const { numberIn, quoted } = await import("./numbers");
+  const { marksOf } = await import("./conditions");
   const notes = new Set<string>();
   const kind = kindOf(file);
   const pack = /^\.xls[mx]$|^\.xlt[mx]$/.test(kind) && file.bytes[0] === 0x50 ? new Package(file) : undefined;
@@ -284,7 +301,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const { s, e } = utils.decode_range(area.replaceAll("$", ""));
     return Array.from({ length: Math.min(5000, (e.r - s.r + 1) * (e.c - s.c + 1)) }, (_, at) => { const wide = e.c - s.c + 1; const cell = sheet[utils.encode_cell({ r: s.r + Math.floor(at / wide), c: s.c + (at % wide) })]; return cell?.v === undefined ? undefined : (isShown && cell.t === "n" ? dateIn(String(cell.z ?? "General"), cell.v as number, book.Workbook?.WBProps?.date1904 ?? false) : undefined) ?? String(cell.v); });
   };
-  const looks = open ?? (pack ? readLooks(pack, file, notes, cells) : new Map<string, Looks>());
+  const looks = open ?? (pack ? readLooks(pack, file, notes, cells, utils.decode_range) : new Map<string, Looks>());
   if (!looks.size) notes.add(kind === ".xls" ? "Only the values, widths, merged cells and background colors of .xls files are read. For the fonts, borders, headers, footers, pictures and charts, save the file as .xlsx first." : `Only the values, widths and merged cells of ${kind} files are read. For the fonts, colors, borders, headers, footers, pictures and charts, save the file as .xlsx first.`);
   const sections: Section[] = [];
   const context = document.createElement("canvas").getContext("2d")!;
@@ -295,10 +312,11 @@ export async function sheets(file: InputFile): Promise<Flow> {
     if (book.Workbook?.Sheets?.[index]?.Hidden) { notes.add("Hidden sheets are left out."); continue; }
     if (!sheet["!ref"] && !looks.get(name)?.drawings.length) continue;
     const own: Looks = looks.get(name) ?? {
-      cell: (row, column) => { const color = (sheet[utils.encode_cell({ r: row - 1, c: column - 1 })]?.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined); return color?.patternType === "solid" && color.fgColor?.rgb ? { ...PLAIN, css: `background:#${color.fgColor.rgb.slice(-6)};color:${contrast(`#${color.fgColor.rgb.slice(-6)}`)}` } : undefined; }, drawings: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
+      cell: (row, column) => { const color = (sheet[utils.encode_cell({ r: row - 1, c: column - 1 })]?.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined); return color?.patternType === "solid" && color.fgColor?.rgb ? { ...PLAIN, css: `background:#${color.fgColor.rgb.slice(-6)};color:${contrast(`#${color.fgColor.rgb.slice(-6)}`)}` } : undefined; }, drawings: [], rules: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
       widths: new Map((sheet["!cols"] ?? []).flatMap((column, at) => (column?.wpx ? [[at + 1, column.wpx * 0.75] as [number, number]] : []))),
       hiddenColumns: new Set((sheet["!cols"] ?? []).flatMap((column, at) => (column?.hidden ? [at + 1] : []))), hiddenRows: new Set((sheet["!rows"] ?? []).flatMap((row, at) => (row?.hidden ? [at + 1] : []))),
     };
+    const marked = await marksOf(book, name, own.rules, computed, notes);
     const whole = utils.decode_range(sheet["!ref"] ?? "A1");
     const area = defined("Print_Area", index)?.split(",").map((one) => utils.decode_range(one.replace(/^.*!/, "").replace(/\$/g, "")))[0];
     const range = area ?? whole;
@@ -388,7 +406,9 @@ export async function sheets(file: InputFile): Promise<Flow> {
           const joined = merged.get(key);
           if (merged.has(key) && !joined) continue;
           const cell = sheet[utils.encode_cell({ r: row, c: column })];
-          const look = own.cell(row + 1, column + 1) ?? PLAIN;
+          const mark = marked.get(`${row + 1} ${column + 1}`);
+          const usual = own.cell(row + 1, column + 1) ?? PLAIN;
+          const look = mark ? { ...usual, css: `${usual.css};${mark.css}` } : usual;
           const text = textOf(row, column);
           const across = Math.min(joined?.across ?? 1, group.length - at);
           const css = [look.css.replace(/([\d.]+)pt/g, (_, points: string) => size(Number(points)))];
@@ -416,6 +436,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
           if (look.turn && text) inner = `<div style="position:relative;height:${size(Math.min(150, text.length * look.size * 0.55 + 4))};width:${size(look.size * 1.3)};margin:auto"><div style="position:absolute;bottom:0;left:${size(look.size * 1.2)};white-space:pre;line-height:1;transform-origin:0 100%;transform:rotate(${-look.turn}deg)">${inner}</div></div>`;
           const link = cell?.l?.Target;
           if (link && /^(https?|mailto):/i.test(link)) inner = `<a href="${escape(link)}">${inner}</a>`;
+          if (mark) inner = mark.under + (mark.isHidden ? "" : inner);
           html += `<td${across > 1 ? ` colspan="${across}"` : ""}${(joined?.down ?? 1) > 1 ? ` rowspan="${joined!.down}"` : ""} style="${css.join(";")};white-space:${look.wrap ? "pre-wrap" : "pre"}">${inner}</td>`;
         }
         return `<tr style="height:${size(heightOf(row))}${own.breaks.has(row + 1) && row > range.s.r ? ";break-before:page" : ""}">${html}</tr>`;

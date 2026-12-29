@@ -583,7 +583,7 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
     return [attr(table, "name")!, {
       header: running("header"), footer: running("footer"), headerAt: length(page["margin-top"] ?? page.margin ?? "2cm"), footerAt: length(page["margin-bottom"] ?? page.margin ?? "2cm"), titlePage: Boolean(kid(master, "header-first") ?? kid(master, "footer-first")),
       cell: (row, column) => cells.get(`${row} ${column}`) ?? (usual.has(column) ? lookOf(usual.get(column)!) : undefined), widths, heights, hiddenColumns, hiddenRows, breaks, drawings, usualWidth: 64, usualHeight: 12.8,
-      gridlines: false, right: Boolean(reader.look(attr(table, "style-name"), "table").table?.["writing-mode"]?.startsWith("rl")), ...(wide && { paper: [Math.min(wide, high), Math.max(wide, high)] as [number, number] }), ...(page["print-orientation"] === "landscape" && { landscape: true }),
+      rules: [], gridlines: false, right: Boolean(reader.look(attr(table, "style-name"), "table").table?.["writing-mode"]?.startsWith("rl")), ...(wide && { paper: [Math.min(wide, high), Math.max(wide, high)] as [number, number] }), ...(page["print-orientation"] === "landscape" && { landscape: true }),
     }];
   });
 }

@@ -208,6 +208,27 @@ function priced(): Uint8Array {
   utils.book_append_sheet(book, { A1: { t: "n", v: 1234.5, z: "£#,##0.00" }, B1: { t: "n", v: 1234.5, z: "# ##0,00" }, "!ref": "A1:B1" }, "Prices");
   return new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
 }
+/** A sheet with the numbers 1 to 4 in each column, and a rule of conditional formatting for each. The first cell that they find is red. */
+const RULES = [
+  '<cfRule type="cellIs" operator="greaterThan" dxfId="0" priority="1"><formula>3</formula></cfRule>',
+  '<cfRule type="cellIs" operator="between" dxfId="0" priority="2"><formula>$A$2</formula><formula>3</formula></cfRule>',
+  '<cfRule type="expression" dxfId="0" priority="3"><formula>MOD(A1,2)=0</formula></cfRule>',
+  '<cfRule type="top10" bottom="1" rank="2" dxfId="0" priority="4"/>',
+  '<cfRule type="aboveAverage" dxfId="0" priority="5"/>',
+  '<cfRule type="uniqueValues" dxfId="0" priority="6"/>',
+  '<cfRule type="colorScale" priority="7"><colorScale><cfvo type="min"/><cfvo type="max"/><color rgb="FFFF0000"/><color rgb="FF0000FF"/></colorScale></cfRule>',
+  '<cfRule type="dataBar" priority="8"><dataBar><cfvo type="num" val="3"/><cfvo type="max"/><color rgb="FFFF0000"/></dataBar></cfRule>',
+];
+const RULED = ["fff fff fff f00", "fff f00 f00 fff", "fff f00 fff f00", "f00 f00 fff fff", "fff fff f00 f00", "f00 f00 f00 f00", "f00 a05 50a 00f", "fff fff fff f22"];
+function ruled(): Uint8Array {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, { ...utils.aoa_to_sheet([1, 2, 3, 4].map((row) => RULES.map(() => row))), "!cols": RULES.map(() => ({ wpx: 64 })) }, "Rules");
+  const parts = unzipSync(new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer));
+  const change = (path: string, from: RegExp, to: string): void => { parts[path] = strToU8(strFromU8(parts[path]!).replace(from, to)); };
+  change("xl/worksheets/sheet1.xml", /(?<=<\/sheetData>)/, RULES.map((rule, at) => { const column = utils.encode_col(at); return `<conditionalFormatting sqref="${column}1:${column}1048576">${rule.replace("A1", `${column}1`)}</conditionalFormatting>`; }).join(""));
+  change("xl/styles.xml", /<dxfs[^>]*\/>/, '<dxfs count="1"><dxf><fill><patternFill><bgColor rgb="FFFF0000"/></patternFill></fill></dxf></dxfs>');
+  return zipSync(parts);
+}
 /** A small workbook with a value in its last cell, and a text that doubles in each row. */
 function traps(): Uint8Array {
   const book = utils.book_new();
@@ -220,9 +241,9 @@ function traps(): Uint8Array {
   parts[path] = strToU8(strFromU8(parts[path]!).replace(/<\/f><v>[^<]*<\/v>/g, "</f>"));
   return zipSync(parts);
 }
-/** An OpenDocument sheet with these rows. */
-/** A text with a table that says no width. */
+/** An OpenDocument text with a table style that says no width. */
 const openText = (body: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="T" style:family="table"><style:table-properties table:align="center"/></style:style></office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document>`;
+/** An OpenDocument sheet with these rows. */
 const openSheet = (rows: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="A">${rows}</table:table></office:spreadsheet></office:body></office:document>`;
 /** A Word document with these paragraphs and tables. */
 const word = (body: string, more: Zippable = {}): Uint8Array => zipSync({
@@ -428,6 +449,7 @@ const cases: Case[] = [
   { tool: "word-to-pdf", name: "footed.docx", content: footed(), pages: [/^L1 .*L8$/, /^L9 .*L16$/, /^(Foot ){3}L17 .*L20$|^L17 .*L20( Foot){3}$/] },
   { tool: "html-to-pdf", name: "thick.html", content: '<body style="margin:0"><p style="margin:0;font:bold 100px/120px Arial">一粗', pages: [/^一粗$/], colors: [[[85, 89], "000"]] },
   { tool: "csv-to-pdf", name: "japanese.csv", content: Uint8Array.from([0x95, 0x69, 0x96, 0xbc, 0x2c, 0x90, 0x94, 0x97, 0xca]), pages: [/^品名 数量$/], note: /read as Japanese/ },
+  { tool: "excel-to-pdf", name: "ruled.xlsx", content: ruled(), pages: [/^1 1 1 .* 4 4$/], colors: RULED.flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[Math.round(36 + 59.3 * column) + 10, 36 + 15 * row + 7], color])) },
   { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },
   { tool: "excel-to-pdf", name: "charted.xlsx", content: charted(), pages: [/^30\/11\/2026 812 .*Income.* 30\/11\/2026/] },
   { tool: "rtf-to-pdf", name: "lines.rtf", content: "{\\rtf1\\paperw6000\\margl1000 One\\u8232 ?Two\\par}", pages: [/^One Two$/], lefts: { Two: 50 } },
