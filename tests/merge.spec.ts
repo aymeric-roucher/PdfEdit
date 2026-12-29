@@ -283,3 +283,18 @@ test("a photo of an iPhone shows what is in it", async ({ page }) => {
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/photo.heic");
   await expect(page.getByRole("img", { name: "First page of photo.heic" })).toBeVisible();
 });
+
+for (const [shape, width, height] of [["portrait", 300, 900], ["landscape", 900, 300], ["square", 600, 600]] as const) for (const count of [1, 3]) test(`a ${shape} picture stays in its card, over no text: ${count}`, async ({ page }) => {
+  const buffer = Buffer.from(new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, width, height], false).asPNG());
+  await page.goto("/merge-pdf");
+  await page.getByTestId("file-input").setInputFiles(Array.from({ length: count }, (_, index) => ({ name: `${index}.png`, mimeType: "image/png", buffer })));
+  const pictures = page.locator(".picture img");
+  await expect(pictures).toHaveCount(count);
+  for (const window of [390, 1280]) {
+    await page.setViewportSize({ width: window, height: 800 });
+    await expect.poll(() => pictures.evaluateAll((all) => all.every((image) => {
+      const own = image.getBoundingClientRect(), box = image.parentElement!.getBoundingClientRect(), name = image.closest("li")!.querySelector(".file-name")!.getBoundingClientRect();
+      return own.height > 0 && own.top >= box.top - 1 && own.left >= box.left - 1 && own.right <= box.right + 1 && own.bottom <= Math.min(box.bottom, name.top) + 1;
+    })), `${window} px wide`).toBe(true);
+  }
+});
