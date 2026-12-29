@@ -666,6 +666,17 @@ const LISTINGS: [string, Uint8Array][] = [
   ["a stamp of the next page has the list", listing({ 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<<>>/Contents 12 0 R/Annots[15 0 R]>>", 14: FORM(LISTED, "0 0 5 5 re f"), 15: "<</Type/Annot/Subtype/Stamp/Rect[300 300 400 400]/AP<</N 14 0 R>>>>" })],
   ["the picture is in a drawing that both pages list", listing({ 7: FORM("/Resources<</XObject<</X1 6 0 R>>>>", PLACED), 13: "<</Font<</F1 5 0 R>>/XObject<</X2 7 0 R>>>>", 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>` }, "/X2 Do ")],
 ];
+const CROPPED = "q 400 600 60 100 re W n 120 0 0 100 340 600 cm /X1 Do Q ";
+test.each([
+  ["on another page", listing({ 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>`, 12: ["", CROPPED] }), 2], ["on the same page", listing({}, PLACED + CROPPED), 1],
+  ["on another page, from another object with the same bytes", listing({ 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</XObject<</X1 14 0 R>>>>/Contents 12 0 R>>", 12: ["", CROPPED], 14: IMAGE }), 2],
+] as [string, Uint8Array, number][])("the same picture cropped %s is told, since the covered part is still in the file", async (_, bytes, page) => {
+  const { bytes: saved, notes, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" } });
+  expect(everything(saved)).toContain(PIXELS);
+  expect(warnings.join()).toContain(`The same picture as under the black on page 1 is also cropped on page ${page}.`);
+  expect(notes.join(" ")).not.toContain("Removed for good");
+});
+
 test.each(LISTINGS)("nothing of a covered picture stays in the file when %s", async (_, bytes) => {
   expect(everything(bytes)).toContain(PIXELS);
   const { bytes: saved, notes, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" } });

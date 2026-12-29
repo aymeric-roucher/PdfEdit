@@ -92,23 +92,27 @@ const at = ([a, b, c, d, e, f]: Matrix, x: number, y: number): [number, number] 
 
 const isSamePlace = (one: Shown, other: Shown): boolean => one.page === other.page && one.matrix.every((value, index) => Math.abs(value - other.matrix[index]!) < 0.05);
 
-/** A picture that shows somewhere what a zone hides of it. */
+const inOrder = (pages: number[]): number[] => [...new Set(pages)].sort((a, b) => a - b);
+
+/** A picture that has somewhere else what a zone hides of it. */
 export interface Uncovered {
   name: string;
-  pages: number[];
+  pages: number[]; // where one sees it
+  cropped: number[]; // where it is out of its frame, but still in the file
   isCopy: boolean; // the one under the black is still as it was
   isGround: boolean; // only what the covered words are written on
 }
 
-/** Where what a zone hid, or hides now, still shows. What only the person's own move of the box uncovered is not told. */
+/** Where what a zone hid, or hides now, still is. What only the person's own move of the box uncovered is not told. */
 export function uncovered(hidden: { shown: Shown; areas: Box[] }[], isGround: (shown: Shown) => boolean, all: Shown[], black: Map<number, Box[]>, isSame: (a: Source, b: Source) => boolean): Uncovered[] {
   const found: (Uncovered & { source: Source })[] = [];
   for (const { shown, areas } of hidden) {
     const places = placesUnder(areas, shown), same = all.filter(({ source }) => isSame(source, shown.source));
-    const seen = same.filter((other) => !isSamePlace(other, shown) && places.some(([across, down]) => { const [x, y] = at(other.matrix, across, down); return isIn(x, y, other.box, 0.01) && !(black.get(other.page) ?? []).some((area) => isIn(x, y, area, EDGE)); }));
+    const seen = same.filter((other) => !isSamePlace(other, shown) && places.some(([across, down]) => { const [x, y] = at(other.matrix, across, down); return !(black.get(other.page) ?? []).some((area) => isIn(x, y, area, EDGE)); }));
     if (!seen.length) continue;
-    const pages = seen.map(({ page }) => page), isCopy = same.some((other) => isSamePlace(other, shown)), isUnder = isGround(shown) && seen.every(({ isOwn }) => isOwn), known = found.find((one) => isSame(one.source, shown.source));
-    if (known) { known.pages.push(...pages); known.isCopy ||= isCopy; known.isGround &&= isUnder; } else found.push({ name: shown.name, pages, isCopy, isGround: isUnder, source: shown.source });
+    const isSeen = (other: Shown) => places.some(([across, down]) => { const [x, y] = at(other.matrix, across, down); return isIn(x, y, other.box, -EDGE) && !(black.get(other.page) ?? []).some((area) => isIn(x, y, area, EDGE)); });
+    const [pages, cropped] = [seen.filter(isSeen), seen.filter((other) => !isSeen(other))].map((all) => all.map(({ page }) => page)) as [number[], number[]], isCopy = same.some((other) => isSamePlace(other, shown)), isUnder = isGround(shown) && seen.every(({ isOwn }) => isOwn), known = found.find((one) => isSame(one.source, shown.source));
+    if (known) { known.pages.push(...pages); known.cropped.push(...cropped); known.isCopy ||= isCopy; known.isGround &&= isUnder; } else found.push({ name: shown.name, pages, cropped, isCopy, isGround: isUnder, source: shown.source });
   }
-  return found.map(({ source: _, pages, ...rest }) => ({ ...rest, pages: [...new Set(pages)].sort((a, b) => a - b) }));
+  return found.map(({ source: _, pages, cropped, ...rest }) => ({ ...rest, pages: inOrder(pages), cropped: inOrder(cropped) }));
 }

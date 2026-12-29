@@ -296,7 +296,7 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   const { traces, more, matches } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual), false, known?.matches);
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
-  const whole = new Set(zones.flatMap(({ showing }) => showing.filter(({ isGround }) => isGround).flatMap(({ pages }) => pages)));
+  const whole = new Set(zones.flatMap(({ showing }) => showing.filter(({ isGround }) => isGround).flatMap(({ pages, cropped }) => [...pages, ...cropped])));
   if (whole.size) notes.push(`A picture under a zone is also on ${pagesOf([...whole].sort((a, b) => a - b).map((index) => index + 1))}, where it stays whole. ${ONLY_IDENTICAL}`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
@@ -361,9 +361,9 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
   const kept = objects.filter((object) => !slipped.some((other) => other.object === object)), isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
   return {
     warnings: [
-      ...new Set(slipped.map(({ page, words: left, picture }) => {
+      ...new Set(slipped.flatMap(({ page, words: left, picture }) => {
         const isMany = /\s/.test(left.trim());
-        return picture ? `${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${pagesOf(picture.pages.map((index) => index + 1))}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${pagesOf(picture.pages.map((index) => index + 1))} before you share this file: what you still see there was not removed.`
+        return picture ? [...(picture.pages.length ? [`${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${pagesOf(picture.pages.map((index) => index + 1))}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${pagesOf(picture.pages.map((index) => index + 1))} before you share this file: what you still see there was not removed.`] : []), ...(picture.cropped.length ? [`The same ${picture.name} as under the black on page ${page + 1} is also cropped on ${pagesOf(picture.cropped.map((index) => index + 1))}. You do not see there what you covered, but it is still in the file, where other programs can find it. Delete that ${picture.name} there before you share this file.`] : [])]
           : `${quoted(left)} ${isMany ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${isMany ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`;
       })),
       ...(slipped.some(({ picture }) => picture?.name === "picture") ? [ONLY_IDENTICAL] : []),
