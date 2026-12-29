@@ -7,3 +7,4 @@ playwright-report/
 .wrangler/
 public/engines/
 public/fonts/
+src/engine/mupdf/

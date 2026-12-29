@@ -7,7 +7,7 @@ import { OPS } from "../src/ops/index";
 import { copier, destinations } from "../src/ops/objects";
 import { toolById } from "../src/tools";
 import type { InputFile, Options, Result } from "../src/types";
-import { everythingIn, makeInherited, makePdf, makeTagged, TAGGED_WORDS, writePdf } from "./make-pdf";
+import { everythingIn, makeAsian, makeInherited, makePdf, makeTagged, TAGGED_WORDS, writePdf } from "./make-pdf";
 
 const FOLDER = "tmp/pdfops/tests";
 beforeAll(() => { mkdirSync(FOLDER, { recursive: true }); });
@@ -57,6 +57,13 @@ function difference(one: Uint8Array, other: Uint8Array, page = 0): number {
   return sums.reduce((sum, value) => sum + Math.abs(value), 0) / a.data.length;
 }
 const near = (value: number[], expected: number[], margin = 12) => value.forEach((part, index) => expect(Math.abs(part - expected[index]!), `${value} is not ${expected}`).toBeLessThanOrEqual(margin));
+
+test("Chinese, Japanese and Korean letters are the same as with the whole MuPDF, whose font is kept apart", () => {
+  const files: [Uint8Array, string][] = [[makeAsian(), "application/pdf"], [new TextEncoder().encode("<p>中文 日本語 한국어 ㄅ</p>"), "text/html"]];
+  const draw = (engine: typeof mupdf, [bytes, type]: [Uint8Array, string]) => Buffer.from(engine.Document.openDocument(bytes, type).loadPage(0).toPixmap([1, 0, 0, 1, 0, 0], engine.ColorSpace.DeviceRGB, false).getPixels()).toString("base64");
+  const whole = (given: [Uint8Array, string]) => execFileSync(process.execPath, ["--input-type=module", "-e", `import * as mupdf from "mupdf"; process.stdout.write((${draw})(mupdf, [Buffer.from("${Buffer.from(given[0]).toString("base64")}", "base64"), "${given[1]}"]));`], { encoding: "utf8", maxBuffer: 1e8, stdio: "pipe" });
+  for (const given of files) expect(draw(mupdf, given) === whole(given), given[1]).toBe(true);
+});
 
 /** A page 400 x 600 as it is seen, with a red square at its top left and "Top left" beside it, however it is turned and cropped in the file. */
 function turned(rotate: 0 | 90 | 180 | 270, [left, bottom]: [number, number] = [0, 0], count = 1): Uint8Array {

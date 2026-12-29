@@ -1,3 +1,4 @@
+import "./asian-font"; // before MuPDF
 import * as mupdf from "mupdf";
 import { UserError, type OutputFile } from "../types";
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import * as mupdf from "mupdf";
+import { makeAsian } from "./make-pdf";
 
 test("merges two PDFs from the page", async ({ page }) => {
   await page.goto("/merge-pdf");
@@ -104,12 +105,47 @@ test("the engine loads before a file is chosen, and a slow download is explained
   await page.route(/mupdf-wasm[^/]*\.wasm/, async (route) => { await new Promise((done) => setTimeout(done, 3000)); await route.continue(); });
   await page.goto("/merge-pdf");
   await loading;
-  const notice = page.locator(".download-notice").getByText(/Getting the tool ready, only once: \d\.\d of 5 MB/);
+  const notice = page.locator(".download-notice").getByText(/Getting the tool ready, only once: \d\.\d of 3 MB/);
   await expect(notice).toHaveCount(0); // nobody waits for it yet
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
   await expect(notice).toBeVisible();
   await expect(page.getByText("1 page, 89 kB")).toBeVisible({ timeout: 15_000 });
   await expect(notice).toHaveCount(0);
+});
+
+const FONT = /asian-font[^/]*\.ttf/, asian = (name: string) => ({ name, mimeType: "application/pdf", buffer: Buffer.from(makeAsian()) });
+
+test("the font for Chinese, Japanese and Korean only comes for a file that needs it, once", async ({ page }) => {
+  let asked = 0;
+  page.on("request", (request) => { if (FONT.test(request.url())) asked++; });
+  await page.goto("/merge-pdf");
+  const input = page.getByTestId("file-input"), drawn = page.locator("canvas:not([width='210'])");
+  await input.setInputFiles(["tests/fixtures/chrome.pdf", "tests/fixtures/latex.pdf"]);
+  await expect(drawn).toHaveCount(2);
+  expect(asked).toBe(0);
+  await input.setInputFiles([asian("one.pdf"), asian("two.pdf")]);
+  await expect(drawn).toHaveCount(4);
+  expect(asked).toBe(1);
+});
+
+test("without the font for Chinese, Japanese and Korean, nothing is made with empty letters, and the next try works", async ({ page }) => {
+  const refuse = () => page.route(FONT, (route) => route.request().headers()["cache-control"] ? route.abort() : route.fulfill({ body: "<p>Sign in to this network</p>" }));
+  await refuse();
+  await page.goto("/pdf-to-jpg");
+  await page.getByTestId("file-input").setInputFiles(asian("one.pdf"));
+  const notice = page.locator(".download-notice"), drawn = page.locator("canvas:not([width='210'])"), convert = page.getByRole("button", { name: /^Convert/ });
+  await expect(notice).toContainText("could not be downloaded");
+  await expect(drawn).toHaveCount(0);
+  await page.unrouteAll();
+  await expect(drawn).toHaveCount(1); // the page comes by itself
+  await expect(notice).toHaveCount(0);
+  await refuse();
+  await convert.click();
+  await expect(page.locator(".problem")).toContainText("The letters for Chinese, Japanese and Korean could not be downloaded");
+  await page.unrouteAll();
+  const download = page.waitForEvent("download");
+  await convert.click();
+  await download;
 });
 
 /** Many pages, all the same. */

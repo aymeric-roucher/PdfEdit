@@ -1,10 +1,12 @@
 import * as Comlink from "comlink";
 import { UserError, type InputFile, type Options, type Result } from "../types";
 import type { EngineApi, PdfSummary } from "./api";
+import type { FontNews } from "./asian-font";
 
 const start = (name = "") => {
   const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module", name });
   const says = (word: string) => new Promise<void>((resolve) => worker.addEventListener("message", ({ data }) => { if (data === word) resolve(); }));
+  worker.addEventListener("message", ({ data }) => { if (typeof data.letters === "string") hear(worker, data.letters); });
   return { worker, api: Comlink.wrap<EngineApi>(worker), ready: says("ready"), lost: says("lost") };
 };
 
@@ -17,9 +19,9 @@ function watched(): ReturnType<typeof start> {
   return made;
 }
 
-/** What to tell the person who waits for the download of the engine. */
-export interface Download { state: "" | "loading" | "lost"; share: number }
-export const NO_DOWNLOAD: Download = { state: "", share: 0 };
+/** What to tell the person who waits for the download of the engine, or of its font for Asian letters. */
+export interface Download extends FontNews { state: "" | "loading" | "lost"; share: number }
+export const NO_DOWNLOAD: Download = { state: "", share: 0, letters: "" };
 let download = NO_DOWNLOAD, again = Promise.withResolvers<void>();
 const listeners = new Set<() => void>();
 function tell(next: Partial<Download>): void {
@@ -37,6 +39,14 @@ export function retryDownload(): void {
   tell({ state: "loading", share: 0 });
   again.resolve();
   again = Promise.withResolvers();
+}
+
+/** The workers that wait for the font. It is only told when it takes a while. */
+const waiting = new Map<Worker, FontNews["letters"]>();
+function hear(worker: Worker, letters: FontNews["letters"]): void {
+  if (letters) waiting.set(worker, letters); else waiting.delete(worker);
+  const show = () => tell({ letters: [...waiting.values()].at(-1) ?? "" });
+  if (letters === "loading") setTimeout(show, 1000); else show();
 }
 
 /** The files that the viewer is opening or drawing, once for each piece of work. */
@@ -63,6 +73,7 @@ export const drawPage = (file: string, page: number, scale: number) => track(fil
 
 /** Stop the viewer at once, when it is stuck on a heavy file. It forgets the files it had open. */
 export function restartEngine(): void {
+  if (viewer) hear(viewer.worker, "");
   viewer?.worker.terminate();
   viewer = undefined;
   atWork.length = 0; // stopped work never ends
@@ -79,7 +90,7 @@ export async function inWorker<T>(work: (api: Comlink.Remote<EngineApi>) => Prom
     void lost.then(() => reject(new UserError("The tool could not be downloaded. Check your connection, then try again.")));
     worker.addEventListener("error", (event) => reject(new Error(event.message)));
   });
-  return Promise.race([work(api), stopped]).finally(() => worker.terminate());
+  return Promise.race([work(api), stopped]).finally(() => { worker.terminate(); hear(worker, ""); });
 }
 
 /** Run a tool, on the page or in a worker. */

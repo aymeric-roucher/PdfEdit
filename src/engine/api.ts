@@ -1,6 +1,7 @@
 import * as Comlink from "comlink";
 import { OPS } from "../ops";
 import type { InputFile, Options, Result } from "../types";
+import { checkLetters } from "./asian-font";
 import { editApi } from "./edit-api";
 import type { Drawn } from "../ops/draw";
 import type { Computed } from "../ops/to-pdf/office/formulas";
@@ -91,4 +92,6 @@ const api = {
 };
 
 export type EngineApi = typeof api;
-Comlink.expose(api);
+/** Every answer is checked: MuPDF goes on without a font that did not come. */
+const checked = Object.entries(api).map(([name, work]) => [name, (...given: unknown[]) => Promise.resolve().then(() => (work as (...given: unknown[]) => unknown)(...given)).finally(checkLetters)]);
+Comlink.expose(Object.fromEntries(checked));

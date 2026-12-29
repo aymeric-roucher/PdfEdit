@@ -7,13 +7,15 @@ const color = (hex: string): string => [1, 3, 5].map((at) => (parseInt(hex.slice
 
 /** Letters come from Helvetica, which has Latin, Greek and Cyrillic, then from a font for Chinese, Japanese and Korean. */
 class Pen {
-  #fonts = ["Helvetica", "zh-Hans"].map((name) => new mupdf.Font(name));
+  #fonts = [new mupdf.Font("Helvetica")];
   #used = new Map<number, Obj>();
   constructor(readonly pdf: Pdf) {}
 
   #glyphs(text: string): { font: number; glyph: number; width: number }[] {
     return [...text].map((char) => {
-      const font = this.#fonts.findIndex((font) => font.encodeCharacter(char) > 0);
+      const find = () => this.#fonts.findIndex((font) => font.encodeCharacter(char) > 0);
+      if (find() < 0 && this.#fonts.length < 2) this.#fonts.push(new mupdf.Font("zh-Hans")); // large, so only when a letter needs it
+      const font = find();
       if (font < 0) throw new UserError(`"${char}" cannot be written here yet. Latin, Greek, Cyrillic, Chinese, Japanese and Korean letters can.`);
       const glyph = this.#fonts[font]!.encodeCharacter(char);
       return { font, glyph, width: this.#fonts[font]!.advanceGlyph(glyph) };

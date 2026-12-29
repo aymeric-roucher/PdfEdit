@@ -19,14 +19,25 @@ const relayPlugin: Plugin = {
   }),
 };
 
+/** src/engine/asian-font.ts gives MuPDF its engine. The whole one, which its code also names, stays out of the site. */
+const enginePlugin: Plugin = {
+  name: "engine",
+  transform(code, id) {
+    if (!id.split("?")[0]!.endsWith("/mupdf/dist/mupdf-wasm.js")) return;
+    const address = 'new URL("mupdf-wasm.wasm",import.meta.url).href';
+    if (code.split(address).length !== 2) throw new Error("MuPDF does not name its engine as before: see vite.config.ts");
+    return { code: code.replace(address, '""'), map: null };
+  },
+};
+
 export default defineConfig({
-  plugins: [react(), relayPlugin],
-  define: { "import.meta.env.ENGINE_BYTES": statSync("node_modules/mupdf/dist/mupdf-wasm.wasm").size }, // to tell how much of it has come
+  plugins: [react(), relayPlugin, enginePlugin],
+  define: { "import.meta.env.ENGINE_BYTES": statSync("src/engine/mupdf/mupdf-wasm.wasm").size }, // to tell how much of it has come
   resolve: { conditions: ["onnxruntime-web-use-extern-wasm", ...defaultClientConditions] }, // its engine is in public/, packed
   server: { port: 5199, strictPort: true, headers, watch: { ignored: ["**/tmp/**"] } },
   preview: { port: 5198, strictPort: true, headers: published },
-  worker: { format: "es" },
+  worker: { format: "es", plugins: () => [enginePlugin] },
   build: { target: "es2024" },
   optimizeDeps: { exclude: ["mupdf", "harfbuzzjs"] },
-  test: { include: ["tests/**/*.test.ts"], testTimeout: 60000 },
+  test: { include: ["tests/**/*.test.ts"], setupFiles: ["src/engine/asian-font.ts"], testTimeout: 60000 },
 });

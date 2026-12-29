@@ -103,3 +103,18 @@ export function everythingIn(bytes: Uint8Array): string {
   const written = `${all}\n${[...all.matchAll(/<((?:[\da-fA-F]\s*){4,})>/g)].map(([, digits]) => Buffer.from(digits!.replace(/\s/g, ""), "hex").toString("latin1")).join("\n")}`;
   return `${written}\n${written.replaceAll("\0", "")}`;
 }
+
+/** A page in Japanese that brings no font: in its text, in a comment and in a field that nobody has drawn yet. */
+export function makeAsian(): Uint8Array {
+  const words = "FEFF65E5672C8A9E0041"; // 日本語A
+  return writePdf({
+    1: "<</Type/Catalog/Pages 2 0 R/AcroForm<</NeedAppearances true/DA(/Helv 20 Tf 0 g)/Fields[7 0 R]>>>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>",
+    3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 240]/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>/Annots[6 0 R 7 0 R]>>",
+    4: ["", "BT /F 30 Tf 10 180 Td <65E5672C8A9E> Tj ET"],
+    5: "<</Type/Font/Subtype/Type0/BaseFont/Gothic/Encoding/UniJIS-UTF16-H/DescendantFonts[8 0 R]>>",
+    6: `<</Type/Annot/Subtype/FreeText/Rect[10 100 290 150]/DA(/Helv 20 Tf 0 g)/Contents<${words}>>>`,
+    7: `<</Type/Annot/Subtype/Widget/FT/Tx/T(Name)/V<${words}>/DA(/Helv 20 Tf 0 g)/Rect[10 20 290 70]/F 4>>`,
+    8: "<</Type/Font/Subtype/CIDFontType0/BaseFont/Gothic/CIDSystemInfo<</Registry(Adobe)/Ordering(Japan1)/Supplement 6>>/DW 1000/FontDescriptor 9 0 R>>",
+    9: "<</Type/FontDescriptor/FontName/Gothic/Flags 4/FontBBox[0 0 1000 1000]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80>>",
+  });
+}
