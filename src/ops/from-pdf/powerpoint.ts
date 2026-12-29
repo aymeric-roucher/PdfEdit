@@ -34,10 +34,10 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
         // A turned text box is placed as if it was not turned, around the same middle.
         const upright = Math.abs(item.angle) === 90;
         const [w, h] = upright ? [place.h * 1.05, place.w] : [place.w, place.h];
-        target.addText(runsOf(item.paragraphs, slide.scale), { x: place.x + (place.w - w) / 2, y: place.y + (place.h - h) / 2, w, h, rotate: (item.angle + 360) % 360, margin: 0, wrap: false, valign: "middle", align: "center" });
+        target.addText(runsOf(item.paragraphs, slide.scale, item.box[0]), { x: place.x + (place.w - w) / 2, y: place.y + (place.h - h) / 2, w, h, rotate: (item.angle + 360) % 360, margin: 0, wrap: false, valign: "middle", align: "center" });
       } else {
         const { box, wraps } = textBox(item);
-        target.addText(runsOf(item.paragraphs, slide.scale), { ...placeOf(slide, box), margin: 0, wrap: wraps, valign: "top", fit: "none", objectName: item === title ? named : undefined });
+        target.addText(runsOf(item.paragraphs, slide.scale, box[0]), { ...placeOf(slide, box), margin: 0, wrap: wraps, valign: "top", fit: "none", objectName: item === title ? named : undefined });
       }
     }
   }
@@ -45,9 +45,15 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
   // The library moves a title to the place of its layout, so the title is named here and becomes one after, instead of the empty one that the library adds.
   const title = new RegExp(`(<p:cNvPr id="\\d+" name=")${named}(".*?<p:nvPr>)(</p:nvPr>)`, "s");
   const change = (name: string, work: (content: string) => string): void => { parts[name] = strToU8(work(strFromU8(parts[name]!))); };
-  for (const name of Object.keys(parts)) if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) change(name, (slide) => slide
-    .replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3')
-    .replace(/<a:p>[^]*?<\/a:p>/g, describedOnce));
+  for (const [index, { items, scale }] of slides.entries()) {
+    const paragraphs = items.flatMap((item) => (item.kind === "text" ? item.paragraphs : item.kind === "table" ? paragraphsOf([item.table]) : []));
+    change(`ppt/slides/slide${index + 1}.xml`, (slide) => slide
+      .replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3')
+      .replace(/<a:p>[^]*?<\/a:p>/g, (written) => {
+        const own = describedOnce(written);
+        return written.includes("<a:r>") ? indented(own, paragraphs.shift()!, scale) : own;
+      }));
+  }
   // It also announces a master for each slide, though there is one, and puts the master of the notes after the slides.
   change("[Content_Types].xml", (types) => types.replace(/<Override PartName="\/([^"]+)"[^>]*>/g, (part, name: string) => (parts[name] ? part : "")));
   change("ppt/presentation.xml", (deck) => deck.replace(/(<p:sldIdLst>.*?<\/p:sldIdLst>)(<p:notesMasterIdLst>.*?<\/p:notesMasterIdLst>)/s, "$2$1"));
@@ -64,6 +70,12 @@ function describedOnce(paragraph: string): string {
   });
 }
 
+/** The library knows no first line that starts further than the others, or before them. */
+function indented(written: string, { list, indent }: Paragraph, scale: number): string {
+  const first = Math.round(12700 * indent * scale);
+  return list || !first ? written : written.replace('indent="0" marL="0"', `marL="${Math.max(0, -first)}" indent="${first}"`);
+}
+
 /** The largest title of a slide, which PowerPoint shows in its list of slides. */
 function titleOf({ items }: Slide): Item | undefined {
   const titles = items.flatMap((item) => (item.kind === "text" && !item.angle && item.paragraphs.every((paragraph) => paragraph.level) ? [{ item, level: item.paragraphs[0]!.level }] : []));
@@ -73,9 +85,9 @@ function titleOf({ items }: Slide): Item | undefined {
 const placeOf = ({ scale, left, top }: Slide, box: Box) => ({ x: inches(left + box[0] * scale), y: inches(top + box[1] * scale), w: inches(width(box) * scale), h: inches(height(box) * scale) });
 const steps = (edges: number[], scale: number): number[] => edges.slice(1).map((edge, index) => inches((edge - edges[index]!) * scale));
 
-function runsOf(paragraphs: Paragraph[], scale: number): PptxGenJS.TextProps[] {
+function runsOf(paragraphs: Paragraph[], scale: number, left: number): PptxGenJS.TextProps[] {
   return paragraphs.flatMap((paragraph, index) => {
-    const { list, leading, lines, indent } = paragraph;
+    const { list, leading, lines, indent, tabs } = paragraph;
     const ordered = list?.ordered ? /\d+/.exec(list.marker) : undefined;
     const bullet: PptxGenJS.TextPropsOptions["bullet"] = !list ? undefined : ordered
       ? { type: "number", style: list.marker.endsWith(")") ? "arabicParenR" : "arabicPeriod", numberStartAt: Number(ordered[0]), indent: Math.max(9, -indent * scale) }
@@ -84,6 +96,7 @@ function runsOf(paragraphs: Paragraph[], scale: number): PptxGenJS.TextProps[] {
       align: paragraph.align, rtlMode: paragraph.rtl, bullet, indentLevel: list?.level || undefined,
       paraSpaceBefore: index ? spaceAbove(paragraphs[index - 1]!, paragraph) * scale : undefined,
       lineSpacing: lines.length > 1 ? leading * scale : undefined,
+      tabStops: tabs.length ? tabs.map(({ at, align }) => ({ position: inches((at - left) * scale), alignment: align === "right" ? "r" : "l" })) : undefined,
     };
     const parts = paragraph.runs.flatMap((run) => run.text.split(/(\n)/).filter(Boolean).map((text) => ({ text, run })));
     if (list?.ordered && !ordered) parts.unshift({ text: `${list.marker} `, run: paragraph.runs[0]! });
@@ -95,7 +108,7 @@ function runsOf(paragraphs: Paragraph[], scale: number): PptxGenJS.TextProps[] {
       texts.push({ text, options: {
         ...shared, softBreakBefore: broken || undefined, fontFace: style.font, fontSize: Math.round(sizeOf(paragraph, run) * scale * 10) / 10, color: hex(style.color), bold: style.bold, italic: style.italic,
         underline: style.underline ? { style: "sng" } : undefined, strike: style.strike ? "sngStrike" : undefined, superscript: style.rise > 0 || undefined, subscript: style.rise < 0 || undefined,
-        hyperlink: style.link ? { url: style.link } : undefined,
+        highlight: style.highlight ? hex(style.highlight) : undefined, hyperlink: style.link ? { url: style.link } : undefined,
       } });
       broken = false;
     }
@@ -113,7 +126,7 @@ function tableRows(table: Table, scale: number): PptxGenJS.TableRow[] {
     const align = paragraphs[0]?.align ?? "left";
     const side = (space: number): number => inches(Math.max(1, Math.min(8, space - 1)) * scale);
     return {
-      text: runsOf(paragraphs, scale) as PptxGenJS.TableCell[],
+      text: runsOf(paragraphs, scale, cell.box[0]) as PptxGenJS.TableCell[],
       options: {
         fill: cell.fill ? { color: hex(cell.fill) } : undefined, rowspan: cell.rowSpan > 1 ? cell.rowSpan : undefined, colspan: cell.columnSpan > 1 ? cell.columnSpan : undefined, valign: "middle", align,
         margin: [0, align === "right" ? side(right) : 0.01, 0, align === "right" ? 0.01 : side(left)], border: [line(cell.borders.top), line(cell.borders.right), line(cell.borders.bottom), line(cell.borders.left)],

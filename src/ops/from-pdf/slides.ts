@@ -66,8 +66,15 @@ function itemsOf(blocks: Block[]): Item[] {
       const [cell] = block.cells as [Table["cells"][number]];
       items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius, order: block.order }, ...itemsOf(cell.blocks));
     } else {
+      // Boxes in its cells are drawn under the table, so the cells around them have no color of their own.
+      const drawn = block.cells.filter((cell) => cell.blocks.some((own) => own.kind === "table" && own.frame));
+      for (const cell of drawn) {
+        if (cell.fill) items.push({ kind: "shape", box: cell.box, fill: cell.fill, radius: 0 });
+        items.push(...itemsOf(cell.blocks).filter((item) => item.kind === "shape").map((item) => ({ ...item, order: undefined })));
+      }
+      const table = { ...block, cells: block.cells.map((cell) => (drawn.includes(cell) ? { ...cell, fill: undefined } : cell)) };
       // The pictures of its cells go over the table: its cells hold only texts.
-      items.push({ kind: "table", box: block.box, table: block }, ...picturesOf([block]).map((picture) => ({ ...drawingOf(picture), order: undefined })));
+      items.push({ kind: "table", box: block.box, table }, ...picturesOf([block]).map((picture) => ({ ...drawingOf(picture), order: undefined })));
     }
   }
   close();

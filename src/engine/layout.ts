@@ -143,6 +143,7 @@ interface Glyph {
   left: number;
   right: number;
   style: Style;
+  drop: number; // how far it is under the baseline of its line
 }
 
 /** Letters on one baseline, without a wide gap. */
@@ -161,6 +162,7 @@ type Item = { box: Box; piece: Piece; block?: undefined } | { box: Box; block: B
 const BULLET = /^[•◦▪▫‣·○●■□➢➤✓✔–\-*]$/;
 const NUMBERED = /^(\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]|\d{1,2}°|\d{1,2}(\.\d{1,2}){0,3}\.?)$/;
 const ENTRY = /(\.\s?){5,}\s*[\divxlc]+$/i; // of a contents page: dots, then its page
+const INDEXED = /,\s\d+([,\s–-]+\d+)*$/; // a line of an index, that ends with its pages
 const SYMBOLS: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf06f": "○", "\uf0fc": "✓", "\uf0d8": "➢", "\uf0a8": "□", "\uf02d": "–", "\uf0e0": "→" };
 /** The letters and the signs of Chinese and Japanese, which are written without spaces. */
 const CJK = /[\u3001-\u30ff\u3400-\u9fff\uff00-\uffef]/;
@@ -230,7 +232,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       let face = fonts.get(font.pointer);
       if (!face) {
         const name = font.getName();
-        const mono = font.isMono() || /mono|courier|menlo|consol|cmtt/i.test(name);
+        const mono = font.isMono() || family(name) === "Courier New" || /mono|courier|menlo|consol|cmtt/i.test(name);
         face = { name: family(name), bold: font.isBold() || /bold|black|heavy|semibold|-medi$/i.test(name), italic: font.isItalic() || /italic|oblique|ital$/i.test(name), mono, serif: font.isSerif() };
         fonts.set(font.pointer, face);
       }
@@ -245,7 +247,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
         styles.set(key, style);
       }
       const text = SYMBOLS[character] ?? beyond.get(`${Math.round(origin[0])} ${Math.round(origin[1])}`) ?? (character === "\u00a0" || character === "\u202f" || character === "\u2009" ? character : character.replace(/\s/, " "));
-      line!.glyphs.push({ text, left, right, style });
+      line!.glyphs.push({ text, left, right, style, drop: 0 });
       if (text === "\ufffd" && /wingdings|webdings|dingbats/i.test(font.getName())) signs.add(line!.glyphs.at(-1)!);
       line!.heights.push(origin[1]);
     },
@@ -262,7 +264,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       const [first, second] = glyphs.slice(glyphs.indexOf(visible[0]!));
       if (second && signs.has(first!)) {
         first!.text = "•";
-        if (second.text.trim()) glyphs.splice(glyphs.indexOf(second), 0, { text: " ", left: first!.right, right: second.left, style: first!.style });
+        if (second.text.trim()) glyphs.splice(glyphs.indexOf(second), 0, { text: " ", left: first!.right, right: second.left, style: first!.style, drop: 0 });
       }
       const main = visible.reduce((best, glyph) => (glyph.style.size > best.style.size ? glyph : best));
       const size = main.style.size;
@@ -274,7 +276,8 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       const baseline = heights[glyphs.indexOf(main)]!;
       for (const [index, glyph] of glyphs.entries()) {
         const rise = baseline - heights[index]!;
-        if (glyph.text.trim() && Math.abs(rise) > 0.08 * size && glyph.style.size < 0.9 * size) glyph.style = { ...glyph.style, rise: rise > 0 ? 1 : -1 };
+        if (glyph.style.size >= 0.9 * size) glyph.drop = -rise;
+        else if (glyph.text.trim() && Math.abs(rise) > 0.08 * size) glyph.style = { ...glyph.style, rise: rise > 0 ? 1 : -1 };
       }
       const [left, right] = [visible[0]!.left, visible.at(-1)!.right];
       for (const rule of rules) {
@@ -315,7 +318,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       const last = drawn[index - 1];
       if (!last || glyph.left - last.right <= 0.15 * size || !last.text.trim() || !glyph.text.trim()) return [glyph];
       bare.add(glyph.left);
-      return [{ text: " ", left: last.right, right: glyph.left, style: last.style }, glyph];
+      return [{ text: " ", left: last.right, right: glyph.left, style: last.style, drop: 0 }, glyph];
     });
     pieces.push(...cut(spaced, baseline, size, (gap, _, right) => gap > (bare.has(right) ? 0.6 : 1.3) * size));
   }
@@ -592,8 +595,16 @@ function sections(items: Item[]): { bands: Item[][]; gutters: [number, number][]
       if (last && only!.box[0] > last[1] - 9 && Math.min(...following.map((item) => item.box[1])) - only!.box[3] < 0.6 * only!.piece.size) gutters = [last];
     }
     while (gutters.length && index < bands.length) {
-      const band = bands[index]!;
-      const kept = gaps([...group.flat(), ...band].map((item) => item.box), 9);
+      const band = bands[index]!, all = [...group.flat(), ...band];
+      const wide = gaps(all.map((item) => item.box), 9);
+      // A long line may end just before the next column, where many lines start, or even in its first word.
+      const kept = wide.length || group.length < 3 ? wide : gutters.flatMap(([, start]) => {
+        const next = Math.min(...all.map((item) => item.box[0]).filter((left) => left > start - 1));
+        if (items.filter((item) => near(item.box[0], next, 0.5)).length < 3) return [];
+        const beside = all.filter((item) => item.box[0] > next - 0.5);
+        const ended = all.map(({ box }): Box => (box[0] < next - 2 && box[2] > next - 2 && beside.some((other) => near(other.box[1], box[1], 2) && other.box[0] < box[2] + 6) ? [box[0], box[1], next - 2, box[3]] : box));
+        return gaps(ended, 2).filter(([, to]) => to === next);
+      });
       const previous = Math.max(...group.at(-1)!.map((item) => item.box[3])), top = Math.min(...band.map((item) => item.box[1]));
       const oneSided = gaps(band.map((item) => item.box), 9).length === 0;
       const far = top - previous > (oneSided ? 1.6 : 4) * Math.max(...band.map((item) => item.piece?.size ?? 10));
@@ -664,7 +675,7 @@ function joinRow(row: Piece[], sign: "\t" | " " = "\t"): Piece {
   let joined = first!;
   for (const piece of others) {
     const { right, style } = joined.glyphs.at(-1)!;
-    const tab: Glyph = { text: sign, left: right, right: piece.box[0], style };
+    const tab: Glyph = { text: sign, left: right, right: piece.box[0], style, drop: 0 };
     joined = { glyphs: [...joined.glyphs, tab, ...piece.glyphs], baseline: joined.baseline, size: Math.max(joined.size, piece.size), box: union([joined.box, piece.box]), tabs: sign === " " ? joined.tabs : [...joined.tabs, { at: piece.box[0], align: "left" }] };
   }
   return joined;
@@ -1019,9 +1030,17 @@ function alignCells(cells: Cell[]): Cell[] {
   return cells;
 }
 
+/** MuPDF joins texts beside each other that are not quite at the same height, like those of two cells. Cut from the others, a text has its own. */
+function atItsHeight(piece: Piece): Piece {
+  const drops = piece.glyphs.filter((glyph) => glyph.text.trim()).map((glyph) => glyph.drop), [drop] = drops as [number];
+  if (Math.abs(drop) < 0.1 * piece.size || spread(drops) > 1) return piece;
+  const { box: [left, top, right, bottom] } = piece;
+  return { ...piece, baseline: piece.baseline + drop, box: [left, top + drop, right, bottom + drop], glyphs: piece.glyphs.map((glyph) => ({ ...glyph, drop: 0 })) };
+}
+
 /** Items one under the other: lines become paragraphs. */
 function stack(items: Item[], area: Box, context: Context): Block[] {
-  const pieces = items.filter(isPiece).map((item) => item.piece).toSorted((a, b) => a.baseline - b.baseline || a.box[0] - b.box[0]);
+  const pieces = items.filter(isPiece).map((item) => atItsHeight(item.piece)).toSorted((a, b) => a.baseline - b.baseline || a.box[0] - b.box[0]);
   const rows: Piece[][] = [];
   for (const piece of pieces) {
     const last = rows.at(-1)?.[0];
@@ -1054,10 +1073,11 @@ function stack(items: Item[], area: Box, context: Context): Block[] {
 
 function paragraphsIn(lines: Piece[], blocks: Block[], area: Box, context: Context): Paragraph[] {
   const groups: Piece[][] = [];
+  const ends = new Set(lines.filter((line) => INDEXED.test(textOf(line)))), isIndex = ends.size > 2 && ends.size > 0.25 * lines.length;
   for (const [index, line] of lines.entries()) {
     const group = groups.at(-1);
     const apart = group && blocks.some((block) => block.box[1] > group.at(-1)!.baseline - 1 && block.box[1] < line.baseline);
-    if (group && !apart && continues(group, line, lines[index + 1])) group.push(line);
+    if (group && !apart && !(isIndex && ends.has(group.at(-1)!)) && continues(group, line, lines[index + 1])) group.push(line);
     else groups.push([line]);
   }
   const paragraphs = groups.flatMap((group) => split(group, area, context)).map(([group, wraps]) => build(group, wraps, lines, area, context));
@@ -1137,12 +1157,13 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
   const lengths = group.map((line) => line.box[2] - (flush ? startOf(group) : line.box[0]));
   const longest = Math.max(...lengths);
   const titled = group[0]!.size > 1.13 * context.bodySize;
+  const isCode = group.every((line) => line.glyphs.every((glyph) => glyph.style.mono || !glyph.text.trim())); // which keeps its lines
   // A line is full when the first word of the next one would not have fitted.
   const full = group.slice(1).map((line, index) => lengths[index]! + 0.25 * line.size + widthOfFirst(line) > longest);
   const proven = full.some((soft, index) => {
     const above = textOf(group[index]!), text = textOf(group[index + 1]!);
     if (!soft || (!flush && above.split(" ").length < 4)) return false;
-    return /^\p{Ll}/u.test(text) || CJK.test(text) || RTL.test(text[0]!) || ((flush || titled) && !/[.:!?;]$/.test(above) && above.split(" ").length > 5 && lengths[index]! > 0.6 * width(area));
+    return /^\p{Ll}/u.test(text) || CJK.test(text) || RTL.test(text[0]!) || (!isCode && (flush || titled) && !/[.:!?;]$/.test(above) && above.split(" ").length > 5 && lengths[index]! > 0.6 * width(area));
   });
   if (!proven) return [[group, false]];
   const parts: Piece[][] = [[group[0]!]];
@@ -1191,7 +1212,7 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     const { style, right } = line.glyphs.at(-1)!;
     glyphs.push(...line.glyphs);
     if (!following) break;
-    const add = (text: string) => glyphs.push({ text, left: right, right, style });
+    const add = (text: string) => glyphs.push({ text, left: right, right, style, drop: 0 });
     if (!wraps) add("\n" + (style.mono ? " ".repeat(Math.max(0, Math.round((following.box[0] - group[0]!.box[0]) / (0.6 * line.size)))) : ""));
     else if (/[-\u00ad\u2010]$/.test(line.glyphs.at(-1)!.text)) {
       if (isCut(textOf(line), textOf(following), context.words)) glyphs.pop();
@@ -1207,11 +1228,13 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     runs: runsOf(glyphs),
     lines: group.map((line) => ({ box: line.box, baseline: line.baseline, size: line.size, runs: runsOf(line.glyphs) })),
     indent: (align === "left" || align === "justify") && !first.glyphs[0]!.style.mono ? group[0]!.box[0] - left : 0,
-    leading: group.length > 1 ? (group.at(-1)!.baseline - group[0]!.baseline) / (group.length - 1) : 1.2 * group[0]!.size,
+    leading: group.length > 1 ? Math.max(group[0]!.size, (group.at(-1)!.baseline - group[0]!.baseline) / (group.length - 1)) : 1.2 * group[0]!.size, // letters never stand over those of the line above
     tabs: first.tabs,
   };
   if (marker) paragraph.list = { marker: marker.text, ordered: !BULLET.test(marker.text), level: 0 };
-  paragraph.level = headingLevel(paragraph, context);
+  // A title with its page number on the other side of the page is no heading.
+  const isSpread = group.length === 1 && /^\d+\t|\t\d+$/.test(textOf(first)) && first.glyphs.some(({ text, left, right }) => text === "\t" && right - left > 10 * first.size);
+  paragraph.level = isSpread ? 0 : headingLevel(paragraph, context);
   if (paragraph.level && paragraph.list?.ordered) {
     paragraph.runs = runsOf(parts.length === 1 ? group[0]!.glyphs : [...group[0]!.glyphs.slice(0, marker!.length), ...glyphs]);
     delete paragraph.list;
@@ -1347,17 +1370,18 @@ function findMargins(sketches: Sketch[]): (index: number) => Margins {
     };
     /** From the row that is the nearest to the text to the edge of the page. */
     const keep = (candidates: SketchLine[][], step: 1 | -1): Box[] => {
-      const found: Box[] = [];
+      const found: Box[][] = [];
       let body: SketchLine[] | undefined = rows[rows.indexOf(candidates[0]!) + step];
       for (const row of candidates) {
         const repeated = row.filter(comesBack);
         const own = isNumber(row) ? row : row.some((line) => !repeated.includes(line) && /\d/.test(line.text)) ? [] : repeated.some((line) => /^\d+$/.test(line.text)) && !joined(row, body) ? row : repeated; // a title beside the page number goes with it
-        if (!own.length || (!own.every((line) => apart.has(pattern(line))) && joined(row, body))) { body = row; continue; }
+        if (!own.length || (!own.every((line) => apart.has(pattern(line))) && joined(row, body))) { body = row; found.push([]); continue; }
         body = undefined;
         for (const line of own) apart.add(pattern(line));
-        found.push(...(own.length === row.length ? [union(row.map((line) => line.box))] : own.map((line) => line.box)));
+        found.push(own.length === row.length ? [union(row.map((line) => line.box))] : own.map((line) => line.box));
       }
-      return found;
+      // A line with another text between it and the edge of the page, like a title under another one, belongs to the text.
+      return found.slice(found.findLastIndex((boxes) => !boxes.length) + 1).flat();
     };
     return { header: keep(header.toReversed(), 1), footer: keep(footer, -1) };
   };
@@ -1429,7 +1453,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   let { pieces } = raw;
   const wholePage = (box: Box): boolean => width(box) * height(box) > 0.85 * width(area) * height(area);
   const background = drawings.panels.findLast((panel) => panel.fill && wholePage(panel.box))?.fill ?? "";
-  const panels = drawings.panels.filter((panel) => !wholePage(panel.box) && !highlights(panel));
+  const panels = joinStrips(drawings.panels.filter((panel) => !wholePage(panel.box) && !highlights(panel)), drawings.order);
 
   /** Whether a color is only behind some words of a line. They keep it. */
   function highlights({ box, fill, border }: Panel): boolean {
@@ -1437,7 +1461,10 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     const line = pieces.find((piece) => piece.baseline - 0.3 * piece.size > box[1] && piece.baseline - 0.3 * piece.size < box[3] && height(box) < 1.9 * piece.size && piece.box[0] < box[2] && piece.box[2] > box[0]);
     const behind = (glyph: Glyph): boolean => (glyph.left + glyph.right) / 2 > box[0] && (glyph.left + glyph.right) / 2 < box[2];
     const marked = line?.glyphs.filter(behind) ?? [];
-    if (!marked.some((glyph) => glyph.text.trim()) || line!.glyphs.every((glyph) => behind(glyph) || !glyph.text.trim())) return false;
+    // Colors side by side that meet in a wide space of the line are cells of a table.
+    const spaces = line ? gaps(words(line).map((word) => word.box), 0.4 * line.size) : [];
+    const isCell = drawings.panels.some((other) => other.fill && near(other.box[1], box[1], 1) && near(other.box[3], box[3], 1) && [[box[2], other.box[0]], [other.box[2], box[0]]].some(([from, to]) => near(from!, to!, 6) && spaces.some(([start, end]) => start < to! && end > from!)));
+    if (isCell || !marked.some((glyph) => glyph.text.trim()) || line!.glyphs.every((glyph) => behind(glyph) || !glyph.text.trim())) return false;
     for (const glyph of marked) glyph.style = { ...glyph.style, highlight: fill };
     return true;
   }
@@ -1481,7 +1508,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   if (new Set(keys.map(({ fill }) => fill)).size > 1) for (const { box, fill, name } of keys) {
     bullets.add(box);
     const style: Style = { ...name.glyphs[0]!.style, color: fill, bold: false, italic: false, link: "", underline: false };
-    name.glyphs.unshift({ text: "■", left: box[0], right: box[2], style }, { text: " ", left: box[2], right: name.box[0], style });
+    name.glyphs.unshift({ text: "■", left: box[0], right: box[2], style, drop: 0 }, { text: " ", left: box[2], right: name.box[0], style, drop: 0 });
     name.box = [box[0], name.box[1], name.box[2], name.box[3]];
   }
   const squares = panels.filter(({ box, fill }) => fill && width(box) < 6 && near(width(box), height(box), 0.5));
@@ -1491,7 +1518,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (!piece || !near(width(art.box), height(art.box), 1) || inChart(art.box) || (squares.some((square) => square.box === art.box) && art.color !== piece.glyphs[0]!.style.color)) continue;
     bullets.add(art.box);
     const style = { ...piece.glyphs[0]!.style, bold: false, italic: false, link: "", underline: false };
-    piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style }, { text: "\t", left: art.box[2], right: piece.box[0], style });
+    piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style, drop: 0 }, { text: "\t", left: art.box[2], right: piece.box[0], style, drop: 0 });
     piece.tabs = [{ at: piece.box[0], align: "left" }];
     piece.box = [art.box[0], piece.box[1], piece.box[2], piece.box[3]];
   }
@@ -1574,6 +1601,20 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   calm(blocks);
   const ink = raw.pieces.reduce((sum, piece) => sum + inkOf(piece), 0);
   return { number, width: x1 - x0, height: y1 - y0, background, backdrop, blocks, header: side(header), footer: side(footer), turned: turned.map((paragraph) => ({ paragraph, picture: { ...pictureOfText(paragraph), words: plain(paragraph) } })), scanned: outlined || (ink < 10 && drawings.images.some((image) => width(image) * height(image) > 0.4 * width(area) * height(area))) };
+}
+
+/** The color behind a text may be painted line by line, each strip a little over the one before. They are one panel. */
+function joinStrips(panels: Panel[], order: Map<Box, number>): Panel[] {
+  const found: Panel[] = [];
+  for (const panel of panels) {
+    const { box, fill, border, radius } = panel;
+    const last = found.findLast((other) => fill && !border && !radius && other.fill === fill && !other.border && !other.radius && near(other.box[0], box[0], 0.5) && near(other.box[2], box[2], 0.5) && box[1] > other.box[1] + 1 && box[1] < other.box[3] - 1 && box[3] > other.box[3] + 1);
+    if (!last) { found.push(panel); continue; }
+    const whole = union([last.box, box]);
+    order.set(whole, order.get(last.box)!);
+    found[found.indexOf(last)] = { ...last, box: whole };
+  }
+  return found;
 }
 
 /** Boxes that touch, together. */
