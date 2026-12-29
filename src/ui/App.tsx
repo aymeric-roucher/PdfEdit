@@ -185,7 +185,7 @@ export function App({ initialPath }: { initialPath?: string }) {
         return <PageContext key={page.id} value={page}><Boundary at={page.path}>{page.path === "/" ? <Home /> : own ? <ToolPage key={entryOf.get(own.id)!.name} tool={own} entry={entryOf.get(own.id)!} /> : <NotFound />}</Boundary></PageContext>;
       })}
       <DownloadNotice />
-      <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p><p><a href={SITE.source}>Source code</a>, under the AGPL license</p></footer>
+      <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p></footer>
     </>
   );
 }
