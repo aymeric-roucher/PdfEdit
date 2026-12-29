@@ -6,6 +6,7 @@ import { CATALOG, entryOf, SECTIONS, type Entry } from "../catalog";
 import { HEADINGS } from "../headings";
 import { GROUPS, maxFiles, toolById, TOOLS } from "../tools";
 import type { PdfSummary } from "../engine/api";
+import { engine } from "../engine/client";
 import type { InputFile, Tool } from "../types";
 import { Boundary } from "./Boundary";
 import { DownloadNotice } from "./DownloadNotice";
@@ -33,7 +34,7 @@ const QUESTIONS = [
 
 const LARGE = 20e6;
 /** The tools that this very file asks for. */
-const askedBy = (file: InputFile, about: PdfSummary | null): Tool[] => (about?.locked ? ["unlock-pdf"] : [about?.isForm && "fill-pdf", about?.isScan && "ocr-pdf", file.bytes.length > LARGE && "compress-pdf"].filter((id) => typeof id === "string")).map((id) => toolById.get(id)!);
+const askedBy = (file: InputFile, about: PdfSummary | null, isScan: boolean): Tool[] => (about?.locked ? ["unlock-pdf"] : [about?.isForm && "fill-pdf", isScan && "ocr-pdf", file.bytes.length > LARGE && "compress-pdf"].filter((id) => typeof id === "string")).map((id) => toolById.get(id)!);
 
 const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon, color: entry.color }));
 
@@ -47,16 +48,20 @@ function Home() {
   const [query, setQuery] = useState("");
   const [files, setFiles] = useState<InputFile[]>([]);
   useHeld(files, files.length > 0);
-  const [about, setAbout] = useState<PdfSummary | null>(null);
+  const [about, setAbout] = useState<PdfSummary | null>(null), [scan, setScan] = useState<InputFile | null>(null);
   const searching = query.trim() !== "";
   useEffect(() => { if (searching) scrollTo(0, 0); }, [searching]); // the picture above goes away, which would push the search out of sight
   if (files.length) {
-    const isPdf = files.length === 1 && accepts([".pdf"], files[0]!.name), asked = isPdf ? askedBy(files[0]!, about) : [];
+    const isPdf = files.length === 1 && accepts([".pdf"], files[0]!.name), asked = isPdf ? askedBy(files[0]!, about, scan === files[0]) : [];
     const first = asked.map(({ id, name, blurb }) => ({ href: `/${id}`, name, blurb, icon: entryOf.get(id)!.icon, color: entryOf.get(id)!.color }));
     const fit = CATALOG.filter(({ tools }) => takes(tools[0]!, files) && !asked.includes(tools[0]!)), left = 8 - first.length;
     return (
       <main className="home chosen" hidden={hidden}>
-        {!searching && isPdf && <PdfImage file={files[0]!} width={200} onOpen={(summary) => { setAbout(summary); if (summary.locked) say("This file has a password"); }} />}
+        {!searching && isPdf && <PdfImage file={files[0]!} width={200} onOpen={(summary, key) => {
+          setAbout(summary);
+          if (summary.locked) say("This file has a password");
+          else if (summary.pages.length) void engine().isScan(key).then((isScan) => { if (isScan) setScan(files[0]!); });
+        }} />}
         <h1>What do you want to do?</h1>
         <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p>
         <ToolSearch title="Suggested" query={query} onQuery={setQuery} files={files} fits={(tool) => takes(tool, files)}><Links items={[...first, ...entryLinks(fit.slice(0, left))]} files={files} /></ToolSearch>

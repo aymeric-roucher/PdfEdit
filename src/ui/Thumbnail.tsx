@@ -26,14 +26,14 @@ export function PageImage({ pdf, page, width, label }: { pdf: string; page: numb
 }
 
 /** A page of a PDF that is not among the open files, like a result. A new one takes the place of the last once it is ready. */
-export function PdfImage({ file, width, page = 0, onOpen }: { file: InputFile; width: number; page?: number; onOpen?: (summary: PdfSummary) => void }) {
+export function PdfImage({ file, width, page = 0, onOpen }: { file: InputFile; width: number; page?: number; onOpen?: (summary: PdfSummary, key: string) => void }) {
   const [shown, setShown] = useState("");
   useEffect(() => {
     let alive = true;
     const key = crypto.randomUUID();
     void openFile(key, file.bytes).then((summary) => {
       const { locked, pages } = summary;
-      if (alive) onOpen?.(summary);
+      if (alive) onOpen?.(summary, key);
       if (!alive || locked || !pages.length) return void engine().close(key);
       setShown(key);
     }, (error: unknown) => { if (!isUserError(error)) throw error; }); // a damaged file has no picture, and the tool will say why
