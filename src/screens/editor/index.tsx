@@ -287,19 +287,26 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     const place = editor.typing ?? editor.selected, view = scroller.current!;
     if (!place || editor.dragging) return;
-    const reveal = () => {
+    // A scroll after which it is out of view is one of the person, who went elsewhere: the view is theirs until they come back to it.
+    let from = view.scrollTop, height = view.clientHeight, isLeft = false;
+    const reveal = (event?: Event) => {
       const object = editor.object(place), sheet = view.querySelector<HTMLElement>(`[data-page="${place.page}"]`)!;
       if (!object || !sheet) return;
       const over = shell.current!.querySelector(".style-sheet")?.getBoundingClientRect();
       const caret = editor.typing && getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined, { top, bottom: end } = view.getBoundingClientRect(), frame = frameOf(object), sheetTop = sheet.getBoundingClientRect().top;
       const high = caret?.top ?? sheetTop + frame.y * editor.zoom, low = caret?.bottom ?? sheetTop + Math.min(frame.y + frame.h, frame.y + 60) * editor.zoom;
       const bottom = over && over.bottom > end ? over.top : end; // on a phone the sheet covers the end of the page
+      if (view.scrollTop !== from && view.clientHeight === height) isLeft = low < top || high > end;
+      if (isLeft || event?.type === "scroll") { from = view.scrollTop; height = view.clientHeight; return; }
       if (low > bottom - 16) view.scrollTop += low - bottom + 40;
       else if (high < top + 8) view.scrollTop -= top - high + 40;
+      from = view.scrollTop;
+      height = view.clientHeight;
     };
     const later = setTimeout(reveal, 60);
     visualViewport!.addEventListener("resize", reveal);
-    return () => { clearTimeout(later); visualViewport!.removeEventListener("resize", reveal); };
+    view.addEventListener("scroll", reveal, { passive: true });
+    return () => { clearTimeout(later); visualViewport!.removeEventListener("resize", reveal); view.removeEventListener("scroll", reveal); };
   }, [nameOfPlace(editor.typing), nameOfPlace(editor.selected), editor.panel === "style"]);
 
   useEffect(() => {
