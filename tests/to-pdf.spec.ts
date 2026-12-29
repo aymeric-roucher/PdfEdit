@@ -248,12 +248,12 @@ function openRuled(isOld: boolean): string {
     + `</table:table></office:spreadsheet></office:body></office:document>`;
 }
 /** A table in a style of Excel, in a sheet that tells neither its widths nor its theme. */
-function styled(): Uint8Array {
+function styled(style: string): Uint8Array {
   const book = utils.book_new();
   utils.book_append_sheet(book, utils.aoa_to_sheet([["Name", "May"], ["A", 1], ["B", 2], ["Total", 3], ["A remark that goes over the empty cells beside it"]]), "Table");
   const parts = unzipSync(new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer));
   parts["xl/worksheets/_rels/sheet1.xml.rels"] = strToU8('<Relationships><Relationship Id="t" Type="x/table" Target="../tables/table1.xml"/></Relationships>');
-  parts["xl/tables/table1.xml"] = strToU8('<table ref="A1:B4" totalsRowCount="1"><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>');
+  parts["xl/tables/table1.xml"] = strToU8(`<table ref="A1:B4" totalsRowCount="1"><tableStyleInfo name="${style}" showRowStripes="1" showFirstColumn="1"/></table>`);
   delete parts["xl/theme/theme1.xml"];
   return zipSync(parts);
 }
@@ -481,7 +481,8 @@ const cases: Case[] = [
   { tool: "excel-to-pdf", name: "ruled.xlsx", content: ruled(), pages: [/^1 1 1 .* 4 4$/], colors: RULED.flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[Math.round(36 + 59.3 * column) + 10, 36 + 15 * row + 7], color])) },
   { tool: "ods-to-pdf", name: "ruled.fods", content: openRuled(false), pages: [/^1 1 1 .* 4 4$/], note: /Some rules of conditional formatting are not known/, colors: RULED.flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[46 + 36 * column, Math.round(42 + 12.8 * row)], color])) },
   { tool: "ods-to-pdf", name: "styles.fods", content: openRuled(true), pages: [/^1 1 1 .* 4 4$/], colors: RULED.slice(0, 3).flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[46 + 36 * column, Math.round(42 + 12.8 * row)], color])) },
-  { tool: "excel-to-pdf", name: "styled.xlsx", content: styled(), pages: [/^Name May A 1 B 2 Total 3 A remark/], colors: [[[60, 40], "47c"], [[60, 58], "dde"], [[60, 73], "fff"], ["May", "fff"], [[130, 40], "fff"]] },
+  { tool: "excel-to-pdf", name: "styled.xlsx", content: styled("TableStyleMedium2"), pages: [/^Name May A 1 B 2 Total 3 A remark/], colors: [[[60, 40], "47c"], [[60, 58], "dde"], [[60, 73], "fff"], ["May", "fff"], [[130, 40], "fff"]] },
+  { tool: "excel-to-pdf", name: "dark.xlsx", content: styled("TableStyleDark1"), pages: [/^Name May A 1 B 2 Total 3 A remark/], colors: [[[103, 40], "000"], [[90, 58], "444"], [[60, 73], "444"], [[90, 73], "777"], [[90, 88], "222"]] },
   { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },
   { tool: "excel-to-pdf", name: "charted.xlsx", content: charted(), pages: [/^30\/11\/2026 812 .*Income.* 30\/11\/2026/] },
   { tool: "rtf-to-pdf", name: "lines.rtf", content: "{\\rtf1\\paperw6000\\margl1000 One\\u8232 ?Two\\par}", pages: [/^One Two$/], lefts: { Two: 50 } },
