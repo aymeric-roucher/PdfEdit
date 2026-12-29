@@ -304,8 +304,8 @@ const focused = (page: Page) => page.evaluate(() => { const { activeElement: ele
 const said = (page: Page) => page.locator("#said");
 /** Choose files with the keyboard. */
 async function chooseBy(page: Page, button: string | RegExp, ...files: ReturnType<typeof pdf>[]): Promise<void> {
+  const chooser = page.waitForEvent("filechooser"); // before the focus: Chrome cancels the choice when it learns only just before the key that a test takes it over
   await page.getByRole("button", { name: button }).focus();
-  const chooser = page.waitForEvent("filechooser");
   await page.keyboard.press("Enter");
   await (await chooser).setFiles(files);
 }
@@ -315,7 +315,12 @@ test("with the keyboard and a screen reader: the focus is never lost, and each s
     await expect.poll(() => focused(page), name).toMatch(focus);
     if (words) await expect(said(page), name).toContainText(words);
   };
-  const enter = async (name: string | RegExp) => { await page.getByRole("button", { name }).first().focus(); await page.keyboard.press("Enter"); };
+  const enter = async (name: string | RegExp) => {
+    const button = page.getByRole("button", { name }).first();
+    await expect(button).toBeEnabled(); // while the files open, the main one cannot have the focus
+    await button.focus();
+    await page.keyboard.press("Enter");
+  };
   await page.goto("/merge-pdf");
   await chooseBy(page, "Choose files", ...["file 10.pdf", "file 2.pdf", "file 1.pdf"].map((name) => pdf(name, makePdf(1))));
   await step("chosen", /^Files$/, "3 files added");
