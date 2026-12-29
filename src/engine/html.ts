@@ -324,8 +324,12 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
     }
     const change = { uppercase: (text: string) => text.toLocaleUpperCase(), lowercase: (text: string) => text.toLocaleLowerCase(), capitalize: (text: string) => text.replace(/^\P{L}*\p{L}/u, (start) => start.toLocaleUpperCase()) }[css.textTransform] ?? ((text: string) => text);
     const isRight = css.direction === "rtl";
+    // Lines that go down are read as if they went to the right, then turned.
+    const isDown = css.writingMode.startsWith("vertical");
+    const flat = (rect: DOMRect): DOMRect => (isDown ? new DOMRect(rect.top, -rect.right, rect.height, rect.width) : rect);
     const put = (text: string, rect: DOMRect): void => {
       if (isRight && !/[\p{L}\p{N}]/u.test(text)) text = mirrored(text);
+      if (isDown) return putDown(text, rect);
       const box = boxOf(rect);
       if (box.width === 0 || (state.clip && (meet(box, state.clip).width === 0 || meet(box, state.clip).height < box.height / 3))) return;
       if (state.clip) box.width = Math.max(box.width, 0);
@@ -339,10 +343,24 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
         items.push({ kind: "box", x: box.x, y, width: box.width, height: thick, fill: ink });
       }
     };
+    const putDown = (text: string, line: DOMRect): void => {
+      const box = boxOf(new DOMRect(-line.bottom, line.left, line.height, line.width));
+      if (!text.trim() || !box.height) return;
+      lines.push([box.y, box.y + box.height]);
+      // Chinese and Japanese signs stand upright, one under the other.
+      const isUpright = css.textOrientation === "upright" || (css.textOrientation === "mixed" && /[\u2e80-\u9fff\uac00-\ud7ff\uf900-\ufaff\uff00-\uffef]/.test(text));
+      const signs = isUpright ? [...graphemes.segment(change(text))].map(({ segment }) => segment) : [change(text)];
+      const step = box.height / signs.length;
+      for (const [index, sign] of signs.entries()) {
+        const y = box.y + index * step;
+        if (isUpright) items.push({ kind: "text", x: box.x + (box.width - style.size) / 2, y, width: style.size, height: step, text: sign, baseline: y + 0.88 * style.size, style });
+        else items.push({ kind: "text", x: box.x, y, width: box.height, height: box.width, text: sign, baseline: y + ascent, style, turn: [0, 1, -1, 0, box.x + box.width + y, y - box.x] });
+      }
+    };
     for (const match of node.data.matchAll(/\s+|[^\s]+/g)) {
       range.setStart(node, match.index);
       range.setEnd(node, match.index + match[0].length);
-      const rects = [...range.getClientRects()].filter(({ width }) => width > 0);
+      const rects = [...range.getClientRects()].map(flat).filter(({ width }) => width > 0);
       if (rects.length === 1) put(match[0], rects[0]!);
       else if (rects.length > 1 && match[0].trim()) {
         // The word goes over several lines, or its signs and figures go another way than its letters: it is cut where the browser cut it.
@@ -355,7 +373,7 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
           const next = at + segment.length;
           range.setStart(node, at);
           range.setEnd(node, next);
-          const rect = range.getBoundingClientRect();
+          const rect = flat(range.getBoundingClientRect());
           if (rect.width > 0 && line) {
             const near = 0.2 * style.size;
             const side = Math.abs(rect.left - line.right) < near ? false : Math.abs(rect.right - line.left) < near ? true : undefined;

@@ -224,7 +224,7 @@ export const TO_PDF: Record<string, Guide> = {
     title: "RTF to PDF converter, free and online",
     description: "Convert RTF documents to PDF with their fonts, tables, pictures, headers and notes, without a word processor. Many files at once, free, no sign up.",
     steps: ["Choose your RTF files.", "Press Convert to PDF.", "Download a PDF for each document."],
-    facts: ["Files from WordPad, TextEdit, Word and many business programs are read.", "Pictures in old Windows formats (WMF, EMF) may be missing, and you are told."],
+    facts: ["Files from WordPad, TextEdit, Word and many business programs are read.", "Pictures in the old Windows format WMF may be missing, and you are told."],
     questions: [
       ["Why use PDF rather than RTF?", "An RTF changes with the fonts of each computer. A PDF looks the same everywhere."],
       ["Can I go back to RTF?", "Yes, with PDF to RTF."],

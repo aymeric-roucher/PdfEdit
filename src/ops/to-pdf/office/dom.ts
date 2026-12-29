@@ -1,4 +1,5 @@
 import { UserError, type InputFile } from "../../../types";
+import { emfToSvg } from "./emf";
 import { unzip } from "../unzip";
 
 /** The files inside an Office document. Names are found whatever their case. */
@@ -48,10 +49,14 @@ export const number = (value: string | undefined): number => Number.parseFloat(v
 
 const TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jfif: "image/jpeg", gif: "image/gif", bmp: "image/bmp", dib: "image/bmp", webp: "image/webp", svg: "image/svg+xml" };
 
+const svgUrl = (bytes: Uint8Array): string => `data:image/svg+xml;base64,${btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))}`;
+
 /** The address of a picture that the browser can show, or nothing for old drawings such as WMF. */
 export function pictureUrl(name: string, bytes: Uint8Array): string | undefined {
+  const drawing = emfToSvg(bytes);
+  if (drawing) return svgUrl(new TextEncoder().encode(drawing));
   const type = bytes[0] === 0x89 ? "image/png" : bytes[0] === 0xff && bytes[1] === 0xd8 ? "image/jpeg" : TYPES[name.split(".").at(-1)!.toLowerCase()];
   if (!type) return undefined;
-  if (type === "image/svg+xml") return `data:image/svg+xml;base64,${btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""))}`;
+  if (type === "image/svg+xml") return svgUrl(bytes);
   return URL.createObjectURL(new Blob([bytes.slice()], { type }));
 }

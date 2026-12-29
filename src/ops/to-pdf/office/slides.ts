@@ -5,40 +5,117 @@ import { strFromU8 } from "fflate";
 import { layOut, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { inside, kids, Package, parse } from "./dom";
-import { pageOf } from "./flow";
+import { emfToSvg } from "./emf";
+import { pageOf, signs } from "./flow";
+import { settle, type Option } from "./slide-charts";
 
 const LARGEST = 300_000_000; // the side of a shape, about 8 meters in the units of PowerPoint: it makes none over 4 meters
+const EMPTY = 200; // the bytes of an old drawing that holds nothing
 
-/** The part of a chart that its legend leaves free, from its own corner. */
-function besideLegend(chart: HTMLElement): { left: number; right: number; top: number; bottom: number } {
-  const all = chart.getBoundingClientRect();
-  const free = { left: 0, right: all.width, top: 0, bottom: all.height };
-  const legend = chart.parentElement!.querySelector<HTMLElement>(".pptx-chart-custom-legend");
-  if (!legend) return free;
-  const { left, right, top, bottom } = legend.getBoundingClientRect();
-  if (legend.style.flexDirection === "column") {
-    if (left + right > all.left + all.right) free.right = left - all.left; else free.left = right - all.left;
-  } else if (top + bottom > all.top + all.bottom) free.bottom = top - all.top; else free.top = bottom - all.top;
-  return free;
-}
-
-/** Invisible signs before a justified text with tabs. */
-const JUSTIFIED = "\u2060\u2061\u2060";
+/** What the library does not read in a paragraph. It goes with its text as a number written with invisible signs, and is asked again once it is laid out. */
+interface Asked { justified: boolean; right: number }
+const invisible = (number: number): string => `\u2060${number.toString(2).replaceAll("0", "\u2061").replaceAll("1", "\u2062")}\u2060`;
+const INVISIBLE = /\u2060([\u2061\u2062]+)\u2060/;
 /** The library only sets the tabs of paragraphs that start at the left and say where the tabs stop: the others are written so, and justified afterwards. A hanging indent is a stop too. */
-const withTabs = (xml: string): string => xml.replace(/<a:p>(?:(?!<\/a:p>)[^])*?\t(?:(?!<\/a:p>)[^])*<\/a:p>/g, (paragraph) => {
+const askedOf = (xml: string, asked: Asked[]): string => xml.replace(/<a:p>(?:(?!<\/a:p>)[^])*<\/a:p>/g, (paragraph) => {
   const own = /<a:pPr[^>]*>/.exec(paragraph)?.[0] ?? "";
-  const hanging = /\bindent="-/.test(own) && !paragraph.includes("<a:tabLst>") && /\bmarL="(\d+)"/.exec(own)?.[1];
+  const hasTabs = paragraph.includes("\t");
+  const hanging = hasTabs && /\bindent="-/.test(own) && !paragraph.includes("<a:tabLst>") && /\bmarL="(\d+)"/.exec(own)?.[1];
+  const justified = hasTabs && /\balgn="just"/.test(own);
+  const right = Number(/\bmarR="(\d+)"/.exec(own)?.[1] ?? 0) / 9525; // in pixels
   let made = paragraph;
   if (hanging) made = made.replace(own, `${own.replace(/\/?>$/, ">")}<a:tabLst><a:tab pos="${hanging}" algn="l"/></a:tabLst>${own.endsWith("/>") ? "</a:pPr>" : ""}`);
-  return /\balgn="just"/.test(own) ? made.replace(/\balgn="just"/, 'algn="l"').replace(/<a:t>/, `<a:t>${JUSTIFIED}`) : made;
+  if (justified) made = made.replace(/\balgn="just"/, 'algn="l"');
+  return justified || right ? made.replace(/<a:t>(?=[^<])/, `<a:t>${invisible(asked.push({ justified, right }) - 1)}`) : made;
 });
+
+/** PowerPoint only makes a text smaller when the file says by how much. The library also does it for boxes that grow with their text, and for those that say nothing. */
+const asLarge = (xml: string): string => xml.replace(/<a:spAutoFit\s*(\/>|>\s*<\/a:spAutoFit>)/g, "<a:noAutofit/>")
+  .replace(/<p:sp\b(?:(?!<\/p:sp>)[^])*<\/p:sp>/g, (shape) => (/<p:ph\b|<a:(no|norm)Autofit\b/.test(shape) ? shape : shape.replace(/<a:bodyPr\b([^>]*?)(\/?)>/, (_, looks: string, isEmpty: string) => `<a:bodyPr${looks}>${isEmpty ? "<a:noAutofit/></a:bodyPr>" : "<a:noAutofit/>"}`)));
+
+/** A color that no slide has, for shapes that take the color of the page behind them. */
+const BEHIND = "FE01FD";
+const withPageColor = (xml: string): string => xml.replace(/(<p:sp )useBgFill="1"((?:(?!<\/p:sp>)[^])*?<\/a:(?:prst|cust)Geom>)/g, `$1$2<a:solidFill><a:srgbClr val="${BEHIND}"/></a:solidFill>`);
+
+/** The place of the words before and after a tab. */
+function besideTab(paragraph: HTMLElement, tab: HTMLElement): [before: DOMRect, after: DOMRect] | undefined {
+  const walker = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT);
+  let [before, after]: (DOMRect | undefined)[] = [];
+  for (let text = walker.nextNode() as Text | null; text && !after; text = walker.nextNode() as Text | null) {
+    const isBefore = Boolean(tab.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_PRECEDING);
+    const at = isBefore ? text.data.trimEnd().length - 1 : text.data.search(/\S/);
+    if (at < 0) continue;
+    const range = document.createRange();
+    range.setStart(text, at);
+    range.setEnd(text, at + 1);
+    if (isBefore) before = range.getBoundingClientRect(); else after = range.getBoundingClientRect();
+  }
+  return before && after && [before, after];
+}
+
+/** Correct how the library set the texts of a slide. */
+function settleTexts(slide: HTMLElement, asked: Asked[]): void {
+  const walker = document.createTreeWalker(slide, NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
+    const number = INVISIBLE.exec(text.data);
+    if (!number) continue;
+    const { justified, right } = asked[Number.parseInt(number[1]!.replaceAll("\u2061", "0").replaceAll("\u2062", "1"), 2)]!;
+    text.data = text.data.replace(number[0], "");
+    let paragraph = text.parentElement!;
+    while (paragraph.style.overflowWrap !== "anywhere") paragraph = paragraph.parentElement!;
+    if (justified) paragraph.style.textAlign = "justify";
+    if (right) paragraph.style.paddingRight = `${right}px`;
+  }
+  for (const text of slide.querySelectorAll<HTMLElement>("span")) {
+    if (text.style.whiteSpace === "pre" && !text.style.width) text.style.whiteSpace = "pre-wrap"; // with tabs, the library keeps it on one line
+    if (/^\u200b\s*$/.test(text.textContent!)) text.textContent = ""; // a bullet that is not seen
+    const font = text.style.fontFamily.replace(/^["']/, "");
+    if (/^(symbol|wingdings|webdings)/i.test(font)) for (const node of text.childNodes) if (node.nodeType === Node.TEXT_NODE) node.textContent = signs(node.textContent!, font);
+  }
+  for (const paragraph of slide.querySelectorAll<HTMLElement>('div[style*="overflow-wrap"]')) {
+    const { textIndent, paddingLeft, textAlign } = paragraph.style;
+    // Each line is as high as its own letters, not as those of the first line.
+    const sizes = [...paragraph.querySelectorAll<HTMLElement>("span")].filter(({ textContent, style }) => textContent!.trim() && style.fontSize).map(({ style }) => Number.parseFloat(style.fontSize));
+    if (sizes.length) paragraph.style.fontSize = `${Math.min(...sizes)}pt`;
+    for (const line of paragraph.children) if (line instanceof HTMLDivElement) Object.assign(line.style, { minHeight: line.style.height, height: "auto" }); // it may go over several lines
+    // A tab where the line ends takes no place.
+    const tabs = [...paragraph.querySelectorAll<HTMLElement>("[data-pptx-tab-stop]")].map((tab) => ({ tab, width: tab.style.width }));
+    for (const { tab } of tabs) tab.style.width = "0px";
+    for (const { tab, width } of tabs) {
+      const beside = besideTab(paragraph, tab);
+      if (!beside || beside[1].top < beside[0].bottom - 2) tab.style.width = width;
+    }
+    if (Number.parseFloat(textIndent) < -(Number.parseFloat(paddingLeft) || 0)) paragraph.style.textIndent = `-${paddingLeft || "0px"}`; // no line starts before its box
+    // A text on one line that is wider than its box goes out of it on both sides, or on the left.
+    if (paragraph.parentElement!.style.whiteSpace === "nowrap" && /center|right/.test(textAlign)) Object.assign(paragraph.style, { width: "max-content", maxWidth: "none", alignSelf: textAlign === "center" ? "center" : "flex-end" });
+  }
+}
 
 /** Lay out a PowerPoint presentation, a page for each slide. */
 export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
   const pack = new Package(file); // says when the file is protected or damaged
   const parts = await parseZip(file.bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS);
-  for (const [name, xml] of parts.slides) parts.slides.set(name, withTabs(xml));
+  const asked: Asked[] = [];
+  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(xml)), asked));
+  for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, asLarge(xml).replace(/<p:otherStyle>[^]*<\/p:otherStyle>/, "")); // boxes of text take the style of the presentation, not this one
+  for (const [name, xml] of parts.charts) parts.charts.set(name, xml.replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
+  // Drawings of Windows become drawings that the browser knows.
+  let isOld = false;
+  for (const [name, bytes] of parts.media) {
+    if (!/\.(emf|wmf)$/i.test(name)) continue;
+    const drawing = emfToSvg(bytes);
+    if (!drawing) { isOld ||= bytes.length > EMPTY; continue; }
+    const file = name.split("/").at(-1)!;
+    parts.media.set(name.replace(/\w+$/, "svg"), new TextEncoder().encode(drawing));
+    for (const links of [parts.slideRels, parts.slideLayoutRels, parts.slideMasterRels]) for (const [from, xml] of links) links.set(from, xml.replaceAll(`/${file}"`, `/${file.replace(/\w+$/, "svg")}"`));
+  }
   const presentation = buildPresentation(parts);
+  const drawn: string[] = []; // the files of the charts of a slide, in the order that the library asks for them
+  const { charts: known } = presentation;
+  if (known) {
+    const get = known.get.bind(known);
+    known.get = (path) => { drawn.push(path); return get(path); };
+  }
   const shown = presentation.slides.filter(({ hidden }) => !hidden);
   if (!shown.length) throw new UserError(`${file.name} has no slide to show.`);
   for (const name of pack.names(/^ppt\/slide(s|layouts|masters)\/[^/]+\.xml$/)) {
@@ -51,7 +128,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   if (pack.names(/^ppt\/notesslides\/[^/]+\.xml$/).some(hasNotes)) notes.add("The speaker notes are left out.");
   if (pack.has(/vbaproject\.bin$/)) notes.add("The macros are left out.");
   if (pack.has(/media\/[^/]+\.(mp4|m4v|mov|avi|wmv|mp3|wav|m4a|wma)$/)) notes.add("Films and sounds are shown as their picture.");
-  if (pack.has(/media\/[^/]+\.(emf|wmf)$/)) notes.add("Some pictures in an old Windows format (WMF or EMF) may be missing.");
+  if (isOld) notes.add("Some pictures in an old Windows format (WMF or EMF) may be missing.");
 
   echarts.use([SVGRenderer]);
   const stage = document.createElement("div");
@@ -63,36 +140,17 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   const headings: Scene["headings"] = [];
   for (const [index, slide] of shown.entries()) {
     const charts = new Set<echarts.EChartsType>();
+    drawn.length = 0;
     const handle = renderSlide(presentation, slide, { externalMedia: "block", pdfjs: false, chartInstances: charts, onNodeError: () => notes.add(`Something on slide ${slide.index + 1} could not be shown.`) });
     handles.push(handle);
     stage.replaceChildren(handle.element);
     await handle.ready;
-    for (const chart of charts) {
+    for (const [index, chart] of [...charts].entries()) {
       // Drawn anew as lines and letters instead of dots.
       const holder = document.createElement("div");
       const drawing = echarts.init(holder, null, { renderer: "svg", width: chart.getWidth(), height: chart.getHeight() });
-      const option = chart.getOption() as { series?: { type?: string; center?: string[]; radius?: string | string[]; data?: { name?: string; itemStyle?: { color?: string } }[]; label?: { position?: string } }[]; title?: { text?: string }[] };
-      // Pies stay inside their frame, and below their title.
-      for (const pie of option.series?.filter(({ type }) => type === "pie") ?? []) {
-        const [x, y] = (pie.center ?? ["50%", "50%"]).map(Number.parseFloat) as [number, number];
-        const [wide, high] = [chart.getWidth(), chart.getHeight()];
-        const free = besideLegend(chart.getDom());
-        const [left, right, top, bottom] = [free.left + 4, free.right - 4, Math.max(free.top + 4, option.title?.some(({ text }) => text) ? 26 : 4), free.bottom - 4];
-        // The legend takes the usual colors, even when the parts have their own.
-        for (const entry of chart.getDom().parentElement!.querySelectorAll(".pptx-chart-custom-legend > div")) {
-          const own = pie.data?.find(({ name }) => name === entry.textContent)?.itemStyle?.color;
-          if (own) for (const mark of entry.querySelectorAll("svg [fill]")) mark.setAttribute("fill", own);
-        }
-        const rings = [pie.radius ?? "75%"].flat().map((radius) => Number.parseFloat(radius));
-        if (rings.length > 1 && pie.label) pie.label.position = "inside"; // on the ring, where PowerPoint writes them
-        const unit = Math.min(wide, high) / 200; // the pixels of one percent
-        const most = Math.min(right - left, bottom - top) / 2;
-        const part = Math.min(1, most / (Math.max(...rings) * unit));
-        const round = Math.max(...rings) * unit * part;
-        const kept = (at: number, from: number, to: number): number => Math.max(from + round, Math.min(to - round, at));
-        pie.center = [`${(100 * kept((x / 100) * wide, left, right)) / wide}%`, `${(100 * kept((y / 100) * high, top, bottom)) / high}%`];
-        pie.radius = [...(rings.length < 2 ? [0] : []), ...rings].map((ring) => `${ring * part}%`);
-      }
+      const option = chart.getOption() as Option;
+      settle(option, chart.getDom(), new DOMParser().parseFromString(parts.charts.get(drawn[index]!)!, "text/xml"));
       drawing.setOption({ ...option, animation: false });
       drawing.getZr().flush();
       chart.getDom().replaceChildren(holder.querySelector("svg")!.cloneNode(true));
@@ -106,21 +164,22 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       image.style.height ||= `${canvas.height}px`;
       canvas.replaceWith(image);
     }
-    for (const text of handle.element.querySelectorAll<HTMLElement>("span")) {
-      if (text.style.whiteSpace === "pre") text.style.whiteSpace = "pre-wrap"; // with tabs, the library keeps it on one line
-      if (!text.childElementCount || !text.textContent!.startsWith(JUSTIFIED)) continue;
-      text.firstChild!.textContent = text.firstChild!.textContent!.slice(JUSTIFIED.length);
-      text.parentElement!.style.textAlign = "justify";
+    // A drawing stays made of lines.
+    for (const image of handle.element.querySelectorAll<HTMLImageElement>('img[src^="blob:"]')) {
+      const picture = await (await fetch(image.src)).blob();
+      if (picture.type === "image/svg+xml") image.src = `data:image/svg+xml,${encodeURIComponent(await picture.text())}`;
     }
+    settleTexts(handle.element, asked);
+    for (const shape of handle.element.querySelectorAll(`[fill="#${BEHIND}"]`)) shape.setAttribute("fill", handle.element.style.backgroundColor);
     // Rows grow with their text, and a text can go past its box: PowerPoint shows all of it.
     for (const box of handle.element.querySelectorAll<HTMLElement>("div, td")) {
       if (/hidden/.test(box.style.overflow) && box.textContent!.trim() && !box.querySelector("img, svg")) box.style.overflow = "visible";
     }
     const low = [...handle.element.querySelectorAll("table")].some((table) => table.getBoundingClientRect().bottom > handle.element.getBoundingClientRect().bottom + 1);
     if (low) notes.add(`A table on slide ${slide.index + 1} is longer than the slide, so its last rows are cut.`);
-    bodies.push(`<div style="position:relative;width:${width}px;height:${height}px;overflow:hidden;${index ? "break-before:page" : ""}">${handle.element.outerHTML}</div>`);
+    bodies.push(`<div style="position:relative;width:${width}px;height:${height}px;overflow:hidden;background:${handle.element.style.backgroundColor || "#fff"};${index ? "break-before:page" : ""}"><div data-page-top="0" data-order="0">${handle.element.outerHTML}</div></div>`); // what goes past the slide does not make a page
     const title = slide.nodes.find((node) => /^(title|ctrTitle)$/.test(node.placeholder?.type ?? ""));
-    const words = title && "textBody" in title ? title.textBody?.paragraphs.map(({ runs }) => runs.map(({ text }) => text).join("")).join(" ").trim() : "";
+    const words = title && "textBody" in title ? title.textBody?.paragraphs.map(({ runs }) => runs.map(({ text }) => text).join("").replace(INVISIBLE, "")).join(" ").trim() : "";
     headings.push({ title: words || `Slide ${slide.index + 1}`, level: 1, y: index * height });
   }
   const scene = await layOut(pageOf(bodies.join("")), { width: width * 0.75, height: height * 0.75, margin: 0, exact: true });

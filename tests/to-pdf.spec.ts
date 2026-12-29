@@ -80,6 +80,36 @@ async function hanging(): Promise<Uint8Array> {
   parts[path] = strToU8(strFromU8(parts[path]!).replace(/<a:p>.*?<\/a:p>/gs, () => `<a:p><a:pPr ${looks[at]} marL="457200" indent="-457200"><a:buNone/>${at === 2 ? "" : '<a:tabLst><a:tab pos="457200" algn="l"/></a:tabLst>'}</a:pPr><a:r><a:rPr lang="en-US" sz="1200"/><a:t>${++at}.1\t${"Hanging words ".repeat(8)}end</a:t></a:r></a:p>`));
   return zipSync(parts);
 }
+/** A Windows drawing (EMF) of 100 by 100 points, with a red rectangle on its right half. */
+function metafile(): Uint8Array {
+  const record = (type: number, ...values: number[]): number[] => [type, 8 + 4 * values.length, ...values];
+  const body = [
+    ...record(39, 1, 0, 0x0000ff, 0), ...record(37, 1), ...record(37, 0x80000008), // a red brush, and no pen
+    ...record(43, 50, 0, 100, 100), ...record(14, 0, 0, 20),
+  ];
+  const head = record(1, 0, 0, 99, 99, 0, 0, 10000, 10000, 0x464d4520, 0x10000, 88 + 4 * body.length, 6, 2, 0, 0, 0, 100, 100, 100, 100);
+  return new Uint8Array(new Int32Array([...head, ...body].map((value) => value | 0)).buffer);
+}
+/** What slides ask that the library leaves out: drawings of Windows, hidden axes, turned text, margins at the right, texts that go past their box. */
+async function asked(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const [first, second] = [deck.addSlide(), deck.addSlide()];
+  first.addImage({ data: `image/gif;base64,${TWO_FRAMES.toString("base64")}`, x: 1, y: 1, w: 1, h: 1 });
+  first.addChart(deck.ChartType.bar, [{ name: "A", labels: ["x"], values: [25] }, { name: "B", labels: ["x"], values: [25] }], { x: 3, y: 1, w: 2, h: 2, barGrouping: "stacked", barDir: "col", chartColors: ["0000FF", "FF0000"], barGapWidthPct: 0, layout: { x: 0, y: 0, w: 1, h: 1 } });
+  first.addText("Upward words", { x: 6, y: 1, w: 0.5, h: 2, fontSize: 12, margin: 0, vert: "vert270" });
+  first.addText("Last line\n".repeat(9), { x: 7, y: 4.5, w: 2, h: 1, fontSize: 18, margin: 0, valign: "top", fill: { color: "EEEEEE" } });
+  second.addText("Large words stay large", { x: 1, y: 1, w: 3, h: 0.2, fontSize: 24, margin: 0, align: "right", valign: "top", fit: "resize" });
+  second.addText("Narrow", { x: 1, y: 3, w: 4, h: 1, fontSize: 12, margin: 0 });
+  second.addText("v", { x: 6, y: 1, w: 1, h: 1, fontSize: 12, margin: 0, fontFace: "Wingdings" });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  const change = (name: RegExp, by: (xml: string) => string): void => { for (const path of Object.keys(parts)) if (name.test(path)) parts[path] = strToU8(by(strFromU8(parts[path]!))); };
+  const picture = Object.keys(parts).find((path) => path.endsWith(".gif"))!;
+  parts[picture.replace(/gif$/, "emf")] = new Uint8Array(metafile());
+  change(/slides\/_rels|Content_Types/, (xml) => xml.replaceAll(".gif", ".emf").replaceAll('"gif"', '"emf"').replaceAll("image/gif", "image/x-emf"));
+  change(/charts\/chart\d+\.xml$/, (xml) => xml.replace(/<c:(cat|tx)>.*?<\/c:\1>/gs, "").replace(/(<c:valAx>.*?<c:scaling>).*?(<\/c:scaling>)\s*<c:delete val="0"\/>/s, '$1<c:orientation val="minMax"/><c:max val="100"/><c:min val="0"/>$2<c:delete val="1"/>'));
+  change(/slides\/slide2\.xml$/, (xml) => xml.replace(/<a:pPr[^>]*?(\/?)>((?:(?!<a:p>).)*Narrow)/s, '<a:pPr algn="r" marR="1828800"$1>$2'));
+  return zipSync(parts);
+}
 /** Amounts in formats that the library does not know. */
 function priced(): Uint8Array {
   const book = utils.book_new();
@@ -275,15 +305,17 @@ const cases: Case[] = [
   { tool: "word-to-pdf", name: "plain.docx", content: sided(false), pages: [/^wide/, /^Next/], colors: [[[1, 1], "fff"]] },
   { tool: "odt-to-pdf", name: "placed.fodt", content: placed, pages: [/^One Two$/], colors: [[[12, 152], "f88"], [[48, 188], "f88"], [[202, 80], "f88"], [[62, 190], "fff"]], lefts: { One: 50, Two: 80 } },
   { tool: "odt-to-pdf", name: "high.fodt", content: high, pages: [/^(line0 ?){5}$/, /^line1 line1$/, /^line1$/] },
+  { tool: "rtf-to-pdf", name: "drawing.rtf", content: `{\\rtf1\\paperw12240\\paperh15840\\margl1440\\margt1440 {\\pict\\emfblip\\picwgoal2000\\pichgoal2000 ${Buffer.from(metafile()).toString("hex")}}\\par Under\\par}`, pages: [/^Under$/], colors: [[[90, 100], "fff"], [[150, 100], "f00"]] },
   { tool: "rtf-to-pdf", name: "shapes.rtf", content: shapedText, pages: [/^Text Mon Tue Wed Thu Below Beside End$/], colors: [[[12, 152], "f88"], [[48, 188], "f88"], [[252, 152], "00f"], [[288, 188], "00f"], [[150, 63], "f00"]], lefts: { Mon: 50, Tue: 100, Wed: 50, Thu: 100, Below: 50, Beside: 150, End: 50 } },
   { tool: "word-to-pdf", name: "columns.docx", content: word('<w:p><w:r><w:rPr><w:sz w:val="2000000000"/></w:rPr><w:t>A</w:t></w:r></w:p><w:sectPr><w:cols w:num="2000000000"/></w:sectPr>'), pages: [/^A$/] },
   { tool: "zip-to-pdf", name: "names.zip", content: zipSync({ "a.txt": strToU8("A"), "b\u202efdp.exe": strToU8("?"), [`${"n".repeat(400)}.bar`]: strToU8("?") }), pages: [/^A/], note: /here: bfdp\.exe, n{26}…n{10}\.bar\.$/ },
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
   { tool: "excel-to-pdf", name: "dates.xlsx", content: dated(), pages: [new RegExp(`^${DATES.map(([, text]) => text.replace(/[.[\]]/g, "\\$&")).join(" ")}$`)] },
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
+  { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"]] },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },
-  { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[616, 223], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
+  { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[610, 224], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
   { tool: "excel-to-pdf", name: "debt.xlsx", content: sheet("xlsx"), pages: [/-5/, /^Second/], colors: [["-5", "f00"], ["1,234", "000"]] },
   { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
   { tool: "word-to-pdf", name: "parts.docx", content: word('<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:spacing w:before="480"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>'), pages: [/^One$/, /^Two$/] },

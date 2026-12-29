@@ -21,9 +21,10 @@ const JOINS = /^(zwj|zwnj|ltrmark|rtlmark)$/;
 const twips = (value: number | undefined): number => (value ?? 0) / 20;
 
 const OLD_PICTURE = "A picture in an old Windows format (WMF or EMF) is not shown.";
-const urlOf = (hex: string, png: boolean): string | undefined => {
+type Blip = "png" | "jpg" | "emf";
+const urlOf = (hex: string, kind: Blip): string | undefined => {
   const digits = hex.replace(/[^0-9a-f]/gi, "");
-  return pictureUrl(png ? "x.png" : "x.jpg", Uint8Array.from({ length: digits.length >> 1 }, (_, index) => Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16)));
+  return pictureUrl(`x.${kind}`, Uint8Array.from({ length: digits.length >> 1 }, (_, index) => Number.parseInt(digits.slice(index * 2, index * 2 + 2), 16)));
 };
 /** What is in the line of a paragraph, without the drawings that have their own place. */
 const inLine = (line: string): string => line.replace(/<span data-(placed|page-top).*?<\/span>/g, "");
@@ -60,7 +61,8 @@ export function rtf(file: InputFile): Flow {
   const document: Settings = {};
   let section: Settings = {};
   const sections: Section[] = [];
-  let picture: Settings & { kind?: number } = {};
+  let picture: Settings = {};
+  let blip: Blip | undefined; // of that picture
 
   const textCss = (text: Settings): string => {
     const css = [`font-family:'${(fonts.get(text.f!)?.name ?? "Times New Roman").replace(/['";<>&]/g, "")}'`, `font-size:${(text.fs ?? 24) / 2}pt`];
@@ -244,8 +246,9 @@ export function rtf(file: InputFile): Flow {
       }
       case "uc": state.skipLetters = on; break;
       case "u": units += String.fromCharCode(on < 0 ? on + 65536 : on); unicodeSkip = state.skipLetters; break;
-      case "pngblip": picture.kind = 1; break;
-      case "jpegblip": picture.kind = 2; break;
+      case "pngblip": blip = "png"; break;
+      case "jpegblip": blip = "jpg"; break;
+      case "emfblip": blip = "emf"; break;
       case "picw": case "pich": case "picwgoal": case "pichgoal": case "picscalex": case "picscaley": picture[name] = on; break;
       default:
         if (/^(fi|li|ri|lin|rin|sb|sa|sl|slmult|keep|keepn|pagebb|intbl|itap|rtlpar|cbpat|outlinelevel|s)$/.test(name)) paragraph[name] = on;
@@ -269,8 +272,11 @@ export function rtf(file: InputFile): Flow {
     const hex = bytes.slice(bytes.lastIndexOf("}") + 1).replace(/^(\{?\\[a-z]+(-?\d+)? ?|\s)*/, "");
     let html = "";
     if (!/\\shpleft/.test(group)) notes.add("Some drawn shapes are not shown."); // it is in a group, that places it in its own way
-    else if (/\\(png|jpeg)blip/.test(bytes) && hex && !/[^0-9a-f\s]/i.test(hex)) html = `<img src="${urlOf(hex, bytes.includes("\\pngblip"))}" style="display:block;width:100%;height:100%">`;
-    else if (bytes) notes.add(OLD_PICTURE);
+    else if (bytes) {
+      const own = /\\(png|jpeg|emf)blip/.exec(bytes)?.[1];
+      const url = own && hex && !/[^0-9a-f\s]/i.test(hex) ? urlOf(hex, own === "jpeg" ? "jpg" : own as Blip) : undefined;
+      if (url) html = `<img src="${url}" style="display:block;width:100%;height:100%">`; else notes.add(OLD_PICTURE);
+    }
     else if (kind === 1 && !group.includes("\\shptxt")) {
       const ink = (name: string, usual: number): string => { const value = Number(property(name) ?? usual); return `rgb(${value & 255},${(value >> 8) & 255},${(value >> 16) & 255})`; };
       const line = property("fLine") === "0" ? "" : `border:${Number(property("lineWidth") ?? 9525) / 12700}pt solid ${ink("lineColor", 0)};`;
@@ -308,7 +314,7 @@ export function rtf(file: InputFile): Flow {
         const hex = texts.get(into) ?? "";
         texts.delete(into);
         state = parent;
-        const url = picture.kind && urlOf(hex, picture.kind === 1);
+        const url = blip && urlOf(hex, blip);
         const [width, height] = [twips((picture.picwgoal ?? (picture.picw ?? 0) * 15) * ((picture.picscalex ?? 100) / 100)), twips((picture.pichgoal ?? (picture.pich ?? 0) * 15) * ((picture.picscaley ?? 100) / 100))];
         if (url) current().line += `<img src="${url}" style="${width && height ? `width:${width}pt;height:${height}pt` : "max-width:100%"}">`;
         else if (hex) notes.add(OLD_PICTURE);
@@ -364,7 +370,7 @@ export function rtf(file: InputFile): Flow {
       else if (kind === "fldrslt" && state.paragraph.filled) { token.lastIndex = match.index + groupAt(match.index).length; state = above.pop()!; delete state.paragraph.filled; }
       else if (kind === "shp") shape(match.index);
       else if (kind === "nesttableprops") state.depth = Math.max(1, state.paragraph.itap ?? 1);
-      else if (kind === "pict") { state.into = `pict${above.length}`; picture = {}; }
+      else if (kind === "pict") { state.into = `pict${above.length}`; picture = {}; blip = undefined; }
       else if (kind === "bkmkstart") state.into = `bookmark${above.length}`;
       else if (kind === "footnote") { state.into = `note${above.length}`; state.paragraph = {}; }
       else if (kind && /^(header|footer)[lrf]?$/.test(kind)) { state.into = kind; state.paragraph = {}; places.set(kind, place()); }
