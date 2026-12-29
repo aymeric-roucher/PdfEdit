@@ -36,8 +36,9 @@ class Writer {
       color: style.color === base.color ? undefined : hex(style.color),
       bold: style.bold === base.bold ? undefined : style.bold,
       italics: style.italic === base.italic ? undefined : style.italic,
-      underline: style.underline ? { type: UnderlineType.SINGLE } : undefined,
+      underline: style.underline ? { type: style.underline === "dotted" ? UnderlineType.DOTTED : UnderlineType.SINGLE } : undefined,
       strike: style.strike || undefined,
+      characterSpacing: twips(style.spacing) || undefined,
       superScript: style.rise > 0 || undefined,
       subScript: style.rise < 0 || undefined,
       shading: style.highlight ? { type: ShadingType.CLEAR, fill: hex(style.highlight), color: "auto" } : undefined,
@@ -185,14 +186,14 @@ class Writer {
         height: { value: twips(place.tight * height(box)), rule: HeightRule.ATLEAST },
         children: columns.map((column, index) => new TableCell({
           borders: none, width: { size: twips(widths[index]!), type: WidthType.DXA },
-          children: this.cellChildren(column.blocks, [edges[index]!, box[1], index < columns.length - 1 ? column.box[2] : edges[index + 1]!, box[3]], { tight: place.tight, spare: 0 }, false),
+          children: this.cellChildren(column.blocks, [edges[index]!, box[1], edges[index + 1]!, box[3]], { tight: place.tight, spare: 0 }, false),
         })),
       })],
     });
   }
 }
 
-const borderOf = (border: Border | undefined) => (border ? { style: BorderStyle.SINGLE, size: Math.max(2, Math.round(border.width * 8)), color: hex(border.color) } : NONE);
+const borderOf = (border: Border | undefined) => (border ? { style: border.dotted ? BorderStyle.DOTTED : BorderStyle.SINGLE, size: Math.max(2, Math.round(border.width * 8)), color: hex(border.color) } : NONE);
 
 export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", drawsTurned: true }, async (read, _options, file, notes) => {
   const layout = withoutEdges(read), writer = new Writer(layout);

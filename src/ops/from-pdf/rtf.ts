@@ -42,7 +42,7 @@ class Writer {
   }
 
   look(style: Style, size: number): string {
-    return `\\f${this.font(style.font)}\\fs${Math.round(size * 2)}\\cf${this.color(style.color)}${style.bold ? "\\b" : ""}${style.italic ? "\\i" : ""}${style.underline ? "\\ul" : ""}${style.strike ? "\\strike" : ""}${style.rise > 0 ? "\\super" : style.rise < 0 ? "\\sub" : ""}${style.highlight ? `\\chcbpat${this.color(style.highlight)}` : ""}`;
+    return `\\f${this.font(style.font)}\\fs${Math.round(size * 2)}\\cf${this.color(style.color)}${style.bold ? "\\b" : ""}${style.italic ? "\\i" : ""}${style.underline === "dotted" ? "\\uld" : style.underline ? "\\ul" : ""}${style.strike ? "\\strike" : ""}${style.spacing ? `\\expndtw${Math.round(20 * style.spacing)}` : ""}${style.rise > 0 ? "\\super" : style.rise < 0 ? "\\sub" : ""}${style.highlight ? `\\chcbpat${this.color(style.highlight)}` : ""}`;
   }
 
   private run(paragraph: Paragraph, run: Run, page?: PageLayout): string {
@@ -84,7 +84,7 @@ class Writer {
     return this.shape([0, 0, wide, tall], true, { shapeType: 1, fillColor: red + 256 * green + 65536 * blue, fFilled: 1, fLine: 0 });
   }
 
-  private border = (side: string, border: Border | undefined): string => (border ? `${side}\\brdrs\\brdrw${Math.max(5, twips(border.width))}\\brdrcf${this.color(border.color)}` : "");
+  private border = (side: string, border: Border | undefined): string => (border ? `${side}${border.dotted ? "\\brdrdot" : "\\brdrs"}\\brdrw${Math.max(5, twips(border.width))}\\brdrcf${this.color(border.color)}` : "");
 
   blocks(blocks: Block[], place: Place, more: More = {}): string {
     return blocks.map((block, index) => {

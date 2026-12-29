@@ -1,7 +1,7 @@
 /** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
-import { height, paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { height, holds, middle, paragraphsOf, plain, width, type Align, type Block, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { mupdf } from "../../engine/pdf";
-import { goesOn, joinParagraphs, joinTables, linesIn, sameTable } from "./shared";
+import { goesOn, isUsual, joinParagraphs, joinTables, linesIn, sameTable } from "./shared";
 import type { InputFile } from "../../types";
 
 const TALL = /[\u0590-\u109f]/; // the letters from Hebrew to Burmese, with signs above and below them
@@ -33,7 +33,9 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
   const away = align === (rtl ? "left" : "right");
   // Lines that end where they were cut may use the margin on their free side, instead of becoming two.
   const over = (space: number): number => (!wraps ? -Math.max(0, Math.min(Math.max(place.spare, 4 - space), 0.12 * width(box) + 4 - space)) : 0);
-  const spaces = [away ? over(start) : align === "center" && !wraps ? 0 : notable(start - Math.min(0, indent)), wraps ? notable(end) : away ? notable(end) : align === "center" ? 0 : over(end)] as const;
+  // The middle of a text can be beside the one of its column.
+  const shift = align === "center" && !wraps ? box[0] + box[2] - place.left - place.right : 0, beside = Math.abs(shift) > 8 ? shift : 0;
+  const spaces = [beside > 0 ? beside : away ? over(start) : align === "center" && !wraps ? 0 : notable(start - Math.min(0, indent)), beside < 0 ? -beside : wraps ? notable(end) : away ? notable(end) : align === "center" ? 0 : over(end)] as const;
   return {
     before, left: spaces[rtl ? 1 : 0], right: spaces[rtl ? 0 : 1],
     first: paragraph.list || Math.abs(indent) < 1.5 ? 0 : indent, // before the other lines when it is negative
@@ -72,9 +74,9 @@ export function stylesOf(layout: DocumentLayout): { body: Style; titles: Map<num
       uses.set(key, entry);
     }
   }
-  const none: Style = { font: layout.bodyFont, size: layout.bodySize, color: "#000000", bold: false, italic: false, mono: false, serif: false, underline: false, strike: false, rise: 0, link: "" };
+  const none: Style = { font: layout.bodyFont, size: layout.bodySize, color: "#000000", bold: false, italic: false, mono: false, serif: false, underline: false, strike: false, spacing: 0, rise: 0, link: "" };
   const { style } = [...uses.values()].reduce((best, entry) => (entry.count > best.count ? entry : best), { count: 0, style: none });
-  return { body: { ...style, bold: false, italic: false, underline: false, strike: false, rise: 0, link: "" }, titles };
+  return { body: { ...style, bold: false, italic: false, underline: false, strike: false, spacing: 0, rise: 0, link: "" }, titles };
 }
 
 export interface ListLevel {
@@ -156,14 +158,24 @@ function sidesKey(pages: PageLayout[], page: PageLayout): string {
 export function withoutEdges(layout: DocumentLayout): DocumentLayout {
   return { ...layout, pages: layout.pages.map((page) => {
     const behind: Picture[] = [];
+    const color = (box: Box, fill: string): Picture => ({ kind: "picture", box, bytes: colorPicture(fill), type: "image/png" });
+    /** The colors of the sides of a page, from its top or to its bottom, and those under a drawing. */
+    const withoutSides = (block: Block): Block[] => {
+      if (block.kind === "columns") return [{ ...block, columns: block.columns.map((column) => ({ ...column, blocks: column.blocks.flatMap(withoutSides) })) }];
+      const [cell] = block.kind === "table" && block.frame ? block.cells : [];
+      const isUnder = cell && page.backdrop.some((picture) => holds(block.box, middle(picture.box)));
+      if (!cell?.fill || cell.borders.top || cell.borders.left || (!isUnder && block.box[1] > 2 && block.box[3] < page.height - 2)) return [block];
+      behind.push(color(block.box, cell.fill));
+      return cell.blocks;
+    };
     const blocks = page.blocks.flatMap((block): Block[] => {
       const [left, top, right, bottom] = block.box, fill = block.kind === "table" && block.frame && !block.cells[0]!.borders.top ? block.cells[0]!.fill : undefined;
       if (block.kind === "picture" && page.footer.length && top > Math.max(...page.footer.map((side) => side.box[3]))) {
         behind.push(block);
         return [];
       }
-      if ((block.kind !== "picture" && !fill) || left > 2 || right < page.width - 2 || (top > 2 && bottom < page.height - 2)) return [block];
-      behind.push(block.kind === "picture" ? block : { kind: "picture", box: block.box, bytes: colorPicture(fill!), type: "image/png" });
+      if ((block.kind !== "picture" && !fill) || left > 2 || right < page.width - 2 || (top > 2 && bottom < page.height - 2)) return withoutSides(block);
+      behind.push(block.kind === "picture" ? block : color(block.box, fill!));
       return block.kind === "table" ? block.cells[0]!.blocks : [];
     });
     return { ...page, blocks, backdrop: [...behind, ...page.backdrop] };
@@ -193,7 +205,7 @@ export interface Frame {
 }
 
 function frameOf(pages: PageLayout[]): Frame {
-  const boxes = pages.flatMap((page) => page.blocks.filter((block) => width(block.box) < page.width).map((block) => block.box));
+  const boxes = pages.flatMap((page) => page.blocks.filter((block) => block.kind === "columns" || width(block.box) < page.width).map((block) => block.box));
   const [{ width: wide, height: tall }] = pages as [PageLayout];
   if (!boxes.length) return { left: 36, right: wide - 36, top: 36, bottom: tall - 36 };
   const top = Math.max(0, Math.min(...boxes.map((box) => box[1])) - 4);
@@ -208,12 +220,10 @@ function frameOf(pages: PageLayout[]): Frame {
   };
 }
 
-/** The fonts that most computers have, or replace by one as wide. */
-const USUAL = /^(arial|helvetica|times|courier|georgia|verdana|calibri|cambria|carlito|caladea|tahoma|trebuchet|liberation|segoe)/i;
-
 /** How many lines a paragraph takes when its font is replaced by the usual one. */
-function linesOf({ runs, lines, box, right, wraps }: Paragraph, limit: number): number {
-  if (runs.every(({ style }) => USUAL.test(style.font) || style.mono)) return lines.length;
+function linesOf(paragraph: Paragraph, limit: number): number {
+  const { runs, lines, box, right, wraps } = paragraph;
+  if (isUsual(paragraph)) return lines.length;
   const room = (wraps ? Math.min(right, limit) : Math.max(right, limit)) - box[0];
   return Math.max(linesIn(runs.map(({ text, style }) => ({ text, size: style.size, bold: style.bold })), room), lines.length);
 }

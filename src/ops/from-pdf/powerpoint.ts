@@ -25,7 +25,7 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
       const place = placeOf(slide, item.box);
       if (item.kind === "shape") {
         const { fill, border, radius } = item;
-        target.addShape(radius ? "roundRect" : "rect", { ...place, fill: fill ? { color: hex(fill) } : { type: "none" }, line: border ? { color: hex(border.color), width: border.width * slide.scale } : { type: "none" }, rectRadius: radius ? inches(radius * slide.scale) : undefined });
+        target.addShape(radius ? "roundRect" : height(item.box) ? "rect" : "line", { ...place, fill: fill ? { color: hex(fill) } : { type: "none" }, line: border ? { color: hex(border.color), width: border.width * slide.scale, dashType: border.dotted ? "sysDot" : "solid" } : { type: "none" }, rectRadius: radius ? inches(radius * slide.scale) : undefined });
       } else if (item.kind === "picture") {
         target.addImage({ ...place, data: `${item.picture.type};base64,${base64(item.picture.bytes)}`, altText: item.picture.words });
       } else if (item.kind === "table") {
@@ -117,7 +117,7 @@ function runsOf(paragraphs: Paragraph[], scale: number, left: number): PptxGenJS
       texts.push({ text, options: {
         ...shared, softBreakBefore: broken || undefined, fontFace: style.font, fontSize: Math.round(sizeOf(paragraph, run) * scale * 10) / 10, color: hex(style.color), bold: style.bold, italic: style.italic,
         underline: style.underline ? { style: "sng" } : undefined, strike: style.strike ? "sngStrike" : undefined, superscript: style.rise > 0 || undefined, subscript: style.rise < 0 || undefined,
-        highlight: style.highlight ? hex(style.highlight) : undefined, hyperlink: style.link ? { url: style.link } : undefined,
+        charSpacing: style.spacing * scale || undefined, highlight: style.highlight ? hex(style.highlight) : undefined, hyperlink: style.link ? { url: style.link } : undefined,
       } });
       broken = false;
     }

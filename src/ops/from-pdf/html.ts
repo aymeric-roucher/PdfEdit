@@ -26,6 +26,7 @@ export class HtmlWriter {
       if (style.bold && !heading) content = `<strong>${content}</strong>`;
       if (style.strike) content = `<s>${content}</s>`;
       if (style.highlight && !this.target.simple) content = `<span style="background:${style.highlight}">${content}</span>`;
+      if (style.spacing && !this.target.simple) content = `<span style="letter-spacing:${style.spacing}pt">${content}</span>`;
       if (style.link) return `<a href="${escapeXml(style.link)}">${content}</a>`;
       if (style.underline) content = `<u>${content}</u>`;
       return style.color === color || this.target.simple || (!fill && isLight(style.color)) ? content : `<span style="color:${style.color}">${content}</span>`;
@@ -68,7 +69,7 @@ export class HtmlWriter {
     if (block.kind === "columns") return simple ? block.columns.map((column) => this.blocks(column.blocks)).join("\n") : `<div class="side">${block.columns.map((column) => `<div style="flex:${Math.round(width(column.box))}">${this.blocks(column.blocks, fill)}</div>`).join("")}</div>`;
     if (!block.frame) return this.table(block, fill);
     const [cell] = block.cells;
-    return simple ? this.blocks(cell!.blocks) : `<div class="box" style="${cell!.fill ? `background:${cell!.fill};` : ""}${cell!.borders.top ? `border:1px solid ${cell!.borders.top.color}` : ""}">${this.blocks(cell!.blocks, cell!.fill ?? fill)}</div>`;
+    return simple ? this.blocks(cell!.blocks) : `<div class="box" style="${cell!.fill ? `background:${cell!.fill};` : ""}${cell!.borders.left && !cell!.borders.top ? `border-left:${Math.round(cell!.borders.left.width)}px solid ${cell!.borders.left.color};` : ""}${cell!.borders.top ? `border:1px solid ${cell!.borders.top.color}` : ""}">${this.blocks(cell!.blocks, cell!.fill ?? fill)}</div>`;
   }
 
   private list(items: Paragraph[], fill: string, level = Math.min(...items.map((item) => item.list!.level))): string {

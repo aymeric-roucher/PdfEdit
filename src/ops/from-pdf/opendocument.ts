@@ -85,14 +85,14 @@ export function fontProperties(style: Pick<Run["style"], "font" | "color" | "bol
 
 const textProperties = (paragraph: Paragraph, run: Run, scale: number): string => xml("style:text-properties", {
   ...fontProperties(run.style, sizeOf(paragraph, run) * scale),
-  "style:text-underline-style": run.style.underline ? "solid" : "none", "style:text-line-through-style": run.style.strike ? "solid" : undefined, "fo:background-color": run.style.highlight,
+  "style:text-underline-style": run.style.underline ? (run.style.underline === "dotted" ? "dotted" : "solid") : "none", "style:text-line-through-style": run.style.strike ? "solid" : undefined, "fo:background-color": run.style.highlight, "fo:letter-spacing": run.style.spacing ? pt(run.style.spacing) : undefined,
   "style:text-position": run.style.rise ? `${run.style.rise > 0 ? "super" : "sub"} 62%` : undefined,
 });
 
 export const ALIGN = { left: "start", right: "end", center: "center", justify: "justify" };
 
 export function borderProperties(borders: Cell["borders"]): Record<string, string> {
-  const line = (border: Border | undefined): string => (border ? `${pt(Math.max(0.25, border.width))} solid ${border.color}` : "none");
+  const line = (border: Border | undefined): string => (border ? `${pt(Math.max(0.25, border.width))} ${border.dotted ? "dotted" : "solid"} ${border.color}` : "none");
   return { "fo:border-top": line(borders.top), "fo:border-right": line(borders.right), "fo:border-bottom": line(borders.bottom), "fo:border-left": line(borders.left) };
 }
 

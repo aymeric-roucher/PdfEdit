@@ -10,7 +10,7 @@ function write(block: Block): string {
   if (block.kind === "paragraph") {
     const { level, list, align, angle } = block;
     const lines = block.lines.map((line) => element("line", { ...place(line.box), baseline: round(line.baseline) }, line.runs.map(({ text, style }) => element("text", {
-      font: style.font, size: round(style.size), color: style.color, bold: yes(style.bold), italic: yes(style.italic), underline: yes(style.underline), strike: yes(style.strike), position: { "-1": "below", 0: undefined, 1: "above" }[style.rise], link: style.link || undefined,
+      font: style.font, size: round(style.size), color: style.color, bold: yes(style.bold), italic: yes(style.italic), underline: yes(Boolean(style.underline)), strike: yes(style.strike), position: { "-1": "below", 0: undefined, 1: "above" }[style.rise], link: style.link || undefined,
     }, escapeXml(text))).join("")));
     return element(level ? "heading" : list ? "item" : "paragraph", { level: level || (list ? list.level + 1 : undefined), marker: list?.marker, align, angle: angle ? round(angle) : undefined, ...place(block.box) }, lines.join("\n"));
   }

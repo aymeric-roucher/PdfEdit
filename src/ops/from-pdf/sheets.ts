@@ -1,6 +1,6 @@
 import { paragraphsOf, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
 import type { InputFile, Options } from "../../types";
-import { cellText, flowOf, isRtl, linesIn, sameTable, withoutLines } from "./shared";
+import { cellText, flowOf, isRtl, linesIn, readable, sameTable, withoutLines } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
 
 export interface SheetCell {
@@ -85,6 +85,8 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
       }
     };
     add(blocks);
+    // A spreadsheet has no colors behind its cells but their own.
+    for (const cell of rows.flatMap((row) => row.cells)) cell.color = readable(cell.color, cell.fill ?? "#ffffff");
     // Long texts take the width of the tables, and as many lines as they need.
     if (!widths.length) widths.push(480);
     for (const cell of rows.flatMap((row) => row.cells)) if (widths[cell.column] === undefined) widths[cell.column] = Math.min(240, 0.6 * cell.size * cell.text.length);

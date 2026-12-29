@@ -17,6 +17,7 @@ import { compute } from "../src/ops/to-pdf/office/formulas";
 import { numbered } from "../src/ops/to-pdf/office/flow";
 import { numberIn } from "../src/ops/to-pdf/office/numbers";
 import { edgesOf, partsOf } from "../src/ops/from-pdf/document";
+import { picturesOf } from "../src/ops/from-pdf/shared";
 import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
 import { writePdf } from "./make-pdf";
@@ -389,7 +390,7 @@ test.each([["to the sides of its page", 0], ["to its bottom", 36]])("a cover wit
   const bytes = pdf.saveToBuffer("").asUint8Array().slice();
   expect(readDocument(openPdf(bytes)).pages.map((page) => paragraphsOf(page.footer).map(plain))).toEqual([[], ["Settings\t2"], ["Results\t3"]]);
   const parts = unzipSync((await convert("pdf-to-word", "guide", bytes)).files[0]!.bytes), document = strFromU8(parts["word/document.xml"]!);
-  expect([document.split("<w:tbl>").length - 1, document.split("<wp:anchor").length - 1]).toEqual(side ? [1, 1] : [0, 2]);
+  expect([document.split("<w:tbl>").length - 1, document.split("<wp:anchor").length - 1]).toEqual([0, 2]);
   const footers = [...document.matchAll(/<w:footerReference [^>]*r:id="(\w+)"/g)].map(([, id]) => new RegExp(`Id="${id}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${id}"`).exec(strFromU8(parts["word/_rels/document.xml.rels"]!))!.slice(1).join(""));
   expect(footers.map((name) => strFromU8(parts[`word/${name}`]!).replace(/<[^>]+>/g, ""))).toEqual(["", expect.stringContaining("Settings"), expect.stringContaining("Results")]); // an empty one, or Word shows the one before
   expect(document).not.toContain("<w:pPr><w:sectPr>"); // an empty line after a table, that has no room
@@ -515,6 +516,8 @@ test.each<[text: string, texts: Placed[], expected: string, grid?: Grid, next?: 
     ...["English", "Spanish", "Excel", "Python"].flatMap((name, row): Placed[] => [[48, 170 + 30 * row, name], [281, 163 + 30 * row, `${9 - row}0`], [281, 177 + 30 * row, "%"]]),
     ...["2021 to 2026 Harbour Ltd, team of", "eight people and a budget of two million.", "2017 to 2021 Mill Studio, events for", "museums and for all of the schools."].map((line, row): Placed => [340, 162 + 12 * row + 12 * Number(row > 1), line]),
   ], "English\t90 %\nSpanish\t80 %\nExcel\t70 %\nPython\t60 %\n"],
+  ["lines that end at the right", ["Number 1088", "Date 4 March 2026", "Due 3 April 2026"].map((text, row): Placed => [550, 100 + 12 * row, text, "right"]), "Number 1088\nDate 4 March 2026\nDue 3 April 2026\n"],
+  ["words and what they mean", [["Household", "All people who live at one address and share a kitchen."], ["District", "Pipes that bring hot water from a central plant to many"], ["network", "buildings in the older parts of the city."], ["Visit", "One hour with an adviser, at home and free of charge."]].flatMap(([word, meaning], row): Placed[] => [[40, [100, 115, 126, 141][row]!, word!], [120, [100, 115, 126, 141][row]!, meaning!]]), "Household\tAll people who live at one address and share a kitchen.\nDistrict network\tPipes that bring hot water from a central plant to many buildings in the older parts of the city.\nVisit\tOne hour"],
   ["clauses with a number and lists", CLAUSES, "1.1\tThe supplier carries out the services described in the first schedule with all the care of a professional.\n\n(a) one report for each month;\n(b) one final report, with:\n  (i) one summary of two pages;\n  (ii) the figures.\n"],
 ])("the columns of %s are kept apart", async (_, texts, expected, grid, next) => {
   expect(inside((await convert("pdf-to-text", "file", place(next ? [texts, next] : [texts], grid))).files[0]!)).toContain(expected);
@@ -738,6 +741,9 @@ test.each<[what: string, drawn: string[], paragraphs: string[]]>([
   ["lines of code keep their ends", ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)", "L2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"].map((text, row) => `0 g BT /C 8 Tf 90 ${600 - 10 * row} Td (${text.replace(/[()]/g, "\\$&")}) Tj ET`), ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)\nL2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"]],
   ["a stretched space after a sentence is a space", [write(70, 700, "Each object contains a set of the units that it has."), write(301.3, 700, "These may be"), `91.4 Tz ${write(70, 688, "used for binding, and the library offers an interface in its header for them.")}`], ["Each object contains a set of the units that it has. These may be used for binding, and the library offers an interface in its header for them."]],
   ["boxes to tick are signs, and lines to write on are tabs", ["0.5 w", write(60, 700, "Name"), "95 698 m 250 698 l S", write(256, 700, "Town"), "290 698 m 500 698 l S", write(292, 700, "Lyon"), "60 670 8 8 re S", write(72, 671, "Car"), "100 670 8 8 re S", write(101.5, 671, "x"), write(112, 671, "Van")], ["Name\t\t\tTown\tLyon\t", "☐ Car\t☒ Van"]],
+  ["letters far apart are words", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`, write(60, 670, "Eight years in transport")], ["DATA ANALYST", "Eight years in transport"]],
+  ["hours and addresses keep their lines", ["April to June: 10:00 to 17:00", "July and August: 9:30 to 20:00", "September: 10:00 to 17:00"].map((text, row) => write(60, 700 - 12 * row, text)).concat(["+420 601 222 333", "lena@novak.example", "Brno, Czechia"].map((text, row) => write(60, 640 - 12 * row, text))), ["April to June: 10:00 to 17:00\nJuly and August: 9:30 to 20:00\nSeptember: 10:00 to 17:00", "+420 601 222 333\nlena@novak.example\nBrno, Czechia"]],
+  ["small squares between a name and its price are a dotted line", ["Lasagne", "Risotto"].flatMap((name, row) => [write(60, 700 - 30 * row, name), ...Array.from({ length: 90 }, (_, dot) => `${110 + 2 * dot} ${700 - 30 * row} 0.8 0.8 re f`), write(292, 700 - 30 * row, `1${row}.50`)]), ["Lasagne\t\t10.50", "Risotto\t\t11.50"]],
   ["entries of an index are apart", INDEX.map((text, row) => write(86, 700 - 12 * row, text)), INDEX],
 ])("%s", (_, drawn, paragraphs) => expect(texts(readDocument(openPdf(drawnPages(drawn))))).toEqual(paragraphs));
 
@@ -745,6 +751,18 @@ test("empty boxes that share their edges are the cells of a table, and an empty 
   const drawn = ["0.5 w", write(60, 700, "Date of birth"), ...[0, 1, 2, 3].map((index) => `${140 + 12 * index} 696 12 14 re S`), write(60, 640, "Signature"), "60 560 200 60 re S"];
   expect(tablesOf(readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks).map((table) => table.cells.length)).toEqual([4]);
   expect(readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks.filter((block) => block.kind === "table" && block.frame)).toHaveLength(1);
+});
+
+const ROW = (y: number, widths: number[]): string => `0.6 0.8 0.7 rg ${widths.map((wide, index) => `${60 + widths.slice(0, index).reduce((sum, other) => sum + other, 0)} ${y - 5} ${wide} 16 re f`).join(" ")}`;
+test.each<[what: string, drawn: string[], tables: [frame: boolean, cells: number][], pictures: number]>([
+  ["a title across a table is one of its rows", [ROW(700, [150, 100]), ROW(652, [250]), ...["Plant", "Rose", "Olive", "", "Soil", "Bark"].flatMap((name, row) => (name ? [write(64, 700 - 16 * row, name), write(214, 700 - 16 * row, row ? `${row}.50` : "Price")] : [write(64, 652, "For the garden")]))], [[false, 12]], 0],
+  ["an outline of short lines is a frame", ["2 w", ...[600, 640].flatMap((y) => Array.from({ length: 26 }, (_, dash) => `${60 + 8 * dash} ${y} m ${65 + 8 * dash} ${y} l S`)), ...[60, 265].flatMap((x) => Array.from({ length: 5 }, (_, dash) => `${x} ${600 + 8.75 * dash} m ${x} ${605 + 8.75 * dash} l S`)), write(75, 616, "On Saturdays, 10 % off")], [[true, 1]], 0],
+  ["a text on a round badge stays a text", ["0.7 0.5 0.2 rg 100 600 m 100 640 160 640 160 600 c 160 560 100 560 100 600 c f", write(118, 597, "2026"), write(60, 500, "The guild gives this paper to those who finish the course.")], [], 0],
+])("%s", (_, drawn, tables, pictures) => {
+  const [page] = readDocument(openPdf(drawnPages(drawn))).pages;
+  expect(page!.blocks.flatMap((block) => (block.kind === "table" ? [[block.frame, block.cells.length]] : []))).toEqual(tables);
+  expect(picturesOf(page!.blocks)).toHaveLength(pictures);
+  expect(paragraphsOf(page!.blocks).map(plain)).toEqual(Array.from(drawn.join().matchAll(/\(([^()]*)\) Tj/g), ([, text]) => text));
 });
 
 test("an index in two columns is columns, even when a long name goes over the second one", () => {
@@ -782,10 +800,37 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
   ["the first line of a paragraph starts further, and a tab goes to its place", [
     write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
   ], [/marL="0" indent="254000"/, /<a:tab pos="1270000" algn="l"\/>/]],
+  ["letters far apart are as far from each other", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`], [/spc="200"[^>]*>(?:(?!<a:t>)[^])*<a:t>DATA ANALYST</]],
   ["an empty cell is no taller than its row", ["0.5 w", ...[0, 1, 2, 3, 4].map((row) => `60 ${702 - 12 * row} m 480 ${702 - 12 * row} l S`), ...[60, 200, 340, 480].map((x) => `${x} 702 m ${x} 654 l S`), ...[0, 1, 2, 3].flatMap((row) => [write(64, 693 - 12 * row, `Name ${row}`), ...(row ? [] : [write(204, 693, "Paid"), write(344, 693, "Due")])])], [/<a:tc>(?:(?!<\/a:tc>)[^])*?<a:p><a:pPr>(?:(?!<a:r>)[^])*?<a:endParaRPr[^>]* sz="[1-9]\d\d"/, /^(?![^]*<a:endParaRPr(?![^>]* sz="[1-9]\d\d"))/]],
 ])("in PowerPoint, %s", async (_, drawn, expected) => {
   const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "slide", drawnPages(drawn))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
   for (const pattern of expected) expect(slide).toMatch(pattern);
+});
+
+const HEADS = [["Item", 62], ["Description", 122], ["Qty", 300], ["Unit", 340]] as const;
+test("in Excel, titles stand above their columns, numbers are numbers and white texts can be read", async () => {
+  const drawn = [
+    ...HEADS.map(([title, x], index) => `0.1 0.2 0.4 rg ${x - 2} 698 ${(HEADS[index + 1]?.[1] ?? 402) - x} 14 re f 1 g BT /F 9 Tf ${x} 702 Td (${title}) Tj ET`),
+    ...["Bearing", "Filter", "Freight"].flatMap((name, row) => [`A-${row}`, name, String(row + 2), `${row + 4}1.50`].map((text, index) => write(HEADS[index]![1], 684 - 16 * row, text))),
+    "0.4 0 0 rg 60 500 300 60 re f", "1 g BT /F 14 Tf 80 525 Td (The next quarter) Tj ET",
+  ];
+  const book = new ExcelJS.Workbook();
+  await book.xlsx.load((await convert("pdf-to-excel", "goods", drawnPages(drawn))).files[0]!.bytes as never);
+  const sheet = book.worksheets[0]!, rows: unknown[] = [];
+  sheet.eachRow((row) => rows.push((row.values as unknown[]).slice(1)));
+  expect(rows.slice(0, 2)).toEqual([HEADS.map(([title]) => title), ["A-0", "Bearing", 2, 41.5]]);
+  sheet.eachRow((row) => row.eachCell((cell) => expect([cell.font.color?.argb, cell.fill?.type === "pattern"]).not.toEqual(["FFFFFFFF", false])));
+});
+
+test("panels side by side are columns with their colors, not a table, and a stamp leaves the texts under it", () => {
+  const panels = ["0.9 0.95 1", "0 0.4 0.6", "0.5 0.1 0.1"].flatMap((color, index) => [`${color} rg ${198 * index} 0 198 842 re f`, `${index ? 1 : 0} g`, ...["Prices", "Opening hours", "How to get here", "What to see", "Groups", "Contact"].map((text, row) => `BT /F 12 Tf ${198 * index + 20} ${760 - (40 + 7 * index) * row} Td (${text} ${index}) Tj ET`)]);
+  const [block] = readDocument(openPdf(drawnPages(panels))).pages[0]!.blocks;
+  expect(block?.kind === "columns" && block.columns.map((column) => column.blocks.map((own) => own.kind === "table" && own.frame && own.cells[0]!.fill))).toEqual([["#e5f2ff"], ["#006699"], ["#801a1a"]]);
+  const rows = ["Item", "Lamp", "Door", "Lock"].flatMap((name, row) => [write(60, 700 - 16 * row, name), write(300, 700 - 16 * row, row ? `${row}.50` : "Price")]);
+  const stamp = ["q 0.97 0.26 -0.26 0.97 280 660 cm 1 0 0 RG 1 0 0 rg 2 w 0 0 90 34 re S BT /F 26 Tf 8 8 Td (PAID) Tj ET Q"];
+  const [page] = readDocument(openPdf(drawnPages([...rows, ...stamp]))).pages;
+  expect(tablesOf(page!.blocks).map((table) => table.cells.map((cell) => paragraphsOf(cell.blocks).map(({ runs }) => runs.map((run) => run.text).join("")).join()))).toEqual([["Item", "Price", "Lamp", "1.50", "Door", "2.50", "Lock", "3.50"]]);
+  expect(page!.turned).toHaveLength(1);
 });
 
 test("a text beside another one has a column and a row of its size in Excel", async () => {

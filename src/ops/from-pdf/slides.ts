@@ -1,4 +1,4 @@
-import { height, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
+import { height, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { picturesOf } from "./shared";
 
 /** Something at its place on a slide, in points, from back to front. */
@@ -62,11 +62,14 @@ function itemsOf(blocks: Block[]): Item[] {
     }
     close();
     if (block.kind === "picture") items.push(drawingOf(block));
-    else if (block.kind === "separator") items.push({ kind: "shape", box: block.box, fill: block.border.color, radius: 0 });
+    else if (block.kind === "separator") items.push(lineOf(block.box, block.border));
     else if (block.kind === "columns") items.push(...block.columns.flatMap((column) => itemsOf(column.blocks)));
     else if (block.frame) {
       const [cell] = block.cells as [Table["cells"][number]];
-      items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius, order: block.order }, ...itemsOf(cell.blocks));
+      items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius, order: block.order });
+      const { top, left } = cell.borders;
+      if (left && !top) items.push({ kind: "shape", box: [block.box[0], block.box[1], block.box[0] + left.width, block.box[3]], fill: left.color, radius: 0, order: block.order });
+      items.push(...itemsOf(cell.blocks));
     } else {
       // Boxes in its cells are drawn under the table, so the cells around them have no color of their own.
       const drawn = block.cells.filter((cell) => cell.blocks.some((own) => own.kind === "table" && own.frame));
@@ -83,19 +86,21 @@ function itemsOf(blocks: Block[]): Item[] {
   return items;
 }
 
+const lineOf = (box: Box, border: Border): Item => (border.dotted ? { kind: "shape", box: [box[0], box[1], box[2], box[1]], border, radius: 0 } : { kind: "shape", box, fill: border.color, radius: 0 });
+
 /** The lines to write on, that are tabs with a line under them, are drawn at their place, and so are the texts between them. */
 function formOf(paragraph: Paragraph): Item[] {
   const { tabs, box: [left, top, right, bottom], lines: [first], runs } = paragraph;
   if (!runs.some(({ text, style }) => style.underline && text.includes("\t"))) return [];
   const edges = [left, ...tabs.map((tab) => tab.at), right], at = first!.baseline + 0.2 * first!.size;
-  const parts = edges.slice(1).map((edge, index) => ({ from: edges[index]!, to: edge, runs: [] as Paragraph["runs"], lined: false }));
+  const parts = edges.slice(1).map((edge, index) => ({ from: edges[index]!, to: edge, runs: [] as Paragraph["runs"], lined: false as Style["underline"] }));
   let count = 0;
   for (const { text, style } of runs) for (const piece of text.split(/(\t)/).filter(Boolean)) {
     if (piece !== "\t") parts[count]!.runs.push({ text: piece, style: { ...style, underline: false } });
     else parts[count++]!.lined = style.underline;
   }
   return parts.flatMap(({ from, to, runs: own, lined }): Item[] => [
-    ...(lined ? [{ kind: "shape" as const, box: [from, at, to, at + 0.6] as Box, fill: runs[0]!.style.color, radius: 0 }] : []),
+    ...(lined ? [lineOf([from, at, to, at + 0.6], { color: runs[0]!.style.color, width: 0.6, dotted: lined === "dotted" })] : []),
     ...(own.length ? [{ kind: "text" as const, box: [from, top, to, bottom] as Box, angle: 0, paragraphs: [{ ...paragraph, box: [from, top, to, bottom] as Box, right: to, indent: 0, tabs: [], runs: own }] }] : []),
   ]);
 }

@@ -29,12 +29,16 @@ const quoted = (texts: string[]): string => texts.map((text) => `“${text.repla
 
 const [REGULAR, BOLD] = [new mupdf.Font("Helvetica"), new mupdf.Font("Helvetica-Bold")];
 
+/** The fonts that most computers have, or replace by one as wide. */
+const USUAL = /^(arial|helvetica|times|courier|georgia|verdana|calibri|cambria|carlito|caladea|tahoma|trebuchet|liberation|segoe)/i;
+export const isUsual = ({ runs }: Paragraph): boolean => runs.every(({ style }) => USUAL.test(style.font) || style.mono);
+
 /** How many lines a text takes in a usual font. */
 export function linesIn(runs: { text: string; size: number; bold: boolean }[], room: number): number {
   let [count, across] = [1, 0];
-  for (const { text, size, bold } of runs) for (const word of text.split(/(?<=[\s-])/)) {
+  for (const { text, size, bold } of runs) for (const word of text.split(/(?<=[\s\-\u2e80-\u9fff\uff00-\uffef])|(?=[\u2e80-\u9fff])/)) {
     const font = bold ? BOLD : REGULAR;
-    const wide = (letters: string): number => [...letters].reduce((sum, letter) => { const glyph = font.encodeCharacter(letter.codePointAt(0)!); return sum + (glyph ? font.advanceGlyph(glyph) : letter >= "\u2e80" ? 1 : 0.56); }, 0) * size;
+    const wide = (letters: string): number => [...letters].reduce((sum, letter) => { const glyph = font.encodeCharacter(letter.codePointAt(0)!); return sum + (/\p{Mn}/u.test(letter) ? 0 : glyph ? font.advanceGlyph(glyph) : letter >= "\u2e80" ? 1 : /\p{Script=Arabic}/u.test(letter) ? 0.45 : 0.56); }, 0) * size;
     const own = wide(word.trimEnd());
     if (across && across + own > room) { count++; across = 0; }
     count += Math.max(0, Math.ceil(own / room) - 1); // a word that is cut, or Chinese and Japanese
@@ -108,6 +112,12 @@ export function base64(bytes: Uint8Array): string {
 }
 export const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
 export const escapeXml = (text: string): string => cleaned(text).replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]!);
+
+/** How light a color is, from 0 to 1. */
+export const lightness = (color: string): number => (0.299 * parseInt(color.slice(1, 3), 16) + 0.587 * parseInt(color.slice(3, 5), 16) + 0.114 * parseInt(color.slice(5), 16)) / 255;
+
+/** The color of a text, or one that can be read where the color behind it is nearly the same. */
+export const readable = (color: string, ground: string): string => (Math.abs(lightness(color) - lightness(ground)) > 0.12 ? color : lightness(ground) > 0.5 ? "#000000" : "#ffffff");
 
 /** The size of a text in its line: that of a superscript is written as if it was not one. */
 export const sizeOf = (paragraph: Paragraph, run: Paragraph["runs"][number]): number => (run.style.rise ? Math.round(2 * paragraph.lines[0]!.size) / 2 : run.style.size);

@@ -152,7 +152,7 @@ class Writer {
     const edges = [Math.min(place.left, box[0]), ...columns.slice(1).map((column) => column.box[0]), Math.max(place.right, box[2])];
     return this.grid(edges, edges[0]! - place.left, [height(box)], columns.map((column, index) => ({
       row: 0, column: index, rowSpan: 1, columnSpan: 1, borders: {}, centered: false, padding: [0, 0],
-      content: this.cell(column.blocks, [edges[index]!, box[1], index < columns.length - 1 ? column.box[2] : edges[index + 1]!, box[3]], false),
+      content: this.cell(column.blocks, [edges[index]!, box[1], edges[index + 1]!, box[3]], false),
     })));
   }
 
@@ -193,7 +193,7 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
     const name = `Page_${kinds.length}`;
     if (starts || last?.key !== key || !first) close();
     let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.image(picture, behind ? "behind" : "over")).join("") : "";
-    if (anchors && !groups.some((group) => group.blocks.length)) groups[0]!.blocks.push({ kind: "separator", box: [frame.left, frame.top, frame.left, frame.top], border: { color: "#ffffff", width: 0 } });
+    if (anchors && !groups.some((group) => group.blocks.length)) groups[0]!.blocks.push({ kind: "separator", box: [frame.left, frame.top, frame.left, frame.top], border: { color: "#ffffff", width: 0, dotted: false } });
     let master = starts ? { name, start: startOf(page) } : undefined;
     if (columns && master) {
       // The section cannot say which kind of page it needs.
