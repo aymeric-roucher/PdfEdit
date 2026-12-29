@@ -48,10 +48,11 @@ class Writer {
     const item = this.lists.use(paragraph, place);
     const { found } = this.lists;
     const levels = found[item.list]!.map((one) => {
+      const color = xml("style:text-properties", { "fo:color": one.color });
       const position = xml("style:list-level-properties", { "text:list-level-position-and-space-mode": "label-alignment" }, xml("style:list-level-label-alignment", { "text:label-followed-by": "listtab", "text:list-tab-stop-position": pt(one.left), "fo:text-indent": pt(-one.hanging), "fo:margin-left": pt(one.left) }));
       const shared = { "text:level": one.level + 1 };
-      return one.format === "bullet" ? xml("text:list-level-style-bullet", { ...shared, "text:bullet-char": one.marker }, position)
-        : xml("text:list-level-style-number", { ...shared, "style:num-format": { decimal: "1", letter: "a", roman: "i" }[one.format], "style:num-prefix": one.before || undefined, "style:num-suffix": one.after, "text:start-value": one.start }, position);
+      return one.format === "bullet" ? xml("text:list-level-style-bullet", { ...shared, "text:bullet-char": one.marker }, position + color)
+        : xml("text:list-level-style-number", { ...shared, "style:num-format": { decimal: "1", letter: "a", roman: "i" }[one.format], "style:num-prefix": one.before || undefined, "style:num-suffix": one.after, "text:start-value": one.start }, position + color);
     });
     this.definitions.set(item.list, xml("text:list-style", { "style:name": `List_${item.list}` }, levels.join("")));
     return { ...item, content: written };

@@ -18,7 +18,7 @@ import { numbered } from "../src/ops/to-pdf/office/flow";
 import { numberIn } from "../src/ops/to-pdf/office/numbers";
 import { edgesOf, partsOf } from "../src/ops/from-pdf/document";
 import { slidesOf } from "../src/ops/from-pdf/slides";
-import { picturesOf } from "../src/ops/from-pdf/shared";
+import { linesIn, picturesOf } from "../src/ops/from-pdf/shared";
 import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
 import { writePdf } from "./make-pdf";
@@ -654,6 +654,13 @@ test.each<[kind: string, drawn: string[], words: string]>([
   const [page] = readDocument(pdf).pages;
   expect(tablesOf(page!.blocks)).toEqual([]);
   expect(page!.blocks.flatMap((block) => (block.kind === "picture" ? [block.words] : []))).toEqual([words]);
+});
+
+test("a large word behind the texts of a slide is no wider than its place when its font is replaced by a wider one", () => {
+  const layout = readDocument(openPdf(drawnPages(...[1, 2, 3].map((page) => ["0.9 g BT /T 120 Tf 60 400 Td (DRAFT) Tj ET", write(60, 700, `What was decided on day ${page}`)]))));
+  const [word] = slidesOf(layout).slides[0]!.items.flatMap((item) => (item.kind === "text" && plain(item.paragraphs[0]!) === "DRAFT" ? item.paragraphs : []));
+  expect(word!.runs[0]!.style.size).toBeGreaterThan(90);
+  expect(linesIn(word!.runs.map(({ text, style }) => ({ text, size: style.size, bold: style.bold })), 1.03 * (word!.box[2] - word!.box[0]))).toBe(1);
 });
 
 test("a page that is one chart is one picture, with its title", () => {

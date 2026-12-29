@@ -22,7 +22,7 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
     width: wide, height: tall,
     slides: layout.pages.map((page) => {
       /** The watermarks are behind the other texts. */
-      const turned = (behind: boolean): Item[] => page.turned.filter(({ paragraph }) => (paragraph.angle === 0) === behind).map(({ paragraph }) => ({ kind: "text", box: paragraph.box, paragraphs: [paragraph], angle: paragraph.angle }));
+      const turned = (behind: boolean): Item[] => page.turned.filter(({ paragraph }) => (paragraph.angle === 0) === behind).map(({ paragraph }) => ({ kind: "text", box: paragraph.box, paragraphs: [behind ? asWide(paragraph) : paragraph], angle: paragraph.angle }));
       const scale = Math.min(wide / page.width, tall / page.height);
       return {
         page, scale, left: (wide - page.width * scale) / 2, top: (tall - page.height * scale) / 2,
@@ -35,6 +35,14 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
       };
     }),
   };
+}
+
+/** A large word goes from side to side of its box: letters of another font may be wider. */
+function asWide(paragraph: Paragraph): Paragraph {
+  const { box, runs } = paragraph, sized = (scale: number): Paragraph["runs"] => runs.map((run) => ({ ...run, style: { ...run.style, size: Math.round(scale * run.style.size) } }));
+  let scale = 1;
+  while (scale > 0.5 && linesIn(sized(scale).map(({ text, style }) => ({ text, size: style.size, bold: style.bold })), 1.02 * width(box)) > 1) scale -= 0.02;
+  return { ...paragraph, runs: sized(scale) };
 }
 
 /** How much smaller the letters of a text must be when its font can be replaced by a wider one: it would take more lines than on the page, and go over the next text. */
