@@ -296,7 +296,7 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
     const pictures = document.findPage(page).get("Resources", "XObject");
     pictures.forEach((picture, name) => {
       const number = numberOf(document, picture);
-      if (number === undefined) return;
+      if (number === undefined || !drawings.has(number)) return; // a real picture
       if (!forms.has(number)) {
         const drawing = drawings.get(number)!.loadPage(0);
         const [left, up, right, down] = drawing.getBounds();
