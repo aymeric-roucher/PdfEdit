@@ -40,14 +40,18 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
 /** A text whose font can be replaced by a wider one has smaller letters when it would take more lines than on the page, and go over the next text. */
 function fit(paragraph: Paragraph, room: number): Paragraph {
   if (isUsual(paragraph) || paragraph.angle || paragraph.tabs.length) return paragraph;
-  const takes = (scale: number): number => linesIn(paragraph.runs.map(({ text, style }) => ({ text, size: scale * style.size, bold: style.bold })), room);
+  const wider = 1.08; // than the usual font that is measured
+  const takes = (scale: number): number => linesIn(paragraph.runs.map(({ text, style }) => ({ text, size: wider * scale * style.size, bold: style.bold })), room);
   let scale = 1;
-  while (scale > 0.8 && takes(scale) > paragraph.lines.length) scale -= 0.02;
+  while (scale > 0.72 && takes(scale) > paragraph.lines.length) scale -= 0.02;
   return scale === 1 ? paragraph : { ...paragraph, runs: paragraph.runs.map((run) => ({ ...run, style: { ...run.style, size: Math.round(10 * scale * run.style.size) / 10 } })) };
 }
 
 function fitted(drawn: Item, right: number): Item {
-  const item: Item = drawn.kind === "text" && !drawn.angle ? { ...drawn, box: [drawn.box[0], drawn.box[1], Math.max(drawn.paragraphs[0]!.box[2], Math.min(drawn.box[2], right - 4)), drawn.box[3]] } : drawn;
+  const isPlaced = drawn.kind === "text" && !drawn.angle;
+  // The items of a list that take one line each have the room on their right.
+  const more = isPlaced && drawn.paragraphs.every((paragraph) => paragraph.list && !paragraph.wraps) ? 0.15 * width(drawn.box) + 20 : 0;
+  const item: Item = isPlaced ? { ...drawn, box: [drawn.box[0], drawn.box[1], Math.max(...drawn.paragraphs.map((paragraph) => paragraph.box[2]), Math.min(drawn.box[2] + more, right - 4)), drawn.box[3]] } : drawn;
   if (item.kind === "text") {
     const { box, wraps } = textBox(item);
     return { ...item, paragraphs: item.paragraphs.map((paragraph) => fit(paragraph, wraps ? box[2] - paragraph.box[0] + Math.min(0, paragraph.indent) : 1.06 * width(paragraph.box) + 4)) };

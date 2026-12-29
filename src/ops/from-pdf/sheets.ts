@@ -61,7 +61,7 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
       for (const block of all) {
         if (block.kind === "paragraph") {
           const marker = block.list ? `${block.list.marker} ` : "";
-          for (const line of (marker + withoutLines(block)).split("\n")) rows.push({ height: block.lines[0]!.size * 1.35, cells: line.split("\t").map((part, column) => text(block, { column, fill }, part.trim())) });
+          for (const line of (marker + withoutLines(block)).split("\n")) rows.push({ height: block.lines[0]!.size * 1.35, cells: line.split("\t").map((part, column) => ({ ...text(block, { column, fill }, part.trim()), value: column ? readNumber(part.trim(), conventions) : undefined })) });
         } else if (block.kind === "columns") {
           for (const column of block.columns) add(column.blocks, fill);
         } else if (block.kind === "table" && block.frame) {

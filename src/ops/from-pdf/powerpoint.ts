@@ -127,7 +127,7 @@ function runsOf(paragraphs: Paragraph[], scale: number, left: number): PptxGenJS
 }
 
 function tableRows(table: Table, scale: number): PptxGenJS.TableRow[] {
-  const line = (border: Border | undefined): PptxGenJS.BorderProps => (border ? { type: "solid", color: hex(border.color), pt: Math.max(0.25, border.width * scale) } : { type: "none" });
+  const line = (border: Border | undefined): PptxGenJS.BorderProps => (border ? { type: border.dotted ? "dash" : "solid", color: hex(border.color), pt: Math.max(0.25, border.width * scale) } : { type: "none" });
   return table.rows.slice(1).map((_, row) => table.cells.filter((cell) => cell.row === row).map((cell) => {
     const paragraphs = paragraphsOf(cell.blocks);
     const box = cell.blocks.length ? cell.blocks.map((block) => block.box) : [cell.box];
@@ -138,7 +138,7 @@ function tableRows(table: Table, scale: number): PptxGenJS.TableRow[] {
       text: runsOf(paragraphs, scale, cell.box[0]) as PptxGenJS.TableCell[],
       options: {
         fill: cell.fill ? { color: hex(cell.fill) } : undefined, rowspan: cell.rowSpan > 1 ? cell.rowSpan : undefined, colspan: cell.columnSpan > 1 ? cell.columnSpan : undefined, valign: "middle", align,
-        margin: [0, align === "right" ? side(right) : 0.01, 0, align === "right" ? 0.01 : side(left)], border: [line(cell.borders.top), line(cell.borders.right), line(cell.borders.bottom), line(cell.borders.left)],
+        margin: [0, align === "right" ? side(right) : 0.01, 0, align === "left" || align === "justify" ? side(left) : 0.01], border: [line(cell.borders.top), line(cell.borders.right), line(cell.borders.bottom), line(cell.borders.left)],
       },
     } as PptxGenJS.TableCell;
   }));

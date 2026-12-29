@@ -161,14 +161,17 @@ class Writer {
     const edge = (blocks: Block[], y: number): string => this.blocks(blocks, { left: frame.left, right: frame.right, y, tight: 1, spare: 0 }, { page });
     const [head, foot] = [page.header.map((block) => block.box), page.footer.map((block) => block.box)];
     const [headTop, headBottom] = [Math.min(frame.top, ...head.map((box) => box[1])), Math.max(0, ...head.map((box) => box[3]))];
-    const [footTop, footBottom] = [Math.min(page.height, ...foot.map((box) => box[1])), Math.max(frame.bottom, ...foot.map((box) => box[3]))];
+    const footTop = Math.min(page.height, ...foot.map((box) => box[1]));
+    // The texts end above the footer, though those of a page without one may go lower.
+    const end = page.blocks.every((block) => block.box[3] < footTop) ? Math.min(frame.bottom, footTop - 2) : frame.bottom;
+    const footBottom = Math.max(end, ...foot.map((box) => box[3]));
     const name = `Page_${index}`;
     return {
       layout: xml("style:page-layout", { "style:name": name }, xml("style:page-layout-properties", {
         "fo:page-width": pt(page.width), "fo:page-height": pt(page.height), "style:print-orientation": page.width > page.height ? "landscape" : "portrait", "fo:background-color": page.background || undefined,
         "fo:margin-left": pt(frame.left), "fo:margin-right": pt(page.width - frame.right), "fo:margin-top": pt(headTop), "fo:margin-bottom": pt(page.height - (foot.length ? footBottom : frame.bottom)),
       }) + (head.length ? xml("style:header-style", {}, xml("style:header-footer-properties", { "fo:min-height": pt(frame.top - headTop), "fo:margin-bottom": pt(Math.max(0, frame.top - headBottom - 2)) })) : "")
-        + (foot.length ? xml("style:footer-style", {}, xml("style:header-footer-properties", { "fo:min-height": pt(footBottom - frame.bottom), "fo:margin-top": pt(Math.max(0, footTop - frame.bottom - 2)) })) : "")),
+        + (foot.length ? xml("style:footer-style", {}, xml("style:header-footer-properties", { "fo:min-height": pt(footBottom - end), "fo:margin-top": pt(Math.max(0, footTop - end - 2)) })) : "")),
       master: xml("style:master-page", { "style:name": name, "style:page-layout-name": name }, (head.length ? xml("style:header", {}, edge(page.header, headTop)) : "") + (foot.length ? xml("style:footer", {}, edge(page.footer, footTop)) : "")),
     };
   }

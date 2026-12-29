@@ -791,6 +791,14 @@ test("a title at the top of the texts of some pages is no header", () => {
   expect(readDocument(openPdf(drawnPages(...pages))).pages.map((page) => [page.header.length, paragraphsOf(page.blocks).some((paragraph) => plain(paragraph).includes("Summary"))])).toEqual(Array(3).fill([0, true]));
 });
 
+test("a footer keeps its place in OpenDocument when another page, without one, has texts that go lower", async () => {
+  const pages = ["", "Settings", "Results", "Notes"].map((title, index) => [...PROSE.match(/.{1,80}( |$)/g)!.map((line, row) => write(60, 700 - 14 * row, line)), title ? `${write(400, 36, title)} ${write(540, 36, String(index + 1))}` : write(60, 12, "Printed on recycled paper")]);
+  const styles = strFromU8(unzipSync((await convert("pdf-to-odt", "guide", drawnPages(...pages))).files[0]!.bytes)["styles.xml"]!);
+  const [, below, height] = /fo:margin-bottom="([\d.]+)pt"[^>]*>(?:(?!<\/style:page-layout>)[^])*<style:footer-style><style:header-footer-properties fo:min-height="([\d.]+)pt"/.exec(styles)!;
+  expect(Number(below)).toBeCloseTo(33.8, 0);
+  expect(Number(height)).toBeGreaterThan(10);
+});
+
 const AT = [60, 200, 222, 252];
 test.each<[what: string, drawn: string[], expected: RegExp[]]>([
   ["white titles keep the dark color that makes them readable", [
@@ -813,13 +821,14 @@ test("in Excel, titles stand above their columns, numbers are numbers and white 
   const drawn = [
     ...HEADS.map(([title, x], index) => `0.1 0.2 0.4 rg ${x - 2} 698 ${(HEADS[index + 1]?.[1] ?? 402) - x} 14 re f 1 g BT /F 9 Tf ${x} 702 Td (${title}) Tj ET`),
     ...["Bearing", "Filter", "Freight"].flatMap((name, row) => [`A-${row}`, name, String(row + 2), `${row + 4}1.50`].map((text, index) => write(HEADS[index]![1], 684 - 16 * row, text))),
-    "0.4 0 0 rg 60 500 300 60 re f", "1 g BT /F 14 Tf 80 525 Td (The next quarter) Tj ET",
+    "0.4 0 0 rg 60 500 300 60 re f", "1 g BT /F 14 Tf 80 525 Td (The next quarter) Tj ET", write(60, 460, "Delivery"), write(300, 460, "12.50"),
   ];
   const book = new ExcelJS.Workbook();
   await book.xlsx.load((await convert("pdf-to-excel", "goods", drawnPages(drawn))).files[0]!.bytes as never);
   const sheet = book.worksheets[0]!, rows: unknown[] = [];
   sheet.eachRow((row) => rows.push((row.values as unknown[]).slice(1)));
   expect(rows.slice(0, 2)).toEqual([HEADS.map(([title]) => title), ["A-0", "Bearing", 2, 41.5]]);
+  expect(rows.at(-1)).toEqual(["Delivery", 12.5]);
   sheet.eachRow((row) => row.eachCell((cell) => expect([cell.font.color?.argb, cell.fill?.type === "pattern"]).not.toEqual(["FFFFFFFF", false])));
 });
 

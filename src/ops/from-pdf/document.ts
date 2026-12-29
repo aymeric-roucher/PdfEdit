@@ -242,7 +242,9 @@ const growth = (blocks: Block[], limit: number): number => blocks.reduce((sum, b
 function tightnessOf({ blocks }: PageLayout, { top, bottom, right }: Frame): number {
   const more = growth(blocks, right), room = bottom - top - 14, // a line that breaks elsewhere than expected must fit too
     needed = Math.max(...blocks.map((block) => block.box[3])) - top + more;
-  if (!more || needed <= room) return 1;
+  // The tables in a box each take a hair more than on the page.
+  const isNested = blocks.some((block) => block.kind === "table" && block.frame && block.cells[0]!.blocks.filter((own) => own.kind === "table").length > 1);
+  if ((!more && !isNested) || needed <= room) return 1;
   const fixed = blocks.reduce((sum, block) => ((block.kind === "table" && !block.frame) || block.kind === "picture" ? sum + block.box[3] - block.box[1] : sum), 0);
   return Math.max(0.85, (room - fixed) / (needed - fixed));
 }
