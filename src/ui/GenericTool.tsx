@@ -11,7 +11,7 @@ import { canPreview, LivePreview } from "./LivePreview";
 import { accepts, arePictures, shorten } from "./files";
 import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
-import { go, mayGoOn, startAgain, useResult, useShown } from "./router";
+import { go, mayGoOn, startAgain, useAsker, useResult, useShown } from "./router";
 import { useFiles } from "./useFiles";
 import { Working } from "./Working";
 
@@ -39,7 +39,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   }
   useEffect(() => () => running.current?.abort(), [tool, here]);
 
-  const max = maxFiles(tool);
+  const max = maxFiles(tool), asker = useAsker();
   const isAboutFile = files.some(({ name }) => problem.includes(name)) || /^(This|These) (PDF|file)/.test(problem); // the others are about what was written or chosen
   useEffect(() => { if (problem && !isAboutFile) document.querySelector(".fields")?.scrollIntoView({ block: "nearest" }); }, [problem]);
   const scan = / is a scan: /.test(problem) ? files.find(({ name }) => problem.startsWith(name)) : undefined;
@@ -81,6 +81,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
     <div className={`work ${fields?.length ? "" : "plain"}`}>
       {max > 0 && (
         <div className="stage">
+          {asker && <p className="note">Once the text is recognized, one press takes the result back to {asker.name}.</p>}
           <FileList files={files} sortable preview={canPreview(tool, files) ? <LivePreview tool={tool} file={files[0]!} options={options} /> : undefined} onOrder={setFiles} onRemove={remove} onUnlock={unlock} />
           {files.length < max && <DropZone compact accept={tool.accept} multiple={max > 1} room={max - files.length} onFiles={add} onLeftOut={setLeftOut} />}
           {said}

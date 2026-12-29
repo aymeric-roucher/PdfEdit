@@ -1,12 +1,13 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import { entryOf } from "../catalog";
 import { toolById } from "../tools";
-import type { GivenFile, Result } from "../types";
+import type { GivenFile, Result, Tool } from "../types";
 
 /** A page that is open, or was, and waits behind until the person comes back to it. Its files are only in memory. */
 export interface Page {
   id: number;
   path: string;
+  from: string; // the path of the page it was opened from, or nothing
   shown: boolean;
   result?: Result; // the one to show instead of the settings
   carried: GivenFile[]; // brought from the page before, and not taken yet
@@ -26,7 +27,7 @@ let at = 0, made = FIRST;
 let pages: Page[] = []; // the one that is shown comes first, then the last ones that were
 
 const pathNow = (): string => location.pathname.replace(/(.)\/$/, "$1");
-const newPage = (path: string, carried: GivenFile[] = []): Page => ({ id: ++made, path, shown: false, carried, isKept: carried.length > 0, files: carried });
+const newPage = (path: string, from: string, carried: GivenFile[] = []): Page => ({ id: ++made, path, from, shown: false, carried, isKept: carried.length > 0, files: carried });
 
 /** Forget what is too old, or too heavy with the rest. The last page is always there to come back to. */
 function forget(): void {
@@ -48,8 +49,8 @@ function forget(): void {
 function arrive(): void {
   at = (history.state as { step?: number } | null)?.step ?? 0;
   let step = steps.get(at);
-  if (!step || step.path !== pathNow()) steps.set(at, step = { page: pages.length ? newPage("").id : FIRST, path: pathNow() }); // the site was loaded again since
-  const page = pages.find(({ id }) => id === step.page) ?? { ...newPage(step.path), id: step.page };
+  if (!step || step.path !== pathNow()) steps.set(at, step = { page: pages.length ? newPage("", "").id : FIRST, path: pathNow() }); // the site was loaded again since
+  const page = pages.find(({ id }) => id === step.page) ?? { ...newPage(step.path, ""), id: step.page };
   pages = [{ ...page, path: step.path, result: step.result, shown: true }, ...pages.filter((other) => other !== page).map((other) => ({ ...other, shown: false }))];
   forget();
   for (const listener of listeners) listener();
@@ -96,7 +97,7 @@ export function go(address: string, files: GivenFile[] = []): void {
   if (hash) requestAnimationFrame(() => document.querySelector(`main:not([hidden]) ${hash}`)?.scrollIntoView());
 }
 function open(path: string, files: GivenFile[], address = path): void {
-  const page = newPage(path, files);
+  const page = newPage(path, pathNow(), files);
   pages = [pages[0]!, page, ...pages.slice(1)];
   push({ page: page.id, path }, address);
 }
@@ -112,8 +113,14 @@ export function startAgain(): void {
 export const whatIsAhead = (): string | undefined => pages.find(({ id }) => id === steps.get(at + 1)?.page)?.about?.();
 
 /** The page that a component is in. */
-export const PageContext = createContext<Page>(newPage("/"));
+export const PageContext = createContext<Page>(newPage("/", ""));
 export const useShown = (): boolean => useContext(PageContext).shown;
+
+/** The conversion that sent its scan here to have its text recognized, and waits for the result. */
+export function useAsker(): Tool | undefined {
+  const { path, from } = useContext(PageContext), tool = toolById.get(from.slice(1));
+  return path === "/ocr-pdf" && tool?.group === "Convert from PDF" ? tool : undefined;
+}
 
 /** Whether a file of this page had a password, which what is made of it does not have. */
 export const useHadPassword = (): boolean => useContext(PageContext).files.some(({ hadPassword }) => hadPassword);
@@ -163,7 +170,7 @@ export function useOwnStep(close: () => void): void {
     const [now] = pages;
     if (now!.id !== id || now!.isKept) return;
     if (!mayGoOn()) return close();
-    steps.get(at)!.page = newPage("").id;
+    steps.get(at)!.page = newPage("", "").id;
     now!.isKept = true;
     goOn();
     const place = at;
@@ -202,7 +209,7 @@ function present(): Page[] {
 /** The page as it is written in advance, before the browser has any history. */
 const written = new Map<string, Page[]>();
 function inAdvance(path: string): Page[] {
-  if (!written.has(path)) written.set(path, [{ ...newPage(path), id: FIRST, shown: true }]);
+  if (!written.has(path)) written.set(path, [{ ...newPage(path, ""), id: FIRST, shown: true }]);
   return written.get(path)!;
 }
 

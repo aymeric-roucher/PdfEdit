@@ -1,10 +1,10 @@
-import { Check, Download, RotateCcw, Share2, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowRight, Check, Download, RotateCcw, Share2, TriangleAlert, Undo2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { TOOLS } from "../tools";
 import type { OutputFile, Result } from "../types";
 import { extension, formatSize, nameOfAll, save, zip } from "./files";
 import { inSentences, say, useSaid } from "./live";
-import { go, useHadPassword } from "./router";
+import { go, useAsker, useHadPassword } from "./router";
 import { PdfImage } from "./Thumbnail";
 
 // At most six are shown: two or three in a row leave none alone.
@@ -32,7 +32,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
   const { files, warnings, details, report } = result, hadPassword = useHadPassword() && files.length > 0 && !/^\/(un)?(lock|protect)-pdf/.test(location.pathname);
   const notes = [...(result.notes ?? []), ...(hadPassword ? ["The new file has no password. Use Protect PDF to give it one again."] : [])];
   const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
-  const pdfs = files.filter((file) => extension(file.name) === ".pdf");
+  const asker = useAsker(), pdfs = files.filter((file) => extension(file.name) === ".pdf"), further = pdfs.map((file) => ({ ...file, hadPassword }));
   const shareable = useMemo(() => files.map((file) => new File([file.bytes as BlobPart], file.name, { type: file.type })), [files]);
   const canShare = files.length > 0 && Boolean(navigator.canShare?.({ files: shareable }));
   const size = `${formatSize(total)}${before > 0 && total < before ? `, ${Math.round(100 - (100 * total) / before)}% smaller` : ""}`;
@@ -65,6 +65,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
             ? <p className="error">{TOO_LARGE}</p>
             : <p className="sent">{packing ? "Preparing" : "Sent to your downloads as"} <b>{name}</b> <span className="muted">({size})</span></p>}
           {waited && !packing && !failed && <small className="muted">Not there? Press Download again.</small>}
+          {asker && <div className="row center"><button type="button" className="button primary large" onClick={() => go(`/${asker.id}`, further)}>Go on with {asker.name} <ArrowRight aria-hidden /></button></div>}
           <div className="row center">
             <button type="button" className="button large" onClick={() => void download()}><Download aria-hidden /> {packing ? "Preparing the ZIP" : "Download again"}</button>
             {canShare && <button type="button" className="button large" onClick={() => navigator.share({ files: shareable }).catch((error: Error) => { if (error.name !== "AbortError") throw error; })}><Share2 aria-hidden /> Share</button>}
@@ -92,7 +93,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
       </div>
       {pdfs.length > 0 && (
         <nav className="next" aria-label="Continue with this file"><h3>Continue with {pdfs.length > 1 ? "these files" : "this file"}</h3>
-          <div className="choices-next">{NEXT.toSorted((a, b) => (location.pathname === "/ocr-pdf" ? Number(b === "pdf-to-word") - Number(a === "pdf-to-word") : 0)).map((id) => TOOLS.find((tool) => tool.id === id)!).filter((tool) => location.pathname !== `/${tool.id}`).slice(0, 6).map((tool) => <button key={tool.id} type="button" className="button" onClick={() => go(`/${tool.id}`, pdfs.map((file) => ({ ...file, hadPassword })))}>{tool.name}</button>)}</div>
+          <div className="choices-next">{NEXT.toSorted((a, b) => (location.pathname === "/ocr-pdf" ? Number(b === "pdf-to-word") - Number(a === "pdf-to-word") : 0)).map((id) => TOOLS.find((tool) => tool.id === id)!).filter((tool) => tool !== asker && location.pathname !== `/${tool.id}`).slice(0, 6).map((tool) => <button key={tool.id} type="button" className="button" onClick={() => go(`/${tool.id}`, further)}>{tool.name}</button>)}</div>
         </nav>
       )}
     </section>
