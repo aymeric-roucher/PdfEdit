@@ -1,6 +1,6 @@
 import { ALIGN, borderProperties, fontProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { documentOp, escapeXml } from "./shared";
-import { sheetsOf, type SheetCell } from "./sheets";
+import { isLong, sheetsOf, type SheetCell } from "./sheets";
 
 const paragraphs = (text: string): string => text.split("\n").map((line) => xml("text:p", {}, escapeXml(line))).join("");
 const literal = (text: string): string => (text ? xml("number:text", {}, escapeXml(text)) : "");
@@ -27,7 +27,7 @@ export const ods = documentOp({ extension: "ods", type: "application/vnd.oasis.o
         if (!cell) return "<table:table-cell/>";
         const { value, date } = cell;
         const style = file.style("table-cell",
-          xml("style:table-cell-properties", { ...borderProperties(cell.borders), "fo:background-color": cell.fill, "style:vertical-align": "middle", "fo:wrap-option": cell.text.length > 30 || cell.text.includes("\n") ? "wrap" : undefined }) +
+          xml("style:table-cell-properties", { ...borderProperties(cell.borders), "fo:background-color": cell.fill, "style:vertical-align": "middle", "fo:wrap-option": isLong(cell) ? "wrap" : undefined }) +
           xml("style:paragraph-properties", { "fo:text-align": ALIGN[cell.align === "justify" ? "left" : cell.align] }) + xml("style:text-properties", fontProperties(cell, cell.size)),
           { "style:data-style-name": dataStyle(file, cell) });
         return xml("table:table-cell", {

@@ -1,6 +1,6 @@
 import { paragraphsOf, plain, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
 import type { InputFile, Options } from "../../types";
-import { cellText, flowOf, isRtl, sameTable } from "./shared";
+import { cellText, flowOf, isRtl, linesIn, sameTable } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
 
 export interface SheetCell {
@@ -27,6 +27,9 @@ export interface Sheet {
   rows: { height: number; cells: SheetCell[] }[];
   rtl: boolean; // whether its first column is on the right
 }
+
+/** Whether a text may take several lines in its cell. */
+export const isLong = ({ text, value, date }: SheetCell): boolean => text.includes("\n") || (!value && !date && text.length > 30);
 
 /** The pages, together when the last table of one has the same columns as the first table of the next, as in a bank statement. */
 function goingOn(pages: PageLayout[]): PageLayout[][] {
@@ -84,12 +87,17 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
     add(blocks);
     // Long texts take the width of the tables, and as many lines as they need.
     if (!widths.length) widths.push(480);
-    const wide = widths.reduce((sum, width) => sum + width, 0);
+    for (const cell of rows.flatMap((row) => row.cells)) if (widths[cell.column] === undefined) widths[cell.column] = Math.min(240, 0.6 * cell.size * cell.text.length);
     for (const row of rows) {
-      const [cell] = row.cells;
-      if (row.cells.length !== 1 || cell!.columnSpan > 1 || cell!.text.length * cell!.size * 0.5 < widths[0]!) continue;
-      cell!.columnSpan = widths.length;
-      row.height = Math.ceil((cell!.text.length * cell!.size * 0.47) / wide) * cell!.size * 1.3;
+      const [first] = row.cells;
+      const isAlone = row.cells.length === 1 && first!.columnSpan === 1 && first!.text.length * first!.size * 0.5 >= widths[0]!;
+      if (isAlone) [first!.columnSpan, row.height] = [widths.length, 1.3 * first!.size];
+      for (const cell of row.cells) {
+        if (!isLong(cell) || cell.rowSpan > 1 || cell.angle) continue;
+        const room = widths.slice(cell.column, cell.column + cell.columnSpan).reduce((sum, width) => sum + width, 0), lines = linesIn([cell], 0.94 * room);
+        // The rows of the PDF hold their texts, as long as these are not cut in more lines.
+        if (isAlone || lines > cell.text.split("\n").length) row.height = Math.max(row.height, lines * 1.3 * cell.size);
+      }
     }
     while (rows.length && !rows.at(-1)!.cells.length) rows.pop();
     return { name, widths, rows, rtl: isRtl(blocks) };

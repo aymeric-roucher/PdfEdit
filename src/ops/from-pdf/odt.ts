@@ -1,12 +1,12 @@
 import { height, width, type Block, type Box, type Cell, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { drawnOn, alignOf, Lists, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Part, type Place } from "./document";
+import { drawnOn, alignOf, edgesOf, labelOf, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Part, type Place } from "./document";
 import { ALIGN, borderProperties, fontProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { documentOp, escapeXml, localeOf, withPageNumber } from "./shared";
 
 interface More {
   before?: string; // written at the start of the first paragraph
   cut?: "page" | "column";
-  master?: string; // the kind of page that starts here
+  master?: { name: string; start: number | undefined }; // the kind of page that starts here, and its number when it is not the next one
   page?: PageLayout; // whose numbers are written by the program
 }
 
@@ -28,14 +28,14 @@ class Writer {
   }
 
   private style(properties: Record<string, string | undefined>, { cut, master }: More, parent = "Standard", tabs = ""): string {
-    return this.file.style("paragraph", xml("style:paragraph-properties", { "fo:margin-bottom": "0pt", "fo:break-before": cut, ...properties }, tabs), { "style:parent-style-name": parent, "style:master-page-name": master });
+    return this.file.style("paragraph", xml("style:paragraph-properties", { "fo:margin-bottom": "0pt", "fo:break-before": cut, "style:page-number": master?.start === undefined ? undefined : String(master.start), ...properties }, tabs), { "style:parent-style-name": parent, "style:master-page-name": master?.name });
   }
 
   private paragraph(paragraph: Paragraph, place: Place, more: More): string | Item {
     const { tabs, level, list } = paragraph;
     const { before, left, right, first, line, exact } = settle(paragraph, place);
     const { page } = more;
-    const numbered = (text: string): string => withPageNumber(text, page!.number, this.layout.pages.length).map((part) => ("text" in part ? escapeXml(part.text) : `<text:page-${part.field === "page" ? "number" : "count"}/>`)).join("");
+    const numbered = (text: string): string => withPageNumber(text, labelOf(this.layout.pages, page!), this.layout.pages.length).map((part) => ("text" in part ? escapeXml(part.text) : `<text:page-${part.field === "page" ? "number" : "count"}/>`)).join("");
     const content = (more.before ?? "") + this.file.runs(paragraph, 1, page && numbered);
     const stops = tabs.length ? xml("style:tab-stops", {}, tabs.map((tab) => xml("style:tab-stop", { "style:position": pt(tabPlace(paragraph, tab.at, place) - (paragraph.rtl ? right : left)), "style:type": tab.align === "right" ? "right" : undefined })).join("")) : "";
     const style = this.style({
@@ -138,10 +138,10 @@ class Writer {
   }
 
   private table(table: Table, place: Place): string {
-    const { columns, rows, cells, box } = table;
+    const { rows, cells } = table, edges = edgesOf(table, place);
     const offsets = (space: (cell: Cell, block: Block) => number): number => Math.max(0, Math.min(5.4, ...cells.flatMap((cell) => cell.blocks.map((block) => space(cell, block)))));
     const padding: [number, number] = [offsets((cell, block) => block.box[0] - cell.box[0]), offsets((cell, block) => cell.box[2] - block.box[2] - 0.5)];
-    return this.grid(columns, box[0] - place.left, rows.slice(1).map((edge, row) => edge - rows[row]!), cells.map((cell) => {
+    return this.grid(edges, edges[0]! - place.left, rows.slice(1).map((edge, row) => edge - rows[row]!), cells.map((cell) => {
       const [top, bottom] = [Math.min(...cell.blocks.map((block) => block.box[1])) - cell.box[1], cell.box[3] - Math.max(...cell.blocks.map((block) => block.box[3]))];
       const centered = Math.abs(top - bottom) < 4;
       return { ...cell, centered, padding, content: this.cell(cell.blocks, [cell.box[0] + padding[0], cell.box[1], cell.box[2] - padding[1], cell.box[3]], centered) };
@@ -178,7 +178,7 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
   const layout = withoutEdges(read), writer = new Writer(layout);
   const { file, body, titles } = writer;
   const kinds: { layout: string; master: string }[] = [];
-  const written: string[] = [];
+  const written: string[] = [], startOf = numbering(layout.pages);
   let last: { kind: string; key: string; name: string } | undefined;
   let open: { style: string; content: string } | undefined; // the texts in columns
   const close = () => {
@@ -194,10 +194,10 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
     if (starts || last?.key !== key || !first) close();
     let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.image(picture, behind ? "behind" : "over")).join("") : "";
     if (anchors && !groups.some((group) => group.blocks.length)) groups[0]!.blocks.push({ kind: "separator", box: [frame.left, frame.top, frame.left, frame.top], border: { color: "#ffffff", width: 0 } });
-    let master = starts ? name : undefined;
+    let master = starts ? { name, start: startOf(page) } : undefined;
     if (columns && master) {
       // The section cannot say which kind of page it needs.
-      written.push(xml("text:p", { "text:style-name": file.style("paragraph", xml("style:paragraph-properties", { "fo:line-height": "1pt" }), { "style:parent-style-name": "Standard", "style:master-page-name": master }) }, anchors));
+      written.push(xml("text:p", { "text:style-name": file.style("paragraph", xml("style:paragraph-properties", { "fo:line-height": "1pt", "style:page-number": master.start === undefined ? undefined : String(master.start) }), { "style:parent-style-name": "Standard", "style:master-page-name": master.name }) }, anchors));
       [anchors, master] = ["", undefined];
     }
     for (const { blocks, place, break: cut } of groups) {

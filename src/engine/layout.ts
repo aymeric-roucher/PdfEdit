@@ -210,6 +210,24 @@ interface RawPage {
 
 const textIn = (glyphs: Glyph[]): string => glyphs.map((glyph) => glyph.text).join("");
 
+/** Whether two texts at one place are the same. A long one may have one sign more at its end, like a hyphen. */
+const isTwice = (one: string, other: string): boolean => one === other || (Math.min(one.length, other.length) > 20 && Math.abs(one.length - other.length) < 3 && one.slice(0, -2) === other.slice(0, one.length - 2));
+
+/** Two parts of a line around a space that is stretched after the end of a sentence, when the line before or after it goes on where they meet. */
+function joinSentences(pieces: Piece[]): Piece[] {
+  const joined = pieces.slice();
+  for (const first of pieces) {
+    const [left, , right] = first.box, { size, baseline } = first;
+    if (!/\S \S.*[.!?:]\s*$/.test(textOf(first))) continue;
+    const next = joined.find(({ box, baseline: own, glyphs }) => near(own, baseline, 0.1 * size) && box[0] > right && box[0] - right < 1.8 * size && /\p{Lu}/u.test(glyphs[0]!.text));
+    const crosses = next && pieces.some(({ box, baseline: own }) => own !== baseline && near(own, baseline, 1.6 * size) && near(box[0], left, 1) && near(box[2], next.box[2], 1));
+    if (!crosses || pieces.some((other) => other !== next && near(other.box[0], next.box[0], 0.5) && near(other.baseline, baseline, 4 * size))) continue;
+    joined.splice(joined.indexOf(next), 1);
+    joined[joined.indexOf(first)] = joinRow([first, next], " ");
+  }
+  return joined.length < pieces.length ? joinSentences(joined) : joined;
+}
+
 /** The letters of a page, line by line. `beyond` gives the characters that MuPDF cuts in half, like emoji, by their place. */
 function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, string>): RawPage & { used: Set<Rule> } {
   const links = page.getLinks().filter((link) => link.isExternal()).map((link) => ({ box: link.getBounds() as Box, uri: safeAddress(link.getURI()) })).filter(({ uri }) => uri);
@@ -266,6 +284,8 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
         first!.text = "•";
         if (second.text.trim()) glyphs.splice(glyphs.indexOf(second), 0, { text: " ", left: first!.right, right: second.left, style: first!.style, drop: 0 });
       }
+      // Word writes the hollow bullets of its lists with the letter "o" of another font.
+      if (first!.text === "o" && second && !second.text.trim() && visible[1] && visible[1].style.font !== first!.style.font) first!.text = "◦";
       const main = visible.reduce((best, glyph) => (glyph.style.size > best.style.size ? glyph : best));
       const size = main.style.size;
       if (angle) {
@@ -290,7 +310,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       }
       // A text drawn twice at one place, for its outline or its shadow, is one text: the last one, on top.
       const text = textIn(glyphs);
-      const double = drafts.findIndex((draft) => near(draft.baseline, baseline, 0.15 * size) && near(draft.size, size, 0.1 * size) && near(draft.glyphs[0]!.left, glyphs[0]!.left, 0.15 * size) && textIn(draft.glyphs) === text);
+      const double = drafts.findIndex((draft) => near(draft.baseline, baseline, 0.15 * size) && near(draft.size, size, 0.1 * size) && near(draft.glyphs[0]!.left, glyphs[0]!.left, 0.15 * size) && isTwice(textIn(draft.glyphs), text));
       if (double >= 0) drafts.splice(double, 1);
       // MuPDF ends a line where a Chinese or Japanese sign takes less than its usual width.
       const last = drafts.at(-1), seam = last && glyphs[0]!.left - last.glyphs.at(-1)!.right;
@@ -322,7 +342,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
     });
     pieces.push(...cut(spaced, baseline, size, (gap, _, right) => gap > (bare.has(right) ? 0.6 : 1.3) * size));
   }
-  return { pieces, turned, letters, used };
+  return { pieces: joinSentences(pieces), turned, letters, used };
 }
 
 /** Cut a line wherever the gap between two letters asks for it. */
@@ -552,10 +572,13 @@ function flow(items: Item[], area: Box, context: FlowContext): Block[] {
       const place: Box = [index ? gutters[index - 1]![1] : Math.min(area[0], box[0]), box[1], index < gutters.length ? gutters[index]![0] : Math.max(area[2], box[2]), box[3]];
       return { box: [Math.min(...own.map((item) => item.box[0])), box[1], Math.max(...own.map((item) => item.box[2])), box[3]] as Box, blocks: flow(own, place, below) };
     });
+    // A long line may go over the next column, but the column does not.
+    const ends = columns.map((column, index) => Math.min(column.box[2], (columns[index + 1]?.box[0] ?? Infinity) - 6));
     const flowing = columns.every((column) => {
-      const long = column.blocks.filter((block) => block.kind === "paragraph" && block.wraps);
-      return long.length > 0 && height(column.box) > 90;
-    }) && spread(columns.map((column) => width(column.box))) < 0.25 * width(area);
+      const texts = column.blocks.filter((block) => block.kind === "paragraph"), lines = texts.flatMap((text) => text.lines.map((line) => plain(line)));
+      return (texts.some((text) => text.wraps) || isMostly(lines.filter((line) => INDEXED.test(line)).length, lines.length)) && height(column.box) > 90;
+    }) && spread(columns.map((column, index) => ends[index]! - column.box[0])) < 0.25 * width(area);
+    if (flowing) for (const [index, column] of columns.entries()) column.box[2] = ends[index]!;
     blocks.push({ kind: "columns", box, columns, flowing });
   }
   flush();
@@ -1071,16 +1094,19 @@ function stack(items: Item[], area: Box, context: Context): Block[] {
   return [...paragraphs, ...blocks].toSorted((a, b) => a.box[1] - b.box[1]);
 }
 
+/** Whether so many lines that end with pages make an index. */
+const isMostly = (ends: number, lines: number): boolean => ends > 2 && ends > 0.25 * lines;
+
 function paragraphsIn(lines: Piece[], blocks: Block[], area: Box, context: Context): Paragraph[] {
   const groups: Piece[][] = [];
-  const ends = new Set(lines.filter((line) => INDEXED.test(textOf(line)))), isIndex = ends.size > 2 && ends.size > 0.25 * lines.length;
+  const ends = new Set(lines.filter((line) => INDEXED.test(textOf(line)))), isIndex = isMostly(ends.size, lines.length);
   for (const [index, line] of lines.entries()) {
     const group = groups.at(-1);
     const apart = group && blocks.some((block) => block.box[1] > group.at(-1)!.baseline - 1 && block.box[1] < line.baseline);
     if (group && !apart && !(isIndex && ends.has(group.at(-1)!)) && continues(group, line, lines[index + 1])) group.push(line);
     else groups.push([line]);
   }
-  const paragraphs = groups.flatMap((group) => split(group, area, context)).map(([group, wraps]) => build(group, wraps, lines, area, context));
+  const paragraphs = groups.flatMap((group) => split(group, area, context)).map(([group, wraps]) => build(group, wraps, lines, area, context, isIndex));
   const listed = paragraphs.filter((paragraph) => paragraph.list);
   const lefts = listed.map((paragraph) => paragraph.box[0]).toSorted((a, b) => a - b).filter((left, index, all) => !index || left - all[index - 1]! > 6);
   for (const paragraph of listed) paragraph.list!.level = lefts.findLastIndex((left) => paragraph.box[0] > left - 6);
@@ -1201,8 +1227,8 @@ function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): A
   return votes.reduce((best, vote) => (vote[1] > best[1] ? vote : best))[0];
 }
 
-function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, context: Context): Paragraph {
-  const align = alignment(group, wraps, lines, area);
+function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, context: Context, isIndex: boolean): Paragraph {
+  const align = isIndex && group.length > 1 ? "left" : alignment(group, wraps, lines, area);
   const marker = markerOf(group[0]!);
   const first = marker ? { ...group[0]!, glyphs: group[0]!.glyphs.slice(marker.length), tabs: group[0]!.tabs.slice(/\t/.test(textOf(group[0]!).slice(0, marker.length + 1)) ? 1 : 0) } : group[0]!;
   const glyphs: Glyph[] = [];

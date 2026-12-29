@@ -1,7 +1,7 @@
 /** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
 import { height, paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { mupdf } from "../../engine/pdf";
-import { goesOn, joinParagraphs, joinTables, sameTable } from "./shared";
+import { goesOn, joinParagraphs, joinTables, linesIn, sameTable } from "./shared";
 import type { InputFile } from "../../types";
 
 const TALL = /[\u0590-\u109f]/; // the letters from Hebrew to Burmese, with signs above and below them
@@ -32,7 +32,7 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
   const [start, end] = rtl ? [place.right - box[2], box[0] - place.left - 0.5 * size] : [box[0] - place.left, place.right - paragraph.right];
   const away = align === (rtl ? "left" : "right");
   // Lines that end where they were cut may use the margin on their free side, instead of becoming two.
-  const over = (space: number): number => (!wraps ? -Math.max(0, Math.min(place.spare, 0.12 * width(box) + 4 - space)) : 0);
+  const over = (space: number): number => (!wraps ? -Math.max(0, Math.min(Math.max(place.spare, 4 - space), 0.12 * width(box) + 4 - space)) : 0);
   const spaces = [away ? over(start) : align === "center" && !wraps ? 0 : notable(start - Math.min(0, indent)), wraps ? notable(end) : away ? notable(end) : align === "center" ? 0 : over(end)] as const;
   return {
     before, left: spaces[rtl ? 1 : 0], right: spaces[rtl ? 0 : 1],
@@ -45,6 +45,17 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
 
 /** The side of a text, where "left" is the one where its lines start. */
 export const alignOf = ({ align, rtl }: Paragraph): Align => (!rtl || align === "center" || align === "justify" ? align : align === "left" ? "right" : "left");
+/** The edges of the columns of a table. Words of Hebrew, Arabic or Thai are wider in another font, so their columns grow when the page has room. */
+export function edgesOf({ columns, cells, box }: Table, place: Place): number[] {
+  const own = columns.slice(1).map((edge, index) => edge - columns[index]!);
+  const more = own.map((wide, column) => Math.max(0, ...cells.filter((cell) => cell.column === column && cell.columnSpan === 1).flatMap((cell) => paragraphsOf(cell.blocks)).filter((paragraph) => !paragraph.wraps && TALL.test(plain(paragraph))).map((paragraph) => 1.15 * width(paragraph.box) + 3 - wide)));
+  const wanted = more.reduce((sum, one) => sum + one, 0), room = Math.max(0, place.right - place.left - width(box));
+  const given = wanted ? Math.min(1, room / wanted) : 0;
+  const edges = [Math.min(columns[0]!, Math.max(place.left, place.right - width(box) - given * wanted))];
+  for (const [column, wide] of own.entries()) edges.push(edges.at(-1)! + wide + given * more[column]!);
+  return edges;
+}
+
 /** Where a tab goes, from the side where the lines start. */
 export const tabPlace = ({ rtl }: Paragraph, at: number, place: Place): number => (rtl ? place.right - at : at - place.left);
 
@@ -124,6 +135,17 @@ export function labelOf(pages: PageLayout[], page: PageLayout): number {
   return page.number;
 }
 
+/** Counts the pages as the program that opens the document does, and says when the number written on one is not the next. */
+export function numbering(pages: PageLayout[]): (page: PageLayout) => number | undefined {
+  let ahead = 0;
+  return (page) => {
+    const label = labelOf(pages, page);
+    if (!page.header.length && !page.footer.length || label - page.number === ahead) return undefined;
+    ahead = label - page.number;
+    return label;
+  };
+}
+
 /** What the header and the footer say, whatever the page number. */
 function sidesKey(pages: PageLayout[], page: PageLayout): string {
   const label = labelOf(pages, page);
@@ -188,21 +210,12 @@ function frameOf(pages: PageLayout[]): Frame {
 
 /** The fonts that most computers have, or replace by one as wide. */
 const USUAL = /^(arial|helvetica|times|courier|georgia|verdana|calibri|cambria|carlito|caladea|tahoma|trebuchet|liberation|segoe)/i;
-const [REGULAR, BOLD] = [new mupdf.Font("Helvetica"), new mupdf.Font("Helvetica-Bold")];
 
 /** How many lines a paragraph takes when its font is replaced by the usual one. */
 function linesOf({ runs, lines, box, right, wraps }: Paragraph, limit: number): number {
   if (runs.every(({ style }) => USUAL.test(style.font) || style.mono)) return lines.length;
   const room = (wraps ? Math.min(right, limit) : Math.max(right, limit)) - box[0];
-  let [count, across] = [1, 0];
-  for (const { text, style } of runs) for (const word of text.split(/(?<=[\s-])/)) {
-    const font = style.bold ? BOLD : REGULAR;
-    const wide = (letters: string): number => [...letters].reduce((sum, letter) => { const glyph = font.encodeCharacter(letter.codePointAt(0)!); return sum + (glyph ? font.advanceGlyph(glyph) : 0.56); }, 0) * style.size;
-    if (across + wide(word.trimEnd()) > room) { count++; across = 0; }
-    across += wide(word);
-    if (word.endsWith("\n")) { count++; across = 0; }
-  }
-  return Math.max(count, lines.length);
+  return Math.max(linesIn(runs.map(({ text, style }) => ({ text, size: style.size, bold: style.bold })), room), lines.length);
 }
 
 /** How much lower the end of some blocks goes when their fonts are replaced. */
@@ -257,7 +270,7 @@ export function partsOf(pages: PageLayout[], file: InputFile, notes: string[]): 
       const edges = columns?.columns.flatMap(({ box }) => [Math.round(box[0] / 6), Math.round(box[2] / 6)]) ?? [];
       const part: Part = {
         page, frame, columns, sides, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges, sides].join(" "),
-        groups: columns ? columns.columns.map(({ blocks, box }, at) => ({ blocks: [...blocks], place: { left: box[0], right: box[2], y, tight, spare: Math.max(0, (columns.columns[at + 1]?.box[0] ?? page.width) - box[2] - 6) } })) : [{ blocks, place: { left: frame.left, right: frame.right, y, tight, spare: Math.max(0, page.width - frame.right - 12) } }],
+        groups: columns ? columns.columns.map(({ blocks, box }, at) => ({ blocks: [...blocks], place: { left: box[0], right: box[2], y, tight, spare: Math.max(0, (columns.columns[at + 1]?.box[0] ?? page.width) - box[2] - 6) } })) : [{ blocks, place: { left: frame.left, right: frame.right, y, tight, spare: Math.max(0, page.width - frame.right - 4) } }],
       };
       const previous = parts.at(-1);
       const goes = part.first && previous?.key === part.key;

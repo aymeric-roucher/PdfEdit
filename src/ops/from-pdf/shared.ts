@@ -1,5 +1,5 @@
 import { cleaned, holds, joint, middle, paragraphsOf, plain, readDocument, tablesOf, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table, UNKNOWN } from "../../engine/layout";
-import { openPdf, rename } from "../../engine/pdf";
+import { mupdf, openPdf, rename } from "../../engine/pdf";
 import { UserError, type InputFile, type Op, type Options } from "../../types";
 
 interface Target {
@@ -27,6 +27,26 @@ export const documentOp = ({ extension, type, pictures = true, flowing = false, 
 
 const quoted = (texts: string[]): string => texts.map((text) => `“${text.replace(/\s+/g, " ").trim()}”`).join(", ");
 
+const [REGULAR, BOLD] = [new mupdf.Font("Helvetica"), new mupdf.Font("Helvetica-Bold")];
+
+/** How many lines a text takes in a usual font. */
+export function linesIn(runs: { text: string; size: number; bold: boolean }[], room: number): number {
+  let [count, across] = [1, 0];
+  for (const { text, size, bold } of runs) for (const word of text.split(/(?<=[\s-])/)) {
+    const font = bold ? BOLD : REGULAR;
+    const wide = (letters: string): number => [...letters].reduce((sum, letter) => { const glyph = font.encodeCharacter(letter.codePointAt(0)!); return sum + (glyph ? font.advanceGlyph(glyph) : letter >= "\u2e80" ? 1 : 0.56); }, 0) * size;
+    const own = wide(word.trimEnd());
+    if (across && across + own > room) { count++; across = 0; }
+    count += Math.max(0, Math.ceil(own / room) - 1); // a word that is cut, or Chinese and Japanese
+    across += own > room ? own % room : wide(word);
+    if (word.endsWith("\n")) { count++; across = 0; }
+  }
+  return count;
+}
+
+/** The long words with nearly as many signs as letters and no word among them, that a font without the names of its letters gives. */
+const garbled = (text: string): string[] => text.split(/\s+/).filter((word) => word.length >= 15 && !/\p{L}{4}/u.test(word) && new Set(word.match(/[^\p{L}\p{N}\p{M}\ufffd]/gu)).size >= 6 && word.match(/[^\p{L}\p{N}\p{M}]/gu)!.length > 0.4 * word.length);
+
 /** Says which texts of a PDF its result does not have. */
 export function sayMissing({ pages }: DocumentLayout, { name }: InputFile, notes: string[], { margins, words, turned = false }: { margins: boolean; words: boolean; turned?: boolean }): void {
   const edges = new Map<string, string>(); // each line once, whatever its page number
@@ -41,6 +61,10 @@ export function sayMissing({ pages }: DocumentLayout, { name }: InputFile, notes
   if (unknown.length) {
     const count = unknown.reduce((sum, own) => sum + own.count, 0);
     notes.push(`${name}: ${count === 1 ? "one letter" : `${count} letters`} on ${unknown.length === 1 ? `page ${unknown[0]!.page}` : `pages ${unknown.map(({ page }) => page).join(", ")}`} ${count === 1 ? "is not identified by the PDF, and shows" : "are not identified by the PDF, and show"} as “\ufffd”. Compare with the PDF.`);
+  }
+  for (const page of pages) {
+    const [wrong] = paragraphsOf([...page.header, ...page.blocks, ...page.footer]).flatMap((paragraph) => garbled(plain(paragraph)));
+    if (wrong) notes.push(`${name}: the PDF gives wrong letters for a text of page ${page.number}, like “${wrong.slice(0, 20)}…”, although it draws the right ones. Compare with the PDF.`);
   }
   for (const kind of ["columns", "rows"] as const) {
     const unsure = pages.filter((page) => tablesOf(page.blocks).some((table) => table.unsure === kind)).map((page) => page.number);

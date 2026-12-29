@@ -1,5 +1,5 @@
 import { height, width, type Block, type Border, type Box, type Cell, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Run, type Style } from "../../engine/layout";
-import { drawnOn, Lists, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
+import { drawnOn, edgesOf, labelOf, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
 import { documentOp, encode, localeOf, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
@@ -46,7 +46,7 @@ class Writer {
   }
 
   private run(paragraph: Paragraph, run: Run, page?: PageLayout): string {
-    const parts = page ? withPageNumber(run.text, page.number, this.layout.pages.length) : [{ text: run.text }];
+    const parts = page ? withPageNumber(run.text, labelOf(this.layout.pages, page), this.layout.pages.length) : [{ text: run.text }];
     const content = parts.map((part) => ("text" in part ? part.text.split(/([\n\t])/).map((piece) => (piece === "\n" ? "\\line " : piece === "\t" ? "\\tab " : escape(piece))).join("") : `{\\field{\\*\\fldinst ${part.field === "page" ? "PAGE" : "NUMPAGES"}}{\\fldrslt 1}}`)).join("");
     const written = `{${this.look(run.style, sizeOf(paragraph, run))} ${content}}`;
     return run.style.link ? `{\\field{\\*\\fldinst HYPERLINK "${escape(run.style.link.replaceAll('"', "%22"))}"}{\\fldrslt ${written}}}` : written;
@@ -99,7 +99,7 @@ class Writer {
       }
       const spacer = `${start(own)}\\sl${-twips(Math.max(1, before))}\\slmult0\\fs2 ${own.before ?? ""}\\par\n`;
       const depth = (more.depth ?? 0) + 1;
-      if (block.kind === "table") return spacer + this.table(block.columns, block.rows, block.cells, place.left, depth);
+      if (block.kind === "table") return spacer + this.table(edgesOf(block, place), block.rows, block.cells, place.left, depth);
       const edges = [Math.min(place.left, block.box[0]), ...block.columns.slice(1).map((column) => column.box[0]), Math.max(place.right, block.box[2])];
       const [, top, , bottom] = block.box;
       return spacer + this.table(edges, [top, bottom], block.columns.map((column, at) => ({ row: 0, column: at, rowSpan: 1, columnSpan: 1, box: [edges[at]!, top, edges[at + 1]!, bottom], blocks: column.blocks, borders: {} })), place.left, depth, true);
@@ -117,7 +117,7 @@ class Writer {
       const definitions = own.map(({ cell, continued, centered }) => {
         const { top, right, bottom, left: side } = cell.borders;
         return [cell.rowSpan > 1 ? (continued ? "\\clvmrg" : "\\clvmgf") : "", centered ? "\\clvertalc" : "\\clvertalt", this.border("\\clbrdrt", top), this.border("\\clbrdrl", side), this.border("\\clbrdrb", bottom), this.border("\\clbrdrr", right),
-          cell.fill ? `\\clcbpat${this.color(cell.fill)}` : "", `\\cellx${twips(cell.box[2] - left)}`].join("");
+          cell.fill ? `\\clcbpat${this.color(cell.fill)}` : "", `\\cellx${twips(columns[cell.column + cell.columnSpan]! - left)}`].join("");
       });
       const contents = own.map(({ cell, first, continued, centered }) => {
         const last = cell.blocks.at(-1);
@@ -128,7 +128,7 @@ class Writer {
         return (last.kind === "table" || last.kind === "columns" ? content + empty : content.slice(0, -"\\par\n".length)) + cellEnd;
       });
       const definition = `\\trowd\\trgaph${twips(padding)}\\trleft${twips(columns[0]! - left)}\\trrh${twips(edge - rows[row]! - 0.5)}\\trpaddl${twips(padding)}\\trpaddr${twips(padding)}\\trpaddfl3\\trpaddfr3${definitions.join("")}`;
-      return depth > 1 ? `${contents.join("")}{\\*\\nesttableprops${definition}\\nestrow}{\\nonesttables\\par}\n` : `${definition}\n${contents.join("")}\\row\n`;
+      return depth > 1 ? `${contents.join("")}{\\*\\nesttableprops${definition}\\nestrow}{\\nonesttables\\par}\n` : `${definition}\n${contents.join("")}${definition}\\row\n`;
     }).join("");
   }
 
@@ -152,16 +152,17 @@ export const rtf = documentOp({ extension: "rtf", type: "application/rtf", draws
   const layout = withoutEdges(read), writer = new Writer(layout);
   const { pages } = layout;
   const [hasHeader, hasFooter] = [pages.some((page) => page.header.length), pages.some((page) => page.footer.length)];
-  const written: string[] = [];
+  const written: string[] = [], startOf = numbering(pages);
   let last = "";
   for (const { page, frame, columns, key, first, groups } of partsOf(pages, file, notes)) {
     if (last !== key || !first) {
       const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];
       const edge = (name: string, blocks: Block[]): string => `{\\${name} ${blocks.length ? writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2, tight: 1, spare: 0 }, { page }) : "\\pard\\par"}}`;
+      const start = first ? startOf(page) : undefined;
       const footer = page.footer.length ? Math.max(...page.footer.map((block) => block.box[3])) + 2 : (page.height + frame.bottom) / 2;
       const widths = columns?.columns.map(({ box }, at, all) => `\\colno${at + 1}\\colw${twips(width(box))}${at < all.length - 1 ? `\\colsr${twips(all[at + 1]!.box[0] - box[2])}` : ""}`).join("") ?? "";
       written.push(`${last ? "\\sect" : ""}\\sectd${first ? "\\sbkpage" : "\\sbknone"}\\pgwsxn${twips(page.width)}\\pghsxn${twips(page.height)}${page.width > page.height ? "\\lndscpsxn" : ""}\\marglsxn${twips(left)}\\margrsxn${twips(page.width - right)}\\margtsxn${twips(frame.top)}\\margbsxn${twips(page.height - frame.bottom)}`
-        + `\\headery${twips(page.header.length ? page.header[0]!.box[1] - 2 : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${widths}` : ""}\n${hasHeader ? edge("header", page.header) : ""}${hasFooter ? edge("footer", page.footer) : ""}\n`);
+        + `\\headery${twips(page.header.length ? page.header[0]!.box[1] - 2 : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${widths}` : ""}${start === undefined ? "" : `\\pgnrestart\\pgnstarts${start}`}\n${hasHeader ? edge("header", page.header) : ""}${hasFooter ? edge("footer", page.footer) : ""}\n`);
     }
     last = key;
     let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.drawing(picture, behind)).join("") : "";

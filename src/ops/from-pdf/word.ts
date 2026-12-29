@@ -5,7 +5,7 @@ import {
 } from "docx";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { height, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { alignOf, colorPicture, drawnOn, labelOf, Lists, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
+import { alignOf, colorPicture, drawnOn, edgesOf, labelOf, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
 import { documentOp, fromRight, isRtl, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
@@ -145,6 +145,7 @@ class Writer {
     const rtl = isRtl([drawn]), table = rtl ? fromRight(drawn) : drawn;
     const offsets = table.cells.filter((cell) => cell.blocks.length).map((cell) => Math.min(...cell.blocks.map((block) => block.box[0])) - cell.box[0]);
     const padding = Math.min(Math.max(0, Math.min(5.4, ...offsets)), 20);
+    const edges = edgesOf(table, place), total = edges.at(-1)! - edges[0]!;
     const after = Math.max(0, Math.min(padding, ...table.cells.flatMap((cell) => cell.blocks.map((block) => cell.box[2] - block.box[2] - 0.5))));
     const rows = table.rows.slice(1).map((edge, row) => new TableRow({
       height: { value: twips((table.frame ? place.tight : 1) * (edge - table.rows[row]! - 0.5)), rule: HeightRule.ATLEAST },
@@ -155,7 +156,7 @@ class Writer {
         const centered = Math.abs(top - bottom) < 4;
         return new TableCell({
           rowSpan: cell.rowSpan, columnSpan: cell.columnSpan,
-          width: { size: twips(width(cell.box)), type: WidthType.DXA },
+          width: { size: twips(edges[cell.column + cell.columnSpan]! - edges[cell.column]!), type: WidthType.DXA },
           shading: cell.fill ? { type: ShadingType.CLEAR, fill: hex(cell.fill), color: "auto" } : undefined,
           verticalAlign: centered ? VerticalAlignTable.CENTER : VerticalAlignTable.TOP,
           borders: { top: borderOf(cell.borders.top), bottom: borderOf(cell.borders.bottom), left: borderOf(cell.borders.left), right: borderOf(cell.borders.right) },
@@ -165,9 +166,9 @@ class Writer {
     }));
     return new Grid({
       visuallyRightToLeft: rtl || undefined,
-      layout: TableLayoutType.FIXED, rows, indent: { size: twips(rtl ? place.right - table.box[2] : table.box[0] - place.left), type: WidthType.DXA },
-      width: { size: twips(width(table.box)), type: WidthType.DXA },
-      columnWidths: table.columns.slice(1).map((edge, index) => twips(edge - table.columns[index]!)),
+      layout: TableLayoutType.FIXED, rows, indent: { size: twips(rtl ? Math.min(place.right - table.box[2], Math.max(0, place.right - place.left - total)) : edges[0]! - place.left), type: WidthType.DXA },
+      width: { size: twips(total), type: WidthType.DXA },
+      columnWidths: edges.slice(1).map((edge, index) => twips(edge - edges[index]!)),
       margins: { left: twips(padding), right: twips(after), top: 0, bottom: 0, marginUnitType: WidthType.DXA },
     });
   }
@@ -198,15 +199,14 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
   const { pages } = layout;
   const background = pages.every((page) => page.background === pages[0]!.background) ? pages[0]!.background : "";
   const [hasHeader, hasFooter] = [pages.some((page) => page.header.length), pages.some((page) => page.footer.length)];
-  let ahead = 0; // how much the number written on a page is before its place in the document
+  const startOf = numbering(pages);
   const sections: { options: Omit<ISectionOptions, "children">; children: Child[]; key: string }[] = [];
   for (const { page, frame, columns, key, first, groups } of partsOf(pages, file, notes)) {
     if (!first || sections.at(-1)?.key !== key) {
       // A section without a header would take the one before it, so it has an empty one.
       const edge = (blocks: Block[]): { children: Child[] } => ({ children: blocks.length ? writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2, tight: 1, spare: 0 }, { page }) : [new Text({})] });
       const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];
-      const starts = first && (page.header.length || page.footer.length) && labelOf(pages, page) - page.number !== ahead;
-      if (starts) ahead = labelOf(pages, page) - page.number;
+      const start = first ? startOf(page) : undefined;
       sections.push({
         key, children: [],
         options: {
@@ -215,7 +215,7 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
           properties: {
             type: first ? SectionType.NEXT_PAGE : SectionType.CONTINUOUS,
             page: {
-              pageNumbers: starts ? { start: labelOf(pages, page) } : undefined,
+              pageNumbers: start === undefined ? undefined : { start },
               size: { width: twips(page.width), height: twips(page.height) },
               margin: {
                 left: twips(left), right: twips(page.width - right), top: twips(frame.top), bottom: twips(page.height - frame.bottom),

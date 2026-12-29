@@ -6,7 +6,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, test, vi } from "vitest";
 import * as XLSX from "xlsx";
-import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout } from "../src/engine/layout";
+import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout, type Paragraph, type Table } from "../src/engine/layout";
 import { decodeText, readText } from "../src/engine/decode";
 import { mupdf, openPdf } from "../src/engine/pdf";
 import { convertOps } from "../src/ops/convert";
@@ -16,7 +16,7 @@ import { cadToSvg } from "../src/ops/to-pdf/cad";
 import { compute } from "../src/ops/to-pdf/office/formulas";
 import { numbered } from "../src/ops/to-pdf/office/flow";
 import { numberIn } from "../src/ops/to-pdf/office/numbers";
-import { partsOf } from "../src/ops/from-pdf/document";
+import { edgesOf, partsOf } from "../src/ops/from-pdf/document";
 import { conventionsOf, readDate, readNumber } from "../src/ops/from-pdf/values";
 import type { Options, Result } from "../src/types";
 import { writePdf } from "./make-pdf";
@@ -315,6 +315,8 @@ test.each<[what: string, texts: Parameters<typeof anyLetters>[0], paragraphs: st
   ], ["• 2160p25两个同时运行的视频流", "• 2160p60一个视频流"]],
   ["two letters that the font keeps for itself", [[60, 100, 10, "The speci\uf0deed \uf0dfag"]], ["The specified flag"]],
   ["letters that are not identified", [[60, 100, 10, "earn \uf800\uf800\uf800 obtain money"]], ["earn \ufffd\ufffd\ufffd obtain money"], "letters.pdf: 3 letters on page 1 are not identified by the PDF, and show as “\ufffd”. Compare with the PDF."],
+  ["a long text drawn twice whose letters the PDF gives wrong, once", ["", "*"].map((end) => [60, 100, 10, `$%&'()*%&+*,-%.(%/0*12*.3(*4&+()*)(,%5${end}`]), ["$%&'()*%&+*,-%.(%/0*12*.3(*4&+()*)(,%5*"], "letters.pdf: the PDF gives wrong letters for a text of page 1, like “$%&'()*%&+*,-%.(%/0*…”, although it draws the right ones. Compare with the PDF."],
+  ["the hollow bullets of Word", [[60, 100, 10, "To ride, you need one of these:"], [80, 114, 10, "o ", "CourierNewPSMT"], [92, 114, 10, "a passport"], [80, 128, 10, "o ", "CourierNewPSMT"], [92, 128, 10, "a license"]], ["To ride, you need one of these:", "◦ a passport", "◦ a license"]],
 ])("reads %s", async (_, texts, paragraphs, note) => {
   const bytes = anyLetters(texts, "A\u0008 title");
   const { files, notes } = await convert("pdf-to-text", "letters", bytes);
@@ -734,8 +736,23 @@ function drawnPages(...pages: string[][]): Uint8Array {
 const INDEX = ["excluded_phases, 245", "flags, 245", "instantiate, 244", "name, 244", "phase, 245"];
 test.each<[what: string, drawn: string[], paragraphs: string[]]>([
   ["lines of code keep their ends", ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)", "L2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"].map((text, row) => `0 g BT /C 8 Tf 90 ${600 - 10 * row} Td (${text.replace(/[()]/g, "\\$&")}) Tj ET`), ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)\nL2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"]],
+  ["a stretched space after a sentence is a space", [write(70, 700, "Each object contains a set of the units that it has."), write(301.3, 700, "These may be"), `91.4 Tz ${write(70, 688, "used for binding, and the library offers an interface in its header for them.")}`], ["Each object contains a set of the units that it has. These may be used for binding, and the library offers an interface in its header for them."]],
   ["entries of an index are apart", INDEX.map((text, row) => write(86, 700 - 12 * row, text)), INDEX],
 ])("%s", (_, drawn, paragraphs) => expect(texts(readDocument(openPdf(drawnPages(drawn))))).toEqual(paragraphs));
+
+test("an index in two columns is columns, even when a long name goes over the second one", () => {
+  const names = (start: string): string[] => Array.from({ length: 12 }, (_, row) => (row % 2 ? `Helpers for the ${start}, ${180 + row}` : `${start}_get_${"long_name_".repeat(row === 6 && start === "device" ? 4 : 1)}${row}`));
+  const drawn = [[71, "device"], [303, "object"]].flatMap(([x, start]) => names(String(start)).map((text, row) => write(Number(x) + 20 * (row % 2), 760 - 12 * row, text)));
+  const [block] = readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks;
+  if (block?.kind !== "columns") throw new Error("There are no columns");
+  expect([block.flowing, block.columns[0]!.box[2] < block.columns[1]!.box[0], paragraphsOf([block]).every((paragraph) => paragraph.align === "left")]).toEqual([true, true, true]);
+});
+
+test.each([["word", [/<w:pgNumType w:start="412"\/>/, />PAGE</]], ["rtf", [/\\pgnrestart\\pgnstarts412\b/, /fldinst PAGE/]], ["odt", [/style:page-number="412"/, /<text:page-number\/>/]]])("pages 412 to 414 keep counting from there in %s", async (format, expected) => {
+  const pages = [412, 413, 414].map((number) => [...Array.from({ length: 40 }, (_, row) => write(60, 780 - 17 * row, `Line ${row} of the text of this part, that says something else on page ${number}`)), write(540, 40, String(number))]);
+  const written = inside((await convert(`pdf-to-${format}`, "part", drawnPages(...pages))).files[0]!);
+  for (const pattern of expected) expect(written).toMatch(pattern);
+});
 
 test("a color painted line by line behind a text is one box", () => {
   const strips = ["local size = 1", "local gain = 2", "return size"].map((text, row) => `0.9 g 80 ${590 - 15 * row} 400 20 re f ${write(100, 596 - 15 * row, text)}`);
@@ -748,12 +765,27 @@ test("a title at the top of the texts of some pages is no header", () => {
   expect(readDocument(openPdf(drawnPages(...pages))).pages.map((page) => [page.header.length, paragraphsOf(page.blocks).some((paragraph) => plain(paragraph).includes("Summary"))])).toEqual(Array(3).fill([0, true]));
 });
 
-test("white titles keep the dark color that makes them readable in PowerPoint", async () => {
-  const at = [60, 200, 222, 252];
-  const titles = ["Item", "Qty", "Price", "Total"].map((title, index) => `0.1 0.2 0.4 rg ${at[index]} 700 ${(at[index + 1] ?? 300) - at[index]!} 18 re f 1 g BT /F 10 Tf ${at[index]! + 3} 706 Td (${title}) Tj ET`);
-  const rows = ["Tea", "Coffee", "Water"].map((name, row) => [name, String(row + 2), `${row}.50`, `${row + 3}.00`].map((text, index) => write(at[index]! + 3, 684 - 18 * row, text)).join(" "));
-  const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "titles", drawnPages([...titles, ...rows]))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
-  for (const title of ["Item", "Qty", "Price", "Total"]) expect(slide).toMatch(new RegExp(`<a:t>${title}</a:t>(?:(?!<a:tc[ >])[^])*?<a:tcPr[^>]*>(?:(?!</a:tcPr>)[^])*<a:solidFill><a:srgbClr val="1A3366"/></a:solidFill>\\s*</a:tcPr>`));
+const AT = [60, 200, 222, 252];
+test.each<[what: string, drawn: string[], expected: RegExp[]]>([
+  ["white titles keep the dark color that makes them readable", [
+    ...["Item", "Qty", "Price", "Total"].map((title, index) => `0.1 0.2 0.4 rg ${AT[index]} 700 ${(AT[index + 1] ?? 300) - AT[index]!} 18 re f 1 g BT /F 10 Tf ${AT[index]! + 3} 706 Td (${title}) Tj ET`),
+    ...["Tea", "Coffee", "Water"].flatMap((name, row) => [name, String(row + 2), `${row}.50`, `${row + 3}.00`].map((text, index) => write(AT[index]! + 3, 684 - 18 * row, text))),
+  ], ["Item", "Qty", "Price", "Total"].map((title) => new RegExp(`<a:t>${title}</a:t>(?:(?!<a:tc[ >])[^])*?<a:tcPr[^>]*>(?:(?!</a:tcPr>)[^])*<a:solidFill><a:srgbClr val="1A3366"/></a:solidFill>\\s*</a:tcPr>`))],
+  ["lines are never closer than the size of their letters", ["0 g BT /F 12 Tf 60 700 Td (Repair of the oven) Tj ET", "0 g BT /F 12 Tf 60 691 Td (with its thermostat) Tj ET"], [/<a:spcPts val="1200"\/>/]],
+  ["the first line of a paragraph starts further, and a tab goes to its place", [
+    write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
+  ], [/marL="0" indent="254000"/, /<a:tab pos="1270000" algn="l"\/>/]],
+])("in PowerPoint, %s", async (_, drawn, expected) => {
+  const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "slide", drawnPages(drawn))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
+  for (const pattern of expected) expect(slide).toMatch(pattern);
+});
+
+test("a text beside another one has a column and a row of its size in Excel", async () => {
+  const text = "Before and after the use of the command that selects a whole sentence", book = new ExcelJS.Workbook();
+  await book.xlsx.load((await convert("pdf-to-excel", "rows", drawnPages([write(60, 700, "Figure 1"), write(160, 700, text)]))).files[0]!.bytes as never);
+  const [sheet] = book.worksheets, { width } = sheet!.getColumn(2);
+  expect(sheet!.getCell("B1").value).toBe(text);
+  expect(sheet!.getRow(1).height * width! * 5.2).toBeGreaterThan(text.length * 0.47 * 10 * 13); // the room for its lines
 });
 
 test("turned names stand over the colors of their cells in Word", async () => {
@@ -762,6 +794,13 @@ test("turned names stand over the colors of their cells in Word", async () => {
   const document = strFromU8(unzipSync((await convert("pdf-to-word", "stops", drawnPages([...cells, ...times]))).files[0]!.bytes)["word/document.xml"]!);
   const over = document.match(/<wp:anchor[^>]*behindDoc="0"/g) ?? [];
   expect(over.length + document.split("<w:textDirection").length - 1).toBe(2); // none is under the color
+});
+
+test.each([["Haifa", 400, [60, 90]], ["חיפה", 400, [60, 95.3]], ["חיפה", 94, [60, 94]]])("a cell just as wide as %s, in a place that ends at %d, goes %j", (word, right, expected) => {
+  const [paragraph] = paragraphsOf(readDocument(openPdf(drawnPages([write(61, 700, "Haifa")]))).pages[0]!.blocks) as [Paragraph];
+  const box: [number, number, number, number] = [60, 690, 90, 710];
+  const table: Table = { kind: "table", box, frame: false, radius: 0, columns: [60, 90], rows: [690, 710], cells: [{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, borders: {}, blocks: [{ ...paragraph, box: [61, 692, 89.1, 706], runs: [{ ...paragraph.runs[0]!, text: word }] }] }] };
+  expect(edgesOf(table, { left: 60, right, y: 0, tight: 1, spare: 0 }).map((edge) => Math.round(10 * edge) / 10)).toEqual(expected);
 });
 
 test("the lines of a full page are closer when its font is replaced by a wider one", () => {

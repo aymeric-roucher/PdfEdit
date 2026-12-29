@@ -1,7 +1,7 @@
 import type { Borders } from "exceljs";
 import type { Border } from "../../engine/layout";
 import { documentOp } from "./shared";
-import { sheetsOf } from "./sheets";
+import { isLong, sheetsOf } from "./sheets";
 import { dateFormat, numberFormat } from "./values";
 
 const argb = (color: string): { argb: string } => ({ argb: `FF${color.slice(1).toUpperCase()}` });
@@ -25,7 +25,7 @@ export const excel = documentOp({ extension: "xlsx", type: "application/vnd.open
         if (value) target.numFmt = numberFormat(value);
         if (date) target.numFmt = dateFormat(date);
         target.font = { name: cell.font, size: cell.size, bold: cell.bold, italic: cell.italic, color: argb(cell.color) };
-        target.alignment = { textRotation: -cell.angle, vertical: "middle", horizontal: cell.align === "justify" ? "left" : cell.align, wrapText: cell.text.includes("\n") || (typeof target.value === "string" && cell.text.length > 30) };
+        target.alignment = { textRotation: -cell.angle, vertical: "middle", horizontal: cell.align === "justify" ? "left" : cell.align, wrapText: isLong(cell) };
         if (cell.fill) target.fill = { type: "pattern", pattern: "solid", fgColor: argb(cell.fill) };
         const { top, right, bottom, left } = cell.borders;
         const borders: Partial<Borders> = { top: line(top), right: line(right), bottom: line(bottom), left: line(left) };
