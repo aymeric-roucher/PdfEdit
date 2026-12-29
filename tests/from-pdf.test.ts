@@ -953,6 +953,17 @@ test("the lines of a full page are closer when its font is replaced by a wider o
   expect(tight()).toBeLessThan(1);
 });
 
+test.each([["right above another one", 12, 9.3, 10.9], ["with room under it", 60, 11, 11]])("a text of a slide %s has letters of a size that can be read when its font is replaced by a wider one", (_, below, least, most) => {
+  const texts = [95, 88].flatMap((long, index) => { const lines = Array.from(PROSE.matchAll(new RegExp(`.{1,${long}}( |$)`, "g")), ([line]) => line.trim()), top = 790 - 400 * index; return [...lines.map((line, row) => `0 g BT /T 11 Tf 60 ${top - 14 * row} Td (${line}) Tj ET`), `0 g BT /F 16 Tf 60 ${top - 14 * lines.length - below} Td (What comes next) Tj ET`]; });
+  const layout = readDocument(openPdf(drawnPages(texts)));
+  const sizes = (): number[] => slidesOf(layout).slides[0]!.items.flatMap((item) => (item.kind === "text" ? item.paragraphs.flatMap(({ runs }) => runs.map(({ style }) => style.size)) : [])).filter((size) => size < 12);
+  expect(new Set(sizes())).toEqual(new Set([11]));
+  for (const { runs } of paragraphsOf(layout.pages[0]!.blocks)) for (const { style } of runs) if (style.size === 11) style.font = "Calluna";
+  expect(new Set(sizes()).size).toBe(1); // one size for the texts of a page
+  expect(sizes()[0]).toBeGreaterThanOrEqual(least);
+  expect(sizes()[0]).toBeLessThanOrEqual(most);
+});
+
 /** A record of a Windows drawing (EMF), and a drawing of such records, on a screen of 1000 dots and this many millimeters. */
 const record = (type: number, ...values: number[]): number[] => [type, 8 + 4 * values.length, ...values];
 const metafile = (records: number[], millimeters = 300): Uint8Array => new Uint8Array(new Int32Array([...record(1, 0, 0, 99, 99, 0, 0, 10000, 10000, 0x464d4520, 0x10000, 0, 0, 0, 0, 0, 0, 1000, 1000, millimeters, millimeters), ...records].map((value) => value | 0)).buffer);

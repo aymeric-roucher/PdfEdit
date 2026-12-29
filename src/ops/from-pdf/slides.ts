@@ -31,7 +31,7 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
           ...turned(true),
           ...itemsOf([...page.header, ...page.blocks, ...page.footer]),
           ...turned(false),
-        ], page.width)),
+        ], page.width, page.height)),
       };
     }),
   };
@@ -45,26 +45,29 @@ function asWide(paragraph: Paragraph): Paragraph {
   return { ...paragraph, runs: sized(scale) };
 }
 
-/** How much smaller the letters of a text must be when its font can be replaced by a wider one: it would take more lines than on the page, and go over the next text. */
-function scaleOf(paragraph: Paragraph, room: number): number {
+/** How much smaller the letters of a text must be when its font can be replaced by a wider one: it would take more lines than on the page, and go over the next text. `spare` is the number of lines that have room under it. */
+function scaleOf(paragraph: Paragraph, room: number, spare: number): number {
   if (isUsual(paragraph) || paragraph.angle || paragraph.tabs.length) return 1;
   const wider = 1.16; // than the usual font that is measured
   const takes = (scale: number): number => linesIn(paragraph.runs.map(({ text, style }) => ({ text, size: wider * scale * style.size, bold: style.bold })), room);
   let scale = 1;
-  while (scale > 0.68 && takes(scale) > paragraph.lines.length) scale -= 0.02;
+  while (scale > 0.86 && takes(scale) > paragraph.lines.length + spare) scale -= 0.02; // smaller ones are hard to read
   return scale;
 }
 
 /** The items of a slide, with letters that fit. The texts of one size and one font keep one size, apart from those of its tables. */
-function fitted(items: Item[], right: number): Item[] {
+function fitted(items: Item[], right: number, tall: number): Item[] {
   const placed = items.map((item) => (item.kind === "text" && !item.angle ? widened(item, right) : item));
   const rooms = new Map<Paragraph, { kind: string; scale: number }>();
-  const add = (paragraph: Paragraph, room: number, kind: string): void => { rooms.set(paragraph, { kind: `${kind} ${paragraph.runs[0]!.style.font} ${Math.round(paragraph.lines[0]!.size)}`, scale: scaleOf(paragraph, room) }); };
+  const add = (paragraph: Paragraph, room: number, kind: string, spare: number): void => { rooms.set(paragraph, { kind: `${kind} ${paragraph.runs[0]!.style.font} ${Math.round(paragraph.lines[0]!.size)}`, scale: scaleOf(paragraph, room, spare) }); };
   for (const item of placed) {
     if (item.kind === "text") {
       const { box, wraps } = textBox(item);
-      for (const paragraph of item.paragraphs) add(paragraph, wraps ? box[2] - paragraph.box[0] + Math.min(0, paragraph.indent) : 1.06 * width(paragraph.box) + 4, "text");
-    } else if (item.kind === "table") for (const cell of item.table.cells) for (const paragraph of paragraphsOf(cell.blocks)) add(paragraph, width(cell.box) - 4, "table");
+      const { leading } = item.paragraphs[0]!, bottom = item.box[3];
+      const next = Math.min(tall, ...placed.filter((other) => other !== item && other.box[1] > bottom - 2 && other.box[0] < box[2] && other.box[2] > box[0]).map((other) => other.box[1]));
+      const spare = Math.floor((next - bottom) / leading / item.paragraphs.filter((paragraph) => paragraph.wraps).length || 0);
+      for (const paragraph of item.paragraphs) add(paragraph, wraps ? box[2] - paragraph.box[0] + Math.min(0, paragraph.indent) : 1.06 * width(paragraph.box) + 4, "text", wraps ? Math.max(0, spare) : 0);
+    } else if (item.kind === "table") for (const cell of item.table.cells) for (const paragraph of paragraphsOf(cell.blocks)) add(paragraph, width(cell.box) - 4, "table", 0);
   }
   const least = new Map([...Map.groupBy(rooms.values(), ({ kind }) => kind)].map(([kind, own]) => [kind, Math.min(...own.map(({ scale }) => scale))]));
   const fit = (paragraph: Paragraph): Paragraph => {
