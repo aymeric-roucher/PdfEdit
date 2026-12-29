@@ -1,6 +1,6 @@
-import { codesIn, compositeMetrics, contentsOf, copyDictionary, Name, numbers, parse, simpleMetrics } from "./edit-content";
-import { readMeanings } from "./edit-outlines";
-import { shrink } from "./edit-shrink";
+import { codesIn, compositeMetrics, contentsOf, copyDictionary, Name, numbers, parse, simpleMetrics, writeArg, type Arg } from "./edit-content";
+import { readFont, readMeanings, type FontFile } from "./edit-outlines";
+import { isNameOfLetter, shrink } from "./edit-shrink";
 import { mupdf, type Pdf } from "./pdf";
 
 /** The fonts of a PDF list the letters that its text uses. After a redaction, they forget the ones that are no longer used anywhere: with the length of a black bar, they would tell a name. */
@@ -35,12 +35,21 @@ interface Use {
   codes: Set<number>;
   holders: [resources: Obj, name: string][];
   isNamed: boolean; // whether something still chooses it, even without writing
+  isSpaced: boolean; // whether spaces are made wider: only the one byte code 32 is
+  isShared: boolean; // whether a drawing writes the same codes with other fonts at other places
+}
+
+/** A stream that writes: a page, a drawing, or a letter that is a drawing itself. */
+interface Written {
+  object: Obj;
+  isPage: boolean;
+  fonts: Map<number, number>; // by operator
 }
 
 /** What each font of the file writes, everywhere: pages, drawings in them, annotations, patterns, masks, and the letters that are drawings themselves. */
-function readUses(document: Pdf): Map<number, Use> {
-  const uses = new Map<number, Use>(), readers = new Map<number, ReturnType<typeof codesIn>>(), seen = new Set<string>(), listed = new Map<number, [string, Obj][]>();
-  const useOf = (font: number): Use => { if (!uses.has(font)) uses.set(font, { codes: new Set(), holders: [], isNamed: false }); return uses.get(font)!; };
+function readUses(document: Pdf, isFollowed: (font: number) => boolean): { uses: Map<number, Use>; streams: Map<string, Written> } {
+  const uses = new Map<number, Use>(), readers = new Map<number, ReturnType<typeof codesIn>>(), seen = new Set<string>(), listed = new Map<number, [string, Obj][]>(), streams = new Map<string, Written>();
+  const useOf = (font: number): Use => { if (!uses.has(font)) uses.set(font, { codes: new Set(), holders: [], isNamed: false, isSpaced: false, isShared: false }); return uses.get(font)!; };
 
   function namesIn(resources: Obj): [string, Obj][] {
     const number = numberOf(resources), known = number ? listed.get(number) : undefined;
@@ -51,41 +60,46 @@ function readUses(document: Pdf): Map<number, Use> {
     return found;
   }
 
-  function read(bytes: () => Uint8Array, resources: Obj, inherited: number, key: string): void {
+  function read(stream: string, object: Obj, resources: Obj, place: string, inherited: number, isWide: boolean): void {
+    const key = `${stream} ${place} ${inherited} ${isWide}`;
     if (seen.has(key)) return;
     seen.add(key);
-    const fonts = new Map(namesIn(resources).map(([name, font]) => [name, numberOf(font)])), objects = resources.get("XObject"), patterns = resources.get("Pattern"), saved: number[] = [];
-    let font = inherited;
-    const write = (text: unknown) => {
-      if (!(text instanceof Uint8Array) || !font) return;
-      if (!readers.has(font)) readers.set(font, codesIn(document.newIndirect(font)));
-      const { codes } = useOf(font);
-      for (const code of readers.get(font)?.(text) ?? []) codes.add(code);
-    };
-    for (const { name, args } of parse(bytes())) {
-      if (name === "q") saved.push(font);
-      else if (name === "Q") font = saved.pop() ?? font;
+    const isPage = stream.startsWith("page"), written = streams.get(stream) ?? { object, isPage, fonts: new Map<number, number>() }, isAgain = streams.has(stream);
+    streams.set(stream, written);
+    const fonts = new Map(namesIn(resources).map(([name, font]) => [name, numberOf(font)])), objects = resources.get("XObject"), patterns = resources.get("Pattern"), saved: [number, boolean][] = [];
+    let font = inherited, isSpaced = isWide;
+    const ops = parse(isPage ? contentsOf(object) : object.readStream().asUint8Array().slice());
+    for (const [index, { name, args }] of ops.entries()) {
+      const texts = name === "TJ" ? (args[0] as unknown[]) : name === "Tj" || name === "'" || name === '"' ? [args.at(-1)] : [];
+      if (name === "q") saved.push([font, isSpaced]);
+      else if (name === "Q") [font, isSpaced] = saved.pop() ?? [font, isSpaced];
       else if (name === "Tf") { font = fonts.get((args[0] as Name).value) ?? 0; if (font) useOf(font).isNamed = true; }
       else if (name === "gs") { const own = resources.get("ExtGState", (args[0] as Name).value, "Font", 0); if (own.isIndirect()) { font = numberOf(own); useOf(font).isNamed = true; } }
-      else if (name === "Tj" || name === "'" || name === '"') write(args.at(-1));
-      else if (name === "TJ") (args[0] as unknown[]).forEach(write);
-      else if (name === "Do") inside(objects.get((args[0] as Name).value), resources, font);
+      else if (name === "Tw" || name === '"') isSpaced = args[0] !== 0;
+      else if (name === "Do") inside(objects.get((args[0] as Name).value), resources, place, font, isSpaced);
+      if (!font || !texts.length) continue;
+      const before = written.fonts.get(index), use = useOf(font);
+      if (isAgain && before !== undefined && before !== font) use.isShared = useOf(before).isShared = true;
+      if (!isPage || isFollowed(font)) written.fonts.set(index, font);
+      if (!readers.has(font)) readers.set(font, codesIn(document.newIndirect(font)));
+      const codes = readers.get(font);
+      for (const text of texts) if (text instanceof Uint8Array && codes) for (const [start, end, code] of codes(text)) { use.codes.add(code); if (isSpaced && code === 32 && end - start === 1) use.isSpaced = true; }
     }
     // Patterns, masks, and drawings that nothing shows but that stay in the file.
-    for (const list of [objects, patterns]) list.forEach((one) => { if (!seen.has(`any ${numberOf(one)}`)) inside(one, resources, 0); });
-    resources.get("ExtGState").forEach((state) => { inside(state.get("SMask", "G"), resources, 0); });
+    for (const list of [objects, patterns]) list.forEach((one) => { if (!streams.has(`form ${numberOf(one)}`)) inside(one, resources, place, 0, false); });
+    resources.get("ExtGState").forEach((state) => { inside(state.get("SMask", "G"), resources, place, 0, false); });
   }
 
-  function inside(form: Obj, outer: Obj, font: number): void {
+  function inside(form: Obj, outer: Obj, place: string, font: number, isSpaced: boolean): void {
     if (!isStream(form) || form.get("Subtype").toString() === "/Image") return;
-    seen.add(`any ${numberOf(form)}`);
-    read(() => form.readStream().asUint8Array().slice(), form.get("Resources").isDictionary() ? form.get("Resources") : outer, font, `${numberOf(form)} ${font}`);
+    const own = form.get("Resources"), key = `form ${numberOf(form)}`;
+    read(key, form, own.isDictionary() ? own : outer, own.isDictionary() ? key : place, font, isSpaced);
   }
 
   for (let index = 0; index < document.countPages(); index++) {
-    const page = document.findPage(index), resources = page.getInheritable("Resources");
-    if (resources.isDictionary()) read(() => contentsOf(page), resources, 0, `page ${index}`);
-    page.get("Annots").forEach((annotation) => { for (const look of looksOf(annotation)) inside(look, resources, 0); });
+    const page = document.findPage(index), resources = page.getInheritable("Resources"), key = `page ${index}`;
+    if (resources.isDictionary()) read(key, page, resources, key, 0, false);
+    page.get("Annots").forEach((annotation) => { for (const look of looksOf(annotation)) inside(look, resources, key, 0, false); });
   }
   const form = document.getTrailer().get("Root", "AcroForm", "DR");
   if (form.isDictionary()) namesIn(form);
@@ -99,15 +113,15 @@ function readUses(document: Pdf): Map<number, Use> {
       if (font.get("Subtype").toString() !== "/Type3") continue;
       const names = differencesOf(font);
       for (const code of [...codes]) {
-        const name = names.get(code), key = `letter ${number} ${name}`;
-        if (!name || drawn.has(key) || !isStream(font.get("CharProcs", name))) continue;
+        const name = names.get(code), letter = name ? font.get("CharProcs", name) : null, key = `letter ${number} ${name}`;
+        if (!letter || drawn.has(key) || !isStream(letter)) continue;
         drawn.add(key);
         isNew = true;
-        read(() => font.get("CharProcs", name).readStream().asUint8Array().slice(), font.get("Resources"), 0, key);
+        read(`form ${numberOf(letter)}`, letter, font.get("Resources"), `letters ${number}`, 0, false);
       }
     }
   }
-  return uses;
+  return { uses, streams };
 }
 
 /** The names that a font gives to its codes. */
@@ -118,97 +132,222 @@ function differencesOf(font: Obj): Map<number, string> {
   return names;
 }
 
-/** The letters of a font file that MuPDF draws for some codes. */
-function glyphsOf(font: Obj, codes: number[]): Set<number> {
-  const other = new mupdf.PDFDocument(), hex = (code: number) => code.toString(16).padStart(2, "0"), glyphs = new Set<number>();
-  other.insertPage(0, other.addPage([0, 0, 1000, 1000], 0, { Font: { F: other.graftObject(font) } }, `BT /F 1 Tf ${codes.map((code) => `<${hex(code)}> Tj`).join(" ")} ET`));
-  const see = (text: mupdf.Text) => text.walk({ showGlyph: (_font, _matrix, glyph) => { if (glyph >= 0) glyphs.add(glyph); } }), device = new mupdf.Device({ fillText: see, ignoreText: see }), page = other.loadPage(0);
+/** What MuPDF writes for some codes of a font, on a page of its own: which letter of the file, with which meaning. And what it looks like. */
+function tryFont(font: Obj, codes: number[], size: number): { glyphs: { glyph: number; text: string }[]; pixels: Uint8ClampedArray } {
+  const other = new mupdf.PDFDocument(), side = 60, across = 40, down = Math.ceil(codes.length / across), glyphs = codes.map(() => ({ glyph: -1, text: "" }));
+  const text = codes.map((code, index) => `1 0 0 1 ${side * (index % across) + 25} ${side * Math.floor(index / across) + 25} Tm <${hexOf(code, size)}> Tj`).join(" ");
+  other.insertPage(0, other.addPage([0, 0, side * across, side * down], 0, { Font: { F: other.graftObject(font) } }, `BT /F 24 Tf ${text} ET`));
+  const page = other.loadPage(0);
+  let last = glyphs[0];
+  const see = (written: mupdf.Text, matrix: mupdf.Matrix) => written.walk({ showGlyph: (_font, own, glyph, letter) => {
+    const at = mupdf.Matrix.concat(own, matrix);
+    if (glyph >= 0) { last = glyphs[Math.floor(at[4] / side) + across * Math.floor(down - at[5] / side)]; if (last) last.glyph = glyph; }
+    if (last && letter > 0 && letter !== 0xfffd) last.text += String.fromCodePoint(letter);
+  } });
+  const device = new mupdf.Device({ fillText: (one, matrix) => see(one, matrix), ignoreText: (one, matrix) => see(one, matrix) });
   page.run(device, mupdf.Matrix.identity);
   device.close();
+  const sheet = page.toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false), pixels = sheet.getPixels().slice();
+  sheet.destroy();
   page.destroy();
   other.destroy();
-  return glyphs;
+  return { glyphs, pixels };
 }
 
 const hexOf = (value: number, bytes: number): string => value.toString(16).padStart(2 * bytes, "0").toUpperCase();
 
-/** The meaning of some codes, one by one: the ranges of before could go over the ones that are gone. */
-function meaningsFor(data: Uint8Array, codes: Set<number>): string {
-  const space = parse(data).find(({ name }) => name === "endcodespacerange"), size = space?.args[0] instanceof Uint8Array ? space.args[0].length : 1;
-  const all = [...readMeanings(data)].filter(([code]) => codes.has(code)).sort(([a], [b]) => a - b), lines = all.map(([code, text]) => `<${hexOf(code, size)}> <${text.split("").map((unit) => hexOf(unit.charCodeAt(0), 2)).join("")}>`);
+/** The meaning of the codes of a font, as readers want it. */
+function meaningsOf(meanings: Map<number, string>, size: number): string {
+  const lines = [...meanings].sort(([a], [b]) => a - b).map(([code, text]) => `<${hexOf(code, size)}> <${text.split("").map((unit) => hexOf(unit.charCodeAt(0), 2)).join("")}>`);
   const blocks = Array.from({ length: Math.ceil(lines.length / 100) }, (_, index) => lines.slice(100 * index, 100 * index + 100)).map((block) => `${block.length} beginbfchar\n${block.join("\n")}\nendbfchar\n`).join("");
   return `/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CIDSystemInfo <</Registry (Adobe) /Ordering (UCS) /Supplement 0>> def\n/CMapName /Adobe-Identity-UCS def\n/CMapType 2 def\n1 begincodespacerange\n<${"00".repeat(size)}> <${"FF".repeat(size)}>\nendcodespacerange\n${blocks}endcmap\nCMapName currentdict /CMap defineresource pop\nend\nend\n`;
 }
 
 const TAG = /^[A-Z]{6}\+/;
+const innerOf = (font: Obj): Obj => { const inner = font.get("DescendantFonts", 0); return inner.isDictionary() ? inner : font; };
+const isComposite = (font: Obj): boolean => font.get("Subtype").toString() === "/Type0";
+const fileOf = (font: Obj): [key: string, file: Obj] | null => { const descriptor = innerOf(font).get("FontDescriptor"); for (const key of FILES) if (isStream(descriptor.get(key))) return [key, descriptor.get(key)]; return null; };
+const nameOf = (font: Obj): string => { const name = font.get("BaseFont"); return name.isName() ? name.asName().replace(TAG, "") : "without a name"; };
+/** Six letters that only depend on what stays. From E to Z: MuPDF draws the fonts that have "DF" or "DY" in their name in another way. */
+const tagOf = (text: string): string => { return Array.from({ length: 6 }, (_, place) => { let sum = place; for (let at = 0; at < text.length; at++) sum = Math.imul(sum ^ text.charCodeAt(at), 16777619); return String.fromCharCode(69 + ((sum >>> 8) % 22)); }).join(""); };
+
+/** A letter that a font writes. */
+interface Letter {
+  font: number;
+  code: number;
+  glyph: number; // in the file, or -1 when it draws nothing
+  meaning: string | undefined;
+  key: string; // its place among the others: by meaning, then by shape
+}
+
+/** A font as it will be, and the new codes of its letters. */
+interface Made {
+  font: number;
+  codes: Map<number, number>;
+  copy: Obj;
+}
 
 /**
- * Take the letters that nothing writes any more out of some fonts, and out of the ones that share their files. The others keep their codes and
- * their widths, so no text moves. Gives the names of the fonts that still list them.
+ * Take the letters that nothing writes any more out of some fonts, and out of the ones that share their files. Many programs number the letters in the
+ * order of the text, so the ones that stay would still spell what was removed: they get other numbers, in the order of the alphabet, everywhere.
+ * No text moves. Gives the names of the fonts that can still tell something.
  */
 export function forgetLetters(document: Pdf, touched: Set<number>): string[] {
-  const uses = readUses(document), unknown = new Set<string>(), byFile = new Map<number, number[]>();
-  const innerOf = (font: Obj): Obj => { const inner = font.get("DescendantFonts", 0); return inner.isDictionary() ? inner : font; };
-  const fileOf = (font: Obj): [key: string, file: Obj] | null => { const descriptor = innerOf(font).get("FontDescriptor"); for (const key of FILES) if (isStream(descriptor.get(key))) return [key, descriptor.get(key)]; return null; };
-  for (const number of uses.keys()) { const file = fileOf(document.newIndirect(number)); if (file) byFile.set(numberOf(file[1]), [...(byFile.get(numberOf(file[1])) ?? []), number]); }
-  const chosen = new Set([...touched].filter((number) => uses.has(number)));
-  for (const fonts of byFile.values()) if (fonts.some((font) => chosen.has(font))) for (const font of fonts) chosen.add(font);
+  const files = new Set([...touched].flatMap((font) => { const file = fileOf(document.newIndirect(font)); return file ? [numberOf(file[1])] : []; }));
+  const followed = new Map<number, boolean>(), isFollowed = (font: number): boolean => { if (!followed.has(font)) followed.set(font, touched.has(font) || files.has(numberOf(fileOf(document.newIndirect(font))?.[1] ?? document.newNull()))); return followed.get(font)!; };
+  const { uses, streams } = readUses(document, isFollowed), typed = typedFonts(document), unknown = new Set<string>(), made = new Map<number, Made>(), copies = new Map<number, Obj[]>();
+  const groups = Map.groupBy([...uses.keys()].filter(isFollowed), (font) => numberOf(fileOf(document.newIndirect(font))?.[1] ?? document.newIndirect(font)));
 
-  const typed = typedFonts(document), tags = new Map<number, string>();
-  // From E to Z: MuPDF draws the fonts that have "DF" or "DY" in their name in another way.
-  const random = () => String.fromCharCode(...crypto.getRandomValues(new Uint8Array(6)).map((byte) => 69 + (byte % 22)));
-  const nameOf = (font: Obj): string => { const name = font.get("BaseFont"); return name.isName() ? name.asName().replace(TAG, "") : "without a name"; };
-  const wanted = new Map<number, Set<number>>(), isNumbered = new Map<number, boolean>(), readable = new Set<number>();
-
-  for (const number of chosen) {
-    const font = document.newIndirect(number), { codes, holders, isNamed } = uses.get(number)!, file = fileOf(font);
-    if (typed.has(number) || !codesIn(font)) { // people type with it, or its codes cannot be read
-      if (file || isStream(font.get("ToUnicode"))) unknown.add(nameOf(font));
+  for (const fonts of groups.values()) {
+    const written = fonts.filter((font) => uses.get(font)!.codes.size), all = fonts.map((font) => document.newIndirect(font));
+    if (fonts.some((font) => typed.has(font)) || all.some((font) => !codesIn(font))) { // people type with it, or its codes cannot be read
+      for (const font of all) if (fileOf(font) || isStream(font.get("ToUnicode"))) unknown.add(nameOf(font));
       continue;
     }
-    if (!codes.size) {
-      const plain = isNamed ? document.addObject({ Type: "Font", Subtype: "Type1", BaseFont: "Helvetica" }) : null;
+    for (const font of fonts) if (!written.includes(font)) {
+      const { holders, isNamed } = uses.get(font)!, plain = isNamed ? document.addObject({ Type: "Font", Subtype: "Type1", BaseFont: "Helvetica" }) : null;
       for (const [resources, name] of holders) if (plain) resources.get("Font").put(name, plain); else resources.get("Font").delete(name);
-      readable.add(number);
-      continue;
     }
-    readable.add(number);
-    const isComposite = font.get("Subtype").toString() === "/Type0", inner = isComposite ? document.addObject(copyDictionary(document, innerOf(font))) : font, sorted = [...codes].sort((a, b) => a - b);
-    if (isComposite) { const list = document.newArray(); list.push(inner); font.put("DescendantFonts", list); } // others can share it
-    if (file) {
-      const key = numberOf(file[1]), glyphs = wanted.get(key) ?? new Set<number>();
-      wanted.set(key, glyphs);
-      isNumbered.set(key, (isNumbered.get(key) ?? false) || isComposite);
-      if (isComposite) {
-        const { cid } = compositeMetrics(font), map = inner.get("CIDToGIDMap"), places = isStream(map) ? map.readStream().asUint8Array().slice() : null;
-        for (const code of sorted) glyphs.add(places ? (places[2 * cid(code)] ?? 0) * 256 + (places[2 * cid(code) + 1] ?? 0) : cid(code));
-      } else for (const glyph of glyphsOf(font, sorted)) glyphs.add(glyph);
-    }
-    const meanings = font.get("ToUnicode");
-    if (isStream(meanings)) font.put("ToUnicode", document.addStream(meaningsFor(meanings.readStream().asUint8Array().slice(), codes), {}));
-    if (isComposite) forgetComposite(document, font, inner, sorted); else forgetSimple(document, font, sorted);
-    if (!tags.has(file ? numberOf(file[1]) : number)) tags.set(file ? numberOf(file[1]) : number, random());
-    const tag = tags.get(file ? numberOf(file[1]) : number)!;
-    for (const holder of new Set([font, inner])) { const own = holder.get("BaseFont"); if (own.isName() && TAG.test(own.asName())) holder.put("BaseFont", document.newName(own.asName().replace(TAG, `${tag}+`))); }
-    const descriptor = inner.get("FontDescriptor");
-    if (descriptor.isDictionary()) {
-      for (const key of ["CharSet", "CIDSet"]) descriptor.delete(key);
-      const own = descriptor.get("FontName");
-      if (own.isName() && TAG.test(own.asName())) descriptor.put("FontName", document.newName(own.asName().replace(TAG, `${tag}+`)));
-    }
+    if (!written.length) continue;
+    const done = attempt(() => renew(document, written, uses, copies));
+    for (const one of done?.made ?? []) made.set(one.font, one);
+    if (!done?.isCertain) for (const font of written) unknown.add(nameOf(document.newIndirect(font)));
   }
 
-  for (const [number, glyphs] of wanted) {
-    const all = byFile.get(number)!, fonts = all.filter((font) => uses.get(font)!.codes.size);
-    if (all.some((font) => !readable.has(font))) { for (const font of fonts) unknown.add(nameOf(document.newIndirect(font))); continue; }
-    const [key, file] = fileOf(document.newIndirect(fonts[0]!))!, bytes = file.readStream().asUint8Array().slice(), small = attempt(() => shrink(bytes, { glyphs, isNumbered: isNumbered.get(number)!, rename: (name) => name.replace(TAG, `${tags.get(number)}+`) }));
-    if (!small) { for (const font of fonts) unknown.add(nameOf(document.newIndirect(font))); continue; }
-    const entries: Record<string, unknown> = { ...(key === "FontFile" ? { Length1: small.lengths[0], Length2: small.lengths[1], Length3: small.lengths[2] } : key === "FontFile2" ? { Length1: small.bytes.length } : {}) };
-    if (key === "FontFile3") entries.Subtype = file.get("Subtype");
-    const stream = document.addStream(small.bytes, entries);
-    for (const font of byFile.get(number)!) innerOf(document.newIndirect(font)).get("FontDescriptor").put(key, stream);
+  rewrite(document, streams, new Map([...made].filter(([font, { codes }]) => document.newIndirect(font).get("Encoding").isStream() || [...codes].some(([from, to]) => from !== to))), copies);
+  for (const { font, copy } of made.values()) {
+    const old = document.newIndirect(font), keys: string[] = [];
+    old.forEach((_, key) => { keys.push(String(key)); });
+    for (const key of keys) old.delete(key);
+    copy.forEach((value, key) => { old.put(key, value); });
   }
   return [...unknown];
+}
+
+const hasOrder = (font: Obj): boolean => /^(Japan1|GB1|CNS1|Korea1|KR)$/.test(innerOf(font).get("CIDSystemInfo", "Ordering").isString() ? innerOf(font).get("CIDSystemInfo", "Ordering").asString() : "");
+
+/** The letters that a font writes, with what they mean when it is known for certain. */
+function lettersIn(number: number, font: Obj, codes: number[], file: FontFile | null): Omit<Letter, "key">[] {
+  const listed = font.get("ToUnicode"), composite = isComposite(font);
+  const meanings = isStream(listed) ? readMeanings(listed.readStream().asUint8Array().slice()) : null;
+  if (composite) {
+    const { cid } = compositeMetrics(font), map = innerOf(font).get("CIDToGIDMap"), places = isStream(map) ? map.readStream().asUint8Array().slice() : null;
+    const said = !meanings && (hasOrder(font) || listed.isName()) && !font.get("Encoding").isStream() ? tryFont(font, codes, 2).glyphs : null;
+    return codes.map((code, index) => ({ font: number, code, glyph: places ? (places[2 * cid(code)] ?? 0) * 256 + (places[2 * cid(code) + 1] ?? 0) : file ? file.cid(cid(code)) : cid(code), meaning: meanings ? meanings.get(code) : said?.[index]!.text || undefined }));
+  }
+  const names = differencesOf(font), said = tryFont(font, codes, 1).glyphs, base = font.get("Encoding").isName() || font.get("Encoding", "BaseEncoding").isName(), own = new Map([...(file?.names ?? [])].map(([letter, glyph]) => [glyph, letter]));
+  return codes.map((code, index) => {
+    const { glyph, text } = said[index]!, name = names.get(code), isSaid = name === undefined ? base : /^([A-Za-z]+|uni[0-9A-F]{4})$/.test(name);
+    return { font: number, code, glyph, meaning: meanings ? meanings.get(code) : (isSaid && text) || own.get(glyph) || undefined };
+  });
+}
+
+/** The same fonts with the letters that are written and no other, in an order that says nothing. */
+function renew(document: Pdf, fonts: number[], uses: Map<number, Use>, copies: Map<number, Obj[]>): { made: Made[]; isCertain: boolean } {
+  const objects = new Map(fonts.map((font) => [font, document.newIndirect(font)])), first = objects.get(fonts[0]!)!, found = fileOf(first), isDrawn = first.get("Subtype").toString() === "/Type3";
+  const bytes = found?.[1].readStream().asUint8Array().slice(), file = bytes ? readFont(bytes) : null;
+  const shapeOf = (letter: Omit<Letter, "key">): string => { if (file) return letter.glyph < 0 ? "" : JSON.stringify([file.outline(letter.glyph), file.width(letter.glyph)]); const drawing = isDrawn ? drawingOf(objects.get(letter.font)!, letter.code) : null; return drawing ? drawing.readStream().asString() : ""; };
+  const letters = fonts.flatMap((font) => lettersIn(font, objects.get(font)!, [...uses.get(font)!.codes].sort((a, b) => a - b), file)).map((letter): Letter => ({ ...letter, key: `${letter.meaning ?? "\uffff"}\0${shapeOf(letter)}` }));
+  const isByName = !!found && !isComposite(first) && found[0] !== "FontFile2";
+  const keyOf = (letter: Letter): string => (isByName ? String(letter.glyph) : `${letter.glyph} ${letter.meaning ?? ""}`), simple = letters.filter(({ font }) => !isComposite(objects.get(font)!));
+  letters.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+
+  // Codes that are the ones of the alphabet itself say nothing.
+  const decoders = ["windows-1252", "macintosh"].map((name) => new TextDecoder(name)), isAlphabet = decoders.some((decoder) => simple.every(({ code, meaning }) => code > 31 && meaning === decoder.decode(Uint8Array.of(code))));
+  const isPlain = !isDrawn && isAlphabet && fonts.every((font) => (isByName || !found ? [] : [...differencesOf(objects.get(font)!)]).every(([code, name]) => !uses.get(font)!.codes.has(code) || isNameOfLetter(name)));
+  const isListed = fonts.every((font) => isStream(objects.get(font)!.get("ToUnicode")));
+  const isOutside = !found && !isDrawn, spaced = simple.filter(({ font, code }) => code === 32 && uses.get(font)!.isSpaced);
+  const ranks = new Map<string, number>();
+  for (const letter of letters) { const key = `${letter.glyph} ${letter.meaning ?? ""}`; if (!isComposite(objects.get(letter.font)!) && !ranks.has(key)) ranks.set(key, ranks.size + 1); }
+  const isStuck = fonts.some((font) => uses.get(font)!.isShared) || letters.some(({ font }) => isComposite(objects.get(font)!) && uses.get(font)!.isSpaced);
+  const isKept = isPlain || isStuck || ranks.size > 254 || (!isListed && simple.some(({ meaning }) => !meaning)) || spaced.some(({ meaning }) => meaning !== " " && meaning !== "\u00a0") || (isOutside && fonts.every((font) => objects.get(font)!.get("Encoding", "Differences").isNull()));
+  if (isStuck && fonts.some((font) => isComposite(objects.get(font)!))) return { made: [], isCertain: false };
+  const isStandard = isOutside && !isListed; // a font of the reader, called by its own codes
+
+  const order = [0], places = new Map<string, number>();
+  for (const letter of letters) { const key = keyOf(letter); if (!places.has(key)) places.set(key, order.push(letter.glyph) - 1); }
+  const isBlank = order.length === 2 || (!!file && letters.every(({ glyph }) => !file.outline(glyph).length)); // one letter alone has no order, and spaces are no letters
+  const spaces = new Set(spaced.map((letter) => `${letter.glyph} ${letter.meaning ?? ""}`));
+  const codeOf = (letter: Letter): number => {
+    if (isComposite(objects.get(letter.font)!)) return found ? places.get(keyOf(letter))! : letter.code;
+    const key = `${letter.glyph} ${letter.meaning ?? ""}`, rank = ranks.get(key)!;
+    return isKept ? letter.code : spaces.has(key) ? 32 : rank < 32 ? rank : rank + 1;
+  };
+  if (!isKept && spaces.size > 1) return { made: [], isCertain: false };
+
+  const tag = tagOf(letters.map(({ key }) => key).join("\0")), rename = (name: string): string => name.replace(TAG, `${tag}+`);
+  const isCoded = !!found && !isComposite(first) && !isByName && !isKept, codes = isCoded ? new Map(simple.map((letter) => [codeOf(letter), places.get(keyOf(letter))!])) : null;
+  const small = bytes ? shrink(bytes, { glyphs: order, codes, rename }) : null, key = found?.[0];
+  const stream = small ? document.addStream(small.bytes, { ...(key === "FontFile" ? { Length1: small.lengths[0], Length2: small.lengths[1], Length3: 0 } : key === "FontFile2" ? { Length1: small.bytes.length } : { Subtype: found![1].get("Subtype") }) } as never) : null;
+
+  const made = fonts.map((font): Made => {
+    const old = objects.get(font)!, mine = letters.filter((letter) => letter.font === font).map((letter) => ({ ...letter, to: codeOf(letter), name: isByName ? small!.names[places.get(keyOf(letter))!] : undefined })).sort((a, b) => a.to - b.to);
+    const copy = document.addObject(copyDictionary(document, old)), composite = isComposite(old), inner = composite ? document.addObject(copyDictionary(document, innerOf(old))) : copy, isMoved = mine.some(({ code, to }) => code !== to) || isByName;
+    if (composite) { const list = document.newArray(); list.push(inner); copy.put("DescendantFonts", list); copy.delete("FontDescriptor"); }
+    for (const holder of new Set([copy, inner])) if (holder.get("BaseFont").isName()) holder.put("BaseFont", document.newName(rename(holder.get("BaseFont").asName())));
+    if (inner.get("FontDescriptor").isDictionary()) {
+      const descriptor = document.addObject(copyDictionary(document, inner.get("FontDescriptor")));
+      for (const one of ["CharSet", "CIDSet"]) descriptor.delete(one);
+      if (descriptor.get("FontName").isName()) descriptor.put("FontName", document.newName(rename(descriptor.get("FontName").asName())));
+      if (stream) descriptor.put(key!, stream);
+      if (isCoded) descriptor.put("Flags", document.newInteger((descriptor.get("Flags").isNumber() ? descriptor.get("Flags").asNumber() : 0) & ~32 | 4)); // its codes are its own
+      inner.put("FontDescriptor", descriptor);
+    }
+    const meanings = new Map(mine.flatMap(({ to, meaning }) => (meaning === undefined ? [] : [[to, meaning] as const])));
+    if (isStream(old.get("ToUnicode")) || (isMoved && meanings.size)) copy.put("ToUnicode", document.addStream(meaningsOf(meanings, composite ? 2 : 1), {}));
+    if (composite) writeComposite(document, old, copy, inner, mine, !!found);
+    else {
+      if (isCoded) copy.delete("Encoding");
+      if (isDrawn) redrawLetters(document, old, copy, mine, isKept, copies);
+      writeSimple(document, old, copy, mine);
+    }
+    return { font, codes: new Map(mine.map(({ code, to }) => [code, to])), copy };
+  });
+
+  // Written side by side, the letters have to look as they did. A damaged file can be read in two ways.
+  for (const { font, codes: moved, copy } of made) {
+    if (isOutside) continue;
+    const old = document.addObject(copyDictionary(document, objects.get(font)!)), composite = isComposite(old), before = [...moved.keys()], size = composite ? 2 : 1, cids = composite ? before.map(compositeMetrics(old).cid) : before;
+    if (composite) old.put("Encoding", copy.get("Encoding"));
+    const [one, other] = [tryFont(renamed(document, old, copy), cids, size).pixels, tryFont(copy, [...moved.values()], size).pixels];
+    if (one.some((value, index) => value !== other[index])) throw new RangeError("A letter would look otherwise.");
+  }
+  return { made, isCertain: isStandard || isBlank || !isKept || isPlain };
+}
+
+/** A font under the name of another: MuPDF looks at the names. */
+function renamed(document: Pdf, font: Obj, other: Obj): Obj {
+  if (!isComposite(font)) { if (other.get("BaseFont").isName()) font.put("BaseFont", other.get("BaseFont")); return font; }
+  const own = document.addObject(copyDictionary(document, innerOf(font))), list = document.newArray();
+  own.put("BaseFont", innerOf(other).get("BaseFont"));
+  list.push(own);
+  font.put("DescendantFonts", list);
+  return font;
+}
+
+/** Write the texts with the new codes. */
+function rewrite(document: Pdf, streams: Map<string, Written>, made: Map<number, Made>, copies: Map<number, Obj[]>): void {
+  const pages = new Map<string, Obj>(), readers = new Map([...made.keys()].map((font) => [font, codesIn(document.newIndirect(font))!]));
+  for (const { object, isPage, fonts } of streams.values()) {
+    if (![...fonts.values()].some((font) => made.has(font))) continue;
+    // Pages can share what they write.
+    const shared = isPage ? `${object.get("Contents").toString()} ${[...fonts].join(" ")}` : "", known = object.get("Contents").isIndirect() || object.get("Contents").isArray() ? pages.get(shared) : undefined;
+    if (isPage && known) { object.put("Contents", known); continue; }
+    const bytes = isPage ? contentsOf(object) : object.readStream().asUint8Array().slice(), buffer = new mupdf.Buffer();
+    let at = 0;
+    for (const [index, { name, args, start, end }] of parse(bytes).entries()) {
+      const font = fonts.get(index), codes = font === undefined ? undefined : made.get(font)?.codes;
+      if (!codes) continue;
+      const size = isComposite(document.newIndirect(font!)) ? 2 : 1;
+      const change = (text: Arg): Arg => (text instanceof Uint8Array ? Uint8Array.from(readers.get(font!)!(text).flatMap(([, , code]) => { const to = codes.get(code)!; return size === 2 ? [to >> 8, to & 255] : [to]; })) : text);
+      buffer.writeBuffer(bytes.slice(at, start));
+      buffer.write(`${args.map((arg) => writeArg(Array.isArray(arg) ? arg.map(change) : change(arg))).join(" ")} ${name}`);
+      at = end;
+    }
+    buffer.writeBuffer(bytes.slice(at));
+    if (isPage) { const stream = document.addStream(buffer, {}); object.put("Contents", stream); pages.set(shared, stream); }
+    else for (const one of [object, ...(copies.get(numberOf(object)) ?? [])]) one.writeStream(buffer);
+  }
 }
 
 /** A damaged font file ends too early, or has no part where another says that it is. There is no other way to know it. */
@@ -230,60 +369,102 @@ function typedFonts(document: Pdf): Set<number> {
   return found;
 }
 
-function forgetSimple(document: Pdf, font: Obj, codes: number[]): void {
-  const used = new Set(codes), encoding = font.get("Encoding"), names = differencesOf(font);
-  if (font.get("Widths").isArray()) {
-    const { width } = simpleMetrics(font), unit = font.get("Subtype").toString() === "/Type3" ? 1000 * font.get("FontMatrix", 0).asNumber() : 1, [first, last] = [codes[0]!, codes.at(-1)!];
-    const widths = document.newArray();
-    for (let code = first; code <= last; code++) widths.push(document.newReal(used.has(code) ? +(width(code) / unit).toFixed(5) : 0));
+interface Placed extends Letter {
+  to: number; // its new code
+  name: string | undefined; // in the file
+}
+
+/** The drawing of a letter in a Type 3 font. */
+function drawingOf(font: Obj, code: number): Obj | null {
+  const name = differencesOf(font).get(code), drawing = name === undefined ? null : font.get("CharProcs", name);
+  return drawing && isStream(drawing) ? drawing : null;
+}
+
+function writeSimple(document: Pdf, old: Obj, font: Obj, letters: Placed[]): void {
+  const byCode = new Map(letters.map((letter) => [letter.to, letter]));
+  if (old.get("Widths").isArray()) {
+    const { width } = simpleMetrics(old), unit = old.get("Subtype").toString() === "/Type3" ? 1000 * old.get("FontMatrix", 0).asNumber() : 1, [first, last] = [letters[0]!.to, letters.at(-1)!.to], widths = document.newArray();
+    for (let code = first; code <= last; code++) widths.push(document.newReal(byCode.has(code) ? +(width(byCode.get(code)!.code) / unit).toFixed(5) : 0));
     font.put("Widths", widths);
     font.put("FirstChar", document.newInteger(first));
     font.put("LastChar", document.newInteger(last));
   }
-  if (encoding.get("Differences").isArray()) {
-    const list = document.newArray(), own = copyDictionary(document, encoding);
-    for (const [code, name] of names) if (used.has(code)) { list.push(document.newInteger(code)); list.push(document.newName(name)); }
-    own.put("Differences", list);
-    font.put("Encoding", own);
+  const names = differencesOf(old), encoding = font.get("Encoding"), named = letters.flatMap(({ code, to, name }) => { const own = name ?? names.get(code); return own === undefined ? [] : [[to, own] as const]; });
+  if (old.get("Subtype").toString() === "/Type3" || encoding.isNull() && !letters.some(({ name }) => name) || !letters.some(({ name }) => name) && !names.size) return;
+  const list = document.newArray(), own = document.newDictionary();
+  own.put("Type", document.newName("Encoding"));
+  if (encoding.isName() || encoding.get("BaseEncoding").isName()) own.put("BaseEncoding", encoding.isName() ? encoding : encoding.get("BaseEncoding"));
+  for (const [code, name] of named) { list.push(document.newInteger(code)); list.push(document.newName(name)); }
+  own.put("Differences", list);
+  font.put("Encoding", own);
+}
+
+/** The drawings of the letters of a Type 3 font, in their new order, with only the pictures that they show. */
+function redrawLetters(document: Pdf, old: Obj, font: Obj, letters: Placed[], isKept: boolean, copies: Map<number, Obj[]>): void {
+  const drawings = document.newDictionary(), list = document.newArray(), encoding = document.newDictionary(), names = differencesOf(old), called = new Set<string>(), resources = old.get("Resources"), done = new Set<string>();
+  for (const { code, to } of letters) {
+    const drawing = drawingOf(old, code), name = isKept ? names.get(code) : `g${to}`;
+    if (!drawing || name === undefined) continue;
+    list.push(document.newInteger(to));
+    list.push(document.newName(name));
+    if (done.has(name)) continue;
+    done.add(name);
+    const bytes = drawing.readStream().asUint8Array().slice(), dictionary = copyDictionary(document, drawing);
+    for (const { args } of parse(bytes)) for (const arg of args) if (arg instanceof Name) called.add(arg.value);
+    for (const key of ["Length", "Filter", "DecodeParms"]) dictionary.delete(key);
+    const own = document.addStream(bytes, dictionary);
+    copies.set(numberOf(drawing), [...(copies.get(numberOf(drawing)) ?? []), own]);
+    drawings.put(name, own);
   }
-  if (font.get("Subtype").toString() !== "/Type3") return;
-  const kept = document.newDictionary(), mine = new Set(codes.map((code) => names.get(code))), called = new Set<string>(), resources = font.get("Resources");
-  font.get("CharProcs").forEach((letter, name) => {
-    if (!mine.has(String(name))) return;
-    kept.put(name as string, letter);
-    if (isStream(letter)) for (const { args } of parse(letter.readStream().asUint8Array().slice())) for (const arg of args) if (arg instanceof Name) called.add(arg.value);
-  });
-  font.put("CharProcs", kept);
+  encoding.put("Type", document.newName("Encoding"));
+  encoding.put("Differences", list);
+  font.put("Encoding", encoding);
+  font.put("CharProcs", drawings);
+  const box = document.newArray();
+  for (let side = 0; side < 4; side++) box.push(document.newInteger(0));
+  font.put("FontBBox", box); // it was the one of all the letters
   if (!resources.isDictionary()) return;
   const own = copyDictionary(document, resources);
-  resources.forEach((list, kind) => {
-    if (!list.isDictionary()) return;
+  resources.forEach((all, kind) => {
+    if (!all.isDictionary()) return;
     const less = document.newDictionary();
-    list.forEach((value, name) => { if (called.has(String(name))) less.put(name as string, value); });
+    for (const name of called) if (!all.get(name).isNull()) less.put(name, all.get(name));
     own.put(kind as string, less);
   });
   font.put("Resources", own);
 }
 
-function forgetComposite(document: Pdf, font: Obj, inner: Obj, codes: number[]): void {
-  const { cid, width } = compositeMetrics(font), byCid = new Map(codes.map((code) => [cid(code), code])), cids = [...byCid.keys()].sort((a, b) => a - b), map = inner.get("CIDToGIDMap"), usual = inner.get("DW").isNumber() ? inner.get("DW").asNumber() : 1000;
-  if (inner.get("W").isArray()) {
+function writeComposite(document: Pdf, old: Obj, font: Obj, inner: Obj, letters: Placed[], isNew: boolean): void {
+  const { cid, width } = compositeMetrics(old), before = innerOf(old), usual = before.get("DW").isNumber() ? before.get("DW").asNumber() : 1000, vertical = before.get("W2"), encoding = old.get("Encoding");
+  const all = new Map(letters.map((letter) => [isNew ? letter.to : cid(letter.code), letter])), numbered = [...all].sort(([a], [b]) => a - b), one = (number: number): Obj => document.newInteger(number);
+  if (before.get("W").isArray()) {
     const list = document.newArray();
-    for (const one of cids) if (width(byCid.get(one)!) !== usual) { const own = document.newArray(); own.push(document.newReal(width(byCid.get(one)!))); list.push(document.newInteger(one)); list.push(own); }
+    let run: Obj | null = null, last = -2;
+    for (const [number, { code }] of numbered) {
+      if (width(code) === usual) continue;
+      if (!run || number !== last + 1) { run = document.newArray(); list.push(one(number)); list.push(run); }
+      run.push(document.newReal(width(code)));
+      last = number;
+    }
     inner.put("W", list);
   }
-  if (inner.get("W2").isArray()) {
-    const list = document.newArray(), old = inner.get("W2"), used = new Set(cids);
-    const keep = (one: number, values: number[]) => { if (!used.has(one)) return; const own = document.newArray(); for (const value of values) own.push(document.newReal(value)); list.push(document.newInteger(one)); list.push(own); };
-    for (let at = 0; at < old.length; ) {
-      const first = old.get(at).asNumber(), second = old.get(at + 1);
-      if (second.isArray()) { const all = numbers(second); for (let index = 0; 3 * index < all.length; index++) keep(first + index, all.slice(3 * index, 3 * index + 3)); at += 2; }
-      else { for (let one = first; one <= second.asNumber(); one++) keep(one, [2, 3, 4].map((place) => old.get(at + place).asNumber())); at += 5; }
+  if (vertical.isArray()) {
+    const known = new Map<number, number[]>(), list = document.newArray();
+    for (let at = 0; at < vertical.length; ) {
+      const first = vertical.get(at).asNumber(), second = vertical.get(at + 1);
+      if (second.isArray()) { const values = numbers(second); for (let index = 0; 3 * index < values.length; index++) known.set(first + index, values.slice(3 * index, 3 * index + 3)); at += 2; }
+      else { for (let place = first; place <= second.asNumber(); place++) known.set(place, [2, 3, 4].map((next) => vertical.get(at + next).asNumber())); at += 5; }
     }
+    for (const [number, { code }] of numbered) { const values = known.get(cid(code)); if (!values) continue; const own = document.newArray(); for (const value of values) own.push(document.newReal(value)); list.push(one(number)); list.push(own); }
     inner.put("W2", list);
   }
-  if (!isStream(map)) return;
-  const old = map.readStream().asUint8Array().slice(), places = new Uint8Array(2 * (cids.at(-1)! + 1));
-  for (const one of cids) places.set(old.subarray(2 * one, 2 * one + 2), 2 * one);
-  inner.put("CIDToGIDMap", document.addStream(places, {}));
+  if (!isNew) return; // the letters are the ones of a font of the reader
+  const isVertical = encoding.isName() ? encoding.asName().endsWith("V") : encoding.get("WMode").toString() === "1" || /\/WMode\s+1\b/.test(encoding.readStream().asString());
+  font.put("Encoding", document.newName(isVertical ? "Identity-V" : "Identity-H"));
+  const system = document.newDictionary();
+  system.put("Registry", document.newString("Adobe"));
+  system.put("Ordering", document.newString("Identity"));
+  system.put("Supplement", one(0));
+  inner.put("CIDSystemInfo", system);
+  if (inner.get("Subtype").toString() === "/CIDFontType2") inner.put("CIDToGIDMap", document.newName("Identity")); else inner.delete("CIDToGIDMap");
 }

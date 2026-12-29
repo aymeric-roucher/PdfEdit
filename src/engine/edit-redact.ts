@@ -336,7 +336,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, ink, notes, hadTe
   return {
     warnings: [
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
-      ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be made smaller, so the file still lists the letters that the removed words used. With the length of a black bar, they can help to guess a short word.`] : []),
+      ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be cleaned, so the file may still let the removed words be guessed: a font lists the letters that were used, often in the order of the text.`] : []),
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),
       ...traces.slice(0, 12).map(({ where, text }) => `Still there: ${where.charAt(0).toLowerCase()}${where.slice(1)} (${text})`),
       ...(traces.length > 12 ? [`Still there: ${traces.length - 12} other places.`] : []),

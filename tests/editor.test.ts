@@ -3,6 +3,7 @@ import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
 import type { Rect } from "../src/engine/edit-content";
 import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlines";
+import { shrink } from "../src/engine/edit-shrink";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
@@ -711,7 +712,7 @@ test.each(FORGOTTEN)("the fonts of %s forget the letters that nothing writes any
   const zones = words.flatMap((term) => pdf.find(0, term).found.map((found) => ({ kind: "redact" as const, areas: found.areas, bars: found.bars, term })));
   expect(zones.length).toBeGreaterThan(0);
   const saved = await save(pdf, Object.fromEntries(zones.map((zone, index) => [`zone${index}`, zone])));
-  expect(saved.warnings.filter((warning) => warning.includes("made smaller"))).toEqual([]);
+  expect(saved.warnings.filter((warning) => warning.includes("may still let"))).toEqual([]);
 
   const fonts = fontsOf(saved.bytes), changed = fonts.filter((font) => font.file && !before.has(font.name)), page = openPdf(saved.bytes).loadPage(0).toStructuredText("").asText().normalize("NFKC");
   expect(changed.length).toBeGreaterThan(0);
@@ -734,7 +735,7 @@ const MEANINGS = "1 begincodespacerange <00> <FF> endcodespacerange 1 beginbfran
 test.each([
   ["the name alone in its font", "BT /F1 14 Tf 60 700 Td (Hello) Tj /F2 14 Tf 60 0 Td (Margaret) Tj ET", "", 0, null],
   ["the name in the font of the text", "BT /F2 14 Tf 60 700 Td (Hello ) Tj (Margaret) Tj ET", "", 0, "Helo"],
-  ["a font that is not known", "BT /F2 14 Tf 60 700 Td (Hello ) Tj (Margaret) Tj ET", "/Broken", 1, "Helo"],
+  ["a font that is not known", "BT /F2 14 Tf 60 700 Td (Hello ) Tj (Margaret) Tj ET", "/Broken", 1, null],
 ] as const)("after a redaction, a font lists only what is written: %s", async (_, content, kind, warned, left) => {
   const damaged = kind ? "/FontDescriptor<</Type/FontDescriptor/FontName/Helvetica/Flags 32/FontFile3 8 0 R>>" : "";
   const pdf = new EditDocument(written(content, {
@@ -743,8 +744,9 @@ test.each([
   }));
   const { found } = pdf.find(0, "Margaret"), { bytes, warnings } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Margaret" } });
   expect(found).toHaveLength(1);
-  expect(warnings.filter((warning) => warning.includes("still lists the letters"))).toHaveLength(warned);
+  expect(warnings.filter((warning) => warning.includes("may still let"))).toHaveLength(warned);
   const document = openPdf(bytes), fonts = document.loadPage(0).getObject().getInheritable("Resources").get("Font", "F2");
+  if (kind) return; // it stays as it was
   expect(fonts.isNull() ? null : [...new Set([...readMeanings(fonts.get("ToUnicode").readStream().asUint8Array().slice()).values()].join("").trim())].sort().join("")).toBe(left && [...left].sort().join(""));
 });
 
@@ -755,4 +757,52 @@ test("a drawing or a mark for each letter goes away with its letter", async () =
   const { bytes } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Margaret" } });
   expect(everything(bytes)).not.toMatch(/\/L\d Do|MCID|\bL\d\b/);
   expect(openPdf(bytes).loadPage(0).toStructuredText("").asText()).toContain("NEIGHBOR");
+});
+
+// How programs number the letters of a font. In all of them but the last, the numbers follow the text: the letters that stay would spell the name.
+const NUMBERED: Record<string, (used: string, glyph: (letter: string) => number, file: Uint8Array) => { font: string; code: (letter: string) => string; parts: Record<number, Part> }> = {
+  "LibreOffice, one byte": (used, glyph, file) => ({
+    font: `/Subtype/TrueType/FirstChar 1/LastChar ${used.length}/Widths[${[...used].map(() => 600).join(" ")}]`, code: (letter) => byteOf(used.indexOf(letter) + 1),
+    parts: { 8: ["", shrunk(file, [...used].map(glyph), new Map([...used].map((_, index) => [index + 1, index + 1])))], 9: ["", listed(used, (index) => index + 1, 1)] },
+  }),
+  "LibreOffice, two bytes": (used, glyph, file) => composite((letter) => used.indexOf(letter) + 1, shrunk(file, [...used].map(glyph)), listed(used, (index) => index + 1, 2)),
+  Cairo: (used, glyph, file) => ({
+    font: `/Subtype/TrueType/Encoding/WinAnsiEncoding/FirstChar 32/LastChar 122/Widths[${Array.from({ length: 91 }, () => 600).join(" ")}]`, code: (letter) => byteOf(letter.charCodeAt(0)),
+    parts: { 8: ["", shrunk(file, [...used].map(glyph), new Map([...used].map((letter, index) => [letter.charCodeAt(0), index + 1])))], 9: ["", listed(used, (index) => used.charCodeAt(index), 1)] },
+  }),
+  "letters that are drawings": (used) => ({
+    font: `/Subtype/Type3/FontMatrix[.001 0 0 .001 0 0]/FontBBox[0 0 ${100 + used.charCodeAt(1)} 700]/FirstChar 1/LastChar ${used.length}/Widths[${[...used].map(() => 600).join(" ")}]/Resources<<>>/Encoding<</Type/Encoding/Differences[1 ${[...used].map((_, index) => `/g${index}`).join("")}]>>/CharProcs<<${[...used].map((_, index) => `/g${index} ${20 + index} 0 R`).join("")}>>`,
+    code: (letter) => byteOf(used.indexOf(letter) + 1), parts: { 9: ["", listed(used, (index) => index + 1, 1)], ...Object.fromEntries([...used].map((letter, index): [number, Part] => [20 + index, ["", `600 0 0 0 500 700 d1 0 100 ${3 * letter.charCodeAt(0)} 400 re f`]])) },
+  }),
+  Chrome: (used, glyph, file) => {
+    const sorted = [...used].sort((a, b) => glyph(a) - glyph(b)), all = Array.from({ length: glyph(sorted.at(-1)!) }, (_, index) => (sorted.some((letter) => glyph(letter) === index + 1) ? index + 1 : -1));
+    return composite(glyph, shrunk(file, all), listed(sorted.join(""), (index) => glyph(sorted[index]!), 2));
+  },
+};
+const byteOf = (value: number, size = 1): string => value.toString(16).padStart(2 * size, "0"), latinOf = (bytes: Uint8Array): string => Buffer.from(bytes).toString("latin1");
+const shrunk = (file: Uint8Array, glyphs: number[], codes: Map<number, number> | null = null): string => latinOf(shrink(file, { glyphs: [0, ...glyphs], codes, rename: (name) => name }).bytes);
+const listed = (used: string, code: (index: number) => number, size: number): string => `1 begincodespacerange <${"00".repeat(size)}> <${"FF".repeat(size)}> endcodespacerange ${used.length} beginbfchar ${[...used].map((letter, index) => `<${byteOf(code(index), size)}> <${byteOf(letter.charCodeAt(0), 2)}>`).join(" ")} endbfchar`;
+const composite = (number: (letter: string) => number, file: string, meanings: string) => ({
+  font: "/Subtype/Type0/Encoding/Identity-H/DescendantFonts[<</Type/Font/Subtype/CIDFontType2/BaseFont/ABCDEG+Some/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 600/FontDescriptor 7 0 R>>]", code: (letter: string) => byteOf(number(letter), 2),
+  parts: { 8: ["", file], 9: ["", meanings] } as Record<number, Part>,
+});
+
+test.each(Object.keys(NUMBERED))("two files that differ only by the removed name are the same afterwards: %s", async (way) => {
+  const file = new Uint8Array(readFileSync("public/editor-fonts/Gelasio-Regular.ttf")), glyph = (letter: string) => readFont(file).names.get(letter)!, rest = " will meet Nora and Milo at noon in Rome";
+  const [one, other] = await Promise.all(["Marion", "Romain"].map(async (name) => {
+    const used = [...new Set(`Dear ${name}${rest}`)].join(""), { font, code, parts } = NUMBERED[way]!(used, glyph, file), text = (words: string) => `<${[...words].map(code).join("")}>`;
+    const bytes = written(`BT /F2 14 Tf 16 TL 60 700 Td ${text("Dear ")} Tj ${text(name)} Tj ${text(rest.slice(0, 10))} Tj [${text(rest.slice(10, 20))} -50 ${text(rest.slice(20, 25))}] TJ ${text(rest.slice(25))} ' ET /X1 Do `, {
+      3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>/XObject<</X1 10 0 R>>>>/Contents 4 0 R>>",
+      6: `<</Type/Font/BaseFont/ABCDEG+Some/ToUnicode 9 0 R/FontDescriptor 7 0 R${font}>>`, 7: "<</Type/FontDescriptor/FontName/ABCDEG+Some/Flags 4/FontBBox[0 0 1000 1000]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80/FontFile2 8 0 R>>",
+      ...parts, 10: ["/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<</Font<</F2 6 0 R>>>>", `BT /F2 14 Tf 60 600 Td (${Buffer.from([..."Milo"].map(code).join(""), "hex").toString("latin1").replace(/[\\()\r]/g, (sign) => `\\${sign.charCodeAt(0).toString(8).padStart(3, "0")}`)}) Tj ET`],
+    }), pdf = new EditDocument(bytes), { found } = pdf.find(0, name);
+    expect(found).toHaveLength(1);
+    const saved = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: name } }), read = openPdf(saved.bytes).loadPage(0).toStructuredText("").asText();
+    expect(saved.warnings).toEqual([]);
+    for (const words of [rest.slice(1, 24), rest.slice(26), "Milo"]) expect(read).toContain(words);
+    const [before, after] = [bytes, saved.bytes].map((file) => openPdf(file).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels().slice()) as [Uint8ClampedArray, Uint8ClampedArray];
+    expect(before.every((value, index) => after[index]! < value + 40), "what stays is where it was").toBe(true);
+    return Buffer.from(saved.bytes).toString("latin1");
+  }));
+  expect(one === other).toBe(true);
 });

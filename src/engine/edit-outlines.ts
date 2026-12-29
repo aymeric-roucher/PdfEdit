@@ -49,6 +49,14 @@ const NAMES = new Map(Object.entries({
   degree: "°", thorn: "þ", threequarters: "¾", registered: "®", minus: "−", eth: "ð", multiply: "×", copyright: "©", Euro: "€", onesuperior: "¹", twosuperior: "²", threesuperior: "³",
 }));
 
+/** The name of a letter that CFF fonts call by a number alone, for the ones that are known here. */
+export function nameOfStandard(identifier: number): string | undefined {
+  const character = STANDARD[identifier - 1];
+  if (!character || /^[A-Za-z]$/.test(character)) return character;
+  const known = [...NAMES].find(([, one]) => one === character)?.[0], [letter, accent] = character.normalize("NFD"), name = Object.entries(ACCENTS).find(([, one]) => one === accent)?.[0];
+  return known ?? (name && `${letter}${name}`);
+}
+
 /** The character that a glyph name stands for: "eacute" is é, while "a.sc" is only a variant of a. */
 export function characterOf(name: string): string | undefined {
   if (name.length === 1) return name;

@@ -288,12 +288,11 @@ export function simpleMetrics(font: mupdf.PDFObject): Metrics {
 }
 
 /** The codes in a text of a font, or nothing when the font reads them in a way that is not known here. */
-export function codesIn(font: mupdf.PDFObject): ((text: Uint8Array) => number[]) | null {
+export function codesIn(font: mupdf.PDFObject): Metrics["codes"] | null {
   const encoding = font.get("Encoding"), isComposite = font.get("Subtype").toString() === "/Type0";
-  if (!isComposite) return (text) => [...text];
+  if (!isComposite) return (text) => Array.from(text, (code, index) => [index, index + 1, code]);
   if (encoding.isStream() ? !encoding.get("UseCMap").isNull() || latin1.decode(encoding.readStream().asUint8Array()).includes("usecmap") : !/^\/Identity-[HV]$/.test(encoding.toString())) return null;
-  const { codes } = compositeMetrics(font);
-  return (text) => codes(text).map(([, , code]) => code);
+  return compositeMetrics(font).codes;
 }
 
 interface State {
