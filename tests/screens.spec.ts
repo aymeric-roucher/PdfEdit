@@ -162,7 +162,7 @@ test("compare: the words that changed, on both sides", async ({ page, isMobile }
   if (isMobile) await press(page, "List");
   await expect(page.locator(".changes li button")).toHaveText(["Page 249", "Page 2plus tax"]);
   await press(page, "Overlay");
-  await expect(page.getByText("No visible change.")).toBeVisible();
+  await expect(page.getByText("No visible change.", { exact: true })).toBeVisible();
   await press(page, "Next page with changes");
   await expect(page.getByLabel("Page", { exact: false }).locator("input")).toHaveValue("2");
 });
@@ -378,6 +378,38 @@ test("organize tells each change, and the name of a page says what became of it"
   }
   await page.getByRole("button", { name: "Undo" }).click();
   await expect(said(page)).toHaveText("Undone");
+});
+
+for (const way of ["press", "key", "drop", "search"] as const) test(`home, written in advance: what is done before the script comes counts: ${way}`, async ({ page }) => {
+  const problems: string[] = [], script = Promise.withResolvers<void>();
+  page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
+  page.on("pageerror", ({ message }) => problems.push(message));
+  await page.route(/assets\/.*\.js/, async (route) => { await script.promise; await route.continue(); });
+  const written = await (await page.goto("/", { waitUntil: "commit" }))!.text();
+  test.skip(!written.includes("Choose files"), "the development server writes no page in advance");
+  const choose = page.getByLabel("Choose files"), box = page.getByRole("searchbox"), file = pdf("early.pdf", makePdf(1));
+  if (way === "search") {
+    await box.fill("merge");
+    await box.press("Enter"); // the page stays
+    script.resolve();
+    await expect(page.locator(".tools a").first()).toHaveAttribute("href", "/merge-pdf");
+    await expect(box).toHaveValue("merge");
+  } else {
+    if (way === "drop") await choose.setInputFiles(file); // what a browser does with a drop on a file input
+    else {
+      const chooser = page.waitForEvent("filechooser");
+      if (way === "press") await choose.click();
+      else {
+        await expect.poll(async () => { await page.keyboard.press("Tab"); return choose.evaluate((element) => element === document.activeElement); }).toBe(true);
+        await page.keyboard.press("Enter");
+      }
+      await (await chooser).setFiles(file);
+    }
+    script.resolve();
+    await expect(page.getByRole("heading", { name: "What do you want to do?" })).toBeVisible();
+    await expect(page.locator(".lead")).toContainText("early.pdf");
+  }
+  expect(problems).toEqual([]);
 });
 
 test("home: the search opens its first tool with Enter, proposes others when nothing matches, and keeps to what the chosen file can do", async ({ page }) => {

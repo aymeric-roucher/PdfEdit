@@ -82,9 +82,9 @@ function ends(letters: HiddenLetter[], angle: number, from: [number, number], to
   /** Another column is at this point, or on the way to it. */
   const isBeyond = (line: Line, at: [number, number]) => lines.some((other) => !isShared(line, other) && across(other, at) < other.size && along(other, at) < along(line, at) && (along(other, at) < other.size || line.to < at[0] === other.to < at[0]));
   const nearest = (at: [number, number], all = lines) => all.filter((line) => !isBeyond(line, at)).toSorted((a, b) => across(a, at) - across(b, at) || along(a, at) - along(b, at))[0];
-  /** Between two lines, the one of the other end of the gesture. */
-  const settle = (at: [number, number], line: Line, other: Line) => (across(line, at) > 0 && across(other, at) < other.size / 2 && isShared(line, other) && !isBeyond(other, at) ? other : line);
-  const first = settle(start, nearest(start)!, nearest(end)!), beside = nearest(end, lines.filter((line) => isShared(line, first)));
+  /** Between two lines, the one of the other end of the gesture. A gesture that starts under a heading is for what comes next. */
+  const settle = (at: [number, number], line: Line, other: Line, reach = 0.5) => (across(line, at) > 0 && across(other, at) < reach * other.size && isShared(line, other) && !isBeyond(other, at) ? other : line);
+  const first = settle(start, nearest(start)!, nearest(end)!, 1.5), beside = nearest(end, lines.filter((line) => isShared(line, first)));
   const last = settle(end, beside && across(beside, end) < beside.size ? beside : nearest(end)!, first);
   const letterAt = (line: Line, at: [number, number]) => line.letters.reduce((best, index) => (along(letters[index]!, at) < along(letters[best]!, at) ? index : best));
   return [letterAt(first, start), letterAt(last, end)];

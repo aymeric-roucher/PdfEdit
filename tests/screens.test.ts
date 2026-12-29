@@ -139,6 +139,7 @@ const COLUMNS: [number, number, string][] = [[50, 100, "one column with words"],
 test.each<[string, HiddenLetter[], [number, number], [number, number], string]>([
   ["past the end of a line under a longer one", written(CONTRACT), [51, 109], [190, 106], "and sign here"],
   ["from the gap under the line above", written(CONTRACT), [51, 103.2], [112, 110], "and sign he"],
+  ["from the gap, closer to the heading above", written([[50, 80, "Heading"], [50, 104, "the first line"]]), [51, 88], [190, 101], "the first line"],
   ["down to a part of the next line", written(CONTRACT), [75, 110], [66, 123], "sign here the"],
   ["past the end of the last line of a column", written(COLUMNS), [51, 97], [190, 110], "one column with words its end"],
   ["in the second column, from its margin", written(COLUMNS), [246, 102.5], [420, 97], "the other column"],
