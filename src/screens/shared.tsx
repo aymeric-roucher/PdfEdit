@@ -9,6 +9,7 @@ import { say, useSaid } from "../ui/live";
 import { ResultView } from "../ui/ResultView";
 import { goOn, mayGoOn, startAgain, useResult, useShown } from "../ui/router";
 import { useFiles, type OpenFile } from "../ui/useFiles";
+import { Working } from "../ui/Working";
 import "./shared.css";
 
 const LARGEST_CANVAS = 16_000_000;
@@ -80,13 +81,14 @@ export function useRun() {
   const [progress, setProgress] = useState<{ fraction: number; label?: string } | null>(null);
   const [result, setResult] = useResult(), shown = useShown();
   const [problem, setProblem] = useState("");
-  const running = useRef<AbortController | null>(null);
+  const [stopped, setStopped] = useState(false), running = useRef<AbortController | null>(null);
   useSaid(problem);
   useEffect(() => () => running.current?.abort(), [shown]);
 
   async function run(work: (report: Report, signal: AbortSignal) => Promise<Result | null>): Promise<void> {
     if (!mayGoOn()) return;
     setProblem("");
+    setStopped(false);
     setProgress({ fraction: 0 });
     say("Working");
     const current = running.current = new AbortController();
@@ -95,7 +97,7 @@ export function useRun() {
       if (done) setResult(done);
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
-      if (current.signal.aborted) return say("Stopped");
+      if (current.signal.aborted) { setStopped(true); return say("Stopped"); }
       const words = known(error);
       setProblem(words ?? `Something went wrong: ${(error as Error).message}`);
       if (words === null) throw error;
@@ -106,7 +108,7 @@ export function useRun() {
       }
     }
   }
-  return { run, progress, problem, result, stop: () => running.current?.abort() };
+  return { run, progress, problem, stopped, result, stop: () => running.current?.abort() };
 }
 export type Run = ReturnType<typeof useRun>;
 
@@ -115,12 +117,9 @@ export function ActionBar({ run, label, disabled = false, onAction, children }: 
   return (
     <div className="action-bar">
       {run.problem && <p role="group" aria-label="Problem" className="error">{run.problem}</p>}
+      {run.stopped && <p className="row center muted">Stopped</p>}
       {run.progress ? (
-        <div className="progress">
-          <progress aria-label="Progress" value={run.progress.fraction || undefined} max={1} />
-          <span>{run.progress.label ?? "Working"}</span>
-          <button type="button" className="button quiet" onClick={({ detail }) => { if (detail < 2) run.stop(); /* a double click on the main button ends here */ }}>Stop</button>
-        </div>
+        <Working progress={run.progress} onStop={run.stop} />
       ) : (
         <div className="row center">{children}<button type="button" className="button primary large" disabled={disabled} onClick={onAction}>{label}</button></div>
       )}

@@ -81,10 +81,12 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
 
   // The count of changes waits, and is not told over the name of the next text or field.
   useEffect(() => {
-    if (!changed || away) return; // the result has its own words
+    if (!changed || away || editor.panel.includes("find")) return; // the result and the search have their own words
     const later = setTimeout(() => { if (!document.activeElement!.closest(".field-box, .text-box")) say(changed); }, 1000);
     return () => clearTimeout(later);
   }, [changed, away]);
+  const undo = () => { if (editor.canUndo) { editor.undo(); say("Undone"); } };
+  const redo = () => { if (editor.canRedo) { editor.redo(); say("Redone"); } };
   const moved = useRef(0);
   /** Tell what the arrows did once they rest: a key can be held. */
   const tellMove = (words: string) => { clearTimeout(moved.current); moved.current = window.setTimeout(() => say(words), 400); };
@@ -302,7 +304,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       const command = event.metaKey || event.ctrlKey, letter = event.key.toLowerCase();
       if (command && letter === "s") { event.preventDefault(); void save(); return; }
       if (command && letter === "f") { event.preventDefault(); editor.set({ panel: "find" }); return; }
-      if (command && (letter === "z" || letter === "y")) { event.preventDefault(); if (letter === "y" || event.shiftKey) editor.redo(); else editor.undo(); return; }
+      if (command && (letter === "z" || letter === "y")) { event.preventDefault(); if (letter === "y" || event.shiftKey) redo(); else undo(); return; }
       if (command && (letter === "=" || letter === "+" || letter === "-")) { event.preventDefault(); zoomTo(editor.zoom * (letter === "-" ? 1 / 1.2 : 1.2)); return; }
       if (event.key === "Tab" && !command && !event.altKey) { tab(event); return; }
       if (event.key === "Escape" && document.activeElement?.closest(".option-bar")) { (scroller.current!.querySelector<HTMLElement>(".stop[aria-pressed=true]") ?? scroller.current!).focus({ preventScroll: true }); return; }
@@ -383,8 +385,8 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
         <button type="button" className="icon" aria-label="Close the editor" title="Close" onClick={() => { if (leave()) onClose(); }}><X aria-hidden /></button>
         <span className="document-name"><b role="heading" aria-level={1}>{editor.name}</b><small>{changed || "No changes yet"}</small></span>
         <span className="group">
-          <button type="button" className="icon" aria-label="Undo" title="Undo" disabled={!editor.canUndo} onPointerDown={(event) => event.preventDefault()} onClick={() => editor.undo()}><Undo2 aria-hidden /></button>
-          <button type="button" className="icon" aria-label="Redo" title="Redo" disabled={!editor.canRedo} onPointerDown={(event) => event.preventDefault()} onClick={() => editor.redo()}><Redo2 aria-hidden /></button>
+          <button type="button" className="icon" aria-label="Undo" title="Undo" disabled={!editor.canUndo} onPointerDown={(event) => event.preventDefault()} onClick={undo}><Undo2 aria-hidden /></button>
+          <button type="button" className="icon" aria-label="Redo" title="Redo" disabled={!editor.canRedo} onPointerDown={(event) => event.preventDefault()} onClick={redo}><Redo2 aria-hidden /></button>
         </span>
         <span className="group zoom">
           <button type="button" className="icon" aria-label="Zoom out" title="Zoom out" onClick={() => zoomTo(zoom / 1.2)}><Minus aria-hidden /></button>
@@ -403,7 +405,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
           {sizes.map((_, page) => <div key={page} className="sheet-place"><PageView editor={editor} page={page} near={near.has(page)} version={near.has(page) ? version : 0} />{found?.page === page && <div className="found-box" style={{ left: found.box.x * zoom, top: found.box.y * zoom, width: found.box.w * zoom, height: found.box.h * zoom }} />}</div>)}
         </div>
         {(editor.panel === "find" || editor.panel === "redact-find") && <FindPanel key={editor.panel} editor={editor} redacting={editor.panel === "redact-find"} />}
-        <KeyHint editor={editor} />
+        <KeyHint editor={editor} isQuiet={saving || away} />
       </div>
       {sizes.length > 1 && <label className="page-number">Page <input key={editor.page} type="number" min={1} max={sizes.length} defaultValue={editor.page + 1} aria-label="Go to page" onChange={(event) => { const page = Number(event.target.value) - 1; if (sizes[page]) goTo(page); }} /> of {sizes.length}</label>}
       {(message || problem) && <p className={`editor-message ${problem ? "error" : ""}`}><span>{problem || message}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.set({ message: "" }); }}><X aria-hidden /></button></p>}

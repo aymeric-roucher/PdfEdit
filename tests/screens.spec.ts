@@ -344,8 +344,12 @@ test("stop gives the focus back, and a mouse sees no ring", async ({ page, isMob
   await expect.poll(() => focused(page)).toBe("Stop");
   await expect(said(page)).toContainText("Working");
   expect(await ring()).not.toBe("none");
+  await page.keyboard.press("Enter"); // a second press on the main button
+  await page.waitForTimeout(600);
+  expect(await focused(page)).toBe("Stop");
   await page.keyboard.press("Enter");
   await expect.poll(() => focused(page)).toMatch(/^Convert/);
+  await expect(page.getByRole("main").getByText("Stopped")).toBeVisible();
   await expect(said(page)).toContainText("Stopped");
   if (isMobile) await action.tap(); else await action.click();
   await expect.poll(() => focused(page)).toBe("Stop");

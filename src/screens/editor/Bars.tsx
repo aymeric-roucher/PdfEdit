@@ -265,7 +265,7 @@ function Choices({ editor, tools }: { editor: Editor; tools: [ToolName, string, 
 export const useTold = (message: string | false): void => useSaid(message && message.replace(/\.$/, ""));
 
 /** What the keys do now, for the person who uses them. It is told once for each tool. */
-export function KeyHint({ editor }: { editor: Editor }) {
+export function KeyHint({ editor, isQuiet }: { editor: Editor; isQuiet: boolean }) {
   const { tool, keys, typing } = editor, object = editor.object(editor.selected);
   const hint = !keys ? "" : typing ? "Escape stops writing: then the arrows move this text, and Escape again goes back to the tools."
     : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" && !editor.signatures.has(editor.selected!.id) ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
@@ -276,10 +276,10 @@ export function KeyHint({ editor }: { editor: Editor }) {
             : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";
   const told = useRef(new Set<string>()), key = `${tool} ${hint}`;
   useEffect(() => {
-    if (!hint || told.current.has(key)) return;
+    if (!hint || isQuiet || told.current.has(key)) return;
     const later = setTimeout(() => { told.current.add(key); say(hint.replace(/\.$/, "")); }, 300); // not what is only true between two texts
     return () => clearTimeout(later);
-  }, [key]);
+  }, [key, isQuiet]);
   return hint && <p className="key-hint">{hint}</p>;
 }
 

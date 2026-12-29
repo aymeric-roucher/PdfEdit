@@ -13,6 +13,7 @@ import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
 import { mayGoOn, startAgain, useResult, useShown } from "./router";
 import { useFiles } from "./useFiles";
+import { Working } from "./Working";
 
 /** Files are cut by chapter when they have some. */
 const withoutChapters = (field: Field): Field => (field.kind === "choice" ? { ...field, choices: field.choices.filter(([value]) => value !== "bookmarks"), help: "By chapter is not here, because this file has none marked." } : field);
@@ -25,6 +26,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const [result, setResult] = useResult(), here = useShown();
   const [problem, setProblem] = useState("");
   useSaid(problem);
+  const [stopped, setStopped] = useState(false);
   const [leftOut, setLeftOut] = useState<LeftOut | null>(null);
   const running = useRef<AbortController | null>(null);
   const [shown, setShown] = useState(tool);
@@ -49,6 +51,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   async function run(): Promise<void> {
     if (!mayGoOn()) return;
     setProblem("");
+    setStopped(false);
     setProgress({ fraction: 0 });
     say("Working");
     const current = running.current = new AbortController();
@@ -56,7 +59,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
       setResult(await runTool(tool.id, files.map(({ name, bytes }) => ({ name, bytes })), given, (fraction, label) => { if (running.current === current) setProgress({ fraction, label }); }, current.signal));
     } catch (error) {
       // The person decided to stop, or can act on the message. Anything else is a bug, and shows as one.
-      if (current.signal.aborted) return say("Stopped");
+      if (current.signal.aborted) { setStopped(true); return say("Stopped"); }
       const words = known(error);
       setProblem(words ?? `Something went wrong with this file: ${(error as Error).message}`);
       if (words === null) throw error;
@@ -90,12 +93,9 @@ export function GenericTool({ tool }: { tool: Tool }) {
               {isAboutFile && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
             </div>
           )}
+          {stopped && <p className="row center muted">Stopped</p>}
           {progress ? (
-            <div className="progress">
-              <progress aria-label="Progress" value={progress.fraction || undefined} max={1} />
-              <span>{progress.label ?? "Working"}</span>
-              <button type="button" className="button quiet" onClick={({ detail }) => { if (detail < 2) running.current!.abort(); /* a double click on the main button ends here */ }}>Stop</button>
-            </div>
+            <Working progress={progress} onStop={() => running.current!.abort()} />
           ) : missing ? (
             <div className="row"><button type="button" className="button large" onClick={() => document.querySelector<HTMLInputElement>("main:not([hidden]) .drop input")!.click()}><Plus aria-hidden /> Add {missing > 1 ? `${missing} more files` : "one more file"}</button></div>
           ) : locked ? (

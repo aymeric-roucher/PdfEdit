@@ -699,6 +699,7 @@ test("Tab goes through all the fields and the texts, even of pages that are not 
 });
 
 test("a screen reader is told each thing once, and Escape leaves the pages", async ({ page }) => {
+  test.slow(); // each thing is waited for
   const listen = () => page.evaluate(() => { const all = ((window as unknown as { all: string[] }).all = []) as string[], region = document.getElementById("said")!; new MutationObserver(() => all.push(region.textContent!)).observe(region, { childList: true, characterData: true, subtree: true }); });
   const heard = async () => { await page.waitForTimeout(1300); return page.evaluate(() => (window as unknown as { all: string[] }).all.splice(0)); }, times = (all: string[], words: string) => all.join("\n").split(words).length - 1;
   const file = openPdf(new Uint8Array(sample("latex")));
@@ -754,6 +755,30 @@ test("a screen reader is told each thing once, and Escape leaves the pages", asy
   await expect(page.locator(".result")).toBeVisible();
   const last = await heard();
   expect([times(last, "Done"), times(last, ", saved")]).toEqual([1, 0]);
+
+  await open(page, "/edit-pdf", sample("macos"));
+  await listen();
+  await chooseByKeys(page, "Highlight");
+  await page.keyboard.press("Tab");
+  for (const [keys, words] of [["Enter", "Highlighted"], ["ControlOrMeta+z", "Undone"], ["ControlOrMeta+Shift+z", "Redone"]] as const) {
+    await page.keyboard.press(keys);
+    expect(times(await heard(), words), keys).toBe(1);
+  }
+  await chooseByKeys(page, "Edit");
+  await heard();
+  await page.keyboard.press("Tab");
+  await page.keyboard.type("New ");
+  await page.keyboard.press("ControlOrMeta+s");
+  await expect(page.locator(".result")).toBeVisible();
+  expect(times(await heard(), "The arrows move it")).toBe(0);
+
+  await open(page, "/redact-pdf", sample("macos"));
+  await listen();
+  await page.getByRole("button", { name: "Find words" }).press("Enter");
+  await page.keyboard.type("budget");
+  await page.getByRole("button", { name: /^Redact \d/ }).press("Enter");
+  const covered = await heard();
+  expect([times(covered, "covered in black"), times(covered, " change")]).toEqual([1, 0]);
 });
 
 test("the focus stays in the editor, and its menu follows the arrows", async ({ page }) => {
