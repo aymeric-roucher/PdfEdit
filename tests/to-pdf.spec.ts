@@ -87,10 +87,18 @@ function unmarked(files: Zippable): Uint8Array {
   for (const [sign, flag] of [["PK\x03\x04", 7], ["PK\x01\x02", 9]] as const) for (let at = zip.indexOf(sign, 0, "latin1"); at >= 0; at = zip.indexOf(sign, at + 1, "latin1")) zip[at + flag]! &= ~8;
   return zip;
 }
+/** A table where only the first row is a title, with a cell that goes down into the second one. */
+function titled(): Uint8Array {
+  const cell = (text: string, look = ""): string => `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/>${look}</w:tcPr><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`;
+  return word(`<w:tbl><w:tblGrid>${'<w:gridCol w:w="2000"/>'.repeat(3)}</w:tblGrid>
+    <w:tr><w:trPr><w:tblHeader/></w:trPr>${cell("Service", '<w:vMerge w:val="restart"/>')}${cell("Price", '<w:gridSpan w:val="2"/>')}</w:tr>
+    <w:tr>${cell("", "<w:vMerge/>")}${cell("2026", '<w:shd w:val="clear" w:fill="FF0000"/>')}${cell("2027")}</w:tr><w:tr>${cell("Fuel")}${cell("1")}${cell("2")}</w:tr></w:tbl>`);
+}
 async function spoken(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
   slide.addText("Shown", { x: 1, y: 1, w: 4, h: 1 });
+  slide.addTable(["One", "Two", "Total"].map((name) => [{ text: name }]), { x: 1, y: 3, w: 4, h: 0.3 });
   slide.addNotes("Said");
   return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
 }
@@ -191,12 +199,15 @@ const cases: Case[] = [
   { tool: "word-to-pdf", name: "columns.docx", content: word('<w:p><w:r><w:rPr><w:sz w:val="2000000000"/></w:rPr><w:t>A</w:t></w:r></w:p><w:sectPr><w:cols w:num="2000000000"/></w:sectPr>'), pages: [/^A$/] },
   { tool: "zip-to-pdf", name: "names.zip", content: zipSync({ "a.txt": strToU8("A"), "b\u202efdp.exe": strToU8("?"), [`${"n".repeat(400)}.bar`]: strToU8("?") }), pages: [/^A/], note: /here: bfdp\.exe, n{26}…n{10}\.bar\.$/ },
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
-  { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown$/], note: /The speaker notes are left out/ },
+  { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[616, 223], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
   { tool: "excel-to-pdf", name: "debt.xlsx", content: sheet("xlsx"), pages: [/-5/, /^Second/], colors: [["-5", "f00"], ["1,234", "000"]] },
   { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
   { tool: "word-to-pdf", name: "parts.docx", content: word('<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:spacing w:before="480"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>'), pages: [/^One$/, /^Two$/] },
+  { tool: "word-to-pdf", name: "titles.docx", content: titled(), pages: [/^Service Price 2026 2027 Fuel 1 2$/], colors: [[[220, 95], "f00"]] },
+  { tool: "html-to-pdf", name: "thick.html", content: '<body style="margin:0"><p style="margin:0;font:bold 100px/120px Arial">一粗', pages: [/^一粗$/], colors: [[[85, 89], "000"]] },
+  { tool: "csv-to-pdf", name: "japanese.csv", content: Uint8Array.from([0x95, 0x69, 0x96, 0xbc, 0x2c, 0x90, 0x94, 0x97, 0xca]), pages: [/^品名 数量$/], note: /read as Japanese/ },
   { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },
   { tool: "email-to-pdf", name: "remote.eml", content: 'From: a@b.c\nSubject: S\nContent-Type: text/html\n\nHello <img src="https://example.com/x.png">', pages: [/Hello/], note: /one picture is on the web and not in the file/ },
 ];

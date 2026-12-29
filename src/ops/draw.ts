@@ -15,7 +15,7 @@ interface Face {
   size: number; // units in an em
   letters: Map<number, string>; // what each glyph stands for
 }
-interface Glyph { face: Face; id: number; x: number; y: number; advance: number; letter: number; said?: string }
+interface Glyph { face: Face; id: number; x: number; y: number; advance: number; letter: number; said?: string; bold?: boolean }
 
 /** Web pages written in a PDF, and the letters that no font has. */
 export interface Drawn { bytes: Uint8Array; missing: string[] }
@@ -113,7 +113,7 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
         const letters = first ? run.text.slice(cluster, starts[starts.indexOf(cluster) + 1]) : "";
         if (!run.face.letters.get(id)) run.face.letters.set(id, letters);
         const { xAdvance, xOffset, yOffset } = places[index]!;
-        return { face: run.face, id, x: xOffset * unit, y: yOffset * unit, advance: xAdvance * unit, letter: letters.codePointAt(0) ?? -1 };
+        return { face: run.face, id, x: xOffset * unit, y: yOffset * unit, advance: xAdvance * unit, letter: letters.codePointAt(0) ?? -1, ...(style.bold && run.face !== main && { bold: true }) };
       });
       // In the writings of India and Thailand, several letters give several glyphs in another order: these syllables say their letters.
       if (!isRight) for (const start of starts) {
@@ -139,9 +139,15 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
         area.rect(-leftMargin / scale, top, (paper.width - leftMargin + rightMargin) / scale, bottom);
         device.clipPath(area, false, shift);
       }
-      let line: { text: mupdf.Text; color: Color; key: string; place: mupdf.Matrix } | undefined;
+      let line: { text: mupdf.Text; color: Color; key: string; place: mupdf.Matrix; thick: number } | undefined;
       const flush = () => {
-        if (line) device.fillText(line.text, line.place, rgb, line.color.slice(0, 3) as mupdf.Color, line.color[3]);
+        if (line) {
+          const color = line.color.slice(0, 3) as mupdf.Color;
+          if (line.thick) {
+            mark(device, -1, line.color);
+            device.strokeText(line.text, new mupdf.StrokeState({ lineWidth: line.thick, lineCap: "Round", lineJoin: "Round", miterLimit: 10 }), line.place, rgb, color, line.color[3]);
+          } else device.fillText(line.text, line.place, rgb, color, line.color[3]);
+        }
         line = undefined;
       };
       for (const item of part.items ?? items) {
@@ -162,14 +168,20 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
             if (next !== undefined) mark(device, words.push(next.replace(/^\d+ /, "")));
             said = next;
           };
-          const spread = (item.width - glyphs.reduce((sum, { advance }) => sum + advance, 0)) / Math.max(1, glyphs.length);
+          const spread = (item.width - glyphs.reduce((sum, { advance }) => sum + advance, 0)) / Math.max(1, glyphs.filter(({ advance }) => advance > 0).length);
+          const isRight = RIGHT_TO_LEFT.test(item.text);
           let x = item.x;
+          let gap = 0; // before the next letter: the vowels and tones written above and below stay with theirs
           for (const glyph of glyphs) {
             const { size } = item.style;
+            if (glyph.advance > 0 && !isRight) [x, gap] = [x + gap, spread];
             say(glyph.said);
-            line ??= { text: new mupdf.Text(), color: item.style.color, key, place };
+            // The fonts of the other writings have no bold letters: their lines are drawn thicker, as browsers do.
+            const thick = glyph.bold ? size / 30 : 0;
+            if (line && line.thick !== thick) flush();
+            line ??= { text: new mupdf.Text(), color: item.style.color, key, place, thick };
             line.text.showGlyph(glyph.face.drawn, [size, 0, 0, -size, x + glyph.x, item.baseline - glyph.y], glyph.id, glyph.letter);
-            x += glyph.advance + spread;
+            x += glyph.advance + (glyph.advance > 0 && isRight ? spread : 0);
           }
           say(undefined);
           continue;
@@ -200,11 +212,11 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
   return finish(buffer, scene, [...faces.values()], waiting, words);
 }
 
-/** Leave a small square out of the page, that becomes the start of a word, or its end when the number is 0. */
-function mark(device: mupdf.Device, number: number): void {
+/** Leave a small square out of the page, that becomes the start of a word, or its end when the number is 0. With -1 it only gives the color that fills the thick letters after it. */
+function mark(device: mupdf.Device, number: number, [red, green, blue, alpha]: Color = [0, 0, 0, 1]): void {
   const path = new mupdf.Path();
   path.rect(-FAR - number, -FAR, 1 - FAR - number, 1 - FAR);
-  device.fillPath(path, false, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, [0, 0, 0], 1);
+  device.fillPath(path, false, mupdf.Matrix.identity, mupdf.ColorSpace.DeviceRGB, [red, green, blue], alpha);
 }
 
 function roundedBox({ x, y, width, height, radius: [rx, ry] = [0, 0] }: Round): mupdf.Path {
@@ -233,9 +245,9 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
   const document = mupdf.Document.openDocument(buffer, "application/pdf") as mupdf.PDFDocument;
   const hex = (value: number) => value.toString(16).padStart(4, "0");
   const coded = (text: string) => Array.from({ length: text.length }, (_, index) => hex(text.charCodeAt(index))).join("");
-  if (words.length) for (let page = 0; page < document.countPages(); page++) {
+  for (let page = 0; page < document.countPages(); page++) {
     const contents = document.findPage(page).get("Contents");
-    contents.writeStream(contents.readStream().asString().replace(new RegExp(`-(\\d+) -${FAR} 1 1 re\\s+f\\s`, "g"), (_, place: string) => (Number(place) === FAR ? "EMC\n" : `/Span <</ActualText <feff${coded(words[Number(place) - FAR - 1]!)}>>> BDC\n`)));
+    contents.writeStream(contents.readStream().asString().replace(new RegExp(`-(\\d+) -${FAR} 1 1 re\\s+f\\s`, "g"), (_, place: string) => (Number(place) < FAR ? "" : Number(place) === FAR ? "EMC\n" : `/Span <</ActualText <feff${coded(words[Number(place) - FAR - 1]!)}>>> BDC\n`)).replace(/\b1 Tr\b/g, "2 Tr")); // thick letters are drawn and filled at once
   }
   const pageAt = (y: number): number => locate(scene.pages, y).page;
   for (const { links, pages, paper, scale } of layersOf(scene)) {

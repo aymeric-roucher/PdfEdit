@@ -55,7 +55,7 @@ export function familyOf(css: string): Family {
 const ALIKE = /^(calibri|carlito|cambria|caladea|arial|helvetica|liberation .*|times([- ](roman|bold|italic|bolditalic|new roman))?|timesnewroman(ps)?(mt)?|courier( new)?|couriernew(ps)?(mt)?|arialmt|symbol|wingdings.*|webdings|(ui-)?(serif|sans-serif|monospace)|system-ui|-apple-system|noto .*|pdf-.*|)$/i;
 
 const RESET = `
-  html { background: none; }
+  html { background: none; text-spacing-trim: space-all; text-autospace: no-autospace; } /* the widths that the fonts give, as they are drawn */
   *, ::before, ::after { animation: none !important; transition: none !important; }
   body { margin: 0; overflow: visible !important; height: auto !important; min-height: 0 !important; -webkit-print-color-adjust: exact; }
   img, svg { max-width: 100%; }
@@ -263,6 +263,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   interface State { clip?: Round; opacity: number; lines: { line: string; color: Color }[] }
 
 
+  const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   function readText(node: Text, state: State): void {
     const css = view.getComputedStyle(node.parentElement!);
     if (css.visibility !== "visible" || css.fontSize === "0px") return;
@@ -305,8 +306,9 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
         let line: DOMRect | undefined;
         let toLeft: boolean | undefined; // the way that its letters go
         const end = match.index + match[0].length;
-        for (let at = start; at < end;) {
-          const next = at + (node.data.codePointAt(at)! > 0xffff ? 2 : 1);
+        for (const { index, segment } of graphemes.segment(match[0])) { // a letter stays with its vowels and tones
+          const at = match.index + index;
+          const next = at + segment.length;
           range.setStart(node, at);
           range.setEnd(node, next);
           const rect = range.getBoundingClientRect();
@@ -322,7 +324,6 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
             const left = Math.min(rect.left, line?.left ?? Infinity);
             line = new DOMRect(left, rect.top, Math.max(rect.right, line?.right ?? -Infinity) - left, rect.height);
           }
-          at = next;
         }
         if (line) put(node.data.slice(start, end), line);
       }
