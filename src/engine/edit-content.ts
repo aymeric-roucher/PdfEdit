@@ -18,6 +18,8 @@ export interface Op {
 }
 
 /** A content stream as it is used once: a form drawn twice gives two of them. */
+const TAKEN = "FontOfPage";
+
 export interface Stream {
   bytes: Uint8Array;
   ops: Op[];
@@ -25,6 +27,7 @@ export interface Stream {
   form: mupdf.PDFObject | null; // null for the page itself
   parent: { stream: Stream; op: number } | null;
   lines: Map<number, Matrix>; // where each operator that moves the text puts it
+  taken?: { font: number; settings: string }; // what a drawing writes with, when the page that shows it chose it
 }
 
 export interface Glyph {
@@ -394,6 +397,11 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
 
     function show(string: Uint8Array, op: number, part: number): void {
       if (!state.metrics || !state.size) return;
+      if (stream.form && !stream.taken) {
+        const { font, size, letterSpacing, wordSpacing, stretch, rise, mode } = initial, isSame = font && font === state.font && size === state.size;
+        const kept = ([[letterSpacing, state.letterSpacing, 0, "Tc"], [wordSpacing, state.wordSpacing, 0, "Tw"], [100 * stretch, 100 * state.stretch, 100, "Tz"], [rise, state.rise, 0, "Ts"], [mode, state.mode, 0, "Tr"]] as const).filter(([before, now, usual]) => before === now && before !== usual);
+        if (isSame || kept.length) stream.taken = { font: isSame ? font : 0, settings: [...(isSame ? [`/${TAKEN} ${writeArg(size)} Tf`] : []), ...kept.map(([value, , , name]) => `${writeArg(value)} ${name}`), ...(initial.leading ? [`${writeArg(initial.leading)} TL`] : [])].join(" ") };
+      }
       for (const [start, end, code] of state.metrics.codes(string)) {
         const place = multiply(text, state.matrix);
         const [x, y] = apply(place, 0, state.rise);
@@ -657,7 +665,8 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
   const renamed = new Map<Stream, [name: string, form: mupdf.PDFObject][]>();
   // From the innermost: a form is written after the forms it draws, since it is found before them.
   for (const stream of content.streams.toReversed()) {
-    const mine = changes.get(stream);
+    // MuPDF forgets a font that is chosen just before a drawing: the drawing chooses it itself.
+    const isTaken = erased.isSecret && !!stream.taken, mine = changes.get(stream) ?? (isTaken ? new Map<number, string>() : undefined);
     if (!mine) continue;
     const isEmpty = removed.has(stream) && !tidy(stream, removed.get(stream)!, (op, text) => change(stream, op, text));
     if (isEmpty && stream.form) { // one form can hold one letter
@@ -669,6 +678,7 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
     }
     const buffer = new mupdf.Buffer();
     let at = 0;
+    if (isTaken) buffer.write(`${stream.taken!.settings}\n`);
     for (const [op, text] of [...mine].sort(([a], [b]) => a - b)) {
       const { start, end } = stream.ops[op]!;
       if (start > at) buffer.writeBuffer(stream.bytes.slice(at, start));
@@ -683,6 +693,12 @@ export function erase(document: Pdf, page: mupdf.PDFObject, content: Content, er
       const objects = copyDictionary(document, resources.get("XObject"));
       for (const [name, form] of forms) objects.put(name, form);
       resources.put("XObject", objects);
+    }
+    if (isTaken && stream.taken!.font) {
+      resources = copyDictionary(document, resources);
+      const fonts = copyDictionary(document, resources.get("Font"));
+      fonts.put(TAKEN, document.newIndirect(stream.taken!.font));
+      resources.put("Font", fonts);
     }
     if (!stream.form) {
       page.put("Contents", document.addStream(buffer, {}));

@@ -807,6 +807,18 @@ test.each(Object.keys(NUMBERED))("two files that differ only by the removed name
   expect(one === other).toBe(true);
 });
 
+test.each([["", "/F2 14 Tf /X1 Do"], ["/F2 14 Tf ", "/X1 Do"], ["", "q /F2 14 Tf Q /F2 14 Tf q 1 0 0 1 0 0 cm /X1 Do Q"], ["/F2 14 Tf ", "4 Tc 80 Tz 3 Ts /X1 Do"]])("a drawing that writes with the font of its page stays: %s %s", async (own, call) => {
+  const before = written(`BT /F2 14 Tf 60 700 Td (Dear Margaret, hello) Tj ET ${call} `, {
+    3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>/XObject<</X1 7 0 R>>>>/Contents 4 0 R>>",
+    6: "<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>", 7: ["/Type/XObject/Subtype/Form/BBox[0 0 600 800]", `BT ${own}60 600 Td (Quick zebra) Tj ET`],
+  }), pdf = new EditDocument(before), { found } = pdf.find(0, "Margaret");
+  const { bytes } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Margaret" } }), text = plain(openPdf(bytes).loadPage(0).toStructuredText("").asText());
+  expect(text).toContain("Quickzebra");
+  expect(text).not.toContain("Margaret");
+  const look = (file: Uint8Array) => openPdf(file).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels().slice(150 * 600);
+  expect(look(bytes)).toEqual(look(before));
+});
+
 test.each([["/Encoding<</Type/Encoding/Differences[65/B 66/A]>>", 1], ["/Encoding/WinAnsiEncoding", 0]])("a font that fields are typed with says when its codes can tell something: %s", async (encoding, warned) => {
   const pdf = new EditDocument(written("BT /F2 14 Tf 60 700 Td (Dear Margaret) Tj ET ", {
     3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R/Annots[7 0 R]>>", 6: `<</Type/Font/Subtype/Type1/BaseFont/Courier/FirstChar 32/LastChar 122/Widths[${Array.from({ length: 91 }, () => 600).join(" ")}]${encoding}>>`,
