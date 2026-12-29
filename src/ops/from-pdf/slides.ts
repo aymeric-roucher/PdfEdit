@@ -106,7 +106,7 @@ function itemsOf(blocks: Block[]): Item[] {
     close();
     if (block.kind === "picture") items.push(drawingOf(block));
     else if (block.kind === "separator") items.push(lineOf(block.box, block.border));
-    else if (block.kind === "columns") items.push(...block.columns.flatMap((column) => itemsOf(column.blocks)));
+    else if (block.kind === "columns") items.push(...block.lines.map(({ box, border }) => lineOf(box, border)), ...block.columns.flatMap((column) => itemsOf(column.blocks)));
     else if (block.frame) {
       const [cell] = block.cells as [Table["cells"][number]];
       items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius, order: block.order });

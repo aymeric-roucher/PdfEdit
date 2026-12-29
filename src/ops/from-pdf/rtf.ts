@@ -1,5 +1,5 @@
 import { height, width, type Block, type Border, type Box, type Cell, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Run, type Style } from "../../engine/layout";
-import { drawnOn, edgesOf, labelOf, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
+import { drawnOn, edgesBeside, edgesOf, labelOf, lineBefore, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
 import { documentOp, encode, localeOf, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
@@ -101,9 +101,9 @@ class Writer {
       const spacer = `${start(own)}\\sl${-twips(Math.max(1, before))}\\slmult0\\fs2 ${own.before ?? ""}\\par\n`;
       const depth = (more.depth ?? 0) + 1;
       if (block.kind === "table") return spacer + this.table(edgesOf(block, place), block.rows, block.cells, place.left, depth, false, more.page);
-      const edges = [Math.min(place.left, block.box[0]), ...block.columns.slice(1).map((column) => column.box[0]), Math.max(place.right, block.box[2])];
+      const edges = edgesBeside(block, place);
       const [, top, , bottom] = block.box;
-      return spacer + this.table(edges, [top, bottom], block.columns.map((column, at) => ({ row: 0, column: at, rowSpan: 1, columnSpan: 1, box: [edges[at]!, top, edges[at + 1]!, bottom], blocks: column.blocks, borders: {} })), place.left, depth, true);
+      return spacer + this.table(edges, [top, bottom], block.columns.map((column, at) => ({ row: 0, column: at, rowSpan: 1, columnSpan: 1, box: [edges[at]!, top, edges[at + 1]!, bottom], blocks: column.blocks, borders: { left: lineBefore(block, at)?.border } })), place.left, depth, true);
     }).join("");
   }
 
@@ -164,7 +164,7 @@ export const rtf = documentOp({ extension: "rtf", type: "application/rtf", draws
       const footer = page.footer.length ? Math.min(page.height, Math.max(...page.footer.map((block) => block.box[3])) + 2) : (page.height + frame.bottom) / 2;
       const widths = columns?.columns.map(({ box }, at, all) => `\\colno${at + 1}\\colw${twips(width(box))}${at < all.length - 1 ? `\\colsr${twips(all[at + 1]!.box[0] - box[2])}` : ""}`).join("") ?? "";
       written.push(`${last ? "\\sect" : ""}\\sectd${first ? "\\sbkpage" : "\\sbknone"}\\pgwsxn${twips(page.width)}\\pghsxn${twips(page.height)}${page.width > page.height ? "\\lndscpsxn" : ""}\\marglsxn${twips(left)}\\margrsxn${twips(page.width - right)}\\margtsxn${twips(frame.top)}\\margbsxn${twips(page.height - frame.bottom)}`
-        + `\\headery${twips(page.header.length ? Math.max(0, page.header[0]!.box[1] - 2) : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${widths}` : ""}${start === undefined ? "" : `\\pgnrestart\\pgnstarts${start}`}\n${hasHeader ? edge("header", page.header) : ""}${hasFooter ? edge("footer", page.footer) : ""}\n`);
+        + `\\headery${twips(page.header.length ? Math.max(0, page.header[0]!.box[1] - 2) : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${columns.lines.length ? "\\linebetcol" : ""}${widths}` : ""}${start === undefined ? "" : `\\pgnrestart\\pgnstarts${start}`}\n${hasHeader ? edge("header", page.header) : ""}${hasFooter ? edge("footer", page.footer) : ""}\n`);
     }
     last = key;
     let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.drawing(picture, behind)).join("") : "";

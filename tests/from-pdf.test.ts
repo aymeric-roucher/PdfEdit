@@ -6,7 +6,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, test, vi } from "vitest";
 import * as XLSX from "xlsx";
-import { type Columns, paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout, type Paragraph, type Table } from "../src/engine/layout";
+import { type Block, type Columns, paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout, type Paragraph, type Table } from "../src/engine/layout";
 import { decodeText, readText } from "../src/engine/decode";
 import { readDrawings } from "../src/engine/drawings";
 import { mupdf, openPdf } from "../src/engine/pdf";
@@ -339,6 +339,12 @@ function shown(tool: string, { bytes }: { bytes: Uint8Array }): string {
   return Object.values(Sheets).flatMap((sheet) => Object.values(sheet).map((cell: XLSX.CellObject) => cell.w ?? "")).join("\n");
 }
 
+test("the fonts have their whole names", () => {
+  const names = { "ABCDEF+DejaVuSans-Bold": "DejaVu Sans", "DejaVu-Sans": "DejaVu Sans", "Gill-Sans-Light": "Gill Sans", "TimesNewRomanPS-BoldMT": "Times New Roman", "HiraKakuProN-W3": "Hiragino Kaku Gothic ProN", "PingFangSC-Regular": "PingFang SC", "NotoSansDevanagari-Regula": "Noto Sans Devanagari", "SofiaPro-SemiBold": "Sofia Pro", "Lato-Black": "Lato" };
+  const [page] = readDocument(openPdf(anyLetters(Object.keys(names).map((name, row) => [60, 100 + 40 * row, 10, "Some words", name])))).pages;
+  expect(paragraphsOf(page!.blocks).flatMap(({ runs }) => runs.map((run) => run.style.font))).toEqual(Object.values(names));
+});
+
 test("the turned titles of a table are in their cells, and turned in Excel", async () => {
   const pdf = new mupdf.PDFDocument();
   const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
@@ -398,6 +404,11 @@ test.each([["to the sides of its page", 0], ["to its bottom", 36]])("a cover wit
   const footers = [...document.matchAll(/<w:footerReference [^>]*r:id="(\w+)"/g)].map(([, id]) => new RegExp(`Id="${id}"[^>]*Target="([^"]+)"|Target="([^"]+)"[^>]*Id="${id}"`).exec(strFromU8(parts["word/_rels/document.xml.rels"]!))!.slice(1).join(""));
   expect(footers.map((name) => strFromU8(parts[`word/${name}`]!).replace(/<[^>]+>/g, ""))).toEqual(["", expect.stringContaining("Settings"), expect.stringContaining("Results")]); // an empty one, or Word shows the one before
   expect(document).not.toContain("<w:pPr><w:sectPr>"); // an empty line after a table, that has no room
+});
+
+test("a text on a color at the bottom of a page is its footer in Word", async () => {
+  const parts = unzipSync((await convert("pdf-to-word", "leaflet", drawnPages([write(60, 700, "Bring your toaster and your bike."), "0.1 0.2 0.3 rg 0 0 595 36 re f 1 g BT /F 9 Tf 60 14 Td (Old Fire Station) Tj ET"]))).files[0]!.bytes);
+  expect(["document", "footer1"].map((name) => strFromU8(parts[`word/${name}.xml`]!).includes("Old Fire Station"))).toEqual([false, true]);
 });
 
 /** A table with a box in each cell: colored, outlined, or two in one. Under it a form, an outlined box whose lines inside do not go to its bottom, with texts across its edges. */
@@ -727,6 +738,13 @@ test("titles with a color behind them are a row of their own, and show the colum
   expect(grid(readDocument(pdf)).slice(0, 2)).toEqual([["#", "Description", "Qty", "Amount"], ["1", "Oven service", "2", "140.00"]]);
 });
 
+test("the columns of colored cells are as wide as their colors, with the numbers in their middle", () => {
+  const drawn = ["Q1", "Q2", "Q3"].map((title, column) => write(170 + 68 * column, 700, title)).concat(["North", "South", "East"].flatMap((name, row) => [write(85, 680 - 20 * row, name), ...[0, 1, 2].flatMap((column) => [`0.${5 + column} 0.9 0.${6 + row} rg ${142 + 68 * column} ${673 - 20 * row} 68 20 re f`, write(170.5 + 68 * column, 680 - 20 * row, 10 * row + 41 + column)])]));
+  const [table] = tablesOf(readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks);
+  expect(table!.columns.slice(1)).toEqual([142, 210, 278, 346]);
+  expect(new Set(table!.cells.filter((cell) => cell.column).flatMap((cell) => paragraphsOf(cell.blocks)).map((paragraph) => paragraph.align))).toEqual(new Set(["center"]));
+});
+
 test("a small square of the color of the text before it is the mark of a list", () => {
   const pdf = new mupdf.PDFDocument();
   const items = ["two trips in January", "one trip in March"].map((text, row) => `0 g 60 ${702 - 16 * row} 4 4 re f ${write(74, 700 - 16 * row, text)}`);
@@ -762,7 +780,7 @@ test("the squares of a color key are signs of their color before their names", (
 /** Pages with these drawings, in Helvetica (F), Courier (C) and Times (T). */
 function drawnPages(...pages: string[][]): Uint8Array {
   const pdf = new mupdf.PDFDocument();
-  const Font = Object.fromEntries([["F", "Helvetica"], ["C", "Courier"], ["T", "Times-Roman"]].map(([key, name]) => [key, pdf.addSimpleFont(new mupdf.Font(name!), "Latin")]));
+  const Font = Object.fromEntries([["F", "Helvetica"], ["C", "Courier"], ["T", "Times-Roman"], ["B", "Helvetica-Bold"]].map(([key, name]) => [key, pdf.addSimpleFont(new mupdf.Font(name!), "Latin")]));
   for (const drawn of pages) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font }, drawn.join(" ")));
   return pdf.saveToBuffer("").asUint8Array().slice();
 }
@@ -777,6 +795,9 @@ test.each<[what: string, drawn: string[], paragraphs: string[]]>([
     ["Tick the right answer.\t(2 marks)", "Label the drawing.\t(2 marks)", "Fill the gaps.\t(2 marks)", "Water enters the root by \t. It rises through the \t and leaves by a pore"]],
   ["a title in the middle of the page is below the line above it, and not beside it", [write(60, 740, "Biology, year 10"), write(60, 726, "room 4"), write(400, 740, "Name: Lea"), "0 g BT /F 14 Tf 234 710 Td (Test 3: the living cell) Tj ET", write(60, 680, "Time: 45 minutes"), write(471, 680, "Marks: 30")], ["Biology, year 10\tName: Lea", "room 4", "Test 3: the living cell", "Time: 45 minutes\tMarks: 30"]],
   ["numbers side by side are there once each", [write(60, 700, "The hours of the day are under this line."), ...[0, 5, 10, 15, 20].map((hour, index) => write(60 + 38 * index, 670, hour))], ["The hours of the day are under this line.", "0\t5\t10\t15\t20"]],
+  ["the lines of a text beside a list of things go on", [...[["800 g", "leeks"], ["600 g", "potatoes"], ["2 l", "stock"], ["20 cl", "cream"]].flatMap((row, index) => row.map((text, column) => write(60 + 50 * column, 700 - 17 * index, text))), ...["Wash the leeks with care and cut them small. Let them soften in", "butter for ten minutes. Add the potatoes and the stock, and cook", "for twenty minutes. Stir in the cream off the fire."].map((text, row) => write(224, 700 - 17 * row, text))],
+    ["800 g", "leeks", "600 g", "potatoes", "2 l", "stock", "20 cl", "cream", "Wash the leeks with care and cut them small. Let them soften in butter for ten minutes. Add the potatoes and the stock, and cook for twenty minutes. Stir in the cream off the fire."]],
+  ["a word in bold letters is no end of the text that starts further, above it", ["Norwegian", "English"].flatMap((name, row) => [`0 g BT /B 10 Tf 60 ${700 - 32 * row} Td (${name}) Tj ET`, write(84, 684 - 32 * row, ["mother tongue", "fluent"][row]!)]), ["Norwegian", "mother tongue", "English", "fluent"]],
   ["letters far apart are words", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`, write(60, 670, "Eight years in transport")], ["DATA ANALYST", "Eight years in transport"]],
   ["hours and addresses keep their lines", ["April to June: 10:00 to 17:00", "July and August: 9:30 to 20:00", "September: 10:00 to 17:00"].map((text, row) => write(60, 700 - 12 * row, text)).concat(["+420 601 222 333", "lena@novak.example", "Brno, Czechia"].map((text, row) => write(60, 640 - 12 * row, text))), ["April to June: 10:00 to 17:00\nJuly and August: 9:30 to 20:00\nSeptember: 10:00 to 17:00", "+420 601 222 333\nlena@novak.example\nBrno, Czechia"]],
   ["small squares between a name and its price are a dotted line", ["Lasagne", "Risotto"].flatMap((name, row) => [write(60, 700 - 30 * row, name), ...Array.from({ length: 90 }, (_, dot) => `${110 + 2 * dot} ${700 - 30 * row} 0.8 0.8 re f`), write(292, 700 - 30 * row, `1${row}.50`)]), ["Lasagne\t\t10.50", "Risotto\t\t11.50"]],
@@ -799,25 +820,45 @@ test.each<[what: string, drawn: string[], tables: [frame: boolean, cells: number
   ["an outline of short lines is a frame", ["2 w", ...[600, 640].flatMap((y) => Array.from({ length: 26 }, (_, dash) => `${60 + 8 * dash} ${y} m ${65 + 8 * dash} ${y} l S`)), ...[60, 265].flatMap((x) => Array.from({ length: 5 }, (_, dash) => `${x} ${600 + 8.75 * dash} m ${x} ${605 + 8.75 * dash} l S`)), write(75, 616, "On Saturdays, 10 % off")], [[true, 1]], 0],
   ["pictures whose lines go on in those of a table are its first column, and the word beside a drawing in a small box is in its picture", ["0.8 G 0.5 w", ...["Walking boots", "Wool socks", "Laces"].flatMap((name, row) => [
     `60 ${660 - 40 * row} 46 30 re S 0.2 0.6 0.4 rg 64 ${670 - 40 * row} m 70 ${682 - 40 * row} l 76 ${670 - 40 * row} l h f 0 g BT /F 8 Tf 79 ${672 - 40 * row} Td (SHOP) Tj ET`, write(124, 680 - 40 * row, name), write(480, 680 - 40 * row, ["89.90", "17.40", "4.50"][row]!), `56 ${655 - 40 * row} m 118 ${655 - 40 * row} l S 118 ${655 - 40 * row} m 520 ${655 - 40 * row} l S`])], [[false, 9]], 3],
+  ["a table in a frame has the rows and the columns that are drawn", ["0.6 w 60 560 440 160 re S", write(70, 700, "How do you find them?"), ...[680, 655, 630, 605].map((y) => `70 ${y} m 490 ${y} l S`), ...[70, 290, 340, 400, 490].map((x) => `${x} 605 m ${x} 680 l S`),
+    ...["Good", "Fair", "Not at all"].map((title, column) => write([302, 360, 422][column]!, 663, title)), ...["Buses", "Parks"].map((name, row) => write(74, 638 - 25 * row, name))], [[true, 1], [false, 12]], 0],
+  ["a title with a line under it that goes further than the table above ends this table", ["0.5 w", ...["Work", "Studies"].flatMap((title, part) => [write(60, 700 - 100 * part, title), `60 ${695 - 100 * part} m 520 ${695 - 100 * part} l S`,
+    ...["Baker", "Cook", "Driver"].flatMap((name, row) => [write(60, 680 - 100 * part - 20 * row, 2020 - 4 * part - row), write(160, 680 - 100 * part - 20 * row, `${name} in Bergen`)])])], [[false, 6], [false, 6]], 0],
+  ["words in round outlines side by side are a box each", ["0.6 G 0.75 w", ...["Timber", "Drawing", "First aid"].flatMap((name, index) => {
+    const [x, wide] = [60 + 64 * index, 60];
+    return [`${x + 6} 600 m ${x + wide - 6} 600 l ${x + wide} 600 ${x + wide} 606 ${x + wide} 606 c ${x + wide} 608 l ${x + wide} 614 ${x + wide - 6} 614 ${x + wide - 6} 614 c ${x + 6} 614 l ${x} 614 ${x} 608 ${x} 608 c ${x} 606 l ${x} 600 ${x + 6} 600 ${x + 6} 600 c h S`, write(x + 8, 604, name)];
+  })], [[true, 1], [true, 1], [true, 1]], 0],
   ["a text on a round badge stays a text", ["0.7 0.5 0.2 rg 100 600 m 100 640 160 640 160 600 c 160 560 100 560 100 600 c f", write(118, 597, "2026"), write(60, 500, "The guild gives this paper to those who finish the course.")], [], 0],
 ])("%s", (_, drawn, tables, pictures) => {
   const [page] = readDocument(openPdf(drawnPages(drawn))).pages;
-  expect(page!.blocks.flatMap((block) => (block.kind === "table" ? [[block.frame, block.cells.length]] : []))).toEqual(tables);
+  const found = (blocks: Block[]): Table[] => blocks.flatMap((block) => (block.kind === "columns" ? block.columns.flatMap((column) => found(column.blocks)) : block.kind === "table" ? [block, ...block.cells.flatMap((cell) => found(cell.blocks))] : []));
+  expect(found(page!.blocks).map((table) => [table.frame, table.cells.length])).toEqual(tables);
   expect(picturesOf(page!.blocks)).toHaveLength(pictures);
   expect(paragraphsOf(page!.blocks).map(plain)).toEqual(Array.from(drawn.join().matchAll(/\(([^()]*)\) Tj/g), ([, text]) => text).filter((text) => text !== "SHOP"));
 });
 
-test.each<[what: string, drawn: string, panels: object[], rules: number[][]]>([
+test("the lines between two columns and under the first texts of the page are kept", async () => {
+  const lines = ["The committee met twice in the autumn", "and heard from nine speakers. Most of", "them asked for longer opening hours, and"];
+  const pdf = drawnPages(["0.5 w", write(60, 750, "No. 1,204"), write(420, 750, "11 December"), "60 742 m 540 742 l S 0 g BT /F 14 Tf 60 713 Td (Ferry back) Tj ET 300 480 m 300 710 l S", ...[60, 320].flatMap((x) => [0, 1, 2, 3].flatMap((part) => lines.map((line, row) => write(x, 700 - 48 * part - 12 * row, line))))]);
+  const [page] = readDocument(openPdf(pdf)).pages;
+  const drawn = [...page!.blocks.flatMap((block) => (block.kind === "separator" ? [block.box] : [])), ...page!.blocks.flatMap((block) => (block.kind === "columns" ? block.lines.map((line) => line.box) : []))];
+  expect(drawn.map((box) => box.map(Math.round))).toEqual([[60, 100, 540, 100], [300, 132, 300, 362]]);
+  for (const [tool, line] of [["pdf-to-word", /<w:cols [^>]*w:sep="(true|1)"/], ["pdf-to-odt", /<style:column-sep /], ["pdf-to-rtf", /\\linebetcol/]] as const) expect(inside((await convert(tool, "columns", pdf)).files[0]!)).toMatch(line);
+});
+
+test.each<[what: string, drawn: string, panels: object[], rules: [at: number, from: number, to: number, dotted?: 1][]]>([
   ["between two contours is a frame, by the rule of odd and even", "60 600 300 60 re 61 601 298 58 re f*", [{ box: [60, 182, 360, 242], border: { width: 1 } }], []],
   ["between two contours that turn against each other is a frame", "60 600 m 360 600 l 360 660 l 60 660 l h 61 601 m 61 659 l 359 659 l 359 601 l h f", [{ box: [60, 182, 360, 242], border: { width: 1 } }], []],
   ["between two contours that turn together is a ground", "60 600 300 60 re 61 601 298 58 re f", [{ box: [60, 182, 360, 242], fill: "#333333" }, { box: [61, 183, 359, 241], fill: "#333333" }], []],
   ["with sides that differ is as many lines", "60 600 300 60 re 64 601 296 59 re f*", [{ box: [60, 182, 64, 241], fill: "#333333" }], [[241.5, 60, 360]]],
+  ["seen through a row of dots is a dotted line", `q ${Array.from({ length: 100 }, (_, dot) => `${60 + 3 * dot} 600 1 1 re`).join(" ")} W n 60 580 300 21 re f Q`, [], [[241.5, 60, 358, 1]]],
+  ["seen through round corners has them", "q 70 600 m 350 600 l 360 600 360 610 360 610 c 360 650 l 360 660 350 660 350 660 c 70 660 l 60 660 60 650 60 650 c 60 610 l 60 600 70 600 70 600 c h W n 60 600 300 60 re W n 60 600 300 60 re f Q", [{ box: [60, 182, 360, 242], fill: "#333333", radius: 10 }], []],
   ["of each side, cut at its corners, is a line", "60 600 m 360 600 l 359 601 l 61 601 l f 60 600 m 60 660 l 61 659 l 61 601 l f", [], [[241.5, 60, 360], [60.5, 182, 242]]],
 ])("a shape %s", (_, drawn, panels, rules) => {
   const found = readDrawings(openPdf(drawnPages([`0.2 g ${drawn}`])).loadPage(0), [0, 0, 595, 842]);
   expect(found.arts).toEqual([]);
   expect(found.panels.map(({ box, ...panel }) => ({ box: box.map(Math.round), ...panel }))).toEqual(panels.map((panel) => expect.objectContaining("border" in panel ? { ...panel, border: expect.objectContaining(panel.border) } : panel)));
-  expect(found.rules.map(({ at, from, to }) => [at, from, to].map((value) => Math.round(10 * value) / 10))).toEqual(rules);
+  expect(found.rules.map(({ at, from, to, dotted }) => [...[at, from, to].map((value) => Math.round(10 * value) / 10), ...(dotted ? [1] : [])])).toEqual(rules);
 });
 
 const NUMBERS = [["Hall", 1], ["Garden", 2], ["Tower", 3], ["Library", 4]] as const;

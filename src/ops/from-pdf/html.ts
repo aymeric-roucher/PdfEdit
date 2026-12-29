@@ -3,7 +3,8 @@ import { paragraphsOf, width, type Block, type DocumentLayout, type Paragraph, t
 import { mupdf, openPdf, type Pdf } from "../../engine/pdf";
 import type { Op } from "../../types";
 import { pageSvg } from "./images";
-import { base64, cellText, documentOp, encode, escapeXml, flowOf, isCode, isRtl } from "./shared";
+import { lineBefore } from "./document";
+import { base64, cellText, documentOp, encode, escapeXml, flowOf, isBold, isCode, isRtl } from "./shared";
 
 interface Target {
   source: (picture: Picture) => string; // the attributes that say where a picture is
@@ -66,7 +67,7 @@ export class HtmlWriter {
     }
     if (block.kind === "separator") return "<hr/>";
     if (block.kind === "picture") return `<p><img ${source(block)} alt="${escapeXml(block.words ?? "")}"${simple ? "" : ` style="width:${Math.round(width(block.box) * 4 / 3)}px"`}/></p>`;
-    if (block.kind === "columns") return simple ? block.columns.map((column) => this.blocks(column.blocks)).join("\n") : `<div class="side">${block.columns.map((column) => `<div style="flex:${Math.round(width(column.box))}">${this.blocks(column.blocks, fill)}</div>`).join("")}</div>`;
+    if (block.kind === "columns") return simple ? block.columns.map((column) => this.blocks(column.blocks)).join("\n") : `<div class="side">${block.columns.map((column, index) => `<div style="flex:${Math.round(width(column.box))}${lineBefore(block, index) ? `;border-left:1px solid ${lineBefore(block, index)!.border.color};padding-left:1rem` : ""}">${this.blocks(column.blocks, fill)}</div>`).join("")}</div>`;
     if (!block.frame) return this.table(block, fill);
     const [cell] = block.cells;
     return simple ? this.blocks(cell!.blocks) : `<div class="box" style="${cell!.fill ? `background:${cell!.fill};` : ""}${cell!.borders.left && !cell!.borders.top ? `border-left:${Math.round(cell!.borders.left.width)}px solid ${cell!.borders.left.color};` : ""}${cell!.borders.top ? `border:1px solid ${cell!.borders.top.color}` : ""}">${this.blocks(cell!.blocks, cell!.fill ?? fill)}</div>`;
@@ -92,12 +93,11 @@ export class HtmlWriter {
 
   private table(table: Table, fill: string): string {
     const { simple } = this.target;
-    const isTitle = (cell: Table["cells"][number]): boolean => paragraphsOf(cell.blocks).every((paragraph) => paragraph.runs.every((run) => run.style.bold || !run.text.trim()));
-    const titles = table.cells.filter((cell) => cell.row === 0).every(isTitle);
+    const titles = table.cells.filter((cell) => cell.row === 0).every(isBold);
     const lined = table.cells.some((cell) => cell.borders.left ?? cell.borders.right);
     const rows = table.rows.slice(1).map((_, row) => {
       const cells = table.cells.filter((cell) => cell.row === row).map((cell) => {
-        const name = titles && (row === 0 || (cell.fill && cell.fill === table.cells[0]!.fill && isTitle(cell))) ? "th" : "td";
+        const name = titles && (row === 0 || (cell.fill && cell.fill === table.cells[0]!.fill && isBold(cell))) ? "th" : "td";
         const paragraphs = paragraphsOf(cell.blocks);
         const align = paragraphs[0]?.align ?? "left";
         const styles = simple ? "" : [align === "right" || align === "center" ? `text-align:${align}` : "", cell.fill ? `background:${cell.fill}` : "", /^[\d.,:/%$€£¥+\-\s]+$/.test(cellText(cell)) ? "white-space:nowrap" : ""].filter(Boolean).join(";");

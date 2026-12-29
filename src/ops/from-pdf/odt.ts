@@ -1,5 +1,5 @@
 import { height, width, type Block, type Box, type Cell, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { drawnOn, alignOf, edgesOf, labelOf, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Part, type Place } from "./document";
+import { drawnOn, alignOf, edgesBeside, edgesOf, labelOf, lineBefore, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Part, type Place } from "./document";
 import { ALIGN, borderProperties, fontProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { documentOp, escapeXml, localeOf, withPageNumber } from "./shared";
 
@@ -149,10 +149,11 @@ class Writer {
     }));
   }
 
-  private sideBySide({ columns, box }: Columns, place: Place): string {
-    const edges = [Math.min(place.left, box[0]), ...columns.slice(1).map((column) => column.box[0]), Math.max(place.right, box[2])];
+  private sideBySide(block: Columns, place: Place): string {
+    const { columns, box } = block;
+    const edges = edgesBeside(block, place);
     return this.grid(edges, edges[0]! - place.left, [height(box)], columns.map((column, index) => ({
-      row: 0, column: index, rowSpan: 1, columnSpan: 1, borders: {}, centered: false, padding: [0, 0],
+      row: 0, column: index, rowSpan: 1, columnSpan: 1, borders: { left: lineBefore(block, index)?.border }, centered: false, padding: [0, 0],
       content: this.cell(column.blocks, [edges[index]!, box[1], edges[index + 1]!, box[3]], false),
     })));
   }
@@ -229,8 +230,8 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
   return file.zip("text", written.join(""), { styles: standard + headings.join(""), automatic: kinds.map((kind) => kind.layout).join(""), master: kinds.map((kind) => kind.master).join("") }, layout.title, [...writer.definitions.values()].join(""));
 });
 
-function columnsOf({ columns }: Columns): string {
-  return xml("style:columns", { "fo:column-count": columns.length, "fo:column-gap": pt(columns[1]!.box[0] - columns[0]!.box[2]) }, columns.map(({ box }, index) => {
+function columnsOf({ columns, lines: [line] }: Columns): string {
+  return xml("style:columns", { "fo:column-count": columns.length, "fo:column-gap": pt(columns[1]!.box[0] - columns[0]!.box[2]) }, (line ? xml("style:column-sep", { "style:width": pt(line.border.width), "style:color": line.border.color, "style:height": "100%", "style:style": line.border.dotted ? "dotted" : "solid" }) : "") + columns.map(({ box }, index) => {
     const before = index ? (box[0] - columns[index - 1]!.box[2]) / 2 : 0, after = index < columns.length - 1 ? (columns[index + 1]!.box[0] - box[2]) / 2 : 0;
     return xml("style:column", { "style:rel-width": `${Math.round((width(box) + before + after) * 20)}*`, "fo:start-indent": pt(before), "fo:end-indent": pt(after) });
   }).join(""));

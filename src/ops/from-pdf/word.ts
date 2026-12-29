@@ -5,8 +5,8 @@ import {
 } from "docx";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { height, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { alignOf, colorPicture, drawnOn, edgesOf, labelOf, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
-import { documentOp, fromRight, isRtl, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
+import { alignOf, colorPicture, drawnOn, edgesBeside, edgesOf, labelOf, lineBefore, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
+import { documentOp, fromRight, hasTitles, isRtl, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
 const hex = (color: string): string => color.slice(1);
@@ -158,11 +158,14 @@ class Writer {
     const rows = table.rows.slice(1).map((edge, row) => new TableRow({
       height: { value: twips((table.frame ? place.tight : 1) * (edge - table.rows[row]! - 0.5)), rule: HeightRule.ATLEAST },
       cantSplit: !table.frame || undefined,
-      tableHeader: (!table.frame && row === 0 && table.rows.length > 3) || undefined,
+      tableHeader: (!table.frame && row === 0 && table.rows.length > 3 && hasTitles(table)) || undefined,
       children: table.cells.filter((cell) => cell.row === row).map((cell) => {
         const [top, bottom] = [Math.min(...cell.blocks.map((block) => block.box[1])) - cell.box[1], cell.box[3] - Math.max(...cell.blocks.map((block) => block.box[3]))];
         const centered = Math.abs(top - bottom) < 4;
+        // A text in the middle that nearly fills its cell, like a mark out of 20, would be cut in two by wider letters.
+        const isTight = cell.blocks.length > 0 && cell.blocks.every((block) => block.kind === "paragraph" && block.align === "center" && !block.wraps && 1.1 * width(block.box) > width(cell.box) - padding - after);
         return new TableCell({
+          margins: isTight ? { left: 0, right: 0, marginUnitType: WidthType.DXA } : undefined,
           rowSpan: cell.rowSpan, columnSpan: cell.columnSpan,
           width: { size: twips(edges[cell.column + cell.columnSpan]! - edges[cell.column]!), type: WidthType.DXA },
           shading: cell.fill ? { type: ShadingType.CLEAR, fill: hex(cell.fill), color: "auto" } : undefined,
@@ -182,17 +185,17 @@ class Writer {
   }
 
   /** Short texts side by side are a table without lines. */
-  private sideBySide({ columns, box }: Columns, place: Place): Grid {
-    const edges = [Math.min(place.left, box[0]), ...columns.slice(1).map((column) => column.box[0]), Math.max(place.right, box[2])];
+  private sideBySide(block: Columns, place: Place): Grid {
+    const { columns, box } = block;
+    const edges = edgesBeside(block, place);
     const widths = edges.slice(1).map((edge, index) => edge - edges[index]!);
-    const none = { top: NONE, bottom: NONE, left: NONE, right: NONE };
     return new Grid({
       layout: TableLayoutType.FIXED, columnWidths: widths.map(twips), width: { size: twips(edges.at(-1)! - edges[0]!), type: WidthType.DXA },
       indent: { size: twips(edges[0]! - place.left), type: WidthType.DXA }, margins: { left: 0, right: 0, top: 0, bottom: 0, marginUnitType: WidthType.DXA },
       rows: [new TableRow({
         height: { value: twips(place.tight * height(box)), rule: HeightRule.ATLEAST },
         children: columns.map((column, index) => new TableCell({
-          borders: none, width: { size: twips(widths[index]!), type: WidthType.DXA },
+          borders: { top: NONE, bottom: NONE, left: borderOf(lineBefore(block, index)?.border), right: borderOf(lineBefore(block, index + 1)?.border) }, width: { size: twips(widths[index]!), type: WidthType.DXA },
           children: this.cellChildren(column.blocks, [edges[index]!, box[1], edges[index + 1]!, box[3]], { tight: place.tight, spare: 0 }, false),
         })),
       })],
@@ -232,7 +235,7 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
               },
             },
             column: columns && {
-              count: columns.columns.length, equalWidth: false, space: twips(columns.columns[1]!.box[0] - columns.columns[0]!.box[2]), // for readers that make all columns equal
+              count: columns.columns.length, equalWidth: false, separate: columns.lines.length > 0, space: twips(columns.columns[1]!.box[0] - columns.columns[0]!.box[2]), // for readers that make all columns equal
               children: columns.columns.map(({ box }, at) => new Column({ width: twips(width(box)), space: at < columns.columns.length - 1 ? twips(columns.columns[at + 1]!.box[0] - box[2]) : 0 })),
             },
           },

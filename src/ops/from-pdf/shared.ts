@@ -94,6 +94,16 @@ export function dropPictures(tables: Table[]): void {
   }
 }
 
+/** Whether all the words of a cell are bold. */
+export const isBold = (cell: Table["cells"][number]): boolean => paragraphsOf(cell.blocks).every((paragraph) => paragraph.runs.every((run) => run.style.bold || !run.text.trim()));
+
+/** Whether the first row of a table holds the titles of its columns: they are bold, on a color of their own, or words above numbers. */
+export function hasTitles({ cells }: Table): boolean {
+  const [first, second, others] = [cells.filter((cell) => cell.row === 0), cells.filter((cell) => cell.row === 1), cells.filter((cell) => cell.row > 0)];
+  const hasNumber = (cell: Table["cells"][number]): boolean => /\d/.test(cellText(cell));
+  return first.every(isBold) || (first.every((cell) => cell.fill) && !second.some((cell) => cell.fill === first[0]!.fill)) || (!first.some(hasNumber) && 3 * others.filter(hasNumber).length > others.length);
+}
+
 /** The words of the pictures of a cell, for a format that has them in its text. */
 export const wordsOf = (cell: Table["cells"][number]): string => picturesOf(cell.blocks).flatMap((picture) => picture.words ?? []).join(" ");
 

@@ -199,15 +199,22 @@ function stripsOf(whole: Box, holes: Box[]): Box[] {
 /** The lines, boxes, drawings and pictures of a page. */
 export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
   const drawings: Drawings = { rules: [], panels: [], arts: [], images: [], order: new Map(), hiddenText: false, beyond: new Map(), faded: new Map() };
-  const clips: Box[] = [area];
+  const clips: { box: Box; radius: number; dotted: boolean }[] = [{ box: area, radius: 0, dotted: false }]; // with their round corners, and whether they are a row of dots
   let masks = 0, tiles = 0;
   const seen = (box: Box): Box | undefined => {
-    const shown = overlap(box, clips.at(-1)!);
+    const shown = overlap(box, clips.at(-1)!.box);
     return masks || tiles || wide(shown) < -0.01 || tall(shown) < -0.01 ? undefined : shown;
   };
   const drawn = (box: Box): Box => { drawings.order.set(box, drawings.order.size); return box; };
-  const clip = (box: Box) => { clips.push(overlap(box, clips.at(-1)!)); };
-  const clipPath = (path: mupdf.Path, matrix: mupdf.Matrix) => clip(boundsOf(outlines(path, matrix).flatMap((outline) => outline.points)));
+  const clip = (box: Box) => { clips.push({ box: overlap(box, clips.at(-1)!.box), radius: 0, dotted: false }); };
+  const clipPath = (path: mupdf.Path, matrix: mupdf.Matrix) => {
+    const parts = outlines(path, matrix).filter((outline) => outline.points.length > 1), before = clips.at(-1)!;
+    clip(boundsOf(parts.flatMap((outline) => outline.points)));
+    const own = clips.at(-1)!, isSame = own.box.every((edge, index) => Math.abs(edge - before.box[index]!) < 0.5);
+    // Browsers print dots as a line seen through a row of small shapes.
+    own.dotted = parts.length > 9 && Math.min(wide(own.box), tall(own.box)) < THIN;
+    own.radius = (parts.length === 1 && rectangle(parts[0]!, own.box)?.radius) || (isSame ? before.radius : 0);
+  };
   const unit = ([a, b, c, d, e, f]: mupdf.Matrix): Box => boundsOf([[e, f], [a + e, b + f], [c + e, d + f], [a + c + e, b + d + f]]);
   /** White shows over another color. */
   const isSeen = (paint: string, box: Box): boolean => paint !== "#ffffff" || drawings.panels.some((under) => under.fill && under.fill !== "#ffffff" && under.box.every((edge, index) => (index < 2 ? edge < box[index]! + 1 : edge > box[index]! - 1)));
@@ -220,9 +227,10 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
   const fill = (whole: Box, color: string, { radius, ring }: Filled["shape"]): void => {
     const box = seen(whole);
     if (!box) return;
-    if (tall(box) < THIN && wide(box) > 2 * tall(box)) drawings.rules.push({ flat: true, at: (box[1] + box[3]) / 2, from: box[0], to: box[2], width: tall(box), color, dotted: false });
-    else if (wide(box) < THIN && tall(box) > 2 * wide(box)) drawings.rules.push({ flat: false, at: (box[0] + box[2]) / 2, from: box[1], to: box[3], width: wide(box), color, dotted: false });
-    else if (isSeen(color, box)) drawings.panels.push({ box: drawn(box), ...(ring ? { border: { color, width: 0.25, dotted: false } } : { fill: color }), radius });
+    const { dotted, radius: around, box: open } = clips.at(-1)!;
+    if (tall(box) < THIN && wide(box) > 2 * tall(box)) drawings.rules.push({ flat: true, at: (box[1] + box[3]) / 2, from: box[0], to: box[2], width: tall(box), color, dotted });
+    else if (wide(box) < THIN && tall(box) > 2 * wide(box)) drawings.rules.push({ flat: false, at: (box[0] + box[2]) / 2, from: box[1], to: box[3], width: wide(box), color, dotted });
+    else if (isSeen(color, box)) drawings.panels.push({ box: drawn(box), ...(ring ? { border: { color, width: 0.25, dotted: false } } : { fill: color }), radius: radius || (box.every((edge, index) => Math.abs(edge - open[index]!) < 0.5) ? around : 0) });
   };
   const device = new mupdf.Device({
     fillPath(path, evenOdd, matrix, space, color, alpha) {
@@ -270,7 +278,7 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
           const flat = wide(line) >= tall(line);
           // A page may be stretched more one way than the other, and show only a part of the thickness.
           const half = stroke.getLineWidth() * (flat ? Math.hypot(matrix[1], matrix[3]) : Math.hypot(matrix[0], matrix[2])) / 2;
-          const shown = overlap([line[0] - half, line[1] - half, line[2] + half, line[3] + half], clips.at(-1)!);
+          const shown = overlap([line[0] - half, line[1] - half, line[2] + half, line[3] + half], clips.at(-1)!.box);
           const width = Math.max(0.25, flat ? tall(shown) : wide(shown));
           if (Math.max(wide(line), tall(line)) < width) continue;
           // A line as thick as a text is high is the ground of a label, or a bar.
@@ -288,12 +296,12 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
     fillImageMask(_image, matrix) { const box = seen(unit(matrix)); if (box) drawings.images.push(drawn(box)); },
     clipPath(path, _evenOdd, matrix) { clipPath(path, matrix); },
     clipStrokePath(path, _stroke, matrix) { clipPath(path, matrix); },
-    clipText() { clip(clips.at(-1)!); },
-    clipStrokeText() { clip(clips.at(-1)!); },
+    clipText() { clip(clips.at(-1)!.box); },
+    clipStrokeText() { clip(clips.at(-1)!.box); },
     clipImageMask(_image, matrix) { clip(unit(matrix)); },
     popClip() { clips.pop(); },
     beginMask() { masks++; },
-    endMask() { masks--; clip(clips.at(-1)!); },
+    endMask() { masks--; clip(clips.at(-1)!.box); },
     beginTile(box) { const shown = seen(box as Box); if (shown) drawings.arts.push({ box: drawn(shown), filled: true, color: "" }); tiles++; return 0; },
     endTile() { tiles--; },
     ignoreText() { drawings.hiddenText = true; },

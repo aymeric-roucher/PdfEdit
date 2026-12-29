@@ -58,6 +58,12 @@ export function edgesOf({ columns, cells, box }: Table, place: Place): number[] 
   return edges;
 }
 
+/** The line drawn on the left of a column. */
+export const lineBefore = ({ columns, lines }: Columns, index: number): Columns["lines"][number] | undefined => lines.find(({ box }) => index > 0 && index < columns.length && box[0] > columns[index - 1]!.box[2] - 3 && box[0] < columns[index]!.box[0] + 3);
+
+/** The edges of texts side by side, as a table without lines. */
+export const edgesBeside = (block: Columns, place: Place): number[] => [Math.min(place.left, block.box[0]), ...block.columns.slice(1).map((column, index) => lineBefore(block, index + 1)?.box[0] ?? column.box[0]), Math.max(place.right, block.box[2])];
+
 /** Where a tab goes, from the side where the lines start. */
 export const tabPlace = ({ rtl }: Paragraph, at: number, place: Place): number => (rtl ? place.right - at : at - place.left);
 
@@ -171,6 +177,9 @@ export function withoutEdges(layout: DocumentLayout): DocumentLayout {
       return cell.blocks;
     };
     const end = Math.max(...page.blocks.filter((block) => block.kind !== "picture").map((block) => block.box[3]), 0.85 * page.height);
+    // A text on a color at the bottom of the page is its footer: after the others it would not stand on its color.
+    const last = page.blocks.at(-1), isFooter = !page.footer.length && last?.kind === "table" && last.frame && last.box[3] > page.height - 2 && width(last.box) > page.width - 4 && height(last.box) < 0.1 * page.height;
+    const footer = isFooter ? last.cells[0]!.blocks : page.footer;
     const blocks = page.blocks.flatMap((block): Block[] => {
       const [left, top, right, bottom] = block.box, fill = block.kind === "table" && block.frame && !block.cells[0]!.borders.top ? block.cells[0]!.fill : undefined;
       if (block.kind === "picture" && (top > end || (page.footer.length && top > Math.max(...page.footer.map((side) => side.box[3]))))) {
@@ -179,9 +188,9 @@ export function withoutEdges(layout: DocumentLayout): DocumentLayout {
       }
       if ((block.kind !== "picture" && !fill) || left > 2 || right < page.width - 2 || (top > 2 && bottom < page.height - 2)) return withoutSides(block);
       behind.push(block.kind === "picture" ? block : color(block.box, fill!));
-      return block.kind === "table" ? block.cells[0]!.blocks : [];
+      return block.kind === "table" && !(isFooter && block === last) ? block.cells[0]!.blocks : [];
     });
-    return { ...page, blocks, backdrop: [...behind, ...page.backdrop] };
+    return { ...page, blocks, footer, backdrop: [...behind, ...page.backdrop] };
   }) };
 }
 
