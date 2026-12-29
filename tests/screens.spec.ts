@@ -454,3 +454,24 @@ test("what is said ends each sentence with one point", async ({ page }) => {
   await expect(said(page)).toContainText("without the limits. Open it once");
   await expect(said(page)).not.toContainText("..");
 });
+
+test("back leaves the editor for what was there before, and forward returns to its changes and its result", async ({ page }) => {
+  page.on("dialog", (dialog) => { throw new Error(`Nothing is lost, but it asks: ${dialog.message()}`); });
+  await page.goto("/edit-pdf");
+  await give(page, pdf("a.pdf", makePdf(1)));
+  await page.locator(".text-box").first().click();
+  await page.keyboard.type("Zut");
+  await page.locator(".editor-top .primary").click();
+  const shown = page.locator("main:not([hidden])"), result = shown.locator(".result"), editor = shown.locator(".editor-shell:not([hidden])");
+  await expect(result).toBeVisible();
+  await press(page, "Change something");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.goBack();
+  await expect(shown.getByRole("button", { name: "Choose a file" })).toBeVisible();
+  await expect(editor).toHaveCount(0);
+  await page.goForward();
+  await expect(editor).toBeVisible();
+  await expect(page.getByRole("button", { name: "Redo", exact: true })).toBeEnabled();
+  await page.goForward();
+  await expect(result).toContainText("a-edited.pdf");
+});

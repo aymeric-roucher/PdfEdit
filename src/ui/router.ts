@@ -140,19 +140,20 @@ export const hasOthers = (): boolean => pages.length > 1;
 /** Whether files wait for the page they were brought to. */
 export const isCarrying = (): boolean => present()[0]!.carried.length > 0;
 
-/** Makes a step of what is open in a page, so that the back button first closes it. `close` says whether it did. What was brought from a page needs none: back goes there, and forward returns. */
-export function useBack(close: () => boolean): void {
+/** What is open in a page gets a step of its own, so that back leads to the page as it was before, empty, and forward returns to what was open. What was brought from a page needs none. `close` drops what would take the place of changes that the person keeps. */
+export function useOwnStep(close: () => void): void {
   const { id } = useContext(PageContext);
   useEffect(() => {
     const [now] = pages;
     if (now!.id !== id || now!.isKept) return;
-    if (!mayGoOn()) return void close();
+    if (!mayGoOn()) return close();
+    steps.get(at)!.page = newPage("").id;
+    now!.isKept = true;
     goOn();
     const place = at;
-    const back = () => { if (at < place && pages[0]!.id === id && !close()) history.forward(); };
-    addEventListener("popstate", back);
-    return () => {
-      removeEventListener("popstate", back);
+    return () => { // closed
+      const page = pages.find((one) => one.id === id);
+      if (page) page.isKept = false;
       if (at === place) history.back();
     };
   }, []);

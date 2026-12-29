@@ -8,7 +8,7 @@ import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
 import { say } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
-import { leaveUnsaved, mayGoOn, startAgain, useBack, useResult, useShown, useUnsaved } from "../../ui/router";
+import { leaveUnsaved, mayGoOn, startAgain, useOwnStep, useResult, useShown, useUnsaved } from "../../ui/router";
 import { PageImage } from "../../ui/Thumbnail";
 import { useFiles, type OpenFile } from "../../ui/useFiles";
 import { KeyHint, MoreMenu, OptionBar, StyleSheet, ToolBar, useTold } from "./Bars";
@@ -181,8 +181,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     return () => { removeEventListener("beforeunload", warn); document.removeEventListener("click", follow, true); };
   }, [editor, away]);
 
-  // The back button first comes here, where unsaved changes can be kept.
-  useBack(() => { if (!leave()) return false; onClose(); return true; });
+  useOwnStep(onClose);
 
   useLayoutEffect(() => {
     const { clientWidth } = scroller.current!, widest = Math.max(...sizes.map(({ width }) => width)), room = clientWidth - (clientWidth < 700 ? 16 : 64);
