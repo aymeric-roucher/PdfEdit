@@ -618,6 +618,28 @@ for (const path of ["/create-pdf", "/create-invoice", "/scan-to-pdf", "/compare-
   expect(shift).toBeLessThan(0.02);
 });
 
+for (const path of ["/merge-pdf", "/edit-pdf", "/compress-pdf", "/organize-pdf", "/crop-pdf"]) for (const isEarly of [false, true]) test(`nothing jumps when a file comes${isEarly ? " at once" : ""}: ${path}`, async ({ page }) => {
+  await page.addInitScript(() => {
+    const seen = Object.assign(window, { shifts: [] as { value: number; moved: string[] }[], tops: [] as number[] });
+    requestAnimationFrame(function look() {
+      const top = document.querySelector("main > header h1")?.getBoundingClientRect().top;
+      if (top !== undefined && Math.abs(top - (seen.tops.at(-1) ?? Infinity)) > 1) seen.tops.push(top);
+      requestAnimationFrame(look);
+    });
+    new PerformanceObserver((list) => { for (const entry of list.getEntries()) { const { value, sources } = entry as PerformanceEntry & { value: number; sources: { node: Element; previousRect: DOMRect; currentRect: DOMRect }[] }; seen.shifts.push({ value, moved: sources.map(({ node, previousRect: from, currentRect: to }) => `${node.nodeName} ${node.className} from ${from.y} (${from.height}) to ${to.y} (${to.height})`) }); } }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.route(/screens\/\w+\.tsx|assets\/\w+-.*\.js/, async (route) => { await new Promise((done) => setTimeout(done, 200)); await route.continue(); });
+  await page.goto(path, { waitUntil: isEarly ? "commit" : "load" });
+  if (!isEarly) await page.waitForTimeout(1200);
+  await give(page, pdf("a.pdf", makePdf(2)));
+  await expect(page.locator(path === "/edit-pdf" ? ".sheet" : path === "/organize-pdf" ? ".tile" : "canvas").first()).toBeVisible();
+  await page.waitForTimeout(1200);
+  const { shifts, tops } = await page.evaluate(() => { const { shifts, tops } = window as unknown as { shifts: { value: number }[]; tops: number[] }; return { shifts, tops }; });
+  expect(tops, "the title only goes up").toEqual(tops.toSorted((a, b) => b - a));
+  expect(shifts.reduce((sum, { value }) => sum + value, 0), JSON.stringify(shifts)).toBeLessThan(0.1);
+  if (path !== "/edit-pdf") await expect(page.locator("main h1")).toBeInViewport();
+});
+
 for (const width of [390, 1280]) test(`home keeps the end of a long name at ${width}`, async ({ page }) => {
   await page.setViewportSize({ width, height: 800 });
   await page.goto("/");

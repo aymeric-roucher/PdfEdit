@@ -140,7 +140,10 @@ export function DropZone({ accept, multiple, compact, label, room = multiple ? I
       extra.length ? `${named(extra)} left out: there is room for ${room === 1 ? "one file" : `${room} files`}.` : "",
     ].filter(Boolean).join(" ");
     (onLeftOut ?? setRefused)(message ? { message, files: bad } : null);
-    if (good.length) onFiles(await readFiles(good.slice(0, room)));
+    if (!good.length) return;
+    onFiles(await readFiles(good.slice(0, room)));
+    // The work comes first: the page goes to it, and nothing in it moves. The editor covers the page.
+    if (!compact) document.querySelector("main.tool:not([hidden], .screen-editor) > header h1")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }
 
   const latest = useRef(choose);

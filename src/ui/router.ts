@@ -91,9 +91,10 @@ function isSamePage(from: string, to: string): boolean {
 export function go(address: string, files: GivenFile[] = []): void {
   const { pathname, hash } = new URL(address, location.href), [now] = present();
   if (!mayGoOn()) return;
-  if (!files.length && isSamePage(now!.path, pathname)) push({ page: now!.id, path: pathname }, address);
+  const isSame = !files.length && isSamePage(now!.path, pathname);
+  if (isSame) push({ page: now!.id, path: pathname }, address);
   else open(pathname, files, address);
-  scrollTo(0, 0);
+  if (!isSame || !now!.files.length) scrollTo(0, 0); // the work goes on in its place
   if (hash) requestAnimationFrame(() => document.querySelector(`main:not([hidden]) ${hash}`)?.scrollIntoView());
 }
 function open(path: string, files: GivenFile[], address = path): void {

@@ -131,7 +131,8 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   const [ready, setReady] = useState(false); // tools need a browser, so the page prepared in advance only has their text
   useEffect(() => setReady(true), []);
   const [tries, setTries] = useState(0); // a screen loaded again is a new one
-  const { carried } = useContext(PageContext), chosen = useChosen(), [early] = useState<Early>({ files: chosen, take: null }), [, keepMore] = useState(0), coming = [...carried, ...chosen];
+  // With files from the start, the title is small. Without, it stays as it is when they come.
+  const { carried } = useContext(PageContext), [isBegun] = useState(carried.length > 0 || !maxFiles(tool) || tool.screen === "workflow"), chosen = useChosen(), [early] = useState<Early>({ files: chosen, take: null }), [, keepMore] = useState(0), coming = [...carried, ...chosen];
   const keep = (files: File[]) => {
     if (early.take) return early.take(files);
     keepMore(early.files.push(...files));
@@ -142,7 +143,7 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
     : <FileBox accept={tool.accept} multiple={maxFiles(tool) > 1} onChosen={keep} />;
   const guide = useMemo(() => <Boundary quiet at={tool.id}><Suspense><GuideText tool={tool} /></Suspense></Boundary>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
   return (
-    <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)} hidden={!useShown()}>
+    <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""} ${isBegun ? "begun" : ""}`} style={tint(entry.color)} hidden={!useShown()}>
       <header><Badge icon={entry.icon} /><h1>{HEADINGS[tool.id] ?? tool.name}</h1><p className="lead">{tool.blurb}</p></header>
       {entry.choice && <Variants entry={entry} tool={tool} />}
       <EarlyContext value={early}>{ready ? <Boundary at={tool.id} onRetry={tool.screen ? () => { renew(tool.screen!); setTries(tries + 1); } : undefined}><Suspense fallback={waiting}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense></Boundary> : waiting}</EarlyContext>

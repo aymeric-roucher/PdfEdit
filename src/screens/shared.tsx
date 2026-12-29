@@ -67,6 +67,8 @@ export function useWidth<T extends HTMLElement>() {
   const [width, setWidth] = useState(0);
   const attach = useCallback((attached: T) => {
     element.current = attached;
+    const { paddingLeft, paddingRight } = getComputedStyle(attached);
+    setWidth(Math.floor(attached.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight))); // before the first image of the screen, so that nothing under it moves
     const observer = new ResizeObserver(([entry]) => setWidth(Math.floor(entry!.contentRect.width)));
     observer.observe(attached);
     return () => observer.disconnect();
