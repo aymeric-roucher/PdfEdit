@@ -3,9 +3,9 @@ import {
   Paragraph as Text, SectionType, ShadingType, Tab, Table as Grid, TableCell, TableLayoutType, TableRow, TabStopType, TextRun, UnderlineType, VerticalAlignTable, VerticalPositionRelativeFrom, WidthType,
   type ILevelsOptions, type IRunOptions, type ISectionOptions, type ParagraphChild,
 } from "docx";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { height, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { mupdf } from "../../engine/pdf";
-import { alignOf, labelOf, Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, type Place } from "./document";
+import { alignOf, colorPicture, labelOf, Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
 import { documentOp, fromRight, isRtl, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
@@ -193,8 +193,8 @@ class Writer {
 
 const borderOf = (border: Border | undefined) => (border ? { style: BorderStyle.SINGLE, size: Math.max(2, Math.round(border.width * 8)), color: hex(border.color) } : NONE);
 
-export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", drawsTurned: true }, async (layout, _options, file, notes) => {
-  const writer = new Writer(layout);
+export const word = documentOp({ extension: "docx", type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", drawsTurned: true }, async (read, _options, file, notes) => {
+  const layout = withoutEdges(read), writer = new Writer(layout);
   const { pages } = layout;
   const background = pages.every((page) => page.background === pages[0]!.background) ? pages[0]!.background : "";
   const sections: { options: Omit<ISectionOptions, "children">; children: Child[]; key: string }[] = [];
@@ -203,12 +203,15 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
       const sides = sidesOf(pages, page);
       const edge = (blocks: Block[]): { children: Child[] } => ({ children: writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2 }, { page: sides }) });
       const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];
+      // A cover has no header and no footer, though the pages after it do.
+      const isCover = !sections.length && !page.header.length && !page.footer.length && sides !== page;
       sections.push({
         key, children: [],
         options: {
           headers: sides.header.length ? { default: new Header(edge(sides.header)) } : undefined,
           footers: sides.footer.length ? { default: new Footer(edge(sides.footer)) } : undefined,
           properties: {
+            titlePage: isCover || undefined,
             type: first ? SectionType.NEXT_PAGE : SectionType.CONTINUOUS,
             page: {
               pageNumbers: !sections.length && labelOf(pages, page) !== page.number ? { start: labelOf(pages, page) } : undefined,
@@ -247,14 +250,8 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
     numbering: { config: writer.numbering() },
     sections: sections.map(({ options, children }) => ({ ...options, children })),
   });
-  return new Uint8Array(await Packer.toArrayBuffer(document));
+  const parts = unzipSync(new Uint8Array(await Packer.toArrayBuffer(document))), main = "word/document.xml";
+  // The library ends a section with an empty line when its last block is a table. It has no room on a full page.
+  parts[main] = strToU8(strFromU8(parts[main]!).replaceAll("<w:p><w:pPr><w:sectPr>", '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/><w:sectPr>'));
+  return zipSync(parts);
 });
-
-/** One pixel of a color, to be stretched over a page. */
-function colorPicture(color: string): Uint8Array {
-  const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 1, 1], false);
-  pixmap.getPixels().set([1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
-  const bytes = pixmap.asPNG().slice();
-  pixmap.destroy();
-  return bytes;
-}

@@ -1,5 +1,5 @@
 import { height, width, type Block, type Box, type Cell, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { alignOf, Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, type Part, type Place } from "./document";
+import { alignOf, Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, withoutEdges, type Part, type Place } from "./document";
 import { ALIGN, borderProperties, fontProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { documentOp, escapeXml, localeOf, withPageNumber } from "./shared";
 
@@ -175,8 +175,8 @@ class Writer {
   }
 }
 
-export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.opendocument.text", drawsTurned: true }, (layout, _options, source, notes) => {
-  const writer = new Writer(layout);
+export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.opendocument.text", drawsTurned: true }, (read, _options, source, notes) => {
+  const layout = withoutEdges(read), writer = new Writer(layout);
   const { file, body, titles } = writer;
   const kinds: { layout: string; master: string }[] = [];
   const written: string[] = [];

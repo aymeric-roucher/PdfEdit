@@ -1,5 +1,5 @@
 import { height, width, type Block, type Border, type Box, type Cell, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Run, type Style } from "../../engine/layout";
-import { Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, type Place } from "./document";
+import { Lists, partsOf, settle, sidesOf, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
 import { documentOp, encode, localeOf, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
@@ -148,8 +148,8 @@ class Writer {
   }
 }
 
-export const rtf = documentOp({ extension: "rtf", type: "application/rtf", drawsTurned: true }, (layout, _options, file, notes) => {
-  const writer = new Writer(layout);
+export const rtf = documentOp({ extension: "rtf", type: "application/rtf", drawsTurned: true }, (read, _options, file, notes) => {
+  const layout = withoutEdges(read), writer = new Writer(layout);
   const { pages } = layout;
   const written: string[] = [];
   let last = "";

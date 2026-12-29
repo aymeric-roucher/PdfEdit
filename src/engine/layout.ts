@@ -160,6 +160,7 @@ type Item = { box: Box; piece: Piece; block?: undefined } | { box: Box; block: B
 
 const BULLET = /^[•◦▪▫‣·○●■□➢➤✓✔–\-*]$/;
 const NUMBERED = /^(\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]|\d{1,2}°|\d{1,2}(\.\d{1,2}){0,3}\.?)$/;
+const ENTRY = /(\.\s?){5,}\s*[\divxlc]+$/i; // of a contents page: dots, then its page
 const SYMBOLS: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf06f": "○", "\uf0fc": "✓", "\uf0d8": "➢", "\uf0a8": "□", "\uf02d": "–", "\uf0e0": "→" };
 /** The letters and the signs of Chinese and Japanese, which are written without spaces. */
 const CJK = /[\u3001-\u30ff\u3400-\u9fff\uff00-\uffef]/;
@@ -174,8 +175,8 @@ const textOf = (piece: Piece): string => (piece.read ? piece.glyphs : inOrder(pi
 export const plain = (paragraph: { runs: Run[] }): string => paragraph.runs.map((run) => run.text).join("");
 export const width = (box: Box): number => box[2] - box[0];
 export const height = (box: Box): number => box[3] - box[1];
-const middle = (box: Box): [number, number] => [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
-const holds = (outer: Box, [x, y]: [number, number]): boolean => x > outer[0] && x < outer[2] && y > outer[1] && y < outer[3];
+export const middle = (box: Box): [number, number] => [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2];
+export const holds = (outer: Box, [x, y]: [number, number]): boolean => x > outer[0] && x < outer[2] && y > outer[1] && y < outer[3];
 export const union = (boxes: Box[]): Box => [Math.min(...boxes.map((box) => box[0])), Math.min(...boxes.map((box) => box[1])), Math.max(...boxes.map((box) => box[2])), Math.max(...boxes.map((box) => box[3]))];
 const grow = (box: Box, x: number, y = x): Box => [box[0] - x, box[1] - y, box[2] + x, box[3] + y];
 const meet = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -1095,6 +1096,7 @@ function continues(group: Piece[], line: Piece, below: Piece | undefined): boole
   const text = textOf(line);
   const widest = group.length > 1 || /^\p{Ll}/u.test(text) ? 2.5 : 1.9;
   if (line.tabs.length || (last.tabs.length && !markerOf(last) && afterNumber(last) === undefined) || markerOf(line)) return false;
+  if (ENTRY.test(textOf(last))) return false;
   if (gap < 0.5 * line.size || gap > widest * line.size || !near(line.size, last.size, (CJK.test(text) || CJK.test(textOf(last)) ? 0.2 : 0.1) * line.size)) return false;
   const center = (piece: Piece): number => middle(piece.box)[0];
   const beside = near(line.box[2], last.box[2], slack) || near(center(line), center(last), slack);
@@ -1154,6 +1156,7 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
 function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): Align {
   const slack = 0.2 * group[0]!.size;
   const number = afterNumber(group[0]!);
+  if (ENTRY.test(textOf(group[0]!))) return "left";
   if (group[0]!.tabs.length && (group.length === 1 || number === undefined)) return "left";
   if (group.length > 1) {
     if (flushLeft(group) || markerOf(group[0]!) || number !== undefined) {
@@ -1348,7 +1351,7 @@ function findMargins(sketches: Sketch[]): (index: number) => Margins {
       let body: SketchLine[] | undefined = rows[rows.indexOf(candidates[0]!) + step];
       for (const row of candidates) {
         const repeated = row.filter(comesBack);
-        const own = isNumber(row) ? row : row.some((line) => !repeated.includes(line) && /\d/.test(line.text)) ? [] : repeated;
+        const own = isNumber(row) ? row : row.some((line) => !repeated.includes(line) && /\d/.test(line.text)) ? [] : repeated.some((line) => /^\d+$/.test(line.text)) && !joined(row, body) ? row : repeated; // a title beside the page number goes with it
         if (!own.length || (!own.every((line) => apart.has(pattern(line))) && joined(row, body))) { body = row; continue; }
         body = undefined;
         for (const line of own) apart.add(pattern(line));

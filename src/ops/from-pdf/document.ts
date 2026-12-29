@@ -1,5 +1,6 @@
 /** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
-import { paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Style, type Table } from "../../engine/layout";
+import { paragraphsOf, plain, width, type Align, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { mupdf } from "../../engine/pdf";
 import { goesOn, joinParagraphs, joinTables, sameTable } from "./shared";
 import type { InputFile } from "../../types";
 
@@ -12,13 +13,16 @@ export interface Place {
   y: number;
 }
 
+/** The top of the first line of a paragraph, with the space above its letters. */
+const topOf = ({ box, lines, leading }: Paragraph): number => box[1] + lines[0]!.size - (lines.length === 1 ? NATURAL * lines[0]!.size : leading);
+
 /** The space around a paragraph, in points. The place moves below it. */
 export function settle(paragraph: Paragraph, place: Place): { before: number; left: number; right: number; first: number; line: number; exact: boolean } {
   const { box, lines, align, wraps, indent, rtl } = paragraph;
   const size = lines[0]!.size;
   const single = lines.length === 1;
   const leading = single ? NATURAL * size : paragraph.leading;
-  const top = box[1] + size - leading;
+  const top = topOf(paragraph);
   const before = Math.max(0, top - place.y);
   place.y = Math.max(top, place.y) + leading * lines.length;
   const notable = (length: number): number => (length > 1.5 ? length : 0);
@@ -125,6 +129,29 @@ function sidesKey(pages: PageLayout[], page: PageLayout): string {
   return edgeText(sides).replace(NUMBERS, (number) => (Number(number) === label ? "#" : number));
 }
 
+/** Pictures and colors from one side of a page to the other and to its top or its bottom stand behind the text: they have no place between margins. */
+export function withoutEdges(layout: DocumentLayout): DocumentLayout {
+  return { ...layout, pages: layout.pages.map((page) => {
+    const behind: Picture[] = [];
+    const blocks = page.blocks.flatMap((block): Block[] => {
+      const [left, top, right, bottom] = block.box, fill = block.kind === "table" && block.frame && !block.cells[0]!.borders.top ? block.cells[0]!.fill : undefined;
+      if ((block.kind !== "picture" && !fill) || left > 2 || right < page.width - 2 || (top > 2 && bottom < page.height - 2)) return [block];
+      behind.push(block.kind === "picture" ? block : { kind: "picture", box: block.box, bytes: colorPicture(fill!), type: "image/png" });
+      return block.kind === "table" ? block.cells[0]!.blocks : [];
+    });
+    return { ...page, blocks, backdrop: [...behind, ...page.backdrop] };
+  }) };
+}
+
+/** One pixel of a color, to be stretched over a page. */
+export function colorPicture(color: string): Uint8Array {
+  const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 1, 1], false);
+  pixmap.getPixels().set([1, 3, 5].map((at) => parseInt(color.slice(at, at + 2), 16)));
+  const bytes = pixmap.asPNG().slice();
+  pixmap.destroy();
+  return bytes;
+}
+
 /** Pages of the same size share their margins. */
 export interface Frame {
   left: number;
@@ -140,11 +167,12 @@ function frameOf(pages: PageLayout[]): Frame {
   const top = Math.max(0, Math.min(...boxes.map((box) => box[1])) - 4);
   const bottom = Math.max(...boxes.map((box) => box[3]));
   const footer = Math.min(tall, ...pages.flatMap((page) => page.footer.map((block) => block.box[1])));
+  const free = bottom + 0.5 * (tall - bottom); // a text that goes lower than the footers is on a page without one
   const left = Math.max(0, Math.min(...boxes.map((box) => box[0])));
   return {
     left, right: Math.min(wide, Math.max(wide - Math.max(left, 18), ...boxes.map((box) => box[2]))), top,
     // Room for letters that are a little larger on another computer.
-    bottom: Math.max(bottom, Math.min(footer - 6, bottom + 0.5 * (tall - bottom))),
+    bottom: footer - 6 < bottom ? free : Math.min(footer - 6, free),
   };
 }
 
@@ -165,7 +193,7 @@ export function partsOf(pages: PageLayout[], file: InputFile, notes: string[]): 
   for (const page of pages) {
     const shared = frameOf(pages.filter((other) => sameSize(other, page)));
     // A page that starts much lower than the others gets a margin of its own.
-    const start = Math.min(page.height, ...page.blocks.map((block) => block.box[1])) - 4;
+    const start = Math.min(page.height, ...page.blocks.map((block) => Math.min(block.box[1] - 4, block.kind === "paragraph" ? topOf(block) : Infinity)));
     const frame = { ...shared, top: start < page.height / 2 && start > shared.top + 24 ? start : shared.top };
     const own: { columns?: Columns; blocks: Block[] }[] = [];
     for (const block of page.blocks) {
