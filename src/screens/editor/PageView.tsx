@@ -285,7 +285,7 @@ export const REACHABLE = ".text-box[contenteditable=plaintext-only], .field-box:
 export const hasStops = (tool: ToolName): boolean => tool === "edit" || tool === "fill" || tool === "link" || tool.startsWith("redact") || tool.startsWith("form-") || MARKING.includes(tool);
 
 /** The objects, other than the texts and fields to fill, that Tab goes to with a tool: the ones that a click selects. */
-const isStop = (tool: ToolName, { kind }: EditorObject): boolean => (tool === "edit" ? !["text", "field", "link"].includes(kind) : tool.startsWith("form-") ? kind === "field" : tool === "link" ? kind === "link" : tool.startsWith("redact") && kind === "redact");
+const isStop = (tool: ToolName, object: EditorObject): boolean => { const { kind } = object; return !(kind === "redact" && !object.areas.length) && (tool === "edit" ? !["text", "field", "link"].includes(kind) : tool.startsWith("form-") ? kind === "field" : tool === "link" ? kind === "link" : tool.startsWith("redact") && kind === "redact"); };
 
 /** Whether a page has something that Tab goes to, even if it is not drawn yet. */
 export function isReachable(editor: Editor, page: number): boolean {

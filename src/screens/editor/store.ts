@@ -1,6 +1,7 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
-import { countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
+import { contains, countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
+import { coveredIn, editOf, laidOver, lettersIn, withField, withText, type Edit } from "../../engine/edit-follow";
 import { runTool } from "../../engine/client";
 import { known } from "../../ui/Boundary";
 import { say } from "../../ui/live";
@@ -108,8 +109,8 @@ export class Editor {
   }
 
   /** The objects of a page as they are now: the ones that did not change, then the others in the order of their changes. */
-  objects(page: number): Objects {
-    const before = this.contents.get(page)?.objects ?? {}, after = this.changes.pages[page] ?? {};
+  objects(page: number, changes = this.changes): Objects {
+    const before = this.contents.get(page)?.objects ?? {}, after = changes.pages[page] ?? {};
     return Object.fromEntries([...Object.entries(before).filter(([id]) => !(id in after)), ...Object.entries(after)].filter((entry): entry is [string, EditorObject] => entry[1] !== null));
   }
 
@@ -207,12 +208,16 @@ export class Editor {
 
   /** Change objects. Changes with the same key, close in time, are undone together. */
   commit(pages: Record<number, PageChanges>, values: Record<string, string> = {}, merge = ""): void {
+    this.record(this.applied(this.changes, pages, values), merge);
+  }
+
+  private record(changes: Changes, merge: string): void {
     const now = Date.now(), merged = merge && merge === this.merging.key && now - this.merging.time < 1500;
     if (!merged) this.past.push(this.changes);
     if (!merged || this.merging.time !== Infinity) this.merging = { key: merge, time: now }; // a new text is undone whole
     if (merge.includes("drag")) this.message = ""; // the person knows how to move it
     this.future = [];
-    this.changes = this.applied(this.changes, pages, values);
+    this.changes = changes;
     this.notify();
   }
 
@@ -226,9 +231,10 @@ export class Editor {
     return next;
   }
 
-  change({ page, id }: Place, object: EditorObject | null, merge = ""): void {
-    const before = this.object({ page, id }), links = before?.kind === "text" && (object === null || object.kind === "text") ? withLinks(this.objects(page), before, object) : {};
-    this.commit({ [page]: { [id]: object, ...links } }, {}, merge && (merge.startsWith("drag") ? merge : `${page} ${merge}`));
+  /** `edits` are what changed in the words of a text. */
+  change({ page, id }: Place, object: EditorObject | null, merge = "", edits: Edit[] = []): void {
+    const before = this.object({ page, id }), others = before?.kind === "text" && (object === null || object.kind === "text") ? withText(this.objects(page), id, before, object, edits) : before?.kind === "field" ? withField(this.objects(page), before, this.value(before.name, page)) : {};
+    this.commit({ [page]: { [id]: object, ...others } }, {}, merge && (merge.startsWith("drag") ? merge : `${page} ${merge}`));
   }
 
   /** Whether an object can go to another page. What belongs to a page of the PDF, like its fields, links and comments, stays there. */
@@ -239,16 +245,27 @@ export class Editor {
 
   /** Take an object to another page, as a part of a gesture. `object` is as it will be there. */
   cross(from: Place, page: number, object: EditorObject, merge: string): Place {
-    const to = { page, id: this.original(from) ? crypto.randomUUID() : from.id }, before = this.object(from)!, links = before.kind === "text" ? withLinks(this.objects(from.page), before, null) : {};
-    this.commit({ [from.page]: { [from.id]: null, ...links }, [page]: { [to.id]: object } }, {}, merge);
+    const to = { page, id: this.original(from) ? crypto.randomUUID() : from.id }, before = this.object(from)!, objects = this.objects(from.page), others = before.kind === "text" ? withText(objects, from.id, before, null, []) : {}, brought: PageChanges = { [to.id]: object };
+    for (const [id, zone] of Object.entries(objects)) if (zone.kind === "redact" && zone.texts.some((part) => part.id === from.id)) { // the bar goes with its words
+      const own = zone.texts.filter((part) => part.id === from.id).map((part) => ({ ...part, id: to.id })), isWhole = own.length === zone.texts.length;
+      if (isWhole) others[id] = null;
+      brought[isWhole ? id : crypto.randomUUID()] = laidOver(zone, own, { [to.id]: object });
+    }
+    this.commit({ [from.page]: { [from.id]: null, ...others }, [page]: brought }, {}, merge);
     this.set({ selected: to });
     return to;
   }
 
   add(page: number, object: EditorObject): Place {
     const place = { page, id: crypto.randomUUID() };
-    this.commit({ [page]: { [place.id]: object } });
+    this.commit({ [page]: { [place.id]: object.kind === "redact" ? this.held(page, object) : object } });
     return place;
+  }
+
+  /** A zone over words that were chosen follows them. The words of a scan do not move. */
+  held(page: number, zone: RedactObject): RedactObject {
+    const { areas, term } = zone, isScan = (this.contents.get(page)?.hidden ?? []).some(({ box: { x, y, w, h } }) => areas.some((area) => contains(area, x + w / 2, y + h / 2)));
+    return term && !isScan ? { ...zone, texts: this.texts(page).flatMap(([id, block]) => coveredIn(id, block, areas)) } : zone;
   }
 
   /** A text where nothing was written goes away. If it was just added, undo does not bring it back. */
@@ -391,7 +408,8 @@ export class Editor {
 
   /** What was typed in a text on screen. */
   typed(place: Place, element: TextBoxElement): void {
-    this.change(place, this.read(place, element), `type ${place.id}`);
+    const edit = editOf(textOf(element.block), element.spans().map(({ text }) => text).join(""), element.selection());
+    this.change(place, this.read(place, element), `type ${place.id}`, [edit]);
   }
 
   private read(place: Place, element: TextBoxElement): TextBlock {
@@ -410,27 +428,28 @@ export class Editor {
     let after: TextBlock;
     if (element.block === before && element.box.isConnected) { element.remove(none); after = this.read(place, element); }
     else after = this.orOriginal(place, layOutNow(this.fonts, { ...before, spans: before.spans.map((span) => ({ ...span, text: [...span.text].filter((letter) => !none.has(letter)).join("") })) }));
-    const links = withLinks(this.objects(page), before, after), swap = (changes: Changes): Changes => (changes.pages[page]?.[id] === before ? this.applied(changes, { [page]: { [id]: after } }) : changes);
+    const gone = lettersIn(textOf(before)).flatMap((letter, at): Edit[] => (none.has(letter) ? [{ at, removed: 1, added: 0, joined: 0 }] : [])).reverse(); // the places before each one stay
+    const swap = (changes: Changes): Changes => (changes.pages[page]?.[id] === before ? this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, before, after, gone) } }) : changes);
     this.past = this.past.map(swap);
     this.future = this.future.map(swap);
-    this.changes = this.applied(swap(this.changes), { [page]: links });
+    this.changes = swap(this.changes);
     this.notify();
   }
 
   /** Change some texts in one step, once their fonts are there. Each wait is followed by another reading: what is typed meanwhile stays. `change` can also ask for a wait. */
-  async rework(places: Place[], change: (block: TextBlock, place: Place) => TextBlock | Promise<unknown>): Promise<void> {
+  async rework(places: Place[], change: (block: TextBlock, place: Place) => TextBlock | Promise<unknown>, edits: (place: Place) => Edit[] = () => []): Promise<void> {
     for (;;) {
       const texts = places.flatMap((place) => { const block = this.object(place); return block?.kind === "text" ? [{ place, block }] : []; }), blocks = texts.map(({ block }) => block);
       if (!this.fonts.hasAll(blocks)) { await this.fonts.loadFor(blocks); continue; }
       const made = texts.map(({ block, place }) => change(block, place)), waits = made.filter((one) => one instanceof Promise), next = made.filter((one): one is TextBlock => !(one instanceof Promise));
       if (waits.length) { await Promise.all(waits); continue; }
       if (!this.fonts.hasAll(next)) { await this.fonts.loadFor(next); continue; }
-      const pages: Record<number, PageChanges> = {};
-      texts.forEach(({ place: { page, id }, block }, index) => {
-        const laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
-        pages[page] = { ...pages[page], [id]: after, ...withLinks(this.objects(page), block, after) };
+      let changes = this.changes;
+      texts.forEach(({ place, block }, index) => {
+        const { page, id } = place, laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
+        changes = this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, block, after, edits(place)) } }); // two texts can share a zone
       });
-      if (texts.length) this.commit(pages);
+      if (texts.length) this.record(changes, "");
       return;
     }
   }

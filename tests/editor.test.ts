@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
+import { coveredIn, editOf, withField, withText } from "../src/engine/edit-follow";
 import type { Rect } from "../src/engine/edit-content";
 import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlines";
 import { shrink } from "../src/engine/edit-shrink";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
-import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
+import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold, selectText } from "../src/screens/editor/objects";
@@ -264,6 +265,31 @@ test.each([[0, 0], [1, 0], [6, 0], [12, 0], [20, 0], [60, 0], [6, 90], [20, 90],
   expect(told).toContain("“Louis” is no longer all under the black on page 1");
   if (left.includes("Louis")) expect(told).toContain("Still there: the text of page 1"); else expect(told).not.toContain("Still there");
   expect(notes.join(" ")).not.toContain("Removed for good");
+});
+
+test.each([[20, 0], [20, 90], [12, 30]])("a bar follows its word by %i points at %i degrees, and a field that leaves its box is told", async (by, angle) => {
+  const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)].map((value) => value.toFixed(5)), pdf = new EditDocument(written(`BT /F1 14 Tf ${cos} ${sin} -${sin} ${cos} 200 300 Tm (Ask Louis about it) Tj ET `));
+  const { found } = pdf.find(0, "Louis"), [id, block] = find(pdf, "Ask Louis"), { areas, bars } = overAll(found), after = further(block, by);
+  const zone: RedactObject = { kind: "redact", areas, bars, term: "Louis", texts: coveredIn(id, block, areas), under: "" };
+  const { bytes, notes, warnings } = await save(pdf, { zone, [id]: after, ...withText({ ...pdf.page(0).objects, zone }, id, block, after, []) });
+  expect(plain(openPdf(bytes).loadPage(0).toStructuredText("").asText())).toMatch(/Askaboutit/);
+  expect(notes[0]).toBe("Removed for good: “Louis”.");
+  expect(warnings.join(" ")).not.toContain("no longer");
+  const field: FieldObject = { kind: "field", type: "text", name: "Name", box: { x: 100, y: 100, w: 120, h: 20 }, options: [], choice: "", required: false, readOnly: false, multiline: false, maxLength: 0, size: 0 }, { after: form } = await save(pdf, { field }), key = "field:0", old = form.page(0).objects[key] as FieldObject;
+  const box: RedactObject = { kind: "redact", areas: [{ x: 95, y: 95, w: 130, h: 30 }], term: "", texts: [], under: "" }, away = { ...old, box: { ...old.box, y: 200 } };
+  const left = await save(form, { box, [key]: away, ...withField({ ...form.page(0).objects, box }, old, "Zoé") }, { Name: "Zoé" }), kept = await save(form, { box, [key]: { ...old, box: { ...old.box, x: 102 } }, ...withField({ ...form.page(0).objects, box }, old, "Zoé") }, { Name: "Zoé" });
+  expect(left.warnings.join(" ")).toContain("“Zoé” is no longer all under the black on page 1");
+  expect(kept.warnings.join(" ")).not.toContain("no longer");
+  expect(kept.after.page(0).values).not.toHaveProperty("Name");
+});
+
+test.each([
+  ["before, with the same first letter", "Ask Louis now", "Ask LLouis now", 5, "Louis"], ["in it", "Ask Louis now", "Ask Loxuis now", 7, "Loxuis"], ["right after it", "Ask Louis now", "Ask Louise now", 10, "Louise"], ["after a space", "Ask Louis now", "Ask Louis e now", 11, "Louis"],
+  ["over it", "Ask Louis now", "Ask L now", 5, "L"], ["over more than it", "Ask Louis now", "A", 1, ""], ["over its start", "Ask Louis now", "Ask Zuis now", 5, "Zuis"], ["the word is deleted", "Ask Louis now", "Ask  now", 4, ""], ["letters before it are deleted", "Ask Louis now", "Louis now", 0, "Louis"],
+])("what is typed around a covered word: %s", (_, before, after, cursor, covered) => {
+  const block = (text: string): TextBlock => ({ kind: "text", left: 0, right: 500, baseline: 50, leading: 14, indent: 0, angle: 0, align: "left", wraps: false, endings: [""], spans: null, background: "", locked: false, fragments: [{ text, xs: [...text].map((_, index) => 10 * index), right: 10 * text.length, line: 0, style: { font: "", name: "", size: 12, color: "", opacity: 1, rise: 0, spacing: 0, stroke: 0, underline: null, link: "" } }] });
+  const zone: RedactObject = { kind: "redact", areas: [], term: "Louis", texts: [{ id: "a", start: 3, end: 8 }], under: "" }, { zone: now } = withText({ a: block(before), zone }, "a", block(before), block(after), [editOf(before, after, [cursor, cursor])]);
+  expect(now).toMatchObject({ term: "Louis", under: covered, areas: covered ? [{ x: 10 * after.indexOf(covered), w: 10 * covered.length }] : [] });
 });
 
 const HELVETICA = "<</Font<</F1 5 0 R>>>>", SECRET = "Xavier-742", ZONE = { x: 45, y: 80, w: 200, h: 30 };

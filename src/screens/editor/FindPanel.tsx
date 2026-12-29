@@ -2,6 +2,7 @@ import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { checksum, isOther, luhn, type Kind } from "../../engine/edit-kinds";
 import { areaOf, redactionOver, SOFT_HYPHEN, textOf, touches, type Box, type Corners, type EditorObject, type PageChanges, type Spot, type TextBlock } from "../../engine/edit-types";
+import { countBefore, lettersIn, type Edit } from "../../engine/edit-follow";
 import { say } from "../../ui/live";
 import { useTold } from "./Bars";
 import { escape, mayHold } from "./objects";
@@ -58,13 +59,14 @@ export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | 
   const letters = new Set<string>(), groups = new Map([...Map.groupBy(list, nameOfPlace)].map(([name, group]) => {
     const { page, id } = group[0]!, before = wordsOf(editor.fonts, editor.object({ page, id }) as TextBlock), places: number[] = []; // without the hidden hyphens, as it was searched
     [...before].forEach((letter, index) => { if (letter !== SOFT_HYPHEN) places.push(index); });
-    return [name, { page, id, before, ranges: group.sort((a, b) => a.start - b.start).map(({ start, end }): [number, number] => [places[start]!, places[end - 1]! + 1]) }];
+    return [name, { page, id, before, ranges: group.sort((a, b) => a.start - b.start).map(({ start, end }): [number, number] => [places[start]!, places[end - 1]! + 1]), edits: new Array<Edit>() }];
   }));
   await editor.rework([...groups.values()], (block, place) => {
-    const { before, ranges } = groups.get(nameOfPlace(place))!, now = wordsOf(editor.fonts, block);
+    const group = groups.get(nameOfPlace(place))!, { before, ranges } = group, now = wordsOf(editor.fonts, block);
     const found = ranges.map((range) => [range, follow(before, now, range)] as const).filter(([from, to]) => before.slice(...from) === now.slice(...to)).map(([, to]) => to); // not where one typed since
+    group.edits = found.map(([start, end]) => ({ at: countBefore(now, start), removed: lettersIn(now.slice(start, end)).length, added: lettersIn(words).length, joined: 0 })).reverse();
     return { ...block, spans: replaceIn(spansOf(editor.fonts, block), found, words) };
-  });
+  }, (place) => groups.get(nameOfPlace(place))!.edits);
   for (const place of groups.values()) {
     const block = editor.object(place);
     if (block?.kind !== "text") continue; // nothing is left of it
@@ -190,7 +192,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
 
   function redact(list: Match[]): void {
     const pages: Record<number, PageChanges> = {};
-    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", ...(match.areas ? { areas: match.areas, bars: match.bars! } : redactionOver(spotsOf(editor.object(match) as TextBlock, match.start, match.end))), term: match.areas && !match.isKind ? query.trim() : match.text, texts: [], under: "" } };
+    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: editor.held(match.page, { kind: "redact", ...(match.areas ? { areas: match.areas, bars: match.bars! } : redactionOver(spotsOf(editor.object(match) as TextBlock, match.start, match.end))), term: match.areas && !match.isKind ? query.trim() : match.text, texts: [], under: "" }) };
     editor.commit(pages);
     setOut(new Set([...out, ...list.map(keyOf)]));
     toFind();

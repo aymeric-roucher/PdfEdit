@@ -2,6 +2,7 @@ import { expect, test, type Download, type Locator, type Page } from "@playwrigh
 import { readFileSync } from "node:fs";
 import { EditDocument } from "../src/engine/edit-document";
 import { countLines, lineRight, textOf, type EditorObject, type FieldObject, type TextBlock } from "../src/engine/edit-types";
+import { inOrder, lettersOf } from "../src/engine/edit-traces";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 
@@ -200,15 +201,21 @@ for (const kind of ["text", "field"]) test(`what is typed on a page that goes fa
   await expect(first).toContainText("QQQ");
 });
 
-for (const change of ["style", "replace", "letters"]) test(`what is typed while the engine works stays, in its order: ${change}`, async ({ page }) => {
+/** What is asked to the engine waits, from `hold` to `release`. */
+async function engineOf(page: Page): Promise<(name: "hold" | "release") => Promise<void>> {
   await page.addInitScript(() => {
     const { postMessage } = Worker.prototype; // what is asked to the engine waits
     let waiting: (() => void)[] | null = null;
     Worker.prototype.postMessage = function (message: unknown, options?: Transferable[] | StructuredSerializeOptions) { const send = () => postMessage.call(this, message, options as StructuredSerializeOptions); if (waiting) waiting.push(send); else send(); };
     Object.assign(window, { hold: () => { waiting = []; }, release: () => { const all = waiting!; waiting = null; for (const send of all) send(); } });
   });
+  return (name) => page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), name);
+}
+
+for (const change of ["style", "replace", "letters"]) test(`what is typed while the engine works stays, in its order: ${change}`, async ({ page }) => {
+  const call = await engineOf(page);
   const sheet = await open(page, "/edit-pdf", sample("chrome")), text = sheet.locator(".text-box", { hasText: "Deuxième point" }), other = sheet.locator(".text-box", { hasText: "Premier point" });
-  const call = (name: "hold" | "release") => page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), name), undo = () => page.keyboard.press("ControlOrMeta+z");
+  const undo = () => page.keyboard.press("ControlOrMeta+z");
   if (change === "replace") {
     await page.keyboard.press("ControlOrMeta+f");
     await page.getByLabel("Find", { exact: true }).fill("Deuxième");
@@ -403,9 +410,15 @@ test("a signature goes to the second page, and an object dragged to an edge to t
   expect([0, 1].map((number) => looks(after, number).equals(looks(before, number)))).toEqual([false, true]);
 });
 
-test("a text of the PDF goes to the next page, once", async ({ page, isMobile }) => {
+for (const covered of ["", "something"]) test(`a text of the PDF goes to the next page, once${covered && ", with the bar over its words"}`, async ({ page, isMobile }) => {
   test.skip(isMobile);
-  await open(page, "/edit-pdf", sample("report"));
+  const sheet = await open(page, covered ? "/redact-pdf" : "/edit-pdf", sample("report"));
+  if (covered) {
+    const { fragments, baseline, leading } = objects(pdfOf(sample("report")), "text").find((block) => textOf(block).includes(covered))!, { text, xs, line } = fragments.find((fragment) => fragment.text.includes(covered))!, at = text.indexOf(covered), y = baseline + line * leading - 4;
+    await page.locator(".option-bar").getByRole("button", { name: "Text", exact: true }).click();
+    await drag(page, sheet, [xs[at]! + 1, y], [xs[at + covered.length]! - 1, y]);
+    await choose(page, "Edit");
+  }
   const words = "building that was made for something else", box = page.locator(".sheet[data-page='0'] .text-box", { hasText: words }), second = page.locator(".sheet[data-page='1']"), count = (pdf: EditDocument, number: number) => objects(pdf, "text", number).filter((block) => textOf(block as TextBlock).includes(words)).length;
   await box.click();
   const grip = (await page.getByRole("button", { name: "Move this text" }).boundingBox())!, view = (await page.locator(".sheets").boundingBox())!;
@@ -415,7 +428,11 @@ test("a text of the PDF goes to the next page, once", async ({ page, isMobile })
   await expect(second.locator(".text-box", { hasText: words })).toBeVisible();
   await page.mouse.up();
   const after = await save(page);
-  expect([count(after, 0), count(after, 1)]).toEqual([0, 1]);
+  if (covered) {
+    const saved = [0, 1].map((number) => objects(after, "text", number).map(textOf).join(" "));
+    expect(saved.map((all) => [all.includes("building that was made for"), all.includes(covered)])).toEqual([[false, false], [true, false]]);
+    await expect(page.locator(".result")).toContainText("Removed for good: “something”.");
+  } else expect([count(after, 0), count(after, 1)]).toEqual([0, 1]);
 });
 
 test("undo takes a new text away with its first words", async ({ page }) => {
@@ -573,6 +590,109 @@ test("leaving with unsaved changes asks first", async ({ page }) => {
   await page.getByRole("button", { name: "Close the editor" }).click();
   await expect(page.getByTestId("file-input")).toBeAttached();
   expect(questions).toEqual(["beforeunload", "confirm", "confirm"]);
+});
+
+const LONG = "Tout ce qui suit a été relu, corrigé puis approuvé par les deux parties avant la signature. ";
+type Hand = { page: Page; sheet: Locator; text: Locator; select: (words: string, from?: number, to?: number) => Promise<void>; call: (name: "hold" | "release") => Promise<void>; isMobile: boolean };
+/** How a text with a covered word can change, and what the letters around the word become. */
+const FOLLOWED: Record<string, { act: (hand: Hand) => Promise<void>; said?: (words: string) => string }> = {
+  "typing before": { act: async ({ page, select }) => { await select("Le", 0, 0); await page.keyboard.type("Oui, "); }, said: (words) => `Oui, ${words}` },
+  "typing the first letter of the word": { act: async ({ page, select }) => { await select("établi", 0, 0); await page.keyboard.type("é "); }, said: (words) => words.replace("est ", "est é ") },
+  "typing in the word": { act: async ({ page, select }) => { await select("établi", 3, 3); await page.keyboard.type("XYZ"); } },
+  "typing after": { act: async ({ page, select }) => { await select("établi", 6, 6); await page.keyboard.type("e XYZ"); }, said: (words) => words.replace("est ", "est XYZ ") },
+  "lines that wrap": { act: async ({ page, select }) => { await select("Le", 0, 0); await page.keyboard.type(LONG); }, said: (words) => LONG + words },
+  "size, font and alignment": { act: async ({ page, isMobile }) => {
+    await page.getByRole("button", { name: "Larger" }).click();
+    await page.getByRole("button", { name: "Bold" }).click();
+    if (isMobile || page.viewportSize()!.width < 1440) await page.getByRole("button", { name: "Style" }).click();
+    await page.getByRole("button", { name: "Center" }).click();
+    await page.locator(".backdrop").click({ position: { x: 20, y: 20 } });
+  } },
+  width: { act: async ({ page }) => {
+    const handle = page.locator(".handle.side.w"), box = (await handle.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 90, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+  } },
+  moving: { act: async ({ page, text }) => { await text.focus(); await page.keyboard.press("Escape"); for (let index = 0; index < 12; index++) await page.keyboard.press(index % 2 ? "ArrowDown" : "ArrowRight"); } },
+  "replacing a word before": { act: async ({ page }) => {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("ControlOrMeta+f");
+    await page.getByLabel("Find", { exact: true }).fill("présent");
+    await page.getByLabel("Replace with").fill("nouveau et beau");
+    await page.getByRole("button", { name: "Replace 1" }).click();
+    await expect(page.getByText("1 replaced")).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+  }, said: (words) => words.replace("présent", "nouveau et beau") },
+  "a late font": { act: async ({ page, select, call }) => { await select("Le", 0, 0); await call("hold"); await page.keyboard.type("ЖЩЮ "); await call("release"); await page.waitForTimeout(500); }, said: (words) => `ЖЩЮ ${words}` },
+  "undo and redo": { act: async ({ page, select }) => { await select("Le", 0, 0); await page.keyboard.type("Oui, "); await page.keyboard.press("ControlOrMeta+z"); await page.keyboard.press("ControlOrMeta+Shift+z"); }, said: (words) => `Oui, ${words}` },
+  "deleting the word, then undo": { act: async ({ page, select }) => { await select("établi", 0, 6); await page.keyboard.press("Backspace"); await page.keyboard.press("ControlOrMeta+z"); } },
+  "deleting the word": { act: async ({ page, select }) => { await select("établi", 0, 6); await page.keyboard.press("Backspace"); } },
+  "writing over the word": { act: async ({ page, select }) => { await select("établi", 0, 6); await page.keyboard.type("XYZ"); } },
+};
+for (const [way, { act, said = (words: string) => words }] of Object.entries(FOLLOWED)) test(`a black bar follows its words: ${way}`, async ({ page, isMobile }) => {
+  const call = await engineOf(page), sheet = await open(page, "/redact-pdf", sample("chrome")), block = starting(pdfOf(sample("chrome")), "Le présent document"), text = sheet.locator(".text-box", { hasText: "document est" });
+  const { text: line, xs } = block.fragments[0]!, at = line.indexOf("établi"), y = block.baseline - 4;
+  await page.locator(".option-bar").getByRole("button", { name: "Text", exact: true }).click();
+  await drag(page, sheet, [xs[at]! + 1, y], [xs[at + 6]! - 1, y]);
+  await choose(page, "Edit");
+  await text.click();
+  await act({ page, sheet, text, call, isMobile, select: (words, from = 0, to = words.length) => text.evaluate((element, [words, from, to]) => {
+    const nodes = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange();
+    for (let node = nodes.nextNode() as Text | null; node; node = nodes.nextNode() as Text | null) {
+      const start = node.data.indexOf(words);
+      if (start < 0) continue;
+      range.setStart(node, start + from);
+      range.setEnd(node, start + to);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(range);
+      return;
+    }
+    throw new Error(`No ${words}`);
+  }, [words, from, to] as const) });
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).first().click()]), saved = inOrder(lettersOf(openPdf(new Uint8Array(readFileSync(await download.path()))).loadPage(0))).map(({ text: letter }) => letter).join("");
+  const letters = (words: string) => words.replace(/\s/g, "");
+  expect(letters(saved)).toContain(letters(said(textOf(block).replace("établi", ""))));
+  await expect(page.locator(".result")).toContainText("Removed for good: “établi”.");
+  await expect(page.locator(".result")).not.toContainText("no longer");
+});
+
+for (const [name, texts, from, to, gone, typed] of [
+  ["two lines", ["Le présent"], "reconnaît", "reçu", ["reconnaît", "avoir reçu"], LONG],
+  ["two paragraphs", ["Le présent", "Encadré"], "contrat.", "Encadré", ["contrat.", "Encadré"], "Oui, "],
+] as const) test(`a black bar over ${name} follows its words`, async ({ page }) => {
+  const sheet = await open(page, "/redact-pdf", sample("chrome")), blocks = texts.map((start) => starting(pdfOf(sample("chrome")), start)), letters = (words: string) => words.replace(/\s/g, "");
+  const middle = (words: string, isEnd: boolean): [number, number] => {
+    for (const { fragments, baseline, leading } of blocks) for (const { text, xs, line } of fragments) if (text.includes(words)) return [xs[text.indexOf(words) + (isEnd ? words.length - 1 : 0)]! + 2, baseline + line * leading - 4];
+    throw new Error(`No ${words}`);
+  };
+  await page.locator(".option-bar").getByRole("button", { name: "Text", exact: true }).click();
+  await drag(page, sheet, middle(from, false), middle(to, true));
+  await choose(page, "Edit");
+  for (const start of texts) {
+    await sheet.locator(".text-box", { hasText: start }).click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+    await page.keyboard.type(typed);
+  }
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).first().click()]), saved = inOrder(lettersOf(openPdf(new Uint8Array(readFileSync(await download.path()))).loadPage(0))).map(({ text }) => text).join("");
+  for (const block of blocks) expect(letters(saved)).toContain(letters(gone.reduce<string>((words, part) => words.replace(part, ""), typed + textOf(block).replace(/\s+/g, " "))));
+  await expect(page.locator(".result")).toContainText("Removed for good");
+  await expect(page.locator(".result")).not.toContainText("no longer");
+});
+
+test("a word that leaves a box drawn by hand is told", async ({ page }) => {
+  const sheet = await open(page, "/redact-pdf", sample("chrome")), block = starting(pdfOf(sample("chrome")), "Le présent document"), { text, xs } = block.fragments[0]!, at = text.indexOf("établi");
+  await drag(page, sheet, [xs[at]! - 1, block.baseline - 9], [xs[at + 6]! + 1, block.baseline + 2]);
+  await choose(page, "Edit");
+  await sheet.locator(".text-box", { hasText: "Le présent document" }).click();
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+ArrowUp" : "Control+Home");
+  await page.keyboard.type("Oui, ");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).first().click()]), saved = openPdf(new Uint8Array(readFileSync(await download.path()))).loadPage(0).toStructuredText("").asText();
+  await expect(page.locator(".warning").filter({ hasText: "“établi” is no longer all under the black on page 1" })).toBeVisible();
+  await expect(page.locator(".result")).not.toContainText("Removed for good");
+  expect(saved).toContain("deux exemplaires");
+  expect(saved).not.toMatch(/étab|tabli|abli\b/); // the whole word, not only the letters that are still under the box
 });
 
 test("redacted words that are elsewhere are listed before saving", async ({ page }) => {
