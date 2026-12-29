@@ -766,6 +766,15 @@ test.each<[where: string, bytes: Uint8Array]>([
   expect(notes.join(" ")).not.toContain("Removed for good");
 });
 
+const DOT = { x: 62, y: 112, w: 15, h: 15 }; // the picture has dots of 10 points
+test.each<[string, Uint8Array, number]>([
+  ["the same", STAMPED(FORM(OWN, PLACED)), 1], ["the same, packed in another way", STAMPED(FORM("/Resources<</XObject<</X1 16 0 R>>>>", PLACED), { 16: [`${IMAGE[0]}/Filter/ASCIIHexDecode`, `${Buffer.from(IMAGE[1]!).toString("hex")}>`] }), 1],
+  ["another", STAMPED(FORM("/Resources<</XObject<</X1 16 0 R>>>>", PLACED), { 16: GRAY("") }), 0], ["another with the same plain mask", STAMPED(FORM("/Resources<</XObject<</X1 16 0 R>>>>", PLACED), { 6: [`${IMAGE[0]}/SMask 17 0 R`, IMAGE[1]!], 16: GRAY("/SMask 17 0 R"), 17: [IMAGE[0]!, "\xff".repeat(120)] }), 0],
+])("a box smaller than two dots of a picture, when a stamp has %s", async (_, bytes, count) => {
+  const { warnings } = await save(new EditDocument(bytes), { zone: { ...BOXED, areas: [DOT] } });
+  expect(warnings).toHaveLength(count);
+});
+
 test.each<[string, Uint8Array]>([
   ["a key of the catalog", listing({ 1: "<</Type/Catalog/Pages 2 0 R/Unusual<</Here[6 0 R]>>>>" })], ["the same bytes under a key of the catalog", listing({ 1: "<</Type/Catalog/Pages 2 0 R/Unusual 16 0 R>>", 16: IMAGE })],
   ["the private data of another page", listing({ 11: SECOND("").replace(">>/C", ">>/PieceInfo<</X<</Private 6 0 R>>>>/C") })], ["the thumbnail of another page", listing({ 11: SECOND("").replace(">>/C", ">>/Thumb 16 0 R/C"), 16: IMAGE })],

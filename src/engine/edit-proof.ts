@@ -49,6 +49,7 @@ function tonesOf(document: Pdf, image: Obj): Tones | null {
 
 /** Some points of a picture. The ones that are all white or all black are left out: what was removed looks the same. */
 interface Piece { points: Uint32Array; tones: Uint8Array; isPlain: boolean }
+interface Pieces { hidden: Piece[]; other: Piece[]; isSure: boolean } // whether some points are hidden for sure
 
 /** A picture that a box touched, as it was before. */
 export interface Touched {
@@ -58,7 +59,8 @@ export interface Touched {
   print: string; // of its bytes
   length: number;
   filter: string;
-  pieces: { hidden: Piece[]; other: Piece[] } | null; // nothing when it cannot be decoded
+  pieces: Pieces | null; // nothing when it cannot be decoded
+  whole: string; // a number for all its points when the box is too small to say which ones it hides
 }
 
 /** What a box hides of a picture. The points are counted from its top left corner. */
@@ -68,20 +70,23 @@ interface Hides {
 }
 
 /** The pieces of a picture that tell it, spread over it. */
-function piecesOf({ width, height, all }: Tones, { near, isIn }: Hides): { hidden: Piece[]; other: Piece[] } {
-  const found: { hidden: Piece[]; other: Piece[] } = { hidden: [], other: [] }, across = Math.ceil(width / TILE), down = Math.ceil(height / TILE), step = Math.max(1, Math.floor((across * down) / (4 * MOST)));
+function piecesOf({ width, height, all }: Tones, { near, isIn }: Hides): Pieces {
+  const found: { hidden: Piece[]; other: Piece[] } = { hidden: [], other: [] };
+  let isSure = false;
+  const across = Math.ceil(width / TILE), down = Math.ceil(height / TILE), step = Math.max(1, Math.floor((across * down) / (4 * MOST)));
   for (let tile = 0; tile < across * down; tile++) {
     const left = TILE * (tile % across), top = TILE * Math.floor(tile / across), isNear = near.some(([x0, y0, x1, y1]) => left < x1 && left + TILE > x0 && top < y1 && top + TILE > y0);
     if (!isNear && tile % step) continue;
     const lists = { hidden: [] as number[], other: [] as number[] };
     for (let y = top; y < Math.min(height, top + TILE); y++) for (let x = left; x < Math.min(width, left + TILE); x++) { const place = isIn(x, y); if (place !== null) lists[place ? "hidden" : "other"].push(y * width + x); }
+    isSure ||= lists.hidden.length > 0;
     for (const kind of ["hidden", "other"] as const) {
       const tones = Uint8Array.from(lists[kind], (point) => all[point]!), least = Math.min(...tones), most = Math.max(...tones);
       if (tones.length && least < 255 - NEAR && most > NEAR) found[kind].push({ points: Uint32Array.from(lists[kind]), tones, isPlain: most - least <= PLAIN });
     }
   }
   const spread = (pieces: Piece[]) => (pieces.length > MOST ? Array.from({ length: MOST }, (_, index) => pieces[Math.floor((index * pieces.length) / MOST)]!) : pieces);
-  return { hidden: spread(found.hidden), other: spread(found.other) };
+  return { hidden: spread(found.hidden), other: spread(found.other), isSure };
 }
 
 const has = (tones: Tones) => ({ points, tones: before }: Piece): boolean => points.every((point, index) => Math.abs(tones.all[point]! - before[index]!) <= NEAR);
@@ -162,7 +167,11 @@ export function touchedOn(document: Pdf, index: number, number: number, zones: R
   const areas = zones.flatMap((zone) => zone.areas.map((area) => ({ zone, rect: toRect(area) }))), isOver = ([a, b, c, d]: Rect, [e, f, g, h]: Rect) => a < g && e < c && b < h && f < d;
   const touchedBy = (image: Obj, own: RedactObject[], hiddenBy: (zone: RedactObject, tones: Tones) => Hides): Touched[] => {
     const tones = tonesOf(document, image), print = rawPrint(image);
-    return own.map((zone) => ({ zone, page: number, size: sizeOf(image), print, length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), pieces: tones && piecesOf(tones, hiddenBy(zone, tones)) }));
+    const isPlain = !tones || tones.all.every((tone) => tone === tones.all[0]); // as the masks that many pictures share
+    return own.map((zone) => {
+      const pieces = tones && piecesOf(tones, hiddenBy(zone, tones));
+      return { zone, page: number, size: sizeOf(image), print, length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), pieces, whole: pieces && !pieces.isSure && !isPlain ? printOf(tones.all) : "" };
+    });
   };
   const versionsOf = (image: Obj): Obj[] => [image, image.get("SMask"), image.get("Mask"), ...entriesOf(image.get("Alternates")).map((version) => version.get("Image"))].filter((one) => isKind(one, "Image"));
   const found = pictures.flatMap(({ stream, op, matrix: [a, b, c, d, e, f], box }: Picture) => {
@@ -231,9 +240,10 @@ export function leftIn(document: Pdf, touched: Touched[], known: Set<string>): L
     const twins = same.filter((one) => one.length === length && one.filter === filter && one.print === rawPrint(image) && (!one.pieces || one.pieces.hidden.length)), isKnown = known.has(packedKey(image)) || known.has(loosePrint(image));
     if (twins.length === same.length) return twins;
     const able = same.filter((one) => !twins.includes(one) && one.pieces?.hidden.length && !(isKnown && isLossy(image) && one.filter === filter && one.length !== length));
-    const tones = able.length ? tonesOf(document, image) : null;
+    const small = same.filter(({ whole }) => whole), tones = able.length || small.length ? tonesOf(document, image) : null;
     if (!tones) return twins;
-    return [...twins, ...able.filter(({ pieces }) => {
+    const print = small.length ? printOf(tones.all) : "";
+    return [...twins, ...small.filter(({ whole }) => whole === print), ...able.filter(({ pieces }) => {
       const { hidden, other } = pieces!, part = (all: Piece[]) => all.filter(has(tones)).length / Math.max(1, all.length), varied = hidden.filter(({ isPlain }) => !isPlain);
       // Another picture of the file can have a frame or a title in common. One that saving made comes from the touched one when they agree around the boxes.
       const telling = varied.length ? varied : hidden, around = other.some(({ isPlain }) => !isPlain) ? other.filter(({ isPlain }) => !isPlain) : other;
