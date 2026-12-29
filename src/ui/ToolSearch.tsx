@@ -1,5 +1,5 @@
 import { Search } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { entryOf } from "../catalog";
 import type { search } from "../search";
 import type { InputFile, Tool } from "../types";
@@ -20,7 +20,10 @@ interface Props {
 /** A box that finds a tool. Its words are loaded when it is used, since most visits do not need them. */
 export function ToolSearch({ id, title, query, onQuery, files, fits, children }: Props) {
   const [find, setFind] = useState<typeof search>();
-  const load = async () => (await import("../search")).search;
+  const load = async () => (await import("../search")).search, prepare = async () => { const loaded = await load(); setFind(() => loaded); };
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (box.current!.value) onQuery(box.current!.value); }, []); // typed in the page written in advance, before this script came
+  useEffect(() => { if (query) void prepare(); }, [query !== ""]);
   const found = query.trim() ? find?.(query, fits) : undefined;
   const heading = !query.trim() ? title : !found ? "Searching" : found.isGuess ? "No tool has these words" : found.tools.length === 1 ? "1 tool found" : `${found.tools.length} tools found`;
   useEffect(() => {
@@ -39,8 +42,8 @@ export function ToolSearch({ id, title, query, onQuery, files, fits, children }:
     <section id={id}>
       <div className="section-head">
         <h2>{heading}</h2>
-        <form role="search" className="search" onSubmit={(event) => { event.preventDefault(); void open(); }}>
-          <label><Search aria-hidden /><input type="search" enterKeyHint="go" placeholder="Search all the tools" aria-label="Search all the tools" value={query} onFocus={async () => { const loaded = await load(); setFind(() => loaded); }} onChange={(event) => onQuery(event.target.value)} /></label>
+        <form method="dialog" role="search" className="search" onSubmit={(event) => { event.preventDefault(); void open(); }}>
+          <label><Search aria-hidden /><input ref={box} type="search" autoComplete="off" enterKeyHint="go" placeholder="Search all the tools" aria-label="Search all the tools" value={query} onFocus={prepare} onChange={(event) => onQuery(event.target.value)} /></label>
         </form>
       </div>
       {found?.isGuess && <p className="closest">{found.tools.length ? "One of these may be what you want." : "No tool can take these files."}</p>}

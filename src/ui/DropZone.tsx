@@ -1,5 +1,5 @@
 import { FileUp, TriangleAlert } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { InputFile } from "../types";
 import { maxFiles, toolById, TOOLS } from "../tools";
 import { accepts, kinds, readFiles } from "./files";
@@ -53,7 +53,8 @@ export function Refused({ leftOut: { message, files } }: { leftOut: LeftOut }) {
 
 /** Takes files from the picker, from a drop anywhere on the page, or pasted. */
 export function DropZone({ accept, multiple, compact = false, label = "Add files", room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
-  const input = useRef<HTMLInputElement>(null);
+  const input = useRef<HTMLInputElement>(null), button = useRef<HTMLButtonElement>(null), words = compact ? label : multiple ? "Choose files" : "Choose a file";
+  const [ready, setReady] = useState(false);
   const [over, setOver] = useState(false);
   const [refused, setRefused] = useState<LeftOut | null>(null);
   const shown = useShown();
@@ -101,13 +102,22 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
     };
   }, [shown]);
 
+  // In the page written in advance, the file input itself lies over the button, since it works without a script. It keeps what it got until here.
+  useLayoutEffect(() => {
+    const early = input.current!;
+    setReady(true);
+    if (document.activeElement === early) button.current!.focus();
+    if (early.files!.length) latest.current(Array.from(early.files!));
+    early.value = "";
+  }, []);
+
   return (
     <div className={`drop ${compact ? "compact" : ""} ${over ? "over" : ""}`}>
-      <button type="button" className={compact ? "button" : "button primary large"} onClick={() => input.current!.click()}>
-        <FileUp aria-hidden /> {compact ? label : multiple ? "Choose files" : "Choose a file"}
+      <button ref={button} type="button" tabIndex={ready ? undefined : -1} aria-hidden={!ready || undefined} className={compact ? "button" : "button primary large"} onClick={() => input.current!.click()}>
+        <FileUp aria-hidden /> {words}
       </button>
       {!compact && <p>or drop {multiple ? "them" : "it"} anywhere on this page</p>}
-      <input ref={input} type="file" hidden multiple={multiple} accept={accept.join(",")} data-testid="file-input"
+      <input ref={input} type="file" hidden={ready} aria-label={words} autoComplete="off" multiple={multiple} accept={accept.join(",")} data-testid="file-input"
         onChange={(event) => { latest.current(Array.from(event.target.files!)); event.target.value = ""; }} />
       {refused && <Refused leftOut={refused} />}
     </div>
