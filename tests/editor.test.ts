@@ -686,6 +686,14 @@ test.each<[string, (picture: PictureObject) => PictureObject | null, PageChanges
   expect(everything(bytes)).not.toContain("PIXELS");
 });
 
+test("the invisible words of a scan leave with it, and only them", async () => {
+  const editor = new EditDocument(listing({}, `${PLACED}BT /F1 12 Tf 3 Tr 60 650 Td (${SECRET}) Tj 0 -400 Td (FARAWAY) Tj 0 Tr 0 400 Td (SEEN) Tj ET `));
+  const { bytes } = await save(editor, { "picture:0": null }), other = await save(editor, { "text:0": null });
+  expect(everything(bytes)).not.toContain(SECRET);
+  for (const word of ["FARAWAY", "SEEN", "NEIGHBOR"]) expect(everything(bytes)).toContain(word);
+  expect(everything(other.bytes)).toContain(SECRET);
+});
+
 test("words deleted from a drawing leave the file when pages share its list", async () => {
   const editor = new EditDocument(listing({ 7: FORM("", line(SECRET)), 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>` }, "/X2 Do ")), [id] = Object.entries(editor.page(0).objects).find(([, object]) => object.kind === "text" && object.fragments.some(({ text }) => text.includes(SECRET)))!;
   expect(everything((await save(editor, { [id]: null })).bytes)).not.toContain(SECRET);

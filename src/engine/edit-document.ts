@@ -105,7 +105,7 @@ export class EditDocument {
   /** The image of a page, without what the editor draws itself. */
   render(number: number, scale: number, hidden: Hidden): mupdf.Pixmap {
     const isHidden = hidden.objects.length || Object.keys(hidden.lines).length;
-    return isHidden ? this.withPage(this.model(number), (model) => { hide(this.document, model, hidden); return this.draw(number, scale); }) : this.draw(number, scale);
+    return isHidden ? this.withPage(this.model(number), (model) => { hide(this.document, model, hidden, []); return this.draw(number, scale); }) : this.draw(number, scale);
   }
 
   private draw(number: number, scale: number): mupdf.Pixmap {
@@ -253,7 +253,10 @@ export class EditDocument {
       if (before?.kind === "text" && object?.kind === "text") hidden.lines[id] = replacedLines(before, object);
       else if (before && (before.kind === "text" || before.kind === "picture")) hidden.objects.push(id);
     }
-    hide(document, model, hidden);
+    // The words that text recognition wrote over a scan leave with it. The ones that stand on another picture too stay.
+    const isOn = ({ box: [x0, y0, x1, y1] }: Picture, { x, y }: Content["glyphs"][number]) => x > x0 && x < x1 && y > y0 && y < y1;
+    const [gone, kept] = [true, false].map((isGone) => [...model.pictures].filter(([id]) => (objects[id] === null) === isGone).map(([, picture]) => picture)) as [Picture[], Picture[]];
+    hide(document, model, hidden, gone.length ? content.glyphs.filter((glyph) => glyph.hidden && gone.some((picture) => isOn(picture, glyph)) && !kept.some((picture) => isOn(picture, glyph))) : []);
     const drawing = new Drawing(document, page.getInheritable("Resources"), saved);
     for (const [id, object] of Object.entries(objects)) {
       if (object?.kind === "text") drawing.text(object, toDraw(model, id, object));
@@ -353,8 +356,8 @@ function toDraw(model: PageModel, id: string, object: TextBlock): TextBlock["fra
   return object.fragments.filter(({ line, text }) => !kept.has(line) && text.length);
 }
 
-function hide(document: Pdf, model: PageModel, { objects, lines }: Hidden): void {
-  const gone = { glyphs: new Set<Content["glyphs"][number]>(), pictures: new Set<Picture>(), strokes: new Set<Content["strokes"][number]>() };
+function hide(document: Pdf, model: PageModel, { objects, lines }: Hidden, unseen: Content["glyphs"]): void {
+  const gone = { glyphs: new Set(unseen), pictures: new Set<Picture>(), strokes: new Set<Content["strokes"][number]>() };
   const leave = (id: string, wanted: (line: number) => boolean) => model.paragraphs.get(id)?.lines.forEach(({ glyphs, strokes }, line) => {
     if (!wanted(line)) return;
     for (const glyph of glyphs) gone.glyphs.add(glyph);
