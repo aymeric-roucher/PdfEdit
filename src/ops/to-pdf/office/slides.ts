@@ -93,6 +93,9 @@ function gather(pack: Package, parts: Parts, from: string, seen: Set<string>): v
   }
 }
 
+/** The library does not read names in several levels: the first level is the nearest to the axis. */
+const withNames = (xml: string): string => xml.replace(/<c:multiLvlStrRef>[^]*?<\/c:multiLvlStrRef>/g, (names) => `<c:strRef><c:strCache>${/<c:ptCount\b[^>]*>/.exec(names)?.[0] ?? ""}${/<c:lvl>([^]*?)<\/c:lvl>/.exec(names)?.[1] ?? ""}</c:strCache></c:strRef>`);
+
 /** Letters of no size measure 18 points. */
 const withSize = (xml: string): string => (xml.includes("<p:defaultTextStyle>") ? xml : xml.replace("</p:presentation>", `<p:defaultTextStyle>${Array.from({ length: 9 }, (_, level) => `<a:lvl${level + 1}pPr xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:defRPr sz="1800"/></a:lvl${level + 1}pPr>`).join("")}</p:defaultTextStyle></p:presentation>`));
 
@@ -160,7 +163,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   const asked = new Map<string, Asked>();
   for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(asThick(counted(xml)))), asked));
   for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(xml)));
-  for (const [name, xml] of parts.charts) parts.charts.set(name, xml.replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
+  for (const [name, xml] of parts.charts) parts.charts.set(name, withNames(xml).replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
   // Drawings of Windows become drawings that the browser knows.
   let isOld = false;
   for (const [name, bytes] of parts.media) {
@@ -172,6 +175,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
     for (const links of [parts.slideRels, parts.slideLayoutRels, parts.slideMasterRels]) for (const [from, xml] of links) links.set(from, xml.replaceAll(`/${file}"`, `/${file.replace(/\w+$/, "svg")}"`));
   }
   const presentation = buildPresentation(parts);
+  const usualFont = `"${/<a:minorFont>\s*<a:latin typeface="([^"]+)"/.exec([...parts.themes.values()][0] ?? "")?.[1] ?? "Calibri"}", sans-serif`;
   const drawn: string[] = []; // the files of the charts of a slide, in the order that the library asks for them
   const { charts: known } = presentation;
   if (known) {
@@ -212,7 +216,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       const holder = document.createElement("div");
       const drawing = echarts.init(holder, null, { renderer: "svg", width: chart.getWidth(), height: chart.getHeight() });
       const option = chart.getOption() as Option;
-      settle(option, chart.getDom(), new DOMParser().parseFromString(parts.charts.get(drawn[index]!)!, "text/xml"));
+      settle(option, chart.getDom(), new DOMParser().parseFromString(parts.charts.get(drawn[index]!)!, "text/xml"), usualFont);
       drawing.setOption({ ...option, animation: false });
       drawing.getZr().flush();
       chart.getDom().replaceChildren(holder.querySelector("svg")!.cloneNode(true));
@@ -233,7 +237,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
     }
     settleTexts(handle.element, asked);
     // The library frames what it does not find, with words of its own.
-    for (const box of handle.element.querySelectorAll<HTMLElement>("div")) if (/^1px dashed rgb\((204, 204, 204|221, 221, 221)\)/.test(box.style.border)) {
+    for (const box of handle.element.querySelectorAll<HTMLElement>("div")) if (/^1px dashed rgb\((204, 204, 204|221, 221, 221)\)/.test(box.style.border) || (!box.children.length && box.textContent === "Chart render error")) {
       box.textContent = "";
       notes.add(`Something on slide ${slide.index + 1} could not be shown.`);
     }

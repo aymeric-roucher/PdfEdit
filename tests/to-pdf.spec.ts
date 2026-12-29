@@ -180,6 +180,17 @@ async function crowded(): Promise<Uint8Array> {
   slide.addShape("rect", { x: 6, y: 382 / 72, w: 3, h: 0.008, fill: { color: "0000FF" } });
   return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
 }
+/** A radar whose names are wide, and a column whose label says no font and no size. */
+async function spread(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  const labels = ["Performance", "Affordability", "Dependability", "Accessibility", "Sustainability"];
+  slide.addChart(deck.ChartType.radar, [{ name: "Us", labels, values: [4, 3, 5, 2, 4] }], { x: 0.5, y: 0.5, w: 4, h: 3, catAxisLabelFontSize: 18, valAxisHidden: true });
+  slide.addChart(deck.ChartType.bar, [{ name: "Us", labels: ["Mon"], values: [5] }], { x: 5, y: 0.5, w: 4, h: 3, showValue: true, valAxisHidden: true, catAxisHidden: true });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  const root = '<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr></a:p></c:txPr></c:chartSpace>';
+  return zipSync(Object.fromEntries(Object.entries(parts).map(([path, bytes]) => [path, /charts\/chart\d+\.xml$/.test(path) && strFromU8(bytes).includes("barChart") ? strToU8(strFromU8(bytes).replace(/(<c:dLbls>.*?)<c:txPr>.*?<\/c:txPr>/gs, "$1").replace(/<c:txPr>(?:(?!<\/c:txPr>).)*<\/c:txPr>(?=<c:externalData|<\/c:chartSpace>)/s, "").replace("</c:chartSpace>", root)) : bytes])));
+}
 /** Amounts in formats that the library does not know. */
 function priced(): Uint8Array {
   const book = utils.book_new();
@@ -388,6 +399,7 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "headed.pptx", content: await headed(), pages: [/ North South East A long title that goes over two lines Sales Costs North 34% South 52% East 14% North 33%/], colors: [] },
   { tool: "powerpoint-to-pdf", name: "counted.pptx", content: await counted(), pages: [/^Visits -6 -4 -2 0 2 4 6 8 10 -100% -50% 0% 50% 100% 52% 45% 3%$/], colors: [[[160, 80], "00f"], [[160, 150], "f00"], [[130, 290], "f00"], [[185, 290], "00f"], [[430, 260], "e73"], [[500, 130], "aaa"]] },
   { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
+  { tool: "powerpoint-to-pdf", name: "spread.pptx", content: await spread(), pages: [/^Performance( \w+ity){4} 5$/], within: 505 },
   { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End Name$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"], [[200, 397], "f00"], [[540, 382], "66f"]] },
   { tool: "html-to-pdf", name: "strange.html", content: `<p>Before</p><img src="data:image/svg+xml;base64,${Buffer.from('\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>', "utf16le").toString("base64")}"><img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${Array.from({ length: 5000 }, (_, at) => `<clipPath id="c${at + 1}" clip-path="url(#c${at})"><path d="M0 0H9V9"/></clipPath>`).join("")}<rect width="9" height="9" clip-path="url(#c5000)"/></svg>`).toString("base64")}"><p>After</p>`, pages: [/^Before After$/], note: /2 drawings in it cannot be read, and are missing/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
