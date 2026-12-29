@@ -49,7 +49,7 @@ export interface Paragraph {
   indent: number; // of the first line, negative when it sticks out
   leading: number; // from one line to the next
   angle: number; // of its writing direction, 0 for usual text
-  tabs: { at: number; align: "left" | "right" }[]; // where the text goes on after each "\t", from the left of the page
+  tabs: { from: number; at: number; align: "left" | "right" }[]; // where each "\t" starts, and where the text goes on after it, from the left of the page
   level: number; // 1 to 6 for a heading, 0 for the rest
   rtl?: true; // read from right to left. The indent and the places of the tabs then start from the right
   list?: { marker: string; ordered: boolean; level: number }; // the marker is not in the runs
@@ -887,7 +887,7 @@ function joinRow(row: Piece[], sign: "\t" | " " = "\t"): Piece {
     const { right, style, text } = joined.glyphs.at(-1)!;
     // The space after a line to write on has no line.
     const tab: Glyph = { text: sign, left: right, right: piece.box[0], style: text === FIELD ? { ...style, underline: false } : style, drop: 0 };
-    joined = { glyphs: [...joined.glyphs, tab, ...piece.glyphs], baseline: joined.baseline, size: Math.max(joined.size, piece.size), box: union([joined.box, piece.box]), tabs: sign === " " ? joined.tabs : [...joined.tabs, { at: piece.box[0], align: "left" }] };
+    joined = { glyphs: [...joined.glyphs, tab, ...piece.glyphs], baseline: joined.baseline, size: Math.max(joined.size, piece.size), box: union([joined.box, piece.box]), tabs: sign === " " ? joined.tabs : [...joined.tabs, { from: right, at: piece.box[0], align: "left" }] };
   }
   return joined;
 }
@@ -933,7 +933,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
   const between = (row: Item[]): [number, number][] => gaps(row.map((item) => item.box), 0);
   const baseline = (row: Item[]): number => row[0]!.piece!.baseline;
   const hasKey = (row: Item[]): boolean => row.some((item) => isKey(item.piece!));
-  const boxes = (row: Item[]): Box[] => row.flatMap((item) => words(item.piece!).map((word) => word.box));
+  const boxes = (row: Item[]): Box[] => row.flatMap((item) => (hasField(item.piece!) ? [item.box] : words(item.piece!).map((word) => word.box)));
   /** Whether a row is too far below the last one of a group, or beyond something else. */
   const isApart = (row: Item[], above: Item[], pitches: number[], covered: Box[]): boolean => {
     if (hasKey(row) !== hasKey(above)) return true;
@@ -1301,11 +1301,11 @@ function stack(items: Item[], area: Box, context: Context): Block[] {
     if (!run.rtl) return paragraphsIn(run.lines.map((line) => ({ ...line, glyphs: inOrder(line.glyphs, false), read: true })), blocks, area, context);
     const mirrored = run.lines.map((line): Piece => {
       const glyphs = inOrder(line.glyphs, true).map((glyph) => ({ ...glyph, left: area[0] + area[2] - glyph.right, right: area[0] + area[2] - glyph.left }));
-      return { ...line, glyphs, read: true, box: turn(line.box), tabs: glyphs.flatMap((glyph) => (glyph.text === "\t" ? [{ at: glyph.right, align: "left" }] : [])) };
+      return { ...line, glyphs, read: true, box: turn(line.box), tabs: glyphs.flatMap((glyph) => (glyph.text === "\t" ? [{ from: glyph.left, at: glyph.right, align: "left" }] : [])) };
     });
     return paragraphsIn(mirrored, blocks, turn(area), context).map((paragraph): Paragraph => ({
       ...paragraph, rtl: true, box: turn(paragraph.box), right: turn(paragraph.box)[2], lines: paragraph.lines.map((line) => ({ ...line, box: turn(line.box) })),
-      align: paragraph.align === "left" ? "right" : paragraph.align === "right" ? "left" : paragraph.align, tabs: paragraph.tabs.map((tab) => ({ ...tab, at: area[0] + area[2] - tab.at })),
+      align: paragraph.align === "left" ? "right" : paragraph.align === "right" ? "left" : paragraph.align, tabs: paragraph.tabs.map((tab) => ({ ...tab, from: area[0] + area[2] - tab.from, at: area[0] + area[2] - tab.at })),
     }));
   });
   return [...paragraphs, ...blocks].toSorted((a, b) => a.box[1] - b.box[1]);
@@ -1456,13 +1456,14 @@ function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): A
 function withTabs(piece: Piece): Piece {
   const tabs: Piece["tabs"] = [];
   const glyphs = piece.glyphs.flatMap((glyph, index): Glyph[] => {
-    if (glyph.text === "\t") tabs.push({ at: glyph.right, align: "left" });
+    if (glyph.text === "\t") tabs.push({ from: glyph.left, at: glyph.right, align: "left" });
     if (glyph.text !== FIELD) return [glyph];
     const before = piece.glyphs[index - 1], { left, right, style } = glyph;
-    const isApart = before && before.text !== "\t" && left - before.right > 1.5;
-    if (isApart) tabs.push({ at: left, align: "left" });
-    tabs.push({ at: right, align: "left" });
-    return [...(isApart ? [{ ...glyph, text: "\t", left: before.right, right: left, style: { ...style, underline: false } }] : []), { ...glyph, text: "\t" }];
+    const isApart = before && /\S/.test(before.text) && left - before.right > 1.5, isWide = isApart && left - before.right > 0.6 * piece.size;
+    if (isWide) tabs.push({ from: before.right, at: left, align: "left" });
+    tabs.push({ from: left, at: right, align: "left" });
+    // With wider letters a text would go over a place that is a space away, and take the one of the line.
+    return [...(isApart ? [{ ...glyph, text: isWide ? "\t" : " ", left: before.right, right: left, style: { ...style, underline: false } }] : []), { ...glyph, text: "\t" }];
   });
   return { ...piece, glyphs, tabs };
 }
@@ -1487,7 +1488,7 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     } else add(joint(line.glyphs.at(-1)!.text, following.glyphs[0]!.text));
   }
   const box = union(group.map((line) => line.box));
-  if (first.tabs.length && group.length === 1 && !isForm && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { at: box[2], align: "right" }];
+  if (first.tabs.length && group.length === 1 && !isForm && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { from: first.tabs.at(-1)!.from, at: box[2], align: "right" }];
   const left = marker ? first.glyphs[0]!.left : startOf(group);
   // The lines end somewhere between the longest one and the place where one more word would have fitted.
   const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + widthOfFirst(line))) : box[2];
@@ -1725,10 +1726,11 @@ function joinFields(texts: Piece[], rules: Rule[]): { fields: Rule[]; pieces: Pi
     if (!label || over.length > 1 || to - from < 3 * label.size || touches(rule) || flat.some((other) => other !== rule && near(other.at, at, 1) && holds([other.from, 0, other.to, 2], [label.box[0] + 1, 1]))) return false;
     if (written && (to - written.box[2] < 2 * written.size || (written !== label && written.box[0] - from > 1.5 * written.size))) return false;
     const line = written && written !== label ? joinRow([label, written]) : label, start = Math.max(from, line.box[2]);
-    // Dots lead from a name to its price or its page.
-    const next = rule.dotted ? row.find(({ box, size }) => box[0] > to - 1 && box[0] - to < size) : undefined;
-    const lined = (glyph: Glyph): Glyph => ({ ...glyph, style: { ...glyph.style, underline: rule.dotted ? "dotted" : true } }), end = line.glyphs.at(-1)!;
-    const glyphs = [...line.glyphs.map((glyph) => (written && glyph.text !== "\t" && glyph.left > from - 1 ? lined(glyph) : glyph)), lined({ text: FIELD, left: start, right: next?.box[0] ?? to, style: { ...end.style, link: "" }, drop: 0 })];
+    // Dots lead from a name to its price or its page, and a sentence may go on after a gap to fill in.
+    const next = row.find(({ box, size }) => box[0] > to - 1 && box[0] - to < (rule.dotted ? 1 : 0.55) * size), end = line.glyphs.at(-1)!, last = rule.dotted ? next?.box[0] ?? to : to;
+    const lined = (glyph: Glyph): Glyph => ({ ...glyph, style: { ...glyph.style, underline: rule.dotted ? "dotted" : true } });
+    const glyphs = [...line.glyphs.map((glyph) => (written && glyph.text !== "\t" && glyph.left > from - 1 ? lined(glyph) : glyph)), lined({ text: FIELD, left: start, right: last, style: { ...end.style, link: "" }, drop: 0 })];
+    if (next && next.box[0] - last > 0.15 * next.size) glyphs.push({ text: " ", left: last, right: next.box[0], style: next.glyphs[0]!.style, drop: 0 });
     if (next) glyphs.push(...next.glyphs.slice(next.glyphs.findIndex((glyph) => glyph.text.trim())));
     pieces = pieces.flatMap((piece) => (piece === label ? [{ ...line, glyphs, box: [line.box[0], line.box[1], next ? next.box[2] : to, line.box[3]] }] : piece === written || piece === next ? [] : [piece]));
     return true;
@@ -1934,7 +1936,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     bullets.add(art.box);
     const style = { ...piece.glyphs[0]!.style, bold: false, italic: false, link: "", underline: false };
     piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style, drop: 0 }, { text: "\t", left: art.box[2], right: piece.box[0], style, drop: 0 });
-    piece.tabs = [{ at: piece.box[0], align: "left" }];
+    piece.tabs = [{ from: art.box[2], at: piece.box[0], align: "left" }];
     piece.box = [art.box[0], piece.box[1], piece.box[2], piece.box[3]];
   }
 

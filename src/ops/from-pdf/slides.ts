@@ -1,4 +1,4 @@
-import { height, inOrderOf, paragraphsOf, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { height, inOrderOf, paragraphsOf, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
 import { isUsual, linesIn, picturesOf } from "./shared";
 
 /** Something at its place on a slide, in points, from back to front. */
@@ -120,9 +120,9 @@ function itemsOf(blocks: Block[]): Item[] {
         if (cell.fill) items.push({ kind: "shape", box: cell.box, fill: cell.fill, radius: 0 });
         items.push(...itemsOf(cell.blocks).filter((item) => item.kind === "shape").map((item) => ({ ...item, order: undefined })));
       }
-      const table = { ...block, cells: block.cells.map((cell) => (drawn.includes(cell) ? { ...cell, fill: undefined } : cell)) };
-      // The pictures of its cells go over the table: its cells hold only texts.
-      items.push({ kind: "table", box: block.box, table }, ...picturesOf([block]).map((picture) => ({ ...drawingOf(picture), order: undefined })));
+      const table = { ...block, cells: block.cells.map((cell) => ({ ...cell, fill: drawn.includes(cell) ? undefined : cell.fill, blocks: cell.blocks.map((own) => (own.kind === "paragraph" ? withoutLines(own) : own)) })) };
+      // The pictures of its cells and the lines to write on go over the table: its cells hold only texts.
+      items.push({ kind: "table", box: block.box, table }, ...picturesOf([block]).map((picture) => ({ ...drawingOf(picture), order: undefined })), ...paragraphsOf([block]).flatMap((paragraph) => linesOf(paragraph).flat()));
     }
   }
   close();
@@ -131,19 +131,30 @@ function itemsOf(blocks: Block[]): Item[] {
 
 const lineOf = (box: Box, border: Border): Item => (border.dotted ? { kind: "shape", box: [box[0], box[1], box[2], box[1]], border, radius: 0 } : { kind: "shape", box, fill: border.color, radius: 0 });
 
-/** The lines to write on, that are tabs with a line under them, are drawn at their place, and so are the texts between them. */
+/** The lines to write on of a text, that are tabs with a line under them, after each of its tabs. */
+function linesOf({ tabs, lines: [first], runs }: Paragraph): Item[][] {
+  const at = first!.baseline + 0.2 * first!.size, signs = runs.flatMap(({ text, style }) => Array.from(text.matchAll(/\t/g), () => style));
+  return tabs.map((tab, index) => {
+    const { underline, color } = signs[index]!;
+    return underline ? [lineOf([Math.min(tab.from, tab.at), at, Math.max(tab.from, tab.at), at + 0.6], { color, width: 0.6, dotted: underline === "dotted" })] : [];
+  });
+}
+
+const withoutLines = (paragraph: Paragraph): Paragraph => ({ ...paragraph, runs: paragraph.runs.flatMap(({ text, style }) => text.split(/(\t+)/).filter(Boolean).map((part) => ({ text: part, style: part.startsWith("\t") ? { ...style, underline: false } : style }))) });
+
+/** The lines to write on are drawn at their place, and so are the texts between them. */
 function formOf(paragraph: Paragraph): Item[] {
-  const { tabs, box: [left, top, right, bottom], lines: [first], runs } = paragraph;
+  const { tabs, box: [left, top, right, bottom], runs } = paragraph;
   if (!runs.some(({ text, style }) => style.underline && text.includes("\t"))) return [];
-  const edges = [left, ...tabs.map((tab) => tab.at), right], at = first!.baseline + 0.2 * first!.size;
-  const parts = edges.slice(1).map((edge, index) => ({ from: edges[index]!, to: edge, runs: [] as Paragraph["runs"], lined: false as Style["underline"] }));
+  const edges = [left, ...tabs.map((tab) => tab.at), right], lines = linesOf(paragraph);
+  const parts = edges.slice(1).map((edge, index) => ({ from: edges[index]!, to: tabs[index]?.from ?? edge, runs: [] as Paragraph["runs"] }));
   let count = 0;
   for (const { text, style } of runs) for (const piece of text.split(/(\t)/).filter(Boolean)) {
     if (piece !== "\t") parts[count]!.runs.push({ text: piece, style: { ...style, underline: false } });
-    else parts[count++]!.lined = style.underline;
+    else count++;
   }
-  return parts.flatMap(({ from, to, runs: own, lined }, index): Item[] => [
-    ...(lined ? [lineOf([from, at, to, at + 0.6], { color: runs[0]!.style.color, width: 0.6, dotted: lined === "dotted" })] : []),
+  return parts.flatMap(({ from, to, runs: own }, index): Item[] => [
+    ...(lines[index] ?? []),
     ...(own.length ? [{ kind: "text" as const, box: [from, top, to, bottom] as Box, angle: 0, paragraphs: [{ ...paragraph, box: [from, top, to, bottom] as Box, right: to, indent: index ? 0 : paragraph.indent, list: index ? undefined : paragraph.list, tabs: [], runs: own }] }] : []),
   ]);
 }
