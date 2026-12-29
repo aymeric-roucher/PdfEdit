@@ -1,6 +1,6 @@
 import { mupdf, type Pdf } from "./pdf";
 import { barOver, rotate, type Corners, type Spot } from "./edit-types";
-import { bandsOf, boxOf, inkOn, wholeWords } from "./edit-ink";
+import { bandsOf, boxOf, EVEN, inkOn, wholeWords } from "./edit-ink";
 import { kindsIn, type Kind } from "./edit-kinds";
 import { parse, readContent, spokenIn, writeArg, type Arg, type Rect } from "./edit-content";
 import { asDrawn, FORMS, inOrder as readFromRight, isRtl, RTL } from "./right-to-left";
@@ -324,11 +324,11 @@ export function barsOver(letters: Letter[]): Corners[] {
 }
 
 /** The letters of a page that are not shown, line by line, with the number of their line. */
-export function hiddenOn(page: mupdf.PDFPage): ({ text: string; box: Rect; line: number } & Spot)[] {
+export function hiddenOn(page: mupdf.PDFPage): ({ text: string; box: Rect; line: number; word: number } & Spot)[] {
   const { hidesText, isHidden } = inkOn(page);
   if (!hidesText) return [];
-  let line = 0;
-  return inOrder(lettersOf(page)).flatMap((letter) => { if (letter.isAdded && letter.text === "\n") line++; return isHidden(letter) && letter.text !== "\n" ? [{ text: letter.text, box: boxOf(letter), line, ...spotOf(letter) }] : []; });
+  let line = 0, word = 0;
+  return inOrder(lettersOf(page)).flatMap((letter) => { if (letter.isAdded && letter.text === "\n") line++; if (!letter.text.trim() || EVEN.test(letter.text)) word++; return isHidden(letter) && letter.text !== "\n" ? [{ text: letter.text, box: boxOf(letter), line, word, ...spotOf(letter) }] : []; });
 }
 
 /** Some words on a page, with their letters. */
@@ -352,14 +352,14 @@ function pictured(page: mupdf.PDFPage, letters: Letter[]): { isPicture: boolean;
   let isDrawn = false, hasInvisible = false;
   const draw = (): void => { isDrawn = true; };
   const place = (_image: mupdf.Image, [a, b, c, d, e, f]: mupdf.Matrix): void => { pictures.push([Math.max(left, e + Math.min(0, a, c, a + c)), Math.max(top, f + Math.min(0, b, d, b + d)), Math.min(right, e + Math.max(0, a, c, a + c)), Math.min(bottom, f + Math.max(0, b, d, b + d))]); };
-  const device = new mupdf.Device({ fillImage: place, fillImageMask: place, fillPath: draw, strokePath: draw, ignoreText: () => { hasInvisible = true; } });
+  const device = new mupdf.Device({ fillImage: place, fillImageMask: place, fillPath: draw, strokePath: draw, ignoreText: (text) => text.walk({ showGlyph: (_font, _matrix, _glyph, code) => { hasInvisible ||= code > 32; } }) });
   page.run(device, mupdf.Matrix.identity);
   device.close();
   const shown = letters.filter(({ text }) => text.trim());
   if (!shown.length && isDrawn) return { isPicture: true, isRecognized: false };
   const share = pictures.reduce((sum, [x0, y0, x1, y1]) => sum + Math.max(0, x1 - x0) * Math.max(0, y1 - y0), 0) / ((right - left) * (bottom - top));
   const over = shown.filter((letter) => { const [x0, y0, x1, y1] = boxOf(letter), x = (x0 + x1) / 2, y = (y0 + y1) / 2; return pictures.some((box) => x > box[0] && x < box[2] && y > box[1] && y < box[3]); });
-  return { isPicture: share > 0.2 && over.length < 300 * Math.min(1, share), isRecognized: share > 0.2 && hasInvisible };
+  return { isPicture: share > 0.2 && over.length < 300 * Math.min(1, share) && !(hasInvisible && over.length), isRecognized: share > 0.2 && hasInvisible };
 }
 
 /** Where a page has some words, read as they are for a redaction, whether other words of the page may be read wrongly, and whether pictures may show some. One Latin letter is everywhere: the paragraphs are enough for it. */

@@ -305,6 +305,7 @@ function ScanOptions({ editor }: { editor: Editor }) {
 function ToolOptions({ editor }: { editor: Editor }) {
   const { tool, look } = editor, fingers = matchMedia("(pointer: coarse)").matches, click = fingers ? "Tap" : "Click";
   if (editor.reading || (tool === "edit" && editor.isScan(editor.page))) return <ScanOptions editor={editor} />;
+  const isToRead = editor.isScan(editor.page) && !editor.isRead && !editor.contents.get(editor.page)!.hidden.length;
   if (tool === "edit") return <span className="hint">{click} any text to change it, or a field to fill it.</span>;
   if (tool === "fill") return <><TextOptions editor={editor} block={null} /><span className="hint">{fingers ? "Tap where to write." : "Click a line to write on it, or a field to fill it."}</span></>;
   if (tool === "text") return <><TextOptions editor={editor} block={null} /><span className="hint">{click} where to write.</span></>;
@@ -321,7 +322,7 @@ function ToolOptions({ editor }: { editor: Editor }) {
   if (tool === "stamp") return <><label className="named">Stamp <input type="text" list="stamps" value={look.stamp} onChange={(event) => editor.setLook({ stamp: event.target.value })} /><datalist id="stamps">{STAMPS.map((stamp) => <option key={stamp} value={stamp} />)}</datalist></label><Colors value={look.shape} onChange={(shape) => editor.setLook({ shape })} /><span className="hint">{click} where to stamp.</span></>;
   if (tool === "link") return <span className="hint">Drag over a zone to make a link, or {click.toLowerCase()} a link to change it.</span>;
   if (FORMS.includes(tool)) return <><Choices editor={editor} tools={[["form-text", "Text", FormInput], ["form-check", "Check box", CheckSquare], ["form-radio", "Choice", CircleDot], ["form-combo", "Dropdown", List], ["form-list", "List", ListChecks], ["form-date", "Date", Calendar], ["form-signature", "Signature", Signature]]} /><span className="hint">{click} or drag where the field goes.</span></>;
-  return <><Choices editor={editor} tools={[["redact", "Black box", Square], ["redact-text", "Text", TextSelect]]} /><Action icon={Search} label="Find words" onClick={() => editor.set({ panel: "redact-find" })} /><span className="hint">Black zones are removed from the file when you save.</span></>;
+  return <><Choices editor={editor} tools={[["redact", "Black box", Square], ["redact-text", "Text", TextSelect]]} /><Action icon={Search} label="Find words" onClick={() => editor.set({ panel: "redact-find" })} />{isToRead ? <ScanOptions editor={editor} /> : <span className="hint">Black zones are removed from the file when you save.</span>}</>;
 }
 
 export function OptionBar({ editor }: { editor: Editor }) {

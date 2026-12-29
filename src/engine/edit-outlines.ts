@@ -49,6 +49,9 @@ const NAMES = new Map(Object.entries({
   degree: "°", thorn: "þ", threequarters: "¾", registered: "®", minus: "−", eth: "ð", multiply: "×", copyright: "©", Euro: "€", onesuperior: "¹", twosuperior: "²", threesuperior: "³",
 }));
 
+// The Cyrillic letters, in the order of the numbers that older fonts give them, from afii10017.
+const CYRILLIC = [..."АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯҐЂЃЄЅІЇЈЉЊЋЌЎ  абвгдеёжзийклмнопрстуфхцчшщъыьэюяґђѓєѕіїјљњћќў"];
+
 /** The name of a letter that CFF fonts call by a number alone, for the ones that are known here. */
 export function nameOfStandard(identifier: number): string | undefined {
   const character = STANDARD[identifier - 1];
@@ -64,6 +67,8 @@ export function characterOf(name: string): string | undefined {
   if (known) return known;
   const code = /^(?:uni([0-9A-F]{4})|u([0-9A-F]{4,6}))$/.exec(name);
   if (code) return String.fromCodePoint(parseInt((code[1] ?? code[2])!, 16));
+  const older = Number(/^afii(\d{5})$/.exec(name)?.[1]);
+  if (older) return older === 10145 ? "Џ" : older === 10193 ? "џ" : CYRILLIC[older - 10017]?.trim() || undefined;
   const accent = ACCENTS[name.slice(1)], letter = accent && (name[0]! + accent).normalize("NFC");
   return letter?.length === 1 ? letter : undefined;
 }

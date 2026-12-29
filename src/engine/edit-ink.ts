@@ -32,7 +32,7 @@ const around = (a: Rect, b: Rect): Rect => [Math.min(a[0], b[0]), Math.min(a[1],
 const keysOf = (letters: Letter[]): Set<string> => new Set(letters.map(({ quad }) => quad.join()));
 
 // The letters of these scripts are all as wide.
-const EVEN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+export const EVEN = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 
 /** The whole words of the letters that are not shown: text recognition knows where a word is, not where each of its letters is. */
 export function wholeWords(ordered: Letter[], chosen: Letter[], { isHidden }: Ink): Letter[] {

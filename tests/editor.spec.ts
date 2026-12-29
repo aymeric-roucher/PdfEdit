@@ -550,6 +550,8 @@ test("find words names the pages whose words are only pictures", async ({ page }
   while (document.countPages() > 4) document.deletePage(4);
   await page.goto("/redact-pdf");
   await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(savePdf(document)) });
+  await expect(page.getByRole("button", { name: "Recognize text" })).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: `tmp/editor/scan-${test.info().project.name}.png` });
   await page.getByRole("button", { name: "Find words" }).click();
   const notice = page.locator(".find-panel .pictures"), said = "Words inside the pictures of pages 1 and 3 cannot be found: cover them yourself, or use OCR PDF first.";
   await page.getByRole("textbox", { name: "Find", exact: true }).fill("Zorgblatt");

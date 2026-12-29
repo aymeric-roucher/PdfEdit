@@ -132,8 +132,19 @@ function differencesOf(font: Obj): Map<number, string> {
   return names;
 }
 
-/** Whether letters or digits have other codes than in the alphabet, like the ones that follow the order of a text. */
-const isShuffled = (font: Obj): boolean => [...differencesOf(font)].some(([code, name]) => { const letter = characterOf(name) ?? ""; return /^[A-Za-z0-9]$/.test(letter) && letter.charCodeAt(0) !== code; });
+// What the usual encodings have for each code. The last one is the one of the forms of PDF.
+const CODES = Uint8Array.from({ length: 256 }, (_, code) => code), FORMS = "ŁŒŠŸŽıłœšž", isLetter = (text: string): boolean => /^[\p{L}0-9]$/u.test(text) && !/[ﬁﬂ]/.test(text);
+const USUAL = [...["0", "1", "2", "3", "4", "5", "6", "7", "8"].map((last) => `windows-125${last}`), "macintosh", "x-mac-cyrillic", "koi8-r", "koi8-u", "iso-8859-2", "iso-8859-5", "iso-8859-7", "iso-8859-15"].map((label) => [...new TextDecoder(label).decode(CODES)]);
+USUAL.push([...String.fromCharCode(...CODES)].map((text, code) => (code === 134 ? "ƒ" : FORMS[code - 149] ?? text)));
+const SIGNS = /^(\.notdef|fi|fl|acute|grave|circumflex|tilde|dieresis|ring|cedilla|caron|macron|breve|ogonek|hungarumlaut|dotaccent|nbspace|sfthyphen|middot|overscore)$/;
+
+/** Whether the codes of a font can tell what was removed: letters that are not at their usual place may follow the order of a text, and a list with only some letters is the one of a text, also of the ones that nothing writes any more. */
+function isTelling(font: Obj, written: Set<number>): boolean {
+  const listed = [...differencesOf(font)].flatMap(([code, name]) => { const text = characterOf(name) ?? (SIGNS.test(name) ? "" : name); return isLetter(text) || text.length > 1 ? [{ code, text }] : []; });
+  const usual = USUAL.filter((texts) => listed.every(({ code, text }) => texts[code] === text)), codes = new Set(listed.map(({ code }) => code));
+  const isWhole = (from: number): boolean => usual.some((texts) => texts.slice(from, from + 128).every((text, at) => !isLetter(text) || codes.has(from + at)));
+  return !usual.length || listed.some(({ code }) => !written.has(code) && !isWhole(code < 128 ? 0 : 128));
+}
 
 /** What MuPDF writes for some codes of a font, on a page of its own: which letter of the file, with which meaning. And what it looks like. */
 function tryFont(font: Obj, codes: number[], size: number): { glyphs: { glyph: number; text: string }[]; pixels: Uint8ClampedArray } {
@@ -204,7 +215,7 @@ export function forgetLetters(document: Pdf, touched: Set<number>): string[] {
   for (const fonts of groups.values()) {
     const written = fonts.filter((font) => uses.get(font)!.codes.size), all = fonts.map((font) => document.newIndirect(font));
     if (fonts.some((font) => typed.has(font)) || all.some((font) => !codesIn(font))) { // people type with it, or its codes cannot be read
-      for (const font of all) if (fileOf(font) || isStream(font.get("ToUnicode")) || isShuffled(font)) unknown.add(nameOf(font));
+      for (const font of all) if (fileOf(font) || isStream(font.get("ToUnicode")) || isTelling(font, uses.get(numberOf(font))!.codes)) unknown.add(nameOf(font));
       continue;
     }
     for (const font of fonts) if (!written.includes(font)) {

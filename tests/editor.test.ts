@@ -9,7 +9,7 @@ import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
-import { mayHold } from "../src/screens/editor/objects";
+import { mayHold, selectText } from "../src/screens/editor/objects";
 
 const SAMPLES = ["chrome", "latex", "libreoffice", "macos"];
 const sample = (name: string): Uint8Array => new Uint8Array(readFileSync(`tests/fixtures/${name}.pdf`));
@@ -572,10 +572,11 @@ test.each<[string, string | string[], string[]]>([
   ["an address cut after a dot", lines(["Write to", "anna.", "martin@north.com"]), ["anna.martin@north.com"]],
   ["neighbours stay apart", lines([PHONE, "01 44 55 66 77"]) + lines(["07 98 76 54 32", "02 11 22 33 44"], 220) + lines(["thank you for the invoice.", "anna@north.com", "bob@south.org", "We remain"], 50, 600) + lines(["1 250,00", "2 400,00"], 400, 600), [PHONE, "01 44 55 66 77", "07 98 76 54 32", "02 11 22 33 44", "anna@north.com", "bob@south.org"]],
 ])("numbers and addresses to hide: %s", async (_, page, values) => {
-  const { found, isRecognized } = new EditDocument(typeof page === "string" ? written(page) : await recognized(page)).find(0, "", ["email", "phone", "card", "iban"]);
+  const { found, isRecognized, isPicture } = new EditDocument(typeof page === "string" ? written(page) : await recognized(page)).find(0, "", ["email", "phone", "card", "iban"]);
   expect(found.map(({ word }) => plain(word)).sort()).toEqual(values.map(plain).sort());
   expect(found.every(({ areas, isKind }) => isKind && areas.length > 0)).toBe(true);
   expect(isRecognized).toBe(typeof page !== "string");
+  expect(isPicture).toBe(false);
 });
 
 interface Scan { tilt?: number; slope?: number; off?: [number, number]; isVisible?: boolean; isMask?: boolean; isOutlined?: boolean }
@@ -634,6 +635,14 @@ test.each<[string, Scan, "find" | "box"]>([
   const text = plain(openPdf(saved).loadPage(0).toStructuredText("").asText());
   expect(text).not.toMatch(/FR76|3000|189/);
   expect(text).toContain("soon");
+});
+
+test.each([[0, 0], [2, 0], [2, 1], [-2, 1]])("a drag that starts and ends inside words that were read by text recognition takes them whole: at %i degrees, %i letters late", async (tilt, late) => {
+  const { bytes, letters } = await scanned(["Dear customer, thank you", "Call Margaret on Monday", "We remain at your service"], { tilt }), pdf = new EditDocument(bytes), before = inkIn(bytes), gone = letters.filter(({ line }) => line === 1).slice(0, 12);
+  const middle = ([x0, y0, x1, y1]: Rect): [number, number] => [(x0 + x1) / 2, (y0 + y1) / 2], { zones, text } = selectText(pdf.page(0).hidden, middle(gone[late]!.box), middle(gone.at(-1 - late)!.box), true);
+  expect(text).toBe("Call Margaret");
+  const { bytes: saved } = await save(pdf, { zone: { kind: "redact", ...zones, term: text } }), after = inkIn(saved);
+  for (const { letter, box } of gone) { expect(before(box), letter).toBeGreaterThan(20); expect(after(box), letter).toBe(0); }
 });
 
 test.each<[string, number, boolean]>([["over a picture", 22, true], ["over a picture, very close", 19, true], ["close", 20, false], ["very close", 18, false]])("the lines above and below the words stay whole: %s", async (_, leading, hasPicture) => {
@@ -819,7 +828,12 @@ test.each([["", "/F2 14 Tf /X1 Do"], ["/F2 14 Tf ", "/X1 Do"], ["", "q /F2 14 Tf
   expect(look(bytes)).toEqual(look(before));
 });
 
-test.each([["/Encoding<</Type/Encoding/Differences[65/B 66/A]>>", 1], ["/Encoding/WinAnsiEncoding", 0]])("a font that fields are typed with says when its codes can tell something: %s", async (encoding, warned) => {
+const FORM_LETTERS = "24/breve/caron/circumflex/dotaccent/hungarumlaut/ogonek/ring/tilde 39/quotesingle 96/grave 128/bullet/dagger/daggerdbl/ellipsis/emdash/endash/florin/fraction/guilsinglleft/guilsinglright/minus/perthousand/quotedblbase/quotedblleft/quotedblright/quoteleft/quoteright/quotesinglbase/trademark/fi/fl/Lslash/OE/Scaron/Ydieresis/Zcaron/dotlessi/lslash/oe/scaron/zcaron 160/Euro 164/currency 166/brokenbar 168/dieresis/copyright/ordfeminine 172/logicalnot/.notdef/registered/macron/degree/plusminus/twosuperior/threesuperior/acute/mu 183/periodcentered/cedilla/onesuperior/ordmasculine 188/onequarter/onehalf/threequarters 192/Agrave/Aacute/Acircumflex/Atilde/Adieresis/Aring/AE/Ccedilla/Egrave/Eacute/Ecircumflex/Edieresis/Igrave/Iacute/Icircumflex/Idieresis/Eth/Ntilde/Ograve/Oacute/Ocircumflex/Otilde/Odieresis/multiply/Oslash/Ugrave/Uacute/Ucircumflex/Udieresis/Yacute/Thorn/germandbls/agrave/aacute/acircumflex/atilde/adieresis/aring/ae/ccedilla/egrave/eacute/ecircumflex/edieresis/igrave/iacute/icircumflex/idieresis/eth/ntilde/ograve/oacute/ocircumflex/otilde/odieresis/divide/oslash/ugrave/uacute/ucircumflex/udieresis/yacute/thorn/ydieresis";
+const CYRILLIC = `192${Array.from({ length: 64 }, (_, index) => `/uni0${(0x410 + index).toString(16).toUpperCase()}`).join("")}`;
+test.each<[string, number]>([
+  ...["65/B 66/A", "68/D 77/M 97/a 101/e 103/g 114/r 116/t", "7/uni0410 8/uni043D", "192/afii10017 193/afii10031", CYRILLIC, "7/alpha"].map((list): [string, number] => [`/Encoding<</Type/Encoding/Differences[${list}]>>`, 1]),
+  ...["68/D 97/a 101/e 114/r", FORM_LETTERS].map((list): [string, number] => [`/Encoding<</Type/Encoding/Differences[${list}]>>`, 0]), ["/Encoding/WinAnsiEncoding", 0],
+])("a font that fields are typed with says when its codes can tell something: %s", async (encoding, warned) => {
   const pdf = new EditDocument(written("BT /F2 14 Tf 60 700 Td (Dear Margaret) Tj ET ", {
     3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R/Annots[7 0 R]>>", 6: `<</Type/Font/Subtype/Type1/BaseFont/Courier/FirstChar 32/LastChar 122/Widths[${Array.from({ length: 91 }, () => 600).join(" ")}]${encoding}>>`,
     7: "<</Type/Annot/Subtype/Widget/FT/Tx/T(a)/DA(/F2 10 Tf 0 g)/Rect[20 20 200 40]/P 3 0 R>>",

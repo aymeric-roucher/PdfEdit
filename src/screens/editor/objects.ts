@@ -90,7 +90,7 @@ function ends(letters: HiddenLetter[], angle: number, from: [number, number], to
   return [letterAt(first, start), letterAt(last, end)];
 }
 
-/** The text from one place to another, as the lines that a marker would cover. `isWide` also takes the letters that are the closest to both places: what is redacted is rather too much than too little. */
+/** The text from one place to another, as the lines that a marker would cover. `isWide` also takes the letters that are the closest to both places: what is redacted is rather too much than too little, and whole words where text recognition read them. */
 export function selectText(letters: HiddenLetter[], from: [number, number], to: [number, number], isWide = false): { areas: Box[]; text: string; zones: ReturnType<typeof redactionOver> } {
   const nearest = ([x, y]: [number, number]) => letters.reduce((best, { box }, index) => {
     const dx = Math.max(box.x - x, 0, x - box.x - box.w), dy = Math.max(box.y - y, 0, y - box.y - box.h), distance = dx + 4 * dy;
@@ -100,7 +100,11 @@ export function selectText(letters: HiddenLetter[], from: [number, number], to: 
   if (first.index < 0 || first.distance > 60) return { areas: [], text: "", zones: { areas: [], bars: [] } };
   const taken = ends(letters, letters[first.index]!.angle, from, to);
   if (isWide) taken.push(first.index, nearest(to).index);
-  const chosen = letters.slice(Math.min(...taken), Math.max(...taken) + 1), lines = [...Map.groupBy(chosen, ({ line }) => line).values()];
+  let start = Math.min(...taken), stop = Math.max(...taken);
+  const isSame = (index: number, other: number) => isWide && letters[index]?.word !== undefined && letters[index]!.word === letters[other]?.word;
+  while (isSame(start - 1, start)) start--;
+  while (isSame(stop + 1, stop)) stop++;
+  const chosen = letters.slice(start, stop + 1), lines = [...Map.groupBy(chosen, ({ line }) => line).values()];
   return { areas: lines.map((line) => around(line.map(({ box }) => box))), text: lines.map((line) => line.map(({ text }) => text).join("")).join(" "), zones: redactionOver(lines) };
 }
 

@@ -216,6 +216,7 @@ export interface HiddenLetter extends Spot {
   text: string;
   box: Box;
   line: string;
+  word?: number; // read by text recognition, which knows where a word is, not where each of its letters is
 }
 
 export interface PageContent {
