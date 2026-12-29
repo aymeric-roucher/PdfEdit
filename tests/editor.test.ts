@@ -806,7 +806,7 @@ test("a covered picture that cannot be read is never said to be gone", async () 
 
 test("a picture that saving made is still found with only some of what was covered", () => {
   const wide = Array.from({ length: 120 }, (_, index) => String.fromCharCode(33 + ((index * 37) % 90))).join(""), of = (data: string) => openPdf(listing({ 6: [IMAGE[0]!, data] })), touched = touchedOn(of(wide), 0, 0, [BOXED]), blank = (from: number, to: number) => [...wide].map((letter, index) => (index % 12 < 6 && index >= from && index < to ? "~" : letter)).join("");
-  expect([wide, blank(0, 96), blank(0, 120), "~".repeat(120)].map((data) => leftIn(of(data), touched, new Set()).length)).toEqual([1, 1, 0, 0]);
+  expect([wide, blank(0, 96), blank(0, 120), "~".repeat(120)].map((data) => leftIn(of(data), touched, { before: new Set(), clear: new Set() }).length)).toEqual([1, 1, 0, 0]);
 });
 
 test("a flat drawing that was under a box and moved is told as one that is seen", async () => {

@@ -6,7 +6,7 @@ import { bandsOf, boxOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
 import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, hasWords, ordinaryIn, redraw, removeFiles, search, wordsOf, zonesOn, type Search, type Trace, type Words } from "./edit-traces";
-import { dropLeft, knownIn, leftIn, toldOf, touchedOn, type Touched } from "./edit-proof";
+import { dropLeft, knownIn, leftIn, toldOf, touchedOn, type Known, type Touched } from "./edit-proof";
 import { drawnBy, type Uncovered } from "./edit-shown";
 import { dropUnlisted } from "./leftovers";
 import { prune, remember } from "./structure";
@@ -32,7 +32,7 @@ export interface Redaction {
   bars: Bars; // the black that is drawn at the end
   slipped: Slipped[];
   touched: Touched[]; // the pictures under the zones, as they were
-  known: Set<string>; // the pictures of the file before
+  known: Known; // the pictures of the file before
   told: Map<RedactObject, Set<number>>; // the pages where one was already told to be
   ink: Zones; // around the letters under the zones that are seen in a picture or a drawing
 }

@@ -16,38 +16,42 @@ const isKind = (object: Obj, kind: string): boolean => object.isStream() && obje
 const entriesOf = (list: Obj): Obj[] => { const all: Obj[] = []; if (list.isArray() || list.isDictionary()) list.forEach((one) => all.push(one)); return all; };
 const sizeOf = (image: Obj): string => `${image.get("Width")} ${image.get("Height")}`;
 /** A number for some bytes: two pictures with the same length and the same number are the same. */
-function printOf(bytes: Uint8Array): string {
+function printOf(length: number, byteAt: (index: number) => number): string {
   let print = 0x811c9dc5;
-  for (let index = 0; index < bytes.length; index++) print = Math.imul(print ^ bytes[index]!, 0x01000193);
-  return `${bytes.length} ${print}`;
+  for (let index = 0; index < length; index++) print = Math.imul(print ^ byteAt(index), 0x01000193);
+  return `${length} ${print}`;
+}
+/** The memory of the bytes is given back at once: a file can have hundreds of scans. */
+function printIn(buffer: mupdf.Buffer): string {
+  const bytes = buffer.asUint8Array(), print = printOf(bytes.length, (index) => bytes[index]!);
+  buffer.destroy();
+  return print;
 }
 const isPacked = (image: Obj): boolean => !image.get("Filter").isNull();
-const rawPrint = (image: Obj): string => `${image.get("Filter")} ${printOf(image.readRawStream().asUint8Array())}`;
+const rawPrint = (image: Obj): string => `${image.get("Filter")} ${printIn(image.readRawStream())}`;
 /** What stays the same when a picture is saved: one that was not packed is packed then. */
-const loosePrint = (image: Obj): string => `${sizeOf(image)} ${printOf(image.readStream().asUint8Array())}`;
+const loosePrint = (image: Obj): string => `${sizeOf(image)} ${printIn(image.readStream())}`;
 const packedKey = (image: Obj): string => `${sizeOf(image)} ${image.get("Filter")} ${image.get("Length")}`;
 /** Whether a packing changes the points of a picture a little. */
 const isLossy = (filter: string): boolean => /DCT|JPX/.test(filter);
 /** Pictures in black and white are often kept as their negative. */
 const isInBits = (image: Obj): boolean => image.get("BitsPerComponent").asNumber() === 1 || image.get("ImageMask").toString() === "true" || /CCITT|JBIG2/.test(image.get("Filter").toString());
-const wholePrint = (all: Uint8Array, inBits: boolean): string => printOf(inBits && all[0]! > 127 ? all.map((tone) => 255 - tone) : all);
-interface Tones { width: number; height: number; all: Uint8Array }
+const wholePrint = ({ width, height, at }: Tones, inBits: boolean): string => printOf(width * height, inBits && at(0) > 127 ? (point) => 255 - at(point) : at);
+interface Tones { width: number; height: number; at: (point: number) => number }
 
-/** The tones of a picture, or nothing when it cannot be decoded. */
-function tonesOf(document: Pdf, image: Obj): Tones | null {
+/** Work with the tones of a picture, which are read where MuPDF has them and then given back, or nothing when it cannot be decoded. The work must not call MuPDF. */
+function withTones<T>(document: Pdf, image: Obj, work: (tones: Tones) => T): T | null {
   let pixmap: mupdf.Pixmap;
   // MuPDF only says that a picture is broken by failing.
   try { const read = document.loadImage(image); pixmap = read.toPixmap(); read.destroy(); } catch { return null; }
-  const width = pixmap.getWidth(), height = pixmap.getHeight(), stride = pixmap.getStride(), parts = pixmap.getNumberOfComponents(), pixels = pixmap.getPixels(), all = new Uint8Array(width * height);
+  const width = pixmap.getWidth(), height = pixmap.getHeight(), stride = pixmap.getStride(), parts = pixmap.getNumberOfComponents(), pixels = pixmap.getPixels(), from = (point: number) => Math.floor(point / width) * stride + (point % width) * parts;
   // Each ink has another weight: two colors as bright as each other stay apart.
-  for (let y = 0, to = 0; y < height; y++) {
-    let from = y * stride;
-    if (parts === 1) { all.set(pixels.subarray(from, from + width), to); to += width; }
-    else if (parts === 3) for (let x = 0; x < width; x++, from += 3) all[to++] = (128 * pixels[from]! + 77 * pixels[from + 1]! + 51 * pixels[from + 2]!) >> 8;
-    else for (let x = 0; x < width; x++, from += parts) { let tone = 0; for (let part = 0; part < parts; part++) tone += pixels[from + part]! * (parts - part); all[to++] = (2 * tone) / (parts * (parts + 1)); }
-  }
+  const at = parts === 1 ? (point: number) => pixels[from(point)]!
+    : parts === 3 ? (point: number) => { const start = from(point); return (128 * pixels[start]! + 77 * pixels[start + 1]! + 51 * pixels[start + 2]!) >> 8; }
+    : (point: number) => { const start = from(point); let tone = 0; for (let part = 0; part < parts; part++) tone += pixels[start + part]! * (parts - part); return Math.floor((2 * tone) / (parts * (parts + 1))); };
+  const result = work({ width, height, at });
   pixmap.destroy();
-  return { width, height, all };
+  return result;
 }
 
 /** Some points of a picture. The ones that are all white or all black are left out: what was removed looks the same. */
@@ -74,7 +78,7 @@ interface Hides {
 }
 
 /** The pieces of a picture that tell it, spread over it. */
-function piecesOf({ width, height, all }: Tones, { near, isIn }: Hides): Pieces {
+function piecesOf({ width, height, at }: Tones, { near, isIn }: Hides): Pieces {
   const found: { hidden: Piece[]; other: Piece[] } = { hidden: [], other: [] };
   let isSure = false;
   const across = Math.ceil(width / TILE), down = Math.ceil(height / TILE), step = Math.max(1, Math.floor((across * down) / (4 * MOST)));
@@ -85,7 +89,7 @@ function piecesOf({ width, height, all }: Tones, { near, isIn }: Hides): Pieces 
     for (let y = top; y < Math.min(height, top + TILE); y++) for (let x = left; x < Math.min(width, left + TILE); x++) { const place = isIn(x, y); if (place !== null) lists[place ? "hidden" : "other"].push(y * width + x); }
     isSure ||= lists.hidden.length > 0;
     for (const kind of ["hidden", "other"] as const) {
-      const tones = Uint8Array.from(lists[kind], (point) => all[point]!), least = Math.min(...tones), most = Math.max(...tones);
+      const tones = Uint8Array.from(lists[kind], at), least = Math.min(...tones), most = Math.max(...tones);
       if (tones.length && least < 255 - NEAR && most > NEAR) found[kind].push({ points: Uint32Array.from(lists[kind]), tones, isPlain: most - least <= PLAIN });
     }
   }
@@ -93,7 +97,7 @@ function piecesOf({ width, height, all }: Tones, { near, isIn }: Hides): Pieces 
   return { hidden: spread(found.hidden), other: spread(found.other), isSure };
 }
 
-const has = (tones: Tones, near: number, isNegative: boolean) => ({ points, tones: before }: Piece): boolean => points.every((point, index) => Math.abs((isNegative ? 255 - tones.all[point]! : tones.all[point]!) - before[index]!) <= near);
+const has = (tones: Tones, near: number, isNegative: boolean) => ({ points, tones: before }: Piece): boolean => points.every((point, index) => Math.abs((isNegative ? 255 - tones.at(point) : tones.at(point)) - before[index]!) <= near);
 
 const KEYS: Record<string, string> = { W: "Width", H: "Height", BPC: "BitsPerComponent", CS: "ColorSpace", F: "Filter", DP: "DecodeParms", D: "Decode", IM: "ImageMask", I: "Interpolate" };
 const VALUES: Record<string, string> = { G: "DeviceGray", RGB: "DeviceRGB", CMYK: "DeviceCMYK", I: "Indexed", AHx: "ASCIIHexDecode", A85: "ASCII85Decode", LZW: "LZWDecode", Fl: "FlateDecode", RL: "RunLengthDecode", CCF: "CCITTFaxDecode", DCT: "DCTDecode" };
@@ -169,13 +173,17 @@ export function touchedOn(document: Pdf, index: number, number: number, zones: R
   const page = document.loadPage(index), { pictures, paints } = readContent(document, page), transform = page.getTransform(), object = page.getObject();
   page.destroy();
   const areas = zones.flatMap((zone) => zone.areas.map((area) => ({ zone, rect: toRect(area) }))), isOver = ([a, b, c, d]: Rect, [e, f, g, h]: Rect) => a < g && e < c && b < h && f < d;
-  const touchedBy = (image: Obj, own: RedactObject[], hiddenBy: (zone: RedactObject, tones: Tones) => Hides): Touched[] => {
-    const tones = tonesOf(document, image), print = rawPrint(image);
-    const inBits = isInBits(image), isPlain = !tones || tones.all.every((tone) => tone === tones.all[0]); // as the masks that many pictures share
-    return own.map((zone) => {
-      const pieces = tones && piecesOf(tones, hiddenBy(zone, tones));
-      return { zone, page: number, size: sizeOf(image), print, length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), inBits, pieces, whole: pieces && !pieces.isSure && !isPlain ? wholePrint(tones.all, inBits) : "" };
-    });
+  const touchedBy = (image: Obj, zones: RedactObject[], hiddenBy: (zone: RedactObject, tones: Tones) => Hides): Touched[] => {
+    const inBits = isInBits(image), own = { page: number, size: sizeOf(image), print: rawPrint(image), length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), inBits };
+    const read = withTones(document, image, (tones) => zones.map((zone) => {
+      const pieces = piecesOf(tones, hiddenBy(zone, tones));
+      if (pieces.isSure) return { pieces, whole: "" };
+      const { width, height, at } = tones, first = at(0);
+      let isPlain = true; // as the masks that many pictures share
+      for (let point = 1; isPlain && point < width * height; point++) isPlain = at(point) === first;
+      return { pieces, whole: isPlain ? "" : wholePrint(tones, inBits) };
+    }));
+    return zones.map((zone, index) => ({ zone, ...own, ...(read ? read[index]! : { pieces: null, whole: "" }) }));
   };
   const versionsOf = (image: Obj): Obj[] => [image, image.get("SMask"), image.get("Mask"), ...entriesOf(image.get("Alternates")).map((version) => version.get("Image"))].filter((one) => isKind(one, "Image"));
   const found = pictures.flatMap(({ stream, op, matrix: [a, b, c, d, e, f], box }: Picture) => {
@@ -220,11 +228,15 @@ function* imagesOf(document: Pdf): Generator<Obj> {
   for (let number = 1; number < document.countObjects(); number++) { const object = document.newIndirect(number); if (isKind(object, "Image")) yield object; }
 }
 
-/** What tells the pictures that a file had from the ones that saving makes. */
-export const knownIn = (document: Pdf): Set<string> => new Set([...imagesOf(document)].map((image) => (isPacked(image) ? packedKey(image) : loosePrint(image))));
+/** What is known of the pictures of a file. */
+export interface Known {
+  before: Set<string>; // the ones that the file had, and that saving did not make
+  clear: Set<string>; // the ones that were compared, and hold nothing of what was touched
+}
+export const knownIn = (document: Pdf): Known => ({ before: new Set([...imagesOf(document)].map((image) => (isPacked(image) ? packedKey(image) : loosePrint(image)))), clear: new Set() });
 
 /** Takes out of a file, before it is saved, what still holds a hidden part and that nothing draws. */
-export function dropLeft(document: Pdf, touched: Touched[], known: Set<string>): void {
+export function dropLeft(document: Pdf, touched: Touched[], known: Known): void {
   const left = leftIn(document, touched, known).map(({ number }) => number);
   if (!left.length) return;
   dropUnlisted(document, new Set(left));
@@ -232,28 +244,42 @@ export function dropLeft(document: Pdf, touched: Touched[], known: Set<string>):
   for (const number of new Set(left)) if (number && !drawn.has(number)) document.deleteObject(number); // whatever still names it finds nothing
 }
 
+/** Whether a picture with these tones has what was hidden of a touched one. */
+function holds({ pieces }: Touched, tones: Tones, isKnown: boolean, near: number, isNegative: boolean): boolean {
+  const { hidden, other } = pieces!, isSame = has(tones, near, isNegative), varied = hidden.filter(({ isPlain }) => !isPlain), telling = varied.length ? varied : hidden, around = other.some(({ isPlain }) => !isPlain) ? other.filter(({ isPlain }) => !isPlain) : other;
+  /** Whether more than a part of the pieces are the same: it stops as soon as that is sure. */
+  const agree = (all: Piece[], part: number): boolean => {
+    let same = 0;
+    for (let index = 0; index < all.length && same + all.length - index > part * all.length; index++) if (isSame(all[index]!) && ++same > part * all.length) return true;
+    return false;
+  };
+  // Another picture of the file can have a frame or a title in common. One that saving made comes from the touched one when they agree around the boxes.
+  if (isKnown) return agree(telling, 0.9) && (varied.length > 0 || !other.length || agree(other, 0.9));
+  return around.length ? agree(telling, 0) && agree(around, 0.5) : agree(telling, 0.1);
+}
+
 export interface Left { touched: Touched; number: number; places: Place[] }
 
 /** The pictures of a file that hold what was hidden of the touched ones. */
-export function leftIn(document: Pdf, touched: Touched[], known: Set<string>): Left[] {
+export function leftIn(document: Pdf, touched: Touched[], known: Known): Left[] {
   if (!touched.length) return [];
   const bySize = Map.groupBy(touched, ({ size }) => size), survey = surveyOf(document);
   const compare = (image: Obj): Touched[] => {
     const same = bySize.get(sizeOf(image)) ?? [], length = image.get("Length").asNumber(), filter = image.get("Filter").toString();
-    if (!same.length) return [];
-    const twins = same.filter((one) => one.length === length && one.filter === filter && one.print === rawPrint(image) && (!one.pieces || one.pieces.hidden.length)), isKnown = known.has(packedKey(image)) || known.has(loosePrint(image));
+    // Photos that were packed apart are not the same: nothing has to be read.
+    if (same.every((one) => one.length !== length && one.filter === filter && isLossy(filter) && !one.whole) && known.before.has(packedKey(image))) return [];
+    const print = rawPrint(image), key = [packedKey(image), print, image.get("BitsPerComponent"), image.get("Decode"), image.get("DecodeParms")].join(" ");
+    if (known.clear.has(key)) return [];
+    const twins = same.filter((one) => one.length === length && one.filter === filter && one.print === print && (!one.pieces || one.pieces.hidden.length));
     if (twins.length === same.length) return twins;
-    const able = same.filter((one) => !twins.includes(one) && one.pieces?.hidden.length && !(isKnown && isLossy(filter) && one.filter === filter && one.length !== length));
-    const small = same.filter(({ whole }) => whole), tones = able.length || small.length ? tonesOf(document, image) : null;
-    if (!tones) return twins;
-    const inBits = isInBits(image), print = small.length ? wholePrint(tones.all, inBits) : "";
-    return [...twins, ...small.filter(({ whole }) => whole === print), ...able.filter((one) => (one.inBits && inBits ? [false, true] : [false]).some((isNegative) => {
-      const { hidden, other } = one.pieces!, near = isKnown && isLossy(filter) !== isLossy(one.filter) ? NEAR_PHOTO : NEAR, part = (all: Piece[]) => all.filter(has(tones, near, isNegative)).length / Math.max(1, all.length), varied = hidden.filter(({ isPlain }) => !isPlain);
-      // Another picture of the file can have a frame or a title in common. One that saving made comes from the touched one when they agree around the boxes.
-      const telling = varied.length ? varied : hidden, around = other.some(({ isPlain }) => !isPlain) ? other.filter(({ isPlain }) => !isPlain) : other;
-      if (isKnown) return part(telling) > 0.9 && (varied.length > 0 || !other.length || part(other) > 0.9);
-      return around.length ? part(telling) > 0 && part(around) > 0.5 : part(telling) > 0.1;
-    }))];
+    const isKnown = known.before.has(packedKey(image)) || known.before.has(loosePrint(image)), inBits = isInBits(image);
+    const able = same.filter((one) => !twins.includes(one) && one.pieces?.hidden.length && !(isKnown && isLossy(filter) && one.filter === filter && one.length !== length)), small = same.filter(({ whole }) => whole);
+    const alike = able.length || small.length ? withTones(document, image, (tones) => {
+      const whole = small.length ? wholePrint(tones, inBits) : "";
+      return [...small.filter((one) => one.whole === whole), ...able.filter((one) => (one.inBits && inBits ? [false, true] : [false]).some((isNegative) => holds(one, tones, isKnown, isKnown && isLossy(filter) !== isLossy(one.filter) ? NEAR_PHOTO : NEAR, isNegative)))];
+    }) ?? [] : [];
+    if (!twins.length && !alike.length) known.clear.add(key);
+    return [...twins, ...alike];
   };
   return [
     ...[...imagesOf(document)].flatMap((image) => compare(image).map((one): Left => ({ touched: one, number: numberOf(image), places: survey.objects.get(numberOf(image)) ?? [] }))),
