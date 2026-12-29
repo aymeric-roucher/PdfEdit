@@ -303,7 +303,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     if (away) return;
     const typingElsewhere = () => Boolean(document.activeElement?.closest("input:not([type=checkbox]):not([type=radio]), textarea, select, dialog"));
-    const onPage = (withStops = false) => document.activeElement === document.body || Boolean(document.activeElement?.matches(`.sheets, .text-end, .stop${withStops ? "" : "[aria-pressed=true]"}`)); // on a button, keys act on the button
+    const onPage = (withStops = false) => document.activeElement === document.body || Boolean(document.activeElement?.matches(`.sheets, .text-end, ${withStops ? ".stop, .read-line" : ".stop[aria-pressed=true]"}`)); // on a button, keys act on the button
     const key = (event: KeyboardEvent) => {
       const command = event.metaKey || event.ctrlKey, letter = event.key.toLowerCase();
       if (command && letter === "s") { event.preventDefault(); void save(); return; }

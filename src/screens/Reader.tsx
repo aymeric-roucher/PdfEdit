@@ -243,7 +243,7 @@ function Viewer({ file, close }: { file: OpenFile; close: () => void }) {
             )}
           </aside>
         )}
-        <div ref={attach} className="scroller" data-scroller tabIndex={0} aria-label={file.name} onScroll={scrolled}>
+        <div ref={attach} className="scroller" data-scroller tabIndex={0} role="region" aria-label={`Pages of ${file.name}`} onScroll={scrolled}>
           {room > 0 && rows.map((row) => (
             <div key={row[0]} className="page-row" style={{ gap: GAP, marginBottom: GAP }}>
               {row.map((index) => {

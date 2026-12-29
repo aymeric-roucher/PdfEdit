@@ -47,11 +47,11 @@ function Pane({ file, side, comparison, current, hidden, onChoose, onMove, contr
   return (
     <section className={`pane ${side} ${hidden ? "away" : ""}`} aria-label={`${side === "before" ? "Before" : "After"}: ${file.name}`}>
       <h2><b>{side === "before" ? "Before" : "After"}</b> <span className="file-name">{file.name}</span></h2>
-      <div ref={attach} className="scroller" data-scroller tabIndex={0} onScroll={scrolled} onWheel={take} onPointerDown={take} onTouchStart={take} onKeyDown={take}>
+      <div ref={attach} className="scroller" data-scroller tabIndex={0} role="region" aria-label={`Pages ${side}: ${file.name}`} onScroll={scrolled} onWheel={take} onPointerDown={take} onTouchStart={take} onKeyDown={take}>
         {room > 0 && file.pages.map((size, page) => (
           <div key={page} className="page-row" style={{ marginBottom: GAP }}>
             <LivePage pdf={file.key} page={page} size={size} width={size.width * scale} label={`Page ${page + 1}`}>
-              {marks.get(page)?.map(({ box: [left, top, right, bottom], index }, position) => <button key={position} type="button" tabIndex={-1} aria-label={`Change ${index + 1}`} className={`mark-${side} ${index === current ? "current" : ""}`} style={{ left: left * scale, top: top * scale, width: (right - left) * scale, height: (bottom - top) * scale }} onClick={() => onChoose(index)} />)}
+              {marks.get(page)?.map(({ box: [left, top, right, bottom], index }, position) => <span key={position} aria-hidden className={`mark-${side} ${index === current ? "current" : ""}`} style={{ left: left * scale, top: top * scale, width: (right - left) * scale, height: (bottom - top) * scale }} onClick={() => onChoose(index)} />)}
             </LivePage>
           </div>
         ))}

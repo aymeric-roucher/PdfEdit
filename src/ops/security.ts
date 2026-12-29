@@ -18,7 +18,7 @@ export const protect: Op = async (files, options, { progress }) => {
   if (!owner && !restricted) owner = password;
   if (!owner) {
     owner = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(18))));
-    notes.push(`Your own password was made for you: ${owner} Keep it: it opens the PDF without the limits.`);
+    notes.push(`Your own password, made for you, opens the PDF without the limits. Keep it: ${owner}`);
   }
   if (password) notes.push("Open it once with your password before you delete the original.");
   else notes.push("Anyone can open this PDF. Most readers respect what you forbid, but a few tools can ignore it. Only a password really protects the content.");

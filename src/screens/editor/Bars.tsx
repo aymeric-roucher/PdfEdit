@@ -2,6 +2,7 @@ import { AlignCenter, AlignJustify, AlignLeft, AlignRight, Bold, Calendar, Check
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { EditorObject, FieldObject, TextBlock } from "../../engine/edit-types";
 import { say, useSaid } from "../../ui/live";
+import { Working } from "../../ui/Working";
 import { LANGUAGE } from "../../tools";
 import { FILLING, type Editor, type ToolName } from "./store";
 
@@ -268,12 +269,16 @@ export const useTold = (message: string | false): void => useSaid(message && mes
 /** What the keys do now, for the person who uses them. It is told once for each tool. */
 export function KeyHint({ editor, isQuiet }: { editor: Editor; isQuiet: boolean }) {
   const { tool, keys, typing } = editor, object = editor.object(editor.selected);
-  const hint = !keys ? "" : typing ? "Escape stops writing: then the arrows move this text, and Escape again goes back to the tools."
+  const isRead = editor.contents.has(editor.page), isScan = isRead && editor.isScan(editor.page), isRecognized = editor.readLines(editor.page).length > 0, isMarker = [...MARKERS, "redact-text"].includes(tool);
+  const hint = !keys || editor.reading ? "" : typing ? "Escape stops writing: then the arrows move this text, and Escape again goes back to the tools."
     : object ? `The arrows move it${object.kind === "note" ? "" : ", with Shift they change its size"}. ${object.kind === "text" && !editor.signatures.has(editor.selected!.id) ? "Enter to write in it, " : ""}Delete to remove it, Escape when done.`
+      : !isRead && (tool === "edit" || isMarker) ? "" // it is not known yet what is there
+      : isScan && !isRecognized && !editor.isRead && (tool === "edit" || isMarker) ? "This page is a picture. Press Recognize text to read it. Escape goes back to the tools."
+      : isScan && isMarker ? (isRecognized ? "Tab to a line, then press Enter." : "No words were found in this picture.")
       : tool === "edit" ? "Tab goes to the next text, field or object. Escape goes back to the tools."
       : tool === "fill" ? "Tab goes to the next field or text. Enter writes in the middle of the page you see. Escape goes back to the tools."
         : tool === "pen" ? "Drawing needs a mouse or a finger."
-          : [...MARKERS, "redact-text"].includes(tool) ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
+          : isMarker ? "Tab to a text, choose words with Shift and the arrows, or none for the whole text, then press Enter."
             : tool === "image" || tool === "sign" ? "" : "Enter puts it in the middle of the page you see. Then the arrows move it.";
   const told = useRef(new Set<string>()), key = `${tool} ${hint}`;
   useEffect(() => {
@@ -289,14 +294,14 @@ const STAMPS = ["APPROVED", "DRAFT", "CONFIDENTIAL", "PAID", "FINAL", "COPY", "V
 /** What one can do on a page that is a picture. */
 function ScanOptions({ editor }: { editor: Editor }) {
   const [language, setLanguage] = useState(LANGUAGE.default), { reading } = editor;
-  if (reading) return <><progress aria-label="Progress" value={reading.fraction || undefined} max={1} /><span>{reading.label}</span><Action icon={X} label="Stop" onClick={() => reading.stop.abort()} /></>;
+  if (reading) return <Working progress={reading} onStop={() => reading.stop.abort()} />;
   if (editor.contents.get(editor.page)!.hidden.length) return <span className="hint">The words of this picture can be found, highlighted and redacted, not changed.</span>;
   if (editor.isRead) return <span className="hint">No words were found in this picture.</span>;
   return (
     <>
       <span className="hint scan-hint">This page is a picture. Recognize its text?</span>
       <select className="language" aria-label={LANGUAGE.label} value={language} onChange={(event) => setLanguage(event.target.value)}>{LANGUAGE.choices.map(([value, name]) => <option key={value} value={value}>{name}</option>)}</select>
-      <button type="button" className="button primary" onClick={() => void editor.recognize(language)}>Recognize text</button>
+      <button type="button" className="button primary scan-start" onClick={() => void editor.recognize(language)}>Recognize text</button>
     </>
   );
 }
@@ -313,7 +318,7 @@ function ToolOptions({ editor }: { editor: Editor }) {
   if (tool === "place") return <span className="hint">{fingers ? "Tap where to put your signature, on any page." : "Your signature follows the pointer. Click where it goes."}</span>;
   if (tool === "sign") return <Action icon={Signature} label="Choose a signature" onClick={() => editor.set({ panel: "sign" })} />;
   if (tool === "pen") return <><Colors value={look.ink} onChange={(ink) => editor.setLook({ ink })} /><Width value={look.width} onChange={(width) => editor.setLook({ width })} /></>;
-  if (MARKERS.includes(tool)) return <><Choices editor={editor} tools={[["highlight", "Highlight", Highlighter], ["underline", "Underline", Underline], ["strike", "Strike out", Strikethrough]]} /><Colors colors={tool === "highlight" ? MARKER_COLORS : COLORS} value={tool === "highlight" ? look.marker : look.shape} onChange={(color) => editor.setLook(tool === "highlight" ? { marker: color } : { shape: color })} /></>;
+  if (MARKERS.includes(tool)) return <><Choices editor={editor} tools={[["highlight", "Highlight", Highlighter], ["underline", "Underline", Underline], ["strike", "Strike out", Strikethrough]]} /><Colors colors={tool === "highlight" ? MARKER_COLORS : COLORS} value={tool === "highlight" ? look.marker : look.shape} onChange={(color) => editor.setLook(tool === "highlight" ? { marker: color } : { shape: color })} />{isToRead && <ScanOptions editor={editor} />}</>;
   if (SHAPES.includes(tool)) return <><Choices editor={editor} tools={[["rectangle", "Rectangle", Square], ["ellipse", "Ellipse", Circle], ["line", "Line", Minus], ["arrow", "Arrow", MoveUpRight]]} /><Colors value={look.shape} onChange={(shape) => editor.setLook({ shape, fill: look.fill && shape })} /><Width value={look.width} onChange={(width) => editor.setLook({ width })} />{(tool === "rectangle" || tool === "ellipse") && <label className="ticked"><input type="checkbox" checked={Boolean(look.fill)} onChange={(event) => editor.setLook({ fill: event.target.checked ? look.shape : "" })} /> Filled</label>}</>;
   if (tool === "date") return <span className="hint">{click} where to write the date of today.</span>;
   if (FILLING.includes(tool)) return <><Colors value={look.text.color} onChange={(color) => editor.setLook({ text: { ...look.text, color } })} /><span className="hint">{click} each place to mark.</span></>;
@@ -326,9 +331,10 @@ function ToolOptions({ editor }: { editor: Editor }) {
 }
 
 export function OptionBar({ editor }: { editor: Editor }) {
-  const object = editor.object(editor.selected ?? editor.typing);
+  const object = editor.object(editor.selected ?? editor.typing), bar = useRef<HTMLDivElement>(null), isReading = editor.reading !== null, wasReading = useRef(isReading);
+  useEffect(() => { if (wasReading.current !== isReading && document.activeElement === document.body) bar.current!.querySelector<HTMLElement>(".progress button, .scan-start")?.focus(); wasReading.current = isReading; }, [isReading]); // the button that was pressed gave its place to the other
   return (
-    <div className={`option-bar ${object ? "for-object" : ""} ${object?.kind === "text" ? "for-text" : ""}`} role="toolbar" aria-label={object ? "Selected object" : "Options"} onPointerDown={(event) => { if (!(event.target as Element).closest("input, select, textarea, label")) keepFocus(event); }}>
+    <div ref={bar} className={`option-bar ${object ? "for-object" : ""} ${object?.kind === "text" ? "for-text" : ""}`} role="toolbar" aria-label={object ? "Selected object" : "Options"} onPointerDown={(event) => { if (!(event.target as Element).closest("input, select, textarea, label")) keepFocus(event); }}>
       {object && !(object.kind === "field" && !editor.tool.startsWith("form-")) ? <ObjectOptions editor={editor} object={object} /> : <ToolOptions editor={editor} />}
     </div>
   );

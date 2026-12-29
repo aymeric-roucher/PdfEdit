@@ -204,6 +204,9 @@ test("the editor recognizes the text of a scan, and keeps what was changed befor
   await page.getByTestId("file-input").setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: Buffer.from(makeScan(readFileSync("tests/fixtures/chrome.pdf"), {})) });
   const sheet = page.locator(".sheet").first(), bar = page.locator(".option-bar"), tools = page.getByRole("navigation", { name: "Tools" });
   await expect(bar).toContainText("This page is a picture. Recognize its text?");
+  await page.keyboard.press("Tab");
+  await expect(page.locator("#said")).toContainText("This page is a picture");
+  await expect(page.locator("#said")).not.toContainText("Tab goes to");
   await sheet.click({ position: { x: 100, y: 100 } });
   await expect(page.locator("[data-frame]")).toHaveCount(0);
   await tools.getByRole("button", { name: "Text", exact: true }).click();
@@ -211,12 +214,31 @@ test("the editor recognizes the text of a scan, and keeps what was changed befor
   await page.keyboard.type("Kept");
   await tools.getByRole("button", { name: "Edit", exact: true }).click();
   await bar.getByLabel("Language of the document").selectOption("fra");
-  await bar.getByRole("button", { name: "Recognize text" }).click();
+  const said = page.locator("#said"), read = bar.getByRole("button", { name: "Recognize text" }), stop = bar.getByRole("button", { name: "Stop" });
+  await read.press("Enter");
+  await expect(stop).toBeFocused();
+  await expect(said).toContainText("Recognizing the text");
+  await page.waitForTimeout(600);
+  await page.keyboard.press("Enter");
+  await expect(said).toContainText("Stopped");
+  await expect(read).toBeFocused();
+  await page.keyboard.press("Enter");
   await expect(page.locator(".editor-message")).toContainText("words recognized", { timeout: 100_000 });
   await expect(bar).toContainText("The words of this picture can be found");
+  for (const [name, words] of [["Highlight", "Highlighted: "], ["Strike out", "Struck out: "]] as const) { // line by line, with the keyboard
+    await page.getByRole("button", { name, exact: true }).focus();
+    await page.keyboard.press("Enter");
+    if (name === "Highlight") await expect(said).toContainText("Tab to a line, then press Enter");
+    await page.locator(".sheets").focus();
+    while (!(await page.evaluate(() => document.activeElement!.getAttribute("aria-label") ?? "")).startsWith("Bonjour")) await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expect(said).toContainText(`${words}Bonjour`);
+  }
+  await expect(page.locator(".document-name")).toContainText("3 changes");
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: /^Save/ }).click();
-  const read = firstPage(readFileSync(await (await download).path())).toStructuredText("").asText();
-  expect(read).toContain("Kept");
-  expect(read).toContain("Bonjour");
+  const saved = firstPage(readFileSync(await (await download).path())), text = saved.toStructuredText("").asText();
+  expect(text).toContain("Kept");
+  expect(text).toContain("Bonjour");
+  expect(saved.getAnnotations().map((mark) => mark.getType()).sort()).toEqual(["Highlight", "StrikeOut"]);
 });

@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { arrowPath, boxOf, cornersOfBox, contains, ellipse, extentOf, keptLines, rectangle, redactionOver, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type Segment, type TextBlock } from "../../engine/edit-types";
+import { arrowPath, boxOf, cornersOfBox, contains, ellipse, extentOf, keptLines, rectangle, redactionOver, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type HiddenLetter, type Segment, type TextBlock } from "../../engine/edit-types";
 import { areasOf, spotsOf } from "./FindPanel";
-import { canMove, canResize, frameOf, keepsShape, move, nameOf, reframe, selectText } from "./objects";
+import { around, canMove, canResize, frameOf, keepsShape, move, nameOf, reframe, selectText } from "./objects";
 import { say } from "../../ui/live";
 import { FILLING, nameOfPlace, type Editor, type Place, type ToolName } from "./store";
 import { TextBoxElement } from "./text";
@@ -9,7 +9,7 @@ import { TextBoxElement } from "./text";
 const toSvg = (path: Segment[]): string => path.map(([name, ...values]) => name + values.map((value) => +value.toFixed(2)).join(" ")).join("");
 const DRAGGED: ToolName[] = ["pen", "highlight", "underline", "strike", "rectangle", "ellipse", "line", "arrow", "cover", "link", "redact", "redact-text"];
 const LINE = 20; // the least height of what is dragged along words that cannot be read
-const MARKING: ToolName[] = ["highlight", "underline", "strike", "redact-text"];
+const MARKING: ToolName[] = ["highlight", "underline", "strike", "redact-text"], MARKED: Partial<Record<ToolName, string>> = { highlight: "Highlighted", underline: "Underlined", strike: "Struck out", "redact-text": "Black box over" };
 export const isDrawing = (tool: ToolName): boolean => DRAGGED.includes(tool) || tool.startsWith("form-");
 
 function Letters({ editor, block, fragments }: { editor: Editor; block: TextBlock; fragments: Fragment[] }) {
@@ -122,9 +122,9 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
   function mark(made: TextBoxElement): void {
     const text = made.spans().map((span) => span.text).join(""), range = made.selection(), [start, stop] = range && range[0] < range[1] ? range : [0, text.length];
     const plain = (at: number): number => text.slice(0, at).replaceAll(SOFT_HYPHEN, "").length;
-    const words = textOf(made.block).slice(plain(start), plain(stop)), said: Partial<Record<ToolName, string>> = { highlight: "Highlighted", underline: "Underlined", strike: "Struck out", "redact-text": "Black box over" };
+    const words = textOf(made.block).slice(plain(start), plain(stop));
     editor.add(place.page, editor.marked(areasOf(made.block, plain(start), plain(stop)), words, redactionOver(spotsOf(made.block, plain(start), plain(stop)))));
-    say(`${said[editor.tool]}: ${words.trim()}`);
+    say(`${MARKED[editor.tool]}: ${words.trim()}`);
   }
 
   /** Letters that the font does not have are drawn by the closest one. The person is told once for each font, if one can see it. */
@@ -278,7 +278,7 @@ function Raster({ editor, page, hidden, onShown }: { editor: Editor; page: numbe
 }
 
 /** What Tab goes through on a page. */
-export const REACHABLE = ".text-box[contenteditable=plaintext-only], .field-box:not(:disabled), .stop";
+export const REACHABLE = ".text-box[contenteditable=plaintext-only], .field-box:not(:disabled), .stop, .read-line";
 
 /** The tools with which Tab goes through the texts or the fields of the PDF. */
 export const hasStops = (tool: ToolName): boolean => tool === "edit" || tool === "fill" || tool === "link" || tool.startsWith("redact") || tool.startsWith("form-") || MARKING.includes(tool);
@@ -289,6 +289,7 @@ const isStop = (tool: ToolName, { kind }: EditorObject): boolean => (tool === "e
 /** Whether a page has something that Tab goes to, even if it is not drawn yet. */
 export function isReachable(editor: Editor, page: number): boolean {
   const { tool } = editor;
+  if (MARKING.includes(tool) && editor.readLines(page).length) return true;
   return Object.entries(editor.objects(page)).some(([id, object]) => isStop(tool, object) || (object.kind === "text" ? (tool === "edit" || tool === "fill" || MARKING.includes(tool)) && !object.locked && (tool !== "fill" || !editor.original({ page, id }))
     : object.kind === "field" && (tool === "edit" || tool === "fill") && !object.readOnly && object.type !== "button"));
 }
@@ -298,6 +299,13 @@ const Stop = memo(function Stop({ editor, page, id, object, isSelected }: { edit
   const { x, y, w, h } = frameOf(object);
   return <button type="button" className="stop" data-stop={id} aria-pressed={isSelected} aria-label={nameOf(object, (box) => editor.wordsUnder(page, box))} style={{ left: `calc(var(--pt) * ${x})`, top: `calc(var(--pt) * ${y})`, width: `calc(var(--pt) * ${w})`, height: `calc(var(--pt) * ${h})` }} onClick={() => editor.set({ selected: { page, id } })} />;
 });
+
+/** A line of a scan that the keyboard marks whole. */
+function ReadLine({ editor, page, line }: { editor: Editor; page: number; line: HiddenLetter[] }) {
+  const { x, y, w, h } = around(line.map(({ box }) => box)), words = line.map(({ text }) => text).join("").trim();
+  const mark = () => { editor.add(page, editor.marked([{ x, y, w, h }], words, redactionOver([line]))); say(`${MARKED[editor.tool]}: ${words}`); };
+  return <button type="button" className="read-line" aria-label={words} style={{ left: `calc(var(--pt) * ${x})`, top: `calc(var(--pt) * ${y})`, width: `calc(var(--pt) * ${w})`, height: `calc(var(--pt) * ${h})` }} onClick={mark} />;
+}
 
 /** The order in which Tab goes through a page: an object comes after the text it is on, or before the first one under it. */
 function inOrder(inputs: (readonly [string, EditorObject])[], stops: (readonly [string, EditorObject])[]): string[] {
@@ -448,6 +456,7 @@ export const PageView = memo(function PageView({ editor, page, near }: { editor:
             if (object.kind === "field" && !tool.startsWith("form-")) return <Field key={id} editor={editor} place={{ page, id }} field={object} active={fields} changed={shown.objects.includes(id) || !original[id]} />;
             return isStop(tool, object) && <Stop key={`stop ${id}`} editor={editor} page={page} id={id} object={object} isSelected={selected?.id === id} />;
           })}
+          {MARKING.includes(tool) && editor.readLines(page).map((line) => <ReadLine key={line[0]!.line} editor={editor} page={page} line={line} />)}
           {tool.startsWith("form-") && inputs.map(([id, object]) => object.kind === "field" && (
             <div key={id} data-id={id} className="field-outline" style={{ left: object.box.x * editor.zoom, top: object.box.y * editor.zoom, width: object.box.w * editor.zoom, height: object.box.h * editor.zoom }}><span>{object.type === "radio" ? object.choice : object.name}{object.required && " *"}</span></div>
           ))}

@@ -161,6 +161,11 @@ test("compare: the words that changed, on both sides", async ({ page, isMobile }
   await expect(page.locator(isMobile ? ".mark-after.current" : ".mark-before.current")).toBeInViewport();
   if (isMobile) await press(page, "List");
   await expect(page.locator(".changes li button")).toHaveText(["Page 249", "Page 2plus tax"]);
+  await expect(page.getByRole("button", { name: /^Change \d/ })).toHaveCount(0); // the list has them
+  const pages = page.getByRole("region", { name: "Pages after: new.pdf" });
+  await page.keyboard.press("Tab");
+  await pages.focus();
+  expect(await pages.evaluate((element) => [getComputedStyle(element).outlineStyle, getComputedStyle(element).outlineOffset])).toEqual(["solid", "-2px"]);
   await press(page, "Overlay");
   await expect(page.getByText("No visible change.", { exact: true })).toBeVisible();
   await press(page, "Next page with changes");
@@ -385,14 +390,15 @@ test("organize tells each change, and the name of a page says what became of it"
   await expect(said(page)).toHaveText("Undone");
 });
 
-for (const way of ["press", "key", "drop", "search"] as const) test(`home, written in advance: what is done before the script comes counts: ${way}`, async ({ page }) => {
-  const problems: string[] = [], script = Promise.withResolvers<void>();
+for (const [path, way] of [["/", "press"], ["/", "key"], ["/", "drop"], ["/", "search"], ["/merge-pdf", "press"], ["/edit-pdf", "key"], ["/organize-pdf", "drop"], ["/organize-pdf", "slow choice"], ["/speech-to-text", "refused"]] as const) test(`written in advance: what is done before the script comes counts: ${path} ${way}`, async ({ page }) => {
+  const problems: string[] = [], asked: string[] = [], script = Promise.withResolvers<void>();
   page.on("console", (message) => { if (["error", "warning"].includes(message.type())) problems.push(message.text()); });
   page.on("pageerror", ({ message }) => problems.push(message));
+  page.on("request", (request) => asked.push(request.url().split("/").at(-1)!));
   await page.route(/assets\/.*\.js/, async (route) => { await script.promise; await route.continue(); });
-  const written = await (await page.goto("/", { waitUntil: "commit" }))!.text();
-  test.skip(!written.includes("Choose files"), "the development server writes no page in advance");
-  const choose = page.getByLabel("Choose files"), box = page.getByRole("searchbox"), file = pdf("early.pdf", makePdf(1));
+  const written = await (await page.goto(path, { waitUntil: "commit" }))!.text();
+  test.skip(!/Choose <!-- -->|Choose (a )?file/.test(written), "the development server writes no page in advance");
+  const choose = page.getByLabel(/^Choose (a )?file/), box = page.getByRole("searchbox"), file = pdf("early.pdf", makePdf(1));
   if (way === "search") {
     await box.fill("merge");
     await box.press("Enter"); // the page stays
@@ -400,21 +406,31 @@ for (const way of ["press", "key", "drop", "search"] as const) test(`home, writt
     await expect(page.locator(".tools a").first()).toHaveAttribute("href", "/merge-pdf");
     await expect(box).toHaveValue("merge");
   } else {
-    if (way === "drop") await choose.setInputFiles(file); // what a browser does with a drop on a file input
+    if (way === "drop" || way === "refused") await choose.setInputFiles(file); // what a browser does with a drop on a file input
     else {
       const chooser = page.waitForEvent("filechooser");
-      if (way === "press") await choose.click();
-      else {
+      if (way === "key") {
         await expect.poll(async () => { await page.keyboard.press("Tab"); return choose.evaluate((element) => element === document.activeElement); }).toBe(true);
         await page.keyboard.press("Enter");
+      } else await choose.click();
+      const chosen = await chooser;
+      if (way === "slow choice") { // the tool comes while the person looks for the file
+        script.resolve();
+        await expect(page.locator(".organize-screen")).toBeVisible();
       }
-      await (await chooser).setFiles(file);
+      await chosen.setFiles(file);
     }
     script.resolve();
-    await expect(page.getByRole("heading", { name: "What do you want to do?" })).toBeVisible();
-    await expect(page.locator(".lead")).toContainText("early.pdf");
+    if (path === "/") await expect.poll(() => focused(page)).toBe("What do you want to do?");
+    if (path === "/") await expect(page.locator(".lead")).toContainText("early.pdf");
+    if (path === "/merge-pdf") await expect.poll(() => focused(page)).toBe("Files");
+    if (path === "/edit-pdf") await expect(page.locator("canvas.raster").first()).toBeVisible();
+    if (path === "/organize-pdf") await expect.poll(() => focused(page)).toBe("Page 1");
+    if (way === "refused") await expect(page.getByRole("group", { name: "Problem" })).toContainText("early.pdf cannot be used here");
   }
   expect(problems).toEqual([]);
+  const engine = asked.findIndex((name) => name.startsWith("mupdf-wasm")), code = asked.findIndex((name) => /^(editor|Organize)-.*js$/.test(name));
+  if (engine >= 0) expect(engine, "the engine comes after the code of the tool").toBeGreaterThan(code);
 });
 
 test("home: the search opens its first tool with Enter, proposes others when nothing matches, and keeps to what the chosen file can do", async ({ page }) => {
@@ -502,7 +518,7 @@ test("what is said ends each sentence with one point", async ({ page }) => {
   await page.locator("summary").click();
   await page.getByRole("switch", { name: "Readers may print" }).click();
   await press(page, "Protect");
-  await expect(said(page)).toContainText("without the limits. Open it once");
+  await expect(said(page)).toContainText(/without the limits\. Keep it: \S{24}\. Open it once/);
   await expect(said(page)).not.toContainText("..");
 });
 

@@ -3,6 +3,7 @@ import type { EngineApi } from "../../engine/api";
 import { countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, withLinks, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
 import { runTool } from "../../engine/client";
 import { known } from "../../ui/Boundary";
+import { say } from "../../ui/live";
 import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
@@ -138,10 +139,16 @@ export class Editor {
     return letters < 50 && covered > 0.7 * width * height;
   }
 
+  /** The lines that text recognition wrote over a page. */
+  readLines(page: number): HiddenLetter[][] {
+    return [...Map.groupBy(this.contents.get(page)?.hidden ?? [], ({ line }) => line).values()].filter((line) => line.some(({ text }) => text.trim()));
+  }
+
   /** Read the pages that are pictures. Their words then lie under them, and the changes made before stay. */
   async recognize(language: string): Promise<void> {
     const stop = new AbortController(), tell = (fraction: number, label = "Getting ready to read") => { if (!stop.signal.aborted) this.set({ reading: { fraction, label, stop } }); };
     tell(0);
+    say("Recognizing the text");
     const result = await runTool("ocr-pdf", [{ name: this.name, bytes: this.bytes }], { language, output: "pdf", skip: true }, tell, stop.signal).catch((error: Error) => {
       if (stop.signal.aborted) return null;
       const words = known(error);
@@ -149,7 +156,7 @@ export class Editor {
       if (words === null) throw error;
       return null;
     });
-    if (stop.signal.aborted) this.set({ reading: null });
+    if (stop.signal.aborted) this.set({ reading: null, message: "Stopped" });
     if (!result || stop.signal.aborted) return;
     const [made] = result.files, pages = [...this.loading.keys()];
     await this.engine.editOpen(this.key, made!.bytes);

@@ -168,8 +168,9 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .text-host.active .text-box { pointer-events: auto; cursor: text; }
   .text-host.active .text-box:hover { outline-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
   .text-host:is(.active, .marking) .text-box:focus { outline: 1.5px solid var(--accent); background: none; }
-  .stop { position: absolute; margin: 0; padding: 0; border: 0; border-radius: 2px; background: none; pointer-events: none; }
-  .stop:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+  .option-bar .progress { display: flex; align-items: center; gap: 12px; }
+  .stop, .read-line { position: absolute; margin: 0; padding: 0; border: 0; border-radius: 2px; background: none; pointer-events: none; }
+  :is(.stop, .read-line):focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
   .text-end { position: absolute; outline: none; }
   .text-host.open .text-box, .text-host.open .text-box span { color: var(--color); }
 
