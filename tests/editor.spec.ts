@@ -201,6 +201,24 @@ for (const kind of ["text", "field"]) test(`what is typed on a page that goes fa
   await expect(first).toContainText("QQQ");
 });
 
+for (const wait of [15, 500]) test(`nothing takes the view back to a text once one scrolls away, ${wait} ms after it was chosen`, async ({ page }) => {
+  await open(page, "/edit-pdf", sample("report"));
+  await page.waitForTimeout(500); // the first zoom
+  const [left, now] = await page.evaluate(async (time) => {
+    const pause = (length: number) => new Promise((done) => setTimeout(done, length)), view = document.querySelector(".sheets")!;
+    document.querySelector<HTMLElement>('[data-page="0"] .text-box')!.focus({ preventScroll: true });
+    await pause(time);
+    document.querySelector('.sheet[data-page="1"]')!.scrollIntoView({ block: "center" });
+    const place = view.scrollTop;
+    await pause(200);
+    visualViewport!.dispatchEvent(new Event("resize")); // as when a keyboard closes
+    await pause(100);
+    return [place, view.scrollTop];
+  }, wait);
+  expect(left).toBeGreaterThan(400);
+  expect(Math.abs(now! - left!)).toBeLessThan(5);
+});
+
 /** What is asked to the engine waits, from `hold` to `release`. */
 async function engineOf(page: Page): Promise<(name: "hold" | "release") => Promise<void>> {
   await page.addInitScript(() => {
