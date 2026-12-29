@@ -98,6 +98,7 @@ async function asked(): Promise<Uint8Array> {
   first.addChart(deck.ChartType.bar, [{ name: "A", labels: ["x"], values: [25] }, { name: "B", labels: ["x"], values: [25] }], { x: 3, y: 1, w: 2, h: 2, barGrouping: "stacked", barDir: "col", chartColors: ["0000FF", "FF0000"], barGapWidthPct: 0, layout: { x: 0, y: 0, w: 1, h: 1 } });
   first.addText("Upward words", { x: 6, y: 1, w: 0.5, h: 2, fontSize: 12, margin: 0, vert: "vert270" });
   first.addText("Last line\n".repeat(9), { x: 7, y: 4.5, w: 2, h: 1, fontSize: 18, margin: 0, valign: "top", fill: { color: "EEEEEE" } });
+  first.addShape("triangle", { x: 1, y: 3, w: 2, h: 1, fill: { color: "ABCDEF" } });
   second.addText("Large words stay large", { x: 1, y: 1, w: 3, h: 0.2, fontSize: 24, margin: 0, align: "right", valign: "top", fit: "resize" });
   second.addText("Narrow", { x: 1, y: 3, w: 4, h: 1, fontSize: 12, margin: 0 });
   second.addText("v", { x: 6, y: 1, w: 1, h: 1, fontSize: 12, margin: 0, fontFace: "Wingdings" });
@@ -108,6 +109,8 @@ async function asked(): Promise<Uint8Array> {
   change(/slides\/_rels|Content_Types/, (xml) => xml.replaceAll(".gif", ".emf").replaceAll('"gif"', '"emf"').replaceAll("image/gif", "image/x-emf"));
   change(/charts\/chart\d+\.xml$/, (xml) => xml.replace(/<c:(cat|tx)>.*?<\/c:\1>/gs, "").replace(/(<c:valAx>.*?<c:scaling>).*?(<\/c:scaling>)\s*<c:delete val="0"\/>/s, '$1<c:orientation val="minMax"/><c:max val="100"/><c:min val="0"/>$2<c:delete val="1"/>'));
   change(/slides\/slide2\.xml$/, (xml) => xml.replace(/<a:pPr[^>]*?(\/?)>((?:(?!<a:p>).)*Narrow)/s, '<a:pPr algn="r" marR="1828800"$1>$2'));
+  // A triangle filled with that drawing.
+  change(/slides\/slide1\.xml$/, (xml) => xml.replace(/<a:solidFill><a:srgbClr val="ABCDEF"[^]*?<\/a:solidFill>/, `<a:blipFill><a:blip r:embed="${/r:embed="([^"]+)"/.exec(xml)![1]}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>`));
   return zipSync(parts);
 }
 /** Eight hundred small drawings on a slide. */
@@ -320,7 +323,7 @@ const cases: Case[] = [
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
   { tool: "excel-to-pdf", name: "dates.xlsx", content: dated(), pages: [new RegExp(`^${DATES.map(([, text]) => text.replace(/[.[\]]/g, "\\$&")).join(" ")}$`)] },
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
-  { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"]] },
+  { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"], [[130, 280], "fff"], [[155, 280], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[641, 357], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },

@@ -503,9 +503,10 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
       const picture = await (await fetch(address)).blob();
       const reader = new FileReader();
       await new Promise((resolve, reject) => { reader.onload = resolve; reader.onerror = reject; reader.readAsDataURL(picture); });
+      image.removeAttribute("xlink:href");
       image.setAttribute("href", reader.result as string);
     }));
-    return new Blob([drawing.outerHTML], { type: "image/svg+xml" });
+    return new Blob([new XMLSerializer().serializeToString(drawing)], { type: "image/svg+xml" });
   }
 
   function addPicture(source: string | Promise<Blob>, box: Box, state: State): void {
@@ -639,7 +640,6 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
     if (element instanceof view.SVGSVGElement) {
       if (!box.width || !box.height) return;
       const copy = element.cloneNode(true) as SVGSVGElement;
-      copy.setAttribute("xmlns", "http://www.w3.org/2000/svg");
       const wide = css.overflowX === "visible" ? sticksOut(element, box) : 0;
       copy.setAttribute("width", String(box.width));
       copy.setAttribute("height", String(box.height));
@@ -654,7 +654,6 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
         for (const name of ["width", "height", "position"]) copy.style.removeProperty(name);
         copy.style.overflow = "visible";
         drawing = page.createElementNS("http://www.w3.org/2000/svg", "svg");
-        drawing.setAttribute("xmlns", "http://www.w3.org/2000/svg");
         drawing.setAttribute("width", String(place.width));
         drawing.setAttribute("height", String(place.height));
         drawing.append(copy);
