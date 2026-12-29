@@ -23,6 +23,9 @@ const ends = ({ quad }: Letter) => ({ left: [(quad[0] + quad[4]) / 2, (quad[1] +
 const towards = ({ quad }: Letter): readonly [number, number] => { const [x, y] = [quad[6] - quad[4], quad[7] - quad[5]], length = Math.hypot(x, y) || 1; return [x / length, y / length]; };
 
 const WIDE = "  "; // more than a space, as between two cells of a table
+/** How far a letter is after another on their line, in sizes of the letters. Nothing when it is on another line. */
+const gapAfter = (before: Letter, after: Letter): number => { const [ux, uy] = towards(before), [ax, ay] = ends(before).right, [bx, by] = ends(after).left; return Math.abs((by - ay) * ux - (bx - ax) * uy) > 0.5 * before.size ? 0 : ((bx - ax) * ux + (by - ay) * uy) / before.size; };
+
 /** What parts two letters that follow each other. */
 function between(before: Letter, after: Letter): string {
   const [ux, uy] = towards(before), [ax, ay] = ends(before).right, [bx, by] = ends(after).left, along = (bx - ax) * ux + (by - ay) * uy, down = (by - ay) * ux - (bx - ax) * uy;
@@ -142,7 +145,7 @@ const AMERICAN = /(?<![\p{L}\p{N}_.,-])(?<!\d[ ])(?:1[ .\-\n])?\(?[2-9]\d{2}\)?[
 // As in Spain, Portugal or Poland, without a 0 at the start.
 const NINE = /(?<![\p{L}\p{N}_,-])(?<!\d[ .])[5-9]\d{2}(?:([ -])\d{3}\1\d{3}|([ -])\d{2}\2\d{2}\2\d{2})(?: \d{1,2}(?![\d.,]))?(?![ -]\d{3,}(?!\d|[.,]\d))(?!\d)(?![.,]\d)(?! ?[€$£%])/gu;
 
-function phones(text: string): Range[] {
+function phones({ text, places }: Stream): Range[] {
   const groups = groupsOf(text), found: Range[] = [];
   groups.forEach((first, from) => {
     if (found.some(([, end]) => first.start < end)) return;
@@ -151,7 +154,7 @@ function phones(text: string): Range[] {
     const [, day, month] = /^(\d\d)[./-](\d\d)(?!\d)/.exec(text.slice(first.start)) ?? [];
     if (day && isDay(day, month!) && AFTER_DATE.test(text.slice(Math.max(0, start - 14), start))) return; // the next date of a row
     if (/[\p{L}\p{N}]-$|\d[.,]?$/u.test(text.slice(0, start)) || (!isAbroad && /^(?! {2})[ .()/-]+$/.test(first.gap) && !found.some(([, end]) => end === groups[from - 1]?.end))) return; // it goes on with a number
-    const taken = [first], gaps: string[] = [];
+    const taken = [first], gaps: string[] = [], widths: number[] = [];
     let digits = first.digits;
     /** Whether the number is whole before the next digits. A number never ends right before digits that may be its own. */
     const isOver = (next: Group) => {
@@ -164,6 +167,8 @@ function phones(text: string): Range[] {
     for (let to = from + 1; to < groups.length && !isOver(groups[to]!); to++) {
       const next = groups[to]!, isShort = [...taken, next].every((group) => group.digits.length < 3);
       if (!PHONE_GAP.test(next.gap) || digits.length + next.digits.length > 15) break;
+      const width = gapAfter(places[taken.at(-1)!.end - 1]!, places[next.start]!);
+      if (digits.length === 10 && first.digits[0] === "0" && taken.length === 5 && isShort && width > 0.45 && width > 1.7 * Math.max(...widths)) break; // five pairs, then more than their spaces: another cell
       if (digits.length > 9 && /\t| {2}/.test(next.gap) && !(isShort && next.digits.length === 1 && gaps.every((gap) => /\t| {2}/.test(gap)))) break; // another cell, when the number is whole
       if (next.gap.includes("\t") && !isAbroad && !(isShort && gaps.every((gap) => gap.includes("\t")) && taken.every((group) => group.digits.length === next.digits.length))) break; // but for a box for each digit or each pair
       if (isOther(text.slice(next.start))) break;
@@ -174,6 +179,7 @@ function phones(text: string): Range[] {
       if (line >= 9 && (next.digits[0] === "0" ? digits.length >= 9 || (next.gap.includes("\n") && digits.length > 4) : next.gap.includes("\n") && digits.length >= 9)) break; // a number of its own
       taken.push(next);
       gaps.push(next.gap);
+      widths.push(width);
       digits += next.digits;
     }
     const end = taken.at(-1)!.end;
@@ -228,7 +234,7 @@ export function kindsIn(drawn: Letter[], ordered: Letter[], kinds: Kind[], read:
   for (const kind of ["iban", "card", "phone", "email"] as const) for (const stream of streams) {
     const { text, places } = stream;
     if (kind === "email" ? !text.includes("@") : !/(?:\d\D*){4}/.test(text)) continue;
-    for (const [start, end] of kind === "iban" ? ibans(text) : kind === "card" ? cards(text) : kind === "phone" ? phones(text) : emails(stream)) {
+    for (const [start, end] of kind === "iban" ? ibans(text) : kind === "card" ? cards(text) : kind === "phone" ? phones(stream) : emails(stream)) {
       const letters = [...new Set(places.slice(start, end))].filter((letter) => letter.text.trim()), own = new Set(letters.map(({ quad }) => quad.join()));
       if (hits.some((other) => isIn(own, other.own))) continue; // read already, or a part of a longer number
       for (let at = hits.length - 1; at >= 0; at--) if (hits[at]!.kind === kind && isIn(hits[at]!.own, own)) hits.splice(at, 1);
