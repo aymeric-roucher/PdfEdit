@@ -6,7 +6,7 @@ import { say } from "../../ui/live";
 import { useTold } from "./Bars";
 import { escape, mayHold } from "./objects";
 import { nameOfPlace, type Editor, type Place } from "./store";
-import { layOut, replaceIn, spansOf } from "./text";
+import { follow, replaceIn, spansOf, wordsOf } from "./text";
 
 const NINE_DIGITS = /(?:\d\D*){9}/;
 /** What people hide the most. The engine finds it on the pages of the file, and these patterns in the paragraphs, also in what was typed since. */
@@ -55,18 +55,21 @@ const listed = (pages: number[]): string => pages.length > 6 ? `${pages.slice(0,
 
 /** Write other words at some places. Returns the letters that the fonts of the PDF do not have. */
 export async function replaceMatches(editor: Editor, list: Pick<Match, "page" | "id" | "start" | "end">[], words: string): Promise<string> {
-  const pages: Record<number, PageChanges> = {}, letters = new Set<string>();
-  for (const [, group] of Map.groupBy(list, ({ page, id }) => `${page} ${id}`)) {
-    const { page, id } = group[0]!, block = editor.object({ page, id }) as TextBlock;
-    await editor.fonts.loadFor([block]);
-    const spans = spansOf(editor.fonts, block), all = spans.map(({ text }) => text).join(""), places: number[] = []; // without the hidden hyphens, as it was searched
-    [...all].forEach((letter, index) => { if (letter !== SOFT_HYPHEN) places.push(index); });
-    const ranges = group.sort((a, b) => a.start - b.start).map(({ start, end }): [number, number] => [places[start]!, places[end - 1]! + 1]);
-    const next = await layOut(editor.fonts, { ...block, spans: replaceIn(spans, ranges, words) });
-    for (const { style } of next.spans!) { const font = editor.fonts.ready.get(style.font)!; for (const letter of words) if (letter.trim() && !font.isAlike && !font.own.includes(letter)) letters.add(letter); }
-    pages[page] = { ...pages[page], [id]: next.fragments.length ? next : null };
+  const letters = new Set<string>(), groups = new Map([...Map.groupBy(list, nameOfPlace)].map(([name, group]) => {
+    const { page, id } = group[0]!, before = wordsOf(editor.fonts, editor.object({ page, id }) as TextBlock), places: number[] = []; // without the hidden hyphens, as it was searched
+    [...before].forEach((letter, index) => { if (letter !== SOFT_HYPHEN) places.push(index); });
+    return [name, { page, id, before, ranges: group.sort((a, b) => a.start - b.start).map(({ start, end }): [number, number] => [places[start]!, places[end - 1]! + 1]) }];
+  }));
+  await editor.rework([...groups.values()], (block, place) => {
+    const { before, ranges } = groups.get(nameOfPlace(place))!, now = wordsOf(editor.fonts, block);
+    const found = ranges.map((range) => [range, follow(before, now, range)] as const).filter(([from, to]) => before.slice(...from) === now.slice(...to)).map(([, to]) => to); // not where one typed since
+    return { ...block, spans: replaceIn(spansOf(editor.fonts, block), found, words) };
+  });
+  for (const place of groups.values()) {
+    const block = editor.object(place);
+    if (block?.kind !== "text") continue; // nothing is left of it
+    for (const { style } of block.spans!) { const font = editor.fonts.ready.get(style.font)!; for (const letter of words) if (letter.trim() && !font.isAlike && !font.own.includes(letter)) letters.add(letter); }
   }
-  editor.commit(pages);
   return [...letters].join("");
 }
 

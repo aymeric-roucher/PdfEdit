@@ -120,7 +120,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     return () => clearTimeout(later);
   });
 
-  const prepare = (page: number) => { if (sizes[page] && !near.has(page)) setNear((before) => new Set(before).add(page)); };
+  const prepare = (page: number) => { if (sizes[page]) setNear((before) => (before.has(page) ? before : new Set(before).add(page))); };
 
   /** Tab goes on to the next page that has something to change, even if that page is not drawn yet. */
   function tab(event: KeyboardEvent): void {
@@ -197,7 +197,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   useEffect(() => {
     const observer = new IntersectionObserver((entries) => setNear((before) => {
       const next = new Set(before);
-      for (const { target, isIntersecting } of entries) { const page = Number((target as HTMLElement).dataset.page); if (isIntersecting) next.add(page); else if (editor.typing?.page !== page) next.delete(page); }
+      for (const { target, isIntersecting } of entries) { const page = Number((target as HTMLElement).dataset.page); if (isIntersecting) next.add(page); else if (!target.contains(document.activeElement)) next.delete(page); }
       return next;
     }), { root: scroller.current, rootMargin: "80% 0px" });
     for (const sheet of scroller.current!.querySelectorAll(".sheet")) observer.observe(sheet);
@@ -405,7 +405,8 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       {editor.panel === "style" && <StyleSheet editor={editor} />}
       <div className="editor-middle">
         {sizes.length > 1 && <nav className="thumbs" aria-label="Pages" onKeyDown={turn}>{sizes.map(({ width, height }, page) => <button key={page} type="button" aria-current={page === editor.page ? "page" : undefined} tabIndex={page === editor.page ? 0 : -1} aria-label={`Go to page ${page + 1}`} onClick={() => goTo(page)}><span style={{ aspectRatio: `${width} / ${height}` }}><PageImage pdf={file.key} page={page} width={110} label={`Small picture of page ${page + 1}`} /></span>{page + 1}</button>)}</nav>}
-        <div ref={scroller} className="sheets" tabIndex={-1} role="region" aria-label={`Pages of ${editor.name}`}>
+        <div ref={scroller} className="sheets" tabIndex={-1} role="region" aria-label={`Pages of ${editor.name}`}
+          onFocus={({ target }) => { const sheet = target.closest<HTMLElement>(".sheet"); if (sheet) prepare(Number(sheet.dataset.page)); } /* it may have just been told to go away, as too far */}>
           {sizes.map((_, page) => <div key={page} className="sheet-place"><PageView editor={editor} page={page} near={near.has(page)} version={near.has(page) ? version : 0} />{found?.page === page && <div className="found-box" style={{ left: found.box.x * zoom, top: found.box.y * zoom, width: found.box.w * zoom, height: found.box.h * zoom }} />}</div>)}
         </div>
         {(editor.panel === "find" || editor.panel === "redact-find") && <FindPanel key={editor.panel} editor={editor} redacting={editor.panel === "redact-find"} />}

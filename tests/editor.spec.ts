@@ -147,6 +147,7 @@ test("texts of two pages that have the same rank are never taken for each other"
   await page.keyboard.type("QQQ");
   await expect(text(0, id)).toBeFocused();
   await expect(text(0, id)).toContainText("QQQ");
+  await page.locator('[data-page="1"]').scrollIntoViewIfNeeded(); // on a phone the pages grow while one types, and the next one goes far
   expect(await text(1, id).innerText()).toBe(before);
   await text(1, id).focus(); // at once: two changes that follow each other on two pages are still two steps
   await page.keyboard.type("WWW");
@@ -157,6 +158,95 @@ test("texts of two pages that have the same rank are never taken for each other"
   await expect(text(0, id)).toContainText("QQQ");
   const saved = await save(page);
   expect([0, 1, 2].map((index) => words(saved, index).includes("QQQ"))).toEqual([true, false, false]);
+});
+
+/** Tell the editor that a page went far from the view, as when the pages grow or scroll, at the very moment when the focus goes into it. */
+async function leave(index: number, box: Locator): Promise<void> {
+  await box.evaluate((element, index) => {
+    const target = document.querySelector(`.sheet[data-page="${index}"]`);
+    (window as unknown as { tellPages: (entries: object[]) => void }).tellPages([{ target, isIntersecting: false }]);
+    (element as HTMLElement).focus({ preventScroll: true });
+  }, index);
+}
+
+for (const kind of ["text", "field"]) test(`what is typed on a page that goes far from the view stays: ${kind}`, async ({ page }) => {
+  await page.addInitScript(() => {
+    const Observer = IntersectionObserver;
+    window.IntersectionObserver = class extends Observer {
+      constructor(tell: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super(tell, options);
+        if ((options?.root as Element | null)?.matches(".sheets")) Object.assign(window, { tellPages: (entries: IntersectionObserverEntry[]) => tell(entries, this) });
+      }
+    };
+  });
+  const field: FieldObject = { kind: "field", type: "text", name: "City", box: { x: 100, y: 700, w: 200, h: 22 }, options: [], choice: "", required: false, readOnly: false, multiline: false, maxLength: 0, size: 0 };
+  const { bytes } = await pdfOf(sample("report")).save({ pages: { 1: { a: field } }, values: {} }, {}, []);
+  await open(page, "/edit-pdf", Buffer.from(bytes));
+  const first = page.locator('[data-page="0"] .text-box').first(), second = page.locator('[data-page="1"]').locator(kind === "text" ? ".text-box" : ".field-box").first();
+  const written = async (): Promise<string> => (kind === "text" ? second.innerText() : second.inputValue());
+  await first.focus();
+  await page.keyboard.type("QQQ");
+  await page.locator('[data-page="1"]').scrollIntoViewIfNeeded();
+  await expect(second).toBeAttached();
+  await leave(1, second);
+  await page.keyboard.type("WWW");
+  expect(await written()).toContain("WWW");
+  await leave(1, second); // and while one types
+  await page.keyboard.type("ZZZ");
+  expect(await written()).toContain("WWWZZZ");
+  await page.keyboard.press("ControlOrMeta+z");
+  expect(await written()).not.toContain("WWW");
+  await page.locator('[data-page="0"]').scrollIntoViewIfNeeded();
+  await expect(first).toContainText("QQQ");
+});
+
+for (const change of ["style", "replace", "letters"]) test(`what is typed while the engine works stays, in its order: ${change}`, async ({ page }) => {
+  await page.addInitScript(() => {
+    const { postMessage } = Worker.prototype; // what is asked to the engine waits
+    let waiting: (() => void)[] | null = null;
+    Worker.prototype.postMessage = function (message: unknown, options?: Transferable[] | StructuredSerializeOptions) { const send = () => postMessage.call(this, message, options as StructuredSerializeOptions); if (waiting) waiting.push(send); else send(); };
+    Object.assign(window, { hold: () => { waiting = []; }, release: () => { const all = waiting!; waiting = null; for (const send of all) send(); } });
+  });
+  const sheet = await open(page, "/edit-pdf", sample("chrome")), text = sheet.locator(".text-box", { hasText: "Deuxième point" }), other = sheet.locator(".text-box", { hasText: "Premier point" });
+  const call = (name: "hold" | "release") => page.evaluate((name) => (window as unknown as Record<string, () => void>)[name]!(), name), undo = () => page.keyboard.press("ControlOrMeta+z");
+  if (change === "replace") {
+    await page.keyboard.press("ControlOrMeta+f");
+    await page.getByLabel("Find", { exact: true }).fill("Deuxième");
+    await page.getByLabel("Replace with").fill("Жeuxième");
+    await call("hold");
+    await page.getByRole("button", { name: "Replace 1" }).click();
+  } else {
+    await text.click();
+    await call("hold");
+    if (change === "style") await page.getByRole("button", { name: "Bold" }).click();
+  }
+  const written = sheet.locator(".text-box", { hasText: "euxième point" });
+  await written.focus();
+  await page.keyboard.press(END);
+  await page.keyboard.type(change === "letters" ? "Ж" : " de plus");
+  if (change === "letters") { await other.focus(); await page.keyboard.press(END); await page.keyboard.type(" point"); }
+  await call("release");
+  if (change === "style") await expect(page.getByRole("button", { name: "Bold" })).toHaveAttribute("aria-pressed", "true");
+  if (change === "replace") await expect(written).toContainText("Жeuxième");
+  if (change === "letters") {
+    await page.waitForTimeout(500); // the letters are measured again
+    await undo();
+    await expect(other).not.toContainText("point point");
+    await expect(written).toContainText("Deuxième pointЖ");
+    await undo();
+    await expect(written).toHaveText("Deuxième point");
+    return;
+  }
+  await expect(written).toContainText("euxième point de plus");
+  await page.keyboard.type("!?"); // the cursor is still after what was typed
+  await expect(written).toContainText("point de plus!?");
+  await undo();
+  await expect(written).toContainText("point de plus");
+  await expect(written).not.toContainText("!");
+  await page.keyboard.type("."); // the cursor was further than the end
+  await expect(written).toContainText("euxième point de plus.");
+  for (const left of ["point de plus", "Deuxième point de plus", "Deuxième point"]) { await undo(); await expect(written).toContainText(left); }
+  await expect(written).toHaveText("Deuxième point");
 });
 
 test("new text, shapes, drawing, marks, notes and stamps", async ({ page }) => {
@@ -190,18 +280,20 @@ test("new text, shapes, drawing, marks, notes and stamps", async ({ page }) => {
 
 for (const address of ["/fill-pdf", "/add-text"]) test(`each click writes on another line: ${address}`, async ({ page }) => {
   const sheet = await open(page, address, sample("macos")), tools = page.getByRole("navigation", { name: "Tools" }), today = new Date().toLocaleDateString(), isForm = address === "/fill-pdf";
+  const wide = async (): Promise<number> => (await sheet.boundingBox())!.width, usual = await wide();
   await expect(tools.getByRole("button", { name: "Text", exact: true })).toHaveAttribute("aria-pressed", "true");
   for (const [index, line] of ["Ada Lovelace", "", "12 rue des Lilas", "Lyon"].entries()) { // nothing is left of the empty one
     await clickAt(sheet, 100, 500 + 30 * index);
     await page.keyboard.type(line);
   }
+  await choose(page, isForm ? "Check" : "Date");
+  await expect.poll(wide).toBe(usual); // on a phone the page is larger while one types, and a moment after
   if (isForm) {
-    await choose(page, "Check");
     for (const x of [300, 340, 340]) await clickAt(sheet, x, 640); // the last one takes the mark that is there
     await expect(page.locator(".object.symbol")).toHaveCount(2);
     await expect(page.locator("[data-frame]")).toBeVisible();
+    await choose(page, "Date");
   }
-  await choose(page, "Date");
   await clickAt(sheet, 100, 680);
   await expect(page.locator("[data-frame]")).toBeVisible();
   if (isForm) {

@@ -18,10 +18,16 @@ export class FontShelf {
     return `pdf-${this.key.slice(0, 8)}-${id.replace(/\W/g, "-")}`;
   }
 
+  /** The letters that a font was not asked for yet. */
+  private missing(id: string, letters: string): string {
+    const known = this.ready.get(id);
+    return [...new Set(letters)].filter((letter) => letter.trim() && letter !== SOFT_HYPHEN && !known?.asked.includes(letter) && !known?.all.includes(letter)).join("");
+  }
+
   /** A font with at least these letters, if any font has them. */
   load(id: string, letters = ""): Promise<LoadedFont> {
     const extend = async (): Promise<LoadedFont> => {
-      const known = this.ready.get(id), missing = [...new Set(letters)].filter((letter) => letter.trim() && letter !== SOFT_HYPHEN && !known?.asked.includes(letter) && !known?.all.includes(letter)).join("");
+      const known = this.ready.get(id), missing = this.missing(id, letters);
       if (known && !missing) return known;
       const asked = (known?.asked ?? "") + missing, { bytes, ...info } = await this.engine.editFont(this.key, id, asked);
       const face = await new FontFace(this.css(id), bytes as Uint8Array<ArrayBuffer>).load(), before = this.faces.get(id);
@@ -37,13 +43,22 @@ export class FontShelf {
     return next;
   }
 
-  async loadFor(blocks: TextBlock[]): Promise<void> {
+  private lettersOf(blocks: TextBlock[]): [font: string, letters: string][] {
     const letters = new Map<string, Set<string>>();
     for (const block of blocks) for (const { text, style } of block.spans ?? block.fragments) {
       if (!letters.has(style.font)) letters.set(style.font, new Set());
       for (const letter of text) letters.get(style.font)!.add(letter);
     }
-    await Promise.all([...letters].map(([id, used]) => this.load(id, [...used].join(""))));
+    return [...letters].map(([id, used]) => [id, [...used].join("")]);
+  }
+
+  async loadFor(blocks: TextBlock[]): Promise<void> {
+    await Promise.all(this.lettersOf(blocks).map(([id, letters]) => this.load(id, letters)));
+  }
+
+  /** Whether these texts can be laid out without a wait. */
+  hasAll(blocks: TextBlock[]): boolean {
+    return this.lettersOf(blocks).every(([id, letters]) => this.ready.has(id) && !this.missing(id, letters));
   }
 
   close(): void {
@@ -70,6 +85,9 @@ export function spansOf(shelf: FontShelf, block: TextBlock): Span[] {
     return fragments.map(({ text, style }, index) => ({ text: index < fragments.length - 1 ? text : (ending === SOFT_HYPHEN ? text.slice(0, -1) : text) + ending, style, stretch: spaces ? (width - natural) / spaces : 0 }));
   });
 }
+
+/** The words as they are typed, with the hidden hyphens. */
+export const wordsOf = (shelf: FontShelf, block: TextBlock): string => spansOf(shelf, block).map(({ text }) => text).join("");
 
 export function mainStyle(spans: Span[]): Style {
   const letters = new Map<Style, number>();
@@ -195,6 +213,7 @@ export class TextBoxElement {
   select(start: number, end: number): void {
     const range = document.createRange();
     range.selectNodeContents(this.box);
+    range.collapse(false); // after the last letter, when the text is now shorter
     let at = 0;
     for (const node of this.textNodes()) {
       if (start >= at && start <= at + node.length) range.setStart(node, start - at);
@@ -223,6 +242,11 @@ const BENCH = 4; // pixels in a point, where texts are laid out without being sh
 /** Lay out a text again, after its style, its width or its words changed. */
 export async function layOut(shelf: FontShelf, block: TextBlock): Promise<TextBlock> {
   await shelf.loadFor([block]);
+  return layOutNow(shelf, block);
+}
+
+/** The same once its fonts are there. */
+export function layOutNow(shelf: FontShelf, block: TextBlock): TextBlock {
   const spans = spansOf(shelf, block), element = new TextBoxElement(shelf, { ...block, spans }), bench = document.body.appendChild(document.createElement("div"));
   bench.className = "text-bench";
   bench.style.setProperty("--pt", `${BENCH}px`);
@@ -250,6 +274,16 @@ export function restyle(spans: Span[], change: (style: Style) => Style, [start, 
     at += text.length;
     return [{ text: text.slice(0, from), style, stretch }, { text: text.slice(from, to), style: changed(style), stretch: 0 }, { text: text.slice(to), style, stretch }];
   }));
+}
+
+/** Where a part of a text is after something was typed in it. */
+export function follow(before: string, after: string, [start, end]: [number, number]): [number, number] {
+  const least = Math.min(before.length, after.length), more = after.length - before.length;
+  let same = 0, last = 0; // the letters that stayed at the start, and at the end
+  while (same < least && before[same] === after[same]) same++;
+  while (last < least - same && before.at(-1 - last) === after.at(-1 - last)) last++;
+  const kept = before.length - last;
+  return [start >= kept ? start + more : Math.min(start, same), end <= same ? end : Math.max(end, kept) + more];
 }
 
 /** Put other words in the place of some, in the style of the first one. The ranges go forward. */

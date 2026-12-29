@@ -83,7 +83,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
   useLayoutEffect(() => {
     if (element.current?.block === block) return; // it comes from here
     const before = element.current, focused = before && document.activeElement === before.box, made = new TextBoxElement(editor.fonts, block);
-    const range = editor.range, { box } = made;
+    const range = focused ? before.selection() : null, { box } = made; // where the cursor is now: `editor.range` is told later
     element.current = made;
     editor.boxes.set(at, made);
     box.contentEditable = editable;
@@ -93,7 +93,8 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
     box.setAttribute("aria-multiline", "true");
     listen(made);
     host.current!.replaceChildren(made.area);
-    if (focused) { box.focus({ preventScroll: true }); if (range) made.select(...range); }
+    if (focused) box.focus({ preventScroll: true });
+    if (range) made.select(...range);
   }, [block]);
 
   function listen(made: TextBoxElement): void {
@@ -129,19 +130,19 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
 
   /** Letters that the font does not have are drawn by the closest one. The person is told once for each font, if one can see it. */
   async function checkLetters(made: TextBoxElement): Promise<void> {
-    const messages: string[] = [];
+    const messages: string[] = [], gone = new Set<string>();
     let changed = false;
     for (const { text, style } of made.spans()) {
       const before = editor.fonts.ready.get(style.font), font = await editor.fonts.load(style.font, text);
       changed ||= before !== font;
       const letters = [...new Set(text)].filter((letter) => letter.trim() && !/\p{Cf}|\p{M}/u.test(letter)), none = letters.filter((letter) => !font.all.includes(letter));
-      if (none.length) { made.remove(new Set(none)); changed = true; messages.push(`“${none.join("")}” cannot be written in a PDF.`); }
+      if (none.length) { for (const letter of none) gone.add(letter); messages.push(`“${none.join("")}” cannot be written in a PDF.`); }
       const missing = letters.filter((letter) => !font.own.includes(letter) && !none.includes(letter));
       if (!missing.length || font.isAlike || editor.told.has(style.font)) continue;
       editor.told.add(style.font);
       messages.push(`This PDF does not have all the letters of ${style.name}: ${font.substitute} draws “${missing.join("")}”, and the others that are missing.`);
     }
-    if (changed && element.current === made) editor.typed(place, made);
+    if (changed || gone.size) editor.settle(place, made, gone);
     if (messages.length) editor.set({ message: messages.join(" ") });
   }
 
@@ -240,7 +241,7 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
     follow(event, async (x) => {
       const turn = ++latest;
       await new Promise(requestAnimationFrame);
-      if (turn === latest) await editor.relay(place, right ? { left: start.wraps ? start.left : from.x, right: Math.max(from.x + 20, (start.wraps ? start.right : from.x + from.w) + x - x0), wraps: true } : { left: Math.min(from.x + from.w - 20, (start.wraps ? start.left : from.x) + x - x0), right: start.wraps ? start.right : from.x + from.w, wraps: true });
+      if (turn === latest) await editor.relay(place, () => (right ? { left: start.wraps ? start.left : from.x, right: Math.max(from.x + 20, (start.wraps ? start.right : from.x + from.w) + x - x0), wraps: true } : { left: Math.min(from.x + from.w - 20, (start.wraps ? start.left : from.x) + x - x0), right: start.wraps ? start.right : from.x + from.w, wraps: true }));
     });
   }
 

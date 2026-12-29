@@ -7,7 +7,7 @@ import { say } from "../../ui/live";
 import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
-import { FontShelf, layOut, mainStyle, naturalWidth, restyle, spansOf, type TextBoxElement } from "./text";
+import { follow, FontShelf, layOutNow, mainStyle, naturalWidth, restyle, spansOf, wordsOf, type TextBoxElement } from "./text";
 
 export type ToolName =
   | "edit" | "fill" | "text" | "image" | "sign" | "pen" | "highlight" | "underline" | "strike" | "rectangle" | "ellipse" | "line" | "arrow" | "cover"
@@ -212,14 +212,18 @@ export class Editor {
     if (!merged || this.merging.time !== Infinity) this.merging = { key: merge, time: now }; // a new text is undone whole
     if (merge.includes("drag")) this.message = ""; // the person knows how to move it
     this.future = [];
-    const next = { pages: { ...this.changes.pages }, values: { ...this.changes.values, ...values } };
+    this.changes = this.applied(this.changes, pages, values);
+    this.notify();
+  }
+
+  private applied(changes: Changes, pages: Record<number, PageChanges>, values: Record<string, string> = {}): Changes {
+    const next = { pages: { ...changes.pages }, values: { ...changes.values, ...values } };
     for (const [page, objects] of Object.entries(pages)) {
       const all: PageChanges = { ...next.pages[Number(page)], ...objects }, before = this.contents.get(Number(page))?.objects ?? {};
       for (const [id, object] of Object.entries(all)) if (object === before[id] || (object === null && !before[id])) delete all[id]; // as it was, or it never was in the PDF
       next.pages[Number(page)] = all;
     }
-    this.changes = next;
-    this.notify();
+    return next;
   }
 
   change({ page, id }: Place, object: EditorObject | null, merge = ""): void {
@@ -329,9 +333,12 @@ export class Editor {
     await this.paste();
   }
 
-  toEveryPage(): void {
-    const { page, id } = this.selected!, object = this.free(this.object(this.selected)!, this.selected!), { width, height } = this.sizes[page]!, frame = frameOf(object);
-    if (object.kind === "picture" && !this.pictures[object.image]) { void this.engine.editPicture(this.key, page, id, 3).then((bytes) => this.keepPicture(object.image, bytes)).then(() => this.toEveryPage()); return; }
+  async toEveryPage(): Promise<void> {
+    const place = this.selected!, { page, id } = place, name = `${page} ${id}`, before = this.object(place);
+    if (before?.kind === "picture" && !before.image && !this.pictures[name]) await this.keepPicture(name, await this.engine.editPicture(this.key, page, id, 3));
+    const now = this.object(place);
+    if (!now) return; // removed meanwhile
+    const object = this.free(now, place), { width, height } = this.sizes[page]!, frame = frameOf(object);
     const copies: Record<number, PageChanges> = {};
     this.sizes.forEach((size, other) => { if (other !== page) copies[other] = { [crypto.randomUUID()]: reframe(object, { ...frame, x: (frame.x * size.width) / width, y: (frame.y * size.height) / height }) }; });
     this.commit(copies);
@@ -364,54 +371,88 @@ export class Editor {
   }
 
   async replacePicture(file: Blob): Promise<void> {
-    const place = this.selected!, { box } = this.object(place) as PictureObject, name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file));
-    const scale = Math.min(box.w / width, box.h / height), w = width * scale, h = height * scale; // inside the place of the old one
+    const place = this.selected!, name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), old = this.object(place);
+    if (old?.kind !== "picture") return; // removed meanwhile
+    const { box } = old, scale = Math.min(box.w / width, box.h / height), w = width * scale, h = height * scale; // inside the place of the old one
     this.change(place, { kind: "picture", image: name, box: { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h } });
   }
 
   // Texts
 
-  startText(page: number, x: number, y: number, words = "", style = this.look.text): Place {
+  startText(page: number, x: number, y: number, words = "", style = this.look.text): Place { // the font of the words is there
     const block: TextBlock = {
       kind: "text", left: x, right: this.sizes[page]!.width - 12, baseline: y + 0.35 * style.size, leading: 1.25 * style.size, indent: 0, angle: 0, align: "left", wraps: false,
       fragments: [], endings: [""], spans: [{ text: words, style, stretch: 0 }], background: "", locked: false,
     };
-    const place = this.add(page, block);
+    const place = this.add(page, words ? layOutNow(this.fonts, block) : block);
     if (!words) this.merging = { key: `${page} type ${place.id}`, time: Infinity };
     return place;
   }
 
   /** What was typed in a text on screen. */
-  typed(place: Place, element: TextBoxElement): TextBlock {
-    const block: TextBlock = { ...element.block, spans: element.spans(), fragments: element.measure(this.zoom) }, original = this.original(place);
-    const same = original?.kind === "text" && block.baseline === original.baseline && textOf(block) === textOf(original) && keptLines(original, block).size === countLines(original);
-    const result = same ? original : block;
-    element.block = result;
-    this.change(place, result, `type ${place.id}`);
-    return result;
+  typed(place: Place, element: TextBoxElement): void {
+    this.change(place, this.read(place, element), `type ${place.id}`);
+  }
+
+  private read(place: Place, element: TextBoxElement): TextBlock {
+    return (element.block = this.orOriginal(place, { ...element.block, spans: element.spans(), fragments: element.measure(this.zoom) }));
+  }
+
+  private orOriginal(place: Place, block: TextBlock): TextBlock {
+    const original = this.original(place);
+    return original?.kind === "text" && block.baseline === original.baseline && textOf(block) === textOf(original) && keptLines(original, block).size === countLines(original) ? original : block;
+  }
+
+  /** The font of a text came after its letters: they have other places, and those that no font has go away. It is not one more step to undo, even if another text was typed since. */
+  settle(place: Place, element: TextBoxElement, none: Set<string>): void {
+    const before = this.object(place), { page, id } = place;
+    if (before?.kind !== "text" || !before.spans) return;
+    let after: TextBlock;
+    if (element.block === before && element.box.isConnected) { element.remove(none); after = this.read(place, element); }
+    else after = this.orOriginal(place, layOutNow(this.fonts, { ...before, spans: before.spans.map((span) => ({ ...span, text: [...span.text].filter((letter) => !none.has(letter)).join("") })) }));
+    const links = withLinks(this.objects(page), before, after), swap = (changes: Changes): Changes => (changes.pages[page]?.[id] === before ? this.applied(changes, { [page]: { [id]: after } }) : changes);
+    this.past = this.past.map(swap);
+    this.future = this.future.map(swap);
+    this.changes = this.applied(swap(this.changes), { [page]: links });
+    this.notify();
+  }
+
+  /** Change some texts in one step, once their fonts are there. Each wait is followed by another reading: what is typed meanwhile stays. `change` can also ask for a wait. */
+  async rework(places: Place[], change: (block: TextBlock, place: Place) => TextBlock | Promise<unknown>): Promise<void> {
+    for (;;) {
+      const texts = places.flatMap((place) => { const block = this.object(place); return block?.kind === "text" ? [{ place, block }] : []; }), blocks = texts.map(({ block }) => block);
+      if (!this.fonts.hasAll(blocks)) { await this.fonts.loadFor(blocks); continue; }
+      const made = texts.map(({ block, place }) => change(block, place)), waits = made.filter((one) => one instanceof Promise), next = made.filter((one): one is TextBlock => !(one instanceof Promise));
+      if (waits.length) { await Promise.all(waits); continue; }
+      if (!this.fonts.hasAll(next)) { await this.fonts.loadFor(next); continue; }
+      const pages: Record<number, PageChanges> = {};
+      texts.forEach(({ place: { page, id }, block }, index) => {
+        const laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
+        pages[page] = { ...pages[page], [id]: after, ...withLinks(this.objects(page), block, after) };
+      });
+      if (texts.length) this.commit(pages);
+      return;
+    }
   }
 
   /** Change the style of the selected characters, or of the whole text. */
   async style(change: (style: Style) => Style | Promise<Style>, whole: (block: TextBlock) => TextBlock = (block) => block): Promise<void> {
     const place = this.selected ?? this.typing;
     if (!place) return;
-    const block = this.object(place) as TextBlock, range = this.typing && this.range && this.range[0] < this.range[1] ? this.range : undefined;
-    await this.fonts.loadFor([block]);
-    const spans = spansOf(this.fonts, block), styles = new Map<Style, Style>();
-    for (const { style } of spans) styles.set(style, await change(style));
-    const next = restyle(spans, (style) => styles.get(style)!, range);
-    this.change(place, await layOut(this.fonts, { ...(range ? block : whole(block)), spans: next }));
+    const range = this.typing && this.range && this.range[0] < this.range[1] ? this.range : undefined, before = wordsOf(this.fonts, this.object(place) as TextBlock), styles = new Map<Style, Style>();
+    await this.rework([place], (block) => {
+      const spans = spansOf(this.fonts, block), asked = new Set(spans.map(({ style }) => style).filter((style) => !styles.has(style)));
+      if (asked.size) return Promise.all([...asked].map(async (style) => styles.set(style, await change(style))));
+      return { ...(range ? block : whole(block)), spans: restyle(spans, (style) => styles.get(style)!, range && follow(before, wordsOf(this.fonts, block), range)) };
+    });
   }
 
   async resize(size: number): Promise<void> {
-    const before = this.currentStyle()!.size;
-    await this.style((style) => ({ ...style, size, underline: style.underline && { ...style.underline, place: (style.underline.place * size) / style.size } }), (block) => ({ ...block, leading: (block.leading * size) / before }));
+    await this.style((style) => ({ ...style, size, underline: style.underline && { ...style.underline, place: (style.underline.place * size) / style.size } }), (block) => ({ ...block, leading: (block.leading * size) / mainStyle(spansOf(this.fonts, block)).size }));
   }
 
-  async relay(place: Place, change: Partial<TextBlock>): Promise<void> {
-    const block = this.object(place) as TextBlock;
-    await this.fonts.loadFor([block]);
-    this.change(place, await layOut(this.fonts, { ...block, ...change, spans: spansOf(this.fonts, block) }));
+  async relay(place: Place, change: (block: TextBlock) => Partial<TextBlock>): Promise<void> {
+    await this.rework([place], (block) => ({ ...block, ...change(block), spans: spansOf(this.fonts, block) }));
   }
 
   /** The style shown in the bar: of the selected characters, or most of the text. */
@@ -465,9 +506,9 @@ export class Editor {
     if (tool === "check" || tool === "cross" || tool === "dot") { const place = this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color }); if (this.keys) this.set({ selected: place }); }
     if (tool === "note") this.set({ selected: this.add(page, { kind: "note", box: { x: Math.min(x - 10, width - 24), y: Math.min(y - 10, height - 24), w: 20, h: 20 }, text: "", color: look.note }) });
     if (tool === "date") {
-      const place = this.startText(page, x, y, new Date().toLocaleDateString());
-      this.change(place, await layOut(this.fonts, this.object(place) as TextBlock), "date");
-      this.set({ selected: place, tool: this.after });
+      const today = new Date().toLocaleDateString();
+      await this.fonts.load(look.text.font, today);
+      this.set({ selected: this.startText(page, x, y, today, look.text), tool: this.after });
     }
     if (tool === "stamp") {
       await this.fonts.load("site:LiberationSans-Bold", look.stamp);

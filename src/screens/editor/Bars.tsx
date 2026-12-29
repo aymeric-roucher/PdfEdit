@@ -132,8 +132,8 @@ function textParts(editor: Editor, block: TextBlock | null): Record<"size" | "we
   const info = editor.fonts.ready.get(style.font), bold = info?.bold ?? style.font.includes("Bold"), italic = info?.italic ?? style.font.includes("Italic");
   const fonts = () => [...editor.fonts.ready].filter(([id]) => id.startsWith("doc:"));
   const setFont = async (font: string) => {
-    const { name } = await editor.engine.editFontInfo(editor.key, font);
-    if (block) await editor.style((before) => ({ ...before, font, name })); else editor.setLook({ text: { ...style, font, name } });
+    const info = editor.engine.editFontInfo(editor.key, font);
+    if (block) await editor.style(async (before) => ({ ...before, font, name: (await info).name })); else editor.setLook({ text: { ...editor.look.text, font, name: (await info).name } });
   };
   const variant = async (heavy: boolean, slanted: boolean) => {
     if (!block) { await setFont(await editor.engine.editVariant(editor.key, style.font, heavy, slanted)); return; }
@@ -146,8 +146,10 @@ function textParts(editor: Editor, block: TextBlock | null): Record<"size" | "we
   const setColor = (color: string) => (block ? void editor.style((before) => ({ ...before, color, underline: before.underline && { ...before.underline, color } })) : editor.setLook({ text: { ...style, color } }));
   const underline = () => void editor.style((before) => ({ ...before, underline: style.underline ? null : { place: 0.13 * before.size, width: 0.06 * before.size, color: before.color } }));
   const align = (to: TextBlock["align"]) => {
-    const { fragments } = block!, left = Math.min(...fragments.map(({ xs }) => xs[0]!)), right = Math.max(...fragments.map((fragment) => fragment.right));
-    void editor.relay(editor.selected ?? editor.typing!, { align: to, indent: 0, ...(block!.wraps ? {} : { left, right: right + 0.5 }) });
+    void editor.relay(editor.selected ?? editor.typing!, ({ fragments, wraps }) => {
+      const left = Math.min(...fragments.map(({ xs }) => xs[0]!)), right = Math.max(...fragments.map((fragment) => fragment.right));
+      return { align: to, indent: 0, ...(wraps ? {} : { left, right: right + 0.5 }) };
+    });
   };
   return {
     size: <Size value={style.size} onChange={(size) => (block ? void editor.resize(size) : editor.setLook({ text: { ...style, size } }))} />,
@@ -227,7 +229,7 @@ const canRepeat = ({ kind }: EditorObject): boolean => ["text", "picture", "ink"
 
 const Copies = ({ editor, object }: { editor: Editor; object: EditorObject }) => (
   <>
-    {canRepeat(object) && editor.sizes.length > 1 && <Action icon={CopyPlus} label="On every page" onClick={() => editor.toEveryPage()} />}
+    {canRepeat(object) && editor.sizes.length > 1 && <Action icon={CopyPlus} label="On every page" onClick={() => void editor.toEveryPage()} />}
     {(canRepeat(object) || object.kind === "field") && <Action icon={Copy} label="Duplicate" onClick={() => void editor.duplicate()} />}
   </>
 );
