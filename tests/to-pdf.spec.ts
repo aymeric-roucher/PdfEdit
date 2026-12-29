@@ -231,6 +231,22 @@ function ruled(): Uint8Array {
   change("xl/styles.xml", /<dxfs[^>]*\/>/, '<dxfs count="1"><dxf><fill><patternFill><bgColor rgb="FFFF0000"/></patternFill></fill></dxf></dxfs>');
   return zipSync(parts);
 }
+/** The same rules at the end of an OpenDocument sheet, or the first ones in the styles of its cells, as older programs write them. */
+function openRuled(isOld: boolean): string {
+  const condition = (value: string): string => `<calcext:condition calcext:apply-style-name="Red" calcext:value="${value}" calcext:base-cell-address="Rules.A1"/>`;
+  const limit = (name: string, type: string, color = ""): string => `<calcext:${name} calcext:value="3" calcext:type="${type}" ${color && `calcext:color="${color}"`}/>`;
+  const rules = [
+    condition("&gt;3"), condition("between([.$A$2],3)"), condition("formula-is(MOD([.A1];2)=0)"), condition("bottom-elements(2)"), condition("above-average"), condition("unique"),
+    `<calcext:color-scale>${limit("color-scale-entry", "minimum", "#ff0000")}${limit("color-scale-entry", "maximum", "#0000ff")}</calcext:color-scale>`,
+    `<calcext:data-bar calcext:positive-color="#ff0000">${limit("formatting-entry", "number")}${limit("formatting-entry", "maximum")}</calcext:data-bar><calcext:date-is calcext:style="Red" calcext:date="today"/>`,
+  ];
+  const map = (column: string, condition: string): string => `<style:style style:name="${column}" style:family="table-cell"><style:map style:condition="${condition}" style:apply-style-name="Red" style:base-cell-address="Rules.${column}1"/></style:style>`;
+  const rows = (styles: string[]): string => `<table:table table:name="Rules">${[1, 2, 3, 4].map((row) => `<table:table-row>${styles.map((style) => `<table:table-cell table:style-name="${style}" office:value-type="float" office:value="${row}"><text:p>${row}</text:p></table:table-cell>`).join("")}</table:table-row>`).join("")}`;
+  const names = ["urn:oasis:names:tc:opendocument:xmlns:", "office table text style", "fo"];
+  return `<?xml version="1.0"?><office:document ${names[1]!.split(" ").map((name) => `xmlns:${name}="${names[0]}${name}:1.0"`).join(" ")} xmlns:fo="${names[0]}xsl-fo-compatible:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:styles><style:style style:name="Red" style:family="table-cell"><style:table-cell-properties fo:background-color="#ff0000"/></style:style>${map("A", "cell-content()&gt;3")}${map("B", "cell-content-is-between([.$A$2],3)")}${map("C", "of:is-true-formula(MOD([.C1];2)=0)")}</office:styles><office:body><office:spreadsheet>`
+    + (isOld ? rows(["A", "B", "C"]) : `${rows(rules.map(() => "Plain"))}<calcext:conditional-formats>${rules.map((rule, at) => { const column = utils.encode_col(at); return `<calcext:conditional-format calcext:target-range-address="Rules.${column}1:Rules.${column}1048576">${rule.replaceAll("A1", `${column}1`)}</calcext:conditional-format>`; }).join("")}</calcext:conditional-formats>`)
+    + `</table:table></office:spreadsheet></office:body></office:document>`;
+}
 /** A table in a style of Excel, in a sheet that tells neither its widths nor its theme. */
 function styled(): Uint8Array {
   const book = utils.book_new();
@@ -463,6 +479,8 @@ const cases: Case[] = [
   { tool: "csv-to-pdf", name: "japanese.csv", content: Uint8Array.from([0x95, 0x69, 0x96, 0xbc, 0x2c, 0x90, 0x94, 0x97, 0xca]), pages: [/^品名 数量$/], note: /read as Japanese/ },
   { tool: "html-to-pdf", name: "lined.html", content: `<style>body { margin: 0 } td { width: 40px; height: 40px; padding: 0 } td.a { border-bottom: 16px solid #f00 } td.b { background: #00f }</style><table style="border-collapse:collapse"><tr><td class="a"></td></tr><tr><td class="b"></td></tr></table><hr style="border:0;border-top:16px dashed #f00;margin:20px 0">End`, pages: [/^End$/], colors: [[[65, 90], "f00"], [[65, 110], "00f"], [[65, 144], "f00"], [[99, 144], "fff"]] },
   { tool: "excel-to-pdf", name: "ruled.xlsx", content: ruled(), pages: [/^1 1 1 .* 4 4$/], colors: RULED.flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[Math.round(36 + 59.3 * column) + 10, 36 + 15 * row + 7], color])) },
+  { tool: "ods-to-pdf", name: "ruled.fods", content: openRuled(false), pages: [/^1 1 1 .* 4 4$/], note: /Some rules of conditional formatting are not known/, colors: RULED.flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[46 + 36 * column, Math.round(42 + 12.8 * row)], color])) },
+  { tool: "ods-to-pdf", name: "styles.fods", content: openRuled(true), pages: [/^1 1 1 .* 4 4$/], colors: RULED.slice(0, 3).flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[46 + 36 * column, Math.round(42 + 12.8 * row)], color])) },
   { tool: "excel-to-pdf", name: "styled.xlsx", content: styled(), pages: [/^Name May A 1 B 2 Total 3 A remark/], colors: [[[60, 40], "47c"], [[60, 58], "dde"], [[60, 73], "fff"], ["May", "fff"], [[130, 40], "fff"]] },
   { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },
   { tool: "excel-to-pdf", name: "charted.xlsx", content: charted(), pages: [/^30\/11\/2026 812 .*Income.* 30\/11\/2026/] },

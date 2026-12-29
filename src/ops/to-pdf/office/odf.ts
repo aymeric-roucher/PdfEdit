@@ -5,6 +5,8 @@ import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from 
 import { mathEquation } from "./equations";
 import { MOST_CELLS, tooMany } from "../../xls-to-xlsx";
 import type { Look as CellLook, Looks } from "./sheets";
+import { mapsOf, rulesOf } from "./odf-rules";
+import type { Range } from "xlsx";
 import { equalColumns, escape, onSheet, PLACED, placed, type Drawing, inColumns, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
 
 type Look = Record<string, Record<string, string>>; // the settings of a style by kind: text, paragraph, graphic...
@@ -72,9 +74,13 @@ class Reader {
     return found;
   }
   look(name: string | undefined, family: string): Look {
-    const look: Look = {};
     const usual = this.usual.get(family);
-    for (const style of [...(usual ? [usual] : []), ...this.chain(name, family)]) for (const holder of kids(style)) {
+    return this.settings([...(usual ? [usual] : []), ...this.chain(name, family)]);
+  }
+  /** What styles say together, the last one wins. */
+  settings(styles: Element[]): Look {
+    const look: Look = {};
+    for (const style of styles) for (const holder of kids(style)) {
       const kind = holder.localName.replace("-properties", "");
       const own = attributes(holder);
       // A percentage is a part of the size of the style above.
@@ -511,20 +517,32 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
   const reader = new Reader(file);
   const LAST = 2000; // the styles of the empty rows and columns that end a sheet are not followed further
   const looks = new Map<string, CellLook>();
+  const cssOf = ({ text = {}, "table-cell": cell = {} }: Look): string => [reader.backCss(cell["background-color"]) + reader.textCss(text).replace(/font-(family|size):[^;]*;?/g, ""), reader.boxCss(cell)].filter(Boolean).join(";");
   const lookOf = (name: string): CellLook => {
     if (!looks.has(name)) {
-      const { text = {}, paragraph = {}, "table-cell": cell = {} } = reader.look(name, "table-cell");
+      const look = reader.look(name, "table-cell");
+      const { text = {}, paragraph = {}, "table-cell": cell = {} } = look;
       const align = cell["text-align-source"] === "value-type" ? undefined : paragraph["text-align"];
-      const css = [reader.backCss(cell["background-color"]) + reader.textCss(text).replace(/font-(family|size):[^;]*;?/g, ""), reader.boxCss(cell), `vertical-align:${cell["vertical-align"]?.replace("automatic", "bottom") || "bottom"}`];
+      const css = [cssOf(look), `vertical-align:${cell["vertical-align"]?.replace("automatic", "bottom") || "bottom"}`];
       if (align === "start" && length(paragraph["margin-left"])) css.push(`padding-left:${2 + length(paragraph["margin-left"])}pt`);
       looks.set(name, { css: css.filter(Boolean).join(";"), font: reader.font({ "font-name": "Liberation Sans", ...text }), size: length(text["font-size"] ?? "10pt"), wrap: cell["wrap-option"] === "wrap", turn: ((number(cell["rotation-angle"]) + 180) % 360) - 180, ...(align && { align }) });
     }
     return looks.get(name)!;
   };
+  // The usual style is above the one of a rule, and is not a change of the cell.
+  const changeOf = (name: string): string => cssOf(reader.settings(reader.chain(name, "table-cell").filter((style) => attr(style, "name") !== "Default")));
   const deep = (parent: Element, name: string): Element[] => kids(parent).flatMap((child) => (child.localName === name ? [child] : /^table-(columns|column-group|header-columns|rows|row-group|header-rows)$/.test(child.localName) ? deep(child, name) : []));
   return kids(reader.body, "table").map((table): [string, Looks] => {
     const [cells, widths, heights, hiddenColumns, hiddenRows, usual, breaks] = [new Map<string, CellLook>(), new Map<number, number>(), new Map<number, number>(), new Set<number>(), new Set<number>(), new Map<number, string>(), new Set<number>()];
     const drawings: Looks["drawings"] = [];
+    // Older files write the rules in the styles of the cells, and newer ones after the rows.
+    const formats = kid(table, "conditional-formats");
+    const ruled = new Map<string, { maps: Element[]; areas: Range[] }>();
+    const rule = (style: string, area: Range): void => {
+      if (!ruled.has(style)) ruled.set(style, { maps: reader.chain(style, "table-cell").flatMap((one) => kids(one, "map")), areas: [] });
+      const { maps, areas } = ruled.get(style)!;
+      if (maps.length) areas.push(area);
+    };
     const each = (element: Element, what: "columns" | "rows", from: number, act: (at: number) => void): number => {
       const end = from + (number(attr(element, `number-${what}-repeated`)) || 1);
       for (let at = from; at < Math.min(end, LAST); at++) act(at);
@@ -555,7 +573,11 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
       for (const cell of kids(row)) {
         const style = attr(cell, "style-name") ?? attr(row, "default-cell-style-name");
         const start = columnAt;
-        columnAt = each(cell, "columns", columnAt, (column) => { if (style) for (let line = first; line < rowAt; line++) cells.set(`${line} ${column}`, lookOf(style)); });
+        columnAt = each(cell, "columns", columnAt, (column) => {
+          if (style) for (let line = first; line < rowAt; line++) cells.set(`${line} ${column}`, lookOf(style));
+          const own = style ?? usual.get(column);
+          if (own && !formats) rule(own, { s: { r: first - 1, c: column - 1 }, e: { r: rowAt - 2, c: column - 1 } });
+        });
         if (attr(cell, "formula") && !attr(cell, "value-type")) notes.add("Some formulas have no result in the file, and are left empty. Open it in your spreadsheet program and save it, then convert it again.");
         for (const frame of kids(cell, "frame")) {
           const image = kid(frame, "image");
@@ -583,7 +605,7 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
     return [attr(table, "name")!, {
       header: running("header"), footer: running("footer"), headerAt: length(page["margin-top"] ?? page.margin ?? "2cm"), footerAt: length(page["margin-bottom"] ?? page.margin ?? "2cm"), titlePage: Boolean(kid(master, "header-first") ?? kid(master, "footer-first")),
       cell: (row, column) => cells.get(`${row} ${column}`) ?? (usual.has(column) ? lookOf(usual.get(column)!) : undefined), widths, heights, hiddenColumns, hiddenRows, breaks, drawings, usualWidth: 64, usualHeight: 12.8,
-      rules: [], gridlines: false, right: Boolean(reader.look(attr(table, "style-name"), "table").table?.["writing-mode"]?.startsWith("rl")), ...(wide && { paper: [Math.min(wide, high), Math.max(wide, high)] as [number, number] }), ...(page["print-orientation"] === "landscape" && { landscape: true }),
+      rules: formats ? rulesOf(formats, changeOf) : [...ruled.values()].flatMap(({ maps, areas }) => mapsOf(maps, areas, changeOf)), gridlines: false, right: Boolean(reader.look(attr(table, "style-name"), "table").table?.["writing-mode"]?.startsWith("rl")), ...(wide && { paper: [Math.min(wide, high), Math.max(wide, high)] as [number, number] }), ...(page["print-orientation"] === "landscape" && { landscape: true }),
     }];
   });
 }

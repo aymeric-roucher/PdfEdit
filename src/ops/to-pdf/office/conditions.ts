@@ -6,6 +6,7 @@ import type { Computed } from "./formulas";
 export interface Rule {
   element: Element; // cfRule
   areas: Range[];
+  base: [row: number, column: number]; // its formulas are written for this cell, from 0
   css: string; // of the cells that it finds
   colors: string[]; // of a scale or a bar
   bar: Element | undefined; // what newer programs add about a bar
@@ -72,19 +73,19 @@ export async function marksOf(book: WorkBook, name: string, rules: Rule[], compu
     if (/^-?[\d.]+(E[-+]?\d+)?$/i.test(formula)) return () => Number(formula);
     if (/^"([^"]|"")*"$/.test(formula)) return () => formula.slice(1, -1).replaceAll('""', '"');
     const isSame = moved(formula, 1, 1) === formula;
-    const [from, first] = [width + 1, places[0]!];
-    width += isSame ? 1 : Math.max(...places.map(([, column]) => column)) - left + 1;
-    const keyOf = (row: number, column: number): string => (isSame ? utils.encode_cell({ r: first[0], c: from }) : utils.encode_cell({ r: row, c: from + column - left }));
+    const [from, first, columns] = [width + 1, places[0]!, places.map(([, column]) => column)];
+    const [least, most] = columns.reduce(([low, high], column) => [Math.min(low, column), Math.max(high, column)], [Infinity, 0]) as [number, number];
+    width += isSame ? 1 : most - least + 1;
+    const keyOf = (row: number, column: number): string => (isSame ? utils.encode_cell({ r: first[0], c: from }) : utils.encode_cell({ r: row, c: from + column - least }));
     for (const [row, column] of isSame ? [first] : places) asked[keyOf(row, column)] = { t: "z", f: moved(formula, row - top, column - left) };
     return (row, column) => results.get(keyOf(row, column))?.v as Value;
   };
 
   const readers = [...rules].sort((one, other) => number(attr(one.element, "priority")) - number(attr(other.element, "priority"))).flatMap((rule) => {
-    const { element, areas, colors } = rule;
+    const { element, areas, base, colors } = rule;
     const kind = attr(element, "type") ?? "";
     const places = areas.flatMap(({ s, e }) => { const found: [number, number][] = []; for (let r = s.r; r <= Math.min(e.r, whole.e.r); r++) for (let c = s.c; c <= Math.min(e.c, whole.e.c); c++) found.push([r, c]); return found; });
     if (!places.length) return [];
-    const start: [number, number] = [Math.min(...areas.map(({ s }) => s.r)), Math.min(...areas.map(({ s }) => s.c))];
     const values = places.map(([r, c]) => cellAt(r, c)).filter((cell) => cell && cell.t !== "e" && cell.t !== "z" && cell.v !== "").map((cell) => cell!.v as Value);
     const numbers = values.filter((value) => typeof value === "number").sort((one, other) => one - other);
     const formulas = formulasOf(element);
@@ -100,7 +101,7 @@ export async function marksOf(book: WorkBook, name: string, rules: Rule[], compu
         case "autoMax": return () => Math.max(0, highest);
         case "percent": return () => lowest + ((highest - lowest) * Number(written)) / 100;
         case "percentile": return () => { const at = ((numbers.length - 1) * Number(written)) / 100; const low = numbers[Math.floor(at)] ?? 0; return low + ((numbers[Math.ceil(at)] ?? 0) - low) * (at % 1); };
-        default: { const found = ask(written, places, start); return () => Number(found(...places[0]!)); }
+        default: { const found = ask(written, places, base); return () => Number(found(...places[0]!)); }
       }
     });
     const drawn = (draw: (value: number) => Mark | undefined) => ({ places, stops: false, mark: (cell: CellObject | undefined): Mark | undefined => (cell?.t === "n" ? draw(cell.v as number) : undefined) });
@@ -108,12 +109,12 @@ export async function marksOf(book: WorkBook, name: string, rules: Rule[], compu
     const text = attr(element, "text");
     const test = (): ReturnType<typeof css>[] => {
       if (!formula) return [];
-      const found = ask(formula, places, start);
+      const found = ask(formula, places, base);
       return [css((_, row, column) => { const value = found(row, column); return typeof value === "string" ? false : Boolean(value); })];
     };
     switch (kind) {
       case "cellIs": {
-        const [first, second] = formulas.map((one) => ask(one, places, start));
+        const [first, second] = formulas.map((one) => ask(one, places, base));
         const operator = attr(element, "operator") ?? "equal";
         return [css((value, row, column) => {
           const at = compare(value, first?.(row, column));

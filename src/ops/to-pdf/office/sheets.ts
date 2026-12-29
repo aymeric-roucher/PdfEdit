@@ -194,7 +194,7 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
         const [look, bar] = [attr(element, "dxfId"), bars.get(kid(element, "extLst", "ext", "id")?.textContent ?? undefined)];
         const drawn = kid(element, "colorScale") ?? kid(element, "dataBar");
         const colors = [...kids(drawn, "color"), ...kids(drawn, "fillColor").slice(0, 1), ...kids(kid(bar, "dataBar") ?? drawn, "negativeFillColor")];
-        return { element, areas, css: changeCss(look === undefined ? kid(element, "dxf") : changes[Number(look)]), colors: colors.map((color) => colorOf(color) ?? "#ffffff"), bar: bar ?? (attr(element, "id") ? element : undefined) };
+        return { element, areas, base: [Math.min(...areas.map(({ s }) => s.r)), Math.min(...areas.map(({ s }) => s.c))], css: changeCss(look === undefined ? kid(element, "dxf") : changes[Number(look)]), colors: colors.map((color) => colorOf(color) ?? "#ffffff"), bar: bar ?? (attr(element, "id") ? element : undefined) };
       });
     });
     const [format, setup] = [kid(root, "sheetFormatPr"), kid(root, "pageSetup")];
