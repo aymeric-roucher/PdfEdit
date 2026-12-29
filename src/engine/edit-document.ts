@@ -3,7 +3,7 @@ import { Drawing, rgb, SavedFonts, toBox, toRect } from "./edit-draw";
 import { changeField, createField, fillFields, readField, removeField } from "./edit-fields";
 import { Fonts } from "./edit-fonts";
 import { forgetLetters } from "./edit-letters";
-import { comparing, coveredBy, shownAs, shownIn, sourceOf, uncovered, type Shown, type Uncovered } from "./edit-shown";
+import { comparing, coveredBy, originOf, shownAs, shownIn, sourceOf, uncovered, type Shown, type Uncovered } from "./edit-shown";
 import { check, redact, type Redaction } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
 import { boxOf as inkRect } from "./edit-ink";
@@ -173,7 +173,14 @@ export class EditDocument {
     const models = new Map(pages.map(({ number }) => [number, readPage(document, this.fonts, number)]));
     const drawn = pages.flatMap(({ number, objects }) => Object.entries(objects).flatMap(([id, object]) => (object?.kind === "text" ? toDraw(models.get(number)!, id, object) : object?.kind === "stamp" ? [stampText(object).fragments[0]!] : [])));
     await saved.add(this.fonts, drawn);
-    for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images);
+    const copied = new Map(pages.flatMap(({ objects }) => Object.values(objects).flatMap((object): [string, Picture][] => {
+      const origin = object?.kind === "picture" && originOf(object.image);
+      if (!origin) return [];
+      const model = models.get(origin.page) ?? readPage(document, this.fonts, origin.page);
+      models.set(origin.page, model);
+      return [[object.image, model.pictures.get(origin.id)!]];
+    })));
+    for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images, copied);
     fillFields(document, changes.values);
     const showing = this.uncovered(changes.pages, images);
     const zones = pages.flatMap(({ number, objects }) => {
@@ -234,7 +241,7 @@ export class EditDocument {
     return under.every(({ own }) => own.every(isSeen));
   }
 
-  private apply(document: Pdf, saved: SavedFonts, model: PageModel, number: number, objects: PageChanges, images: Record<string, Uint8Array>): void {
+  private apply(document: Pdf, saved: SavedFonts, model: PageModel, number: number, objects: PageChanges, images: Record<string, Uint8Array>, copied: Map<string, Picture>): void {
     const { object: page, transform, content } = model, hidden: Hidden = { objects: [], lines: {} };
     for (const [id, object] of Object.entries(objects)) {
       const before = model.objects[id];
@@ -245,7 +252,11 @@ export class EditDocument {
     const drawing = new Drawing(document, page.getInheritable("Resources"), saved);
     for (const [id, object] of Object.entries(objects)) {
       if (object?.kind === "text") drawing.text(object, toDraw(model, id, object));
-      if (object?.kind === "picture") { if (object.image) drawing.image(object.image, images[object.image]!, object.box); else drawing.moved(model.pictures.get(id)!, object.box); }
+      if (object?.kind === "picture") {
+        const picture = object.image ? copied.get(object.image) : model.pictures.get(id)!;
+        if (picture && (!object.image || picture.stream.ops[picture.op]!.name !== "BI")) drawing.moved(picture, object.box); // a picture written in the page itself can need what this page names
+        else drawing.image(object.image, images[object.image]!, object.box);
+      }
       if (object?.kind === "cover") drawing.fill(rectangle(object.box), object.color);
       if (object?.kind === "symbol") { const { path, width } = symbolPath(object); if (width) drawing.stroke(path, object.color, width); else drawing.fill(path, object.color); }
       if (object?.kind === "ink" && object.content) for (const stroke of object.strokes) drawing.stroke(smooth(stroke), object.color, object.width, object.opacity);

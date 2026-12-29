@@ -318,6 +318,25 @@ test.each([
   expect(notes.some((text) => text.startsWith("Removed for good"))).toBe(level === "mild");
 });
 
+test("a copy of a picture is the same picture in the saved file, and loses what a box covers only where it is", async () => {
+  const document = new mupdf.PDFDocument(), pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 80, 80], false), box = (x: number, y: number, size: number) => ({ x, y, w: size, h: size });
+  pixmap.getPixels().forEach((_, index, all) => { all[index] = (index * index) % 251; });
+  const picture = document.addImage(new mupdf.Image(pixmap));
+  for (const [index, turn] of ([0, 90, 0] as const).entries()) document.insertPage(-1, document.addPage([0, 0, 600, 800], turn, index ? {} : { XObject: { P: picture } }, index ? "" : "q 100 0 0 100 100 600 cm /P Do Q"));
+  const copy = (x: number, y: number, size: number): EditorObject => ({ kind: "picture", box: box(x, y, size), image: "0 picture:0" }), pdf = new EditDocument(savePdf(document)), image = pdf.picture(0, "picture:0", 3);
+  const { bytes } = await pdf.save({ pages: { 1: { a: copy(300, 200, 100) }, 2: { b: copy(50, 60, 50) } }, values: {} }, { "0 picture:0": image }, []), again = new EditDocument(bytes);
+  const imagesOf = (file: Uint8Array) => { const open = openPdf(file); return Array.from({ length: open.countObjects() - 1 }, (_, index) => open.newIndirect(index + 1)).filter((object) => object.isStream() && object.get("Subtype").toString() === "/Image").map((object) => open.loadImage(object).toPixmap().getPixels()); };
+  const placeOf = (file: Uint8Array, page: number, x: number, y: number) => { const seen = openPdf(file).loadPage(page).toPixmap(mupdf.Matrix.scale(1, 1), mupdf.ColorSpace.DeviceRGB, false), all = seen.getPixels(), at = y * seen.getStride() + 3 * x; return [...Array(100)].flatMap((_, row) => [...all.slice(at + row * seen.getStride(), at + row * seen.getStride() + 300)]); };
+  expect(imagesOf(bytes)).toHaveLength(1);
+  expect(placeOf(bytes, 1, 300, 200)).toEqual(placeOf(bytes, 0, 100, 100));
+  const zone = (x: number, y: number, size: number): RedactObject => ({ kind: "redact", areas: [box(x, y, size)], term: "", texts: [], under: "", pictures: [] });
+  const told = (await again.save({ pages: { 0: { zone: zone(95, 95, 60) } }, values: {} }, {}, [])).warnings;
+  expect(told.join()).toContain("The same picture as under the black on page 1 is also on pages 2 and 3.");
+  const all = await pdf.save({ pages: { 0: { zone: zone(95, 95, 110) }, 1: { a: copy(300, 200, 100), zone: zone(295, 195, 110) } }, values: {} }, { "0 picture:0": image }, []);
+  expect(all.warnings.join()).not.toContain("picture");
+  for (const pixels of imagesOf(all.bytes)) expect(new Set(pixels).size).toBeLessThan(3);
+});
+
 test("pages in a row are told by the first and the last", () => {
   expect([[4], [1, 2], [2, 3, 4, 7], [1, 3, 4, 5, 8, 9]].map((pages) => pagesOf(pages))).toEqual(["page 4", "pages 1 and 2", "pages 2 to 4 and 7", "pages 1, 3 to 5, 8 and 9"]);
   expect(pagesOf([1, 3, 5, 6, 7], 2)).toBe("pages 1, 3 and 3 more");

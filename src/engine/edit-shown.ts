@@ -60,14 +60,20 @@ export function comparing(): (a: Source, b: Source) => boolean {
 
 export const shownIn = (page: number, picture: Picture): Shown => ({ page, name: "picture", source: sourceIn(picture), matrix: picture.matrix, box: toBox(picture.box), isOwn: true });
 
-/** An object of the editor as it is on its page. `pictureOf` finds a picture of the file, whose copies are named by its page and its number. */
+/** The page and the number of the picture of the file that an added one is a copy of: the editor names it so. */
+export function originOf(image: string): { page: number; id: string } | null {
+  const [, page, id] = /^(\d+) (picture:\d+)$/.exec(image) ?? [];
+  return page && id ? { page: Number(page), id } : null;
+}
+
+/** An object of the editor as it is on its page. `pictureOf` finds a picture of the file. */
 export function shownAs(page: number, id: string, object: EditorObject, pictureOf: (page: number, id: string) => Picture, images: Record<string, Uint8Array>, isOwn: boolean): Shown[] {
   const name = NAMES[object.kind], place = placeOf(object);
   if (!name || !place) return [];
   if (object.kind === "picture") {
-    const [from, own] = object.image ? object.image.split(" ") : [page, id], isAdded = object.image !== "" && !/^\d+ picture:\d+$/.test(object.image);
-    if (isAdded) { const bytes = images[object.image]!, { x, y, w, h } = place; return [{ page, name, source: { id: `added ${object.image}`, length: bytes.length, bytes: () => bytes }, matrix: [w, 0, 0, -h, x, y + h], box: place, isOwn }]; }
-    const picture = pictureOf(Number(from), own!), was = toBox(picture.box), sx = place.w / was.w, sy = place.h / was.h;
+    const origin = object.image ? originOf(object.image) : { page, id };
+    if (!origin) { const bytes = images[object.image]!, { x, y, w, h } = place; return [{ page, name, source: { id: `added ${object.image}`, length: bytes.length, bytes: () => bytes }, matrix: [w, 0, 0, -h, x, y + h], box: place, isOwn }]; }
+    const picture = pictureOf(origin.page, origin.id), was = toBox(picture.box), sx = place.w / was.w, sy = place.h / was.h;
     return [{ page, name, source: sourceIn(picture), matrix: multiply(picture.matrix, [sx, 0, 0, sy, place.x - sx * was.x, place.y - sy * was.y]), box: place, isOwn }];
   }
   const text = object.kind === "ink" ? object.strokes.map((stroke) => stroke.length).join() : object.kind === "shape" ? `${object.shape} ${object.color} ${object.fill}` : object.kind === "symbol" ? "" : "text" in object ? object.text : "";
