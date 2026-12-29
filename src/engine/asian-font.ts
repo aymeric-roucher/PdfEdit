@@ -54,7 +54,7 @@ function get(): Uint8Array {
   }
 }
 
-const engine = inNode ? WebAssembly.compile(readFile(ENGINE)) : WebAssembly.compileStreaming(fetch(ENGINE));
+const engine = inNode ? WebAssembly.compile(readFile(ENGINE)) : Promise.resolve(globalThis.engineCame).then(() => WebAssembly.compileStreaming(fetch(ENGINE)));
 const settings = {
   HEAPU8: new Uint8Array(), // the memory of the engine, which it puts here
   instantiateWasm(imports: { a: Record<string, (...given: number[]) => number> }, done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void): void {

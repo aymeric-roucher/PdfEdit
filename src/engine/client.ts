@@ -14,9 +14,29 @@ const start = (name = "") => {
 let viewer: ReturnType<typeof start> | undefined;
 export const engine = (): Comlink.Remote<EngineApi> => (viewer ??= watched()).api;
 function watched(): ReturnType<typeof start> {
-  const made = start("viewer");
-  made.worker.addEventListener("message", ({ data }) => { if (typeof data.share === "number" && data.share > download.share + 0.01) tell({ share: data.share }); });
-  return made;
+  const made = start("viewer"), { worker } = made;
+  // Browsers ask for a worker after everything else: the engine lets it go first, or its files would wait for the end.
+  const begun = new Promise<void>((resolve, reject) => {
+    worker.addEventListener("message", () => resolve(), { once: true });
+    worker.addEventListener("error", () => reject(new Error("The worker did not start")), { once: true });
+  });
+  const failed = begun.then(() => (coming ??= bring())).then(() => { worker.postMessage("engine"); return made.lost; }, () => {
+    coming = undefined;
+    worker.terminate();
+  });
+  return { ...made, lost: Promise.race([made.lost, failed]) };
+}
+
+/** The engine is large: it is downloaded here, while the worker gets its own files, to tell how much of it has come. The browser keeps it for the workers. */
+let coming: Promise<void> | undefined;
+async function bring(): Promise<void> {
+  const { ok, body } = await fetch(new URL("./mupdf/mupdf-wasm.wasm", import.meta.url));
+  if (!ok) throw new Error("The engine is not there");
+  let got = 0;
+  for (let reader = body!.getReader(), part = await reader.read(); !part.done; part = await reader.read()) {
+    const share = (got += part.value.length) / Number(import.meta.env.ENGINE_BYTES);
+    if (share > download.share + 0.01) tell({ share });
+  }
 }
 
 /** What to tell the person who waits for the download of the engine, or of its font for Asian letters. */
