@@ -173,7 +173,10 @@ export class EditDocument {
     await saved.add(this.fonts, drawn);
     for (const { number, objects } of pages) this.apply(document, saved, models.get(number)!, number, objects, images);
     fillFields(document, changes.values);
-    const zones = pages.flatMap(({ number, objects }) => Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object }] : [])));
+    const zones = pages.flatMap(({ number, objects }) => {
+      const isShifted = Object.entries(objects).some(([id, object]) => [object, models.get(number)!.objects[id]].some((one) => one?.kind === "text" || one?.kind === "field"));
+      return Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object, isShifted }] : []));
+    });
     const same = JSON.stringify(changes), redaction = redact(document, zones, chosen, (this.looked?.changes === same && this.looked.redaction) || undefined);
     this.looked = { changes: same, redaction };
     return { document, redaction, zones };

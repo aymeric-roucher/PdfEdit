@@ -106,6 +106,9 @@ const same = (word: string): string => fold(plain(word)).replace(/[^\p{L}\p{N}]/
 const holds = (word: string, inner: string): boolean => formsOf(word).some((text) => formsOf(inner).some((part) => letters(text).includes(letters(part))));
 const letters = (text: string): string => text.replace(/[^\p{L}\p{N}]/gu, "");
 
+/** Whether a text has each of some words, wherever its lines end. */
+export const hasWords = (text: string, words: string): boolean => words.split(/\s+/).every((word) => same(text).includes(same(word)));
+
 /** The words worth looking for inside longer ones. */
 const LONG = 5, MOST = 12; // letters, and places before they are only counted
 const digitsIn = (word: string): number => word.match(/\d/g)?.length ?? 0;
@@ -297,7 +300,7 @@ const inside = (letter: Letter): Rect => {
 };
 
 /** The zones of some letters: one for each letter of the text, or for each line where they are seen in a picture. */
-function zonesOn(page: mupdf.PDFPage, ordered: Letter[]): (letters: Letter[]) => Rect[] {
+export function zonesOn(page: mupdf.PDFPage, ordered: Letter[]): (letters: Letter[]) => Rect[] {
   const ink = inkOn(page);
   return (letters) => {
     const seen = letters.filter(ink.has);

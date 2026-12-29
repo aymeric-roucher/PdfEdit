@@ -138,6 +138,8 @@ export interface RedactObject {
   areas: Box[];
   bars?: Corners[]; // the black over the words found, one for each line
   term: string; // the text found, also removed from the hidden parts of the file
+  texts: { id: string; start: number; end: number }[]; // the letters of the texts that it follows, counted without the spaces: none when it stays where it is
+  under: string; // the words that have to be under it when they are not `term`: what they became, or what a zone drawn by hand had before a text changed
 }
 
 /** A shape on the page: its corners, from the top left of its text, clockwise. */

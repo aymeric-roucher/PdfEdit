@@ -190,7 +190,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
 
   function redact(list: Match[]): void {
     const pages: Record<number, PageChanges> = {};
-    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", ...(match.areas ? { areas: match.areas, bars: match.bars! } : redactionOver(spotsOf(editor.object(match) as TextBlock, match.start, match.end))), term: match.areas && !match.isKind ? query.trim() : match.text } };
+    for (const match of list) pages[match.page] = { ...pages[match.page], [crypto.randomUUID()]: { kind: "redact", ...(match.areas ? { areas: match.areas, bars: match.bars! } : redactionOver(spotsOf(editor.object(match) as TextBlock, match.start, match.end))), term: match.areas && !match.isKind ? query.trim() : match.text, texts: [], under: "" } };
     editor.commit(pages);
     setOut(new Set([...out, ...list.map(keyOf)]));
     toFind();

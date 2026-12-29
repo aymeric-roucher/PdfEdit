@@ -528,14 +528,14 @@ export class Editor {
       return;
     }
     const object: EditorObject | null = tool === "rectangle" || tool === "ellipse" || tool === "line" || tool === "arrow" ? { kind: "shape", shape: tool, points: [[x - 60, y - 30], [x + 60, y + 30]], color: look.shape, fill: look.fill, width: look.width, opacity: 1 }
-      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" || isScan ? { kind: "redact", areas: [zone], term: "" } : null;
+      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" || isScan ? { kind: "redact", areas: [zone], term: "", texts: [], under: "" } : null;
     if (object) this.set({ selected: this.add(page, object) }); else await this.put(page, x, y);
   }
 
   /** What the tool in hand makes of some words. */
   marked(areas: Box[], text: string, zones: { areas: Box[]; bars: Corners[] }): EditorObject {
     const { tool, look } = this;
-    return tool === "redact-text" ? text ? { kind: "redact", ...zones, term: text } : { kind: "redact", areas, term: text } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
+    return tool === "redact-text" ? { kind: "redact", ...(text ? zones : { areas }), term: text, texts: [], under: "" } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
   }
 
   stamp(text: string, color: string, x: number, y: number, size: number): EditorObject {
