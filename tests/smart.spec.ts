@@ -160,6 +160,8 @@ test("reads aloud one sentence after the other, and shows it on the page", async
   await expect(page.getByRole("button", { name: "Pause" })).toBeVisible();
   await finish();
   await expect(page.locator("[aria-current]", { hasText: "The second one" })).toBeVisible();
+  await page.evaluate(() => speechSynthesis.dispatchEvent(new Event("voiceschanged"))); // the same voices, listed again: the sentence goes on
+  await page.evaluate(() => new Promise(requestAnimationFrame));
   await finish();
   await expect(page.getByRole("button", { name: "Listen" })).toBeVisible();
   // A voice of the cloud would send the text away.

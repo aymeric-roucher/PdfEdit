@@ -62,7 +62,7 @@ function Player({ file, sentences }: { file: OpenFile; sentences: Sentence[] }) 
     words.onerror = ({ error }) => { if (current) { setPlaying(false); setProblem(`The voice stopped: ${error}`); } };
     speechSynthesis.speak(words);
     return () => { current = false; speechSynthesis.cancel(); };
-  }, [playing, at, speed, voice]);
+  }, [playing, at, speed, voice?.voiceURI]); // the browser may list the same voices anew
 
   useEffect(() => {
     if (page !== null || matchMedia("(min-width: 861px)").matches) setPage(now.parts[0]!.page);
