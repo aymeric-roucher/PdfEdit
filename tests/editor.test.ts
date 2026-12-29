@@ -296,7 +296,7 @@ test.each([
   const pdf = new EditDocument(savePdf(document)), laid = [{ x: 95, y: 95, w: 60, h: 60 }], zone: RedactObject = { kind: "redact", areas: by ? [{ ...laid[0]!, x: 95 - by }] : laid, term: "", texts: [], under: "", pictures: coveredBy(0, pdf.page(0).objects, laid) };
   const changes: Changes = { pages: Object.fromEntries(Object.entries(objects).map(([page, all]) => [page, Object.fromEntries(Object.entries(all).map(([id, one]) => [id, one && { kind: "picture", box: { x: one[0], y: one[1], w: one[2], h: one[2] }, image: one[3] ?? "" }]))])), values: {} };
   changes.pages[0] = { ...changes.pages[0], zone };
-  const { warnings, notes } = await pdf.save(changes, { "0 picture:0": pdf.picture(0, "picture:0", 3), added: jpeg(7) }, []), told = warnings.filter((words) => words.includes("picture"));
+  const { warnings, notes } = await pdf.save(changes, { "0 picture:0": pdf.picture(0, "picture:0", 3), added: jpeg(7) }, []), told = warnings.filter((words) => words.includes("the black"));
   expect(told).toEqual(pages.length ? [expect.stringContaining(`Look at page${pages.length > 1 ? "s" : ""} ${pages.join(" and ")} before you share this file`)] : []);
   expect(told.join()).toContain(how);
   expect(notes.some((words) => words.startsWith("Removed for good"))).toBe(!pages.length);
@@ -314,7 +314,8 @@ test.each([
   const pdf = new EditDocument(savePdf(document)), zone: RedactObject = { kind: "redact", areas: [{ x: 50, y: 380, w: how === "far" ? 400 : how === "both" ? 220 : 120, h: 30 }], term: "", texts: [], under: "", pictures: [] };
   const { warnings, notes } = await pdf.save({ pages: { 0: { zone }, 1: how === "copied" ? { b: { kind: "picture", box: { x: 0, y: 0, w: 300, h: 400 }, image: "0 picture:0" } } : {} }, values: {} }, { "0 picture:0": pdf.picture(0, "picture:0", 1) }, []);
   expect(warnings.filter((text) => text.includes("picture")).join()).toMatch(level === "mild" ? /^$/ : /is also on pages 2 to 30\. Look at pages 2 to 30 before/);
-  expect(notes.some((text) => text.startsWith("A picture under a zone is also on pages 2 to 30, where it stays whole."))).toBe(level === "mild");
+  expect(notes.includes("A picture under a zone is also on pages 2 to 30, where it stays whole. Only identical pictures were looked for.")).toBe(level === "mild");
+  expect(warnings.includes("Only identical pictures were looked for.")).toBe(level === "strong");
   expect(notes.some((text) => text.startsWith("Removed for good"))).toBe(level === "mild");
 });
 

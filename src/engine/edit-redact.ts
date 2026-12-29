@@ -293,11 +293,13 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
   const whole = new Set(zones.flatMap(({ showing }) => showing.filter(({ isGround }) => isGround).flatMap(({ pages }) => pages)));
-  if (whole.size) notes.push(`A picture under a zone is also on ${pagesOf([...whole].sort((a, b) => a - b).map((index) => index + 1))}, where it stays whole.`);
+  if (whole.size) notes.push(`A picture under a zone is also on ${pagesOf([...whole].sort((a, b) => a - b).map((index) => index + 1))}, where it stays whole. ${ONLY_IDENTICAL}`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
   return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, ink, fonts: new Set(fonts) };
 }
+
+const ONLY_IDENTICAL = "Only identical pictures were looked for."; // not the ones that look the same, nor the ones in a stamp or a pattern
 
 /** The black of an object. The areas of words that were found follow their letters, whose number and widths would tell them: they never show. */
 function barsOf(document: Pdf, number: number, { areas, bars, term }: RedactObject): Corners[] {
@@ -360,6 +362,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
         return picture ? `${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${pagesOf(picture.pages.map((index) => index + 1))}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${pagesOf(picture.pages.map((index) => index + 1))} before you share this file: what you still see there was not removed.`
           : `${quoted(left)} ${isMany ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${isMany ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`;
       })),
+      ...(slipped.some(({ picture }) => picture?.name === "picture") ? [ONLY_IDENTICAL] : []),
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
       ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be cleaned, so the file may still let the removed words be guessed: a font lists the letters that were used, often in the order of the text.`] : []),
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),
