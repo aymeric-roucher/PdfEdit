@@ -1,4 +1,4 @@
-import { Check } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import { Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { renew, SCREENS } from "../screens";
 import { SITE } from "../site";
@@ -32,6 +32,8 @@ const QUESTIONS = [
   ["Does it work on a phone?", "Yes, in the browser, with nothing to install. The tools work with a finger. Only the answers written by the smart tools need a computer."],
 ] as const;
 
+const EVERYDAY = CATALOG.filter((entry) => entry.section === "Everyday");
+
 const LARGE = 20e6;
 /** The tools that this very file asks for. */
 const askedBy = (file: InputFile, about: PdfSummary | null, isScan: boolean): Tool[] => (about?.locked ? ["unlock-pdf"] : [about?.isForm && "fill-pdf", isScan && "ocr-pdf", file.bytes.length > LARGE && "compress-pdf"].filter((id) => typeof id === "string")).map((id) => toolById.get(id)!);
@@ -41,6 +43,17 @@ const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address
 /** Whether a tool can take these files. One that takes anything is only for files that are not PDFs. */
 function takes({ accept, max = Infinity }: Tool, files: InputFile[]): boolean {
   return max !== 0 && (accept.length ? files.every((file) => accepts(accept, file.name)) : !files.every((file) => accepts([".pdf"], file.name))) && files.length <= max;
+}
+
+/** Every tool by its name. The page written in advance has them all in sight, and a phone folds them. */
+function AllTools() {
+  const [open, setOpen] = useState(true);
+  useEffect(() => setOpen(matchMedia("(min-width: 601px)").matches), []);
+  return (
+    <section className="index"><details open={open} onToggle={(event) => setOpen(event.currentTarget.open)}><summary><h2>All {TOOLS.length} tools</h2><ChevronDown aria-hidden /></summary>
+      {GROUPS.map((group) => <div key={group}><h3>{group}</h3><ul>{TOOLS.filter((tool) => tool.group === group).map(({ id, name }) => <li key={id}><a href={`/${id}`}>{name}</a></li>)}</ul></div>)}
+    </details></section>
+  );
 }
 
 function Home() {
@@ -57,13 +70,12 @@ function Home() {
     const fit = CATALOG.filter(({ tools }) => takes(tools[0]!, files) && !asked.includes(tools[0]!)), left = 8 - first.length;
     return (
       <main className="home chosen" hidden={hidden}>
-        {!searching && isPdf && <PdfImage file={files[0]!} width={200} onOpen={(summary, key) => {
+        <header className="given">{!searching && isPdf && <PdfImage file={files[0]!} width={200} onOpen={(summary, key) => {
           setAbout(summary);
           if (summary.locked) say("This file has a password");
           else if (summary.pages.length) void engine().isScan(key).then((isScan) => { if (isScan) setScan(files[0]!); });
-        }} />}
-        <h1>What do you want to do?</h1>
-        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p>
+        }} />}<div><h1>What do you want to do?</h1>
+        <p className="lead">{files.length > 1 ? `With your ${files.length} files` : `With ${shorten(files[0]!.name)}`}. {about?.locked && <b>This file has a password. </b>}<button type="button" className="link" onClick={() => { setFiles([]); setAbout(null); setQuery(""); }}>Choose another file</button></p></div></header>
         <ToolSearch title="Suggested" query={query} onQuery={setQuery} files={files} fits={(tool) => takes(tool, files)}><Links items={[...first, ...entryLinks(fit.slice(0, left))]} files={files} /></ToolSearch>
         {fit.length > left && !searching && <section><h2>Other tools</h2><Links items={entryLinks(fit.slice(left))} files={files} /></section>}
       </main>
@@ -81,20 +93,17 @@ function Home() {
         </div>
         <HeroPicture />
       </div>}
-      <ToolSearch id="tools" title="Everyday" query={query} onQuery={setQuery}><Links items={entryLinks(CATALOG.filter((entry) => entry.section === "Everyday"))} /></ToolSearch>
+      <ToolSearch id="tools" title="Everyday" query={query} onQuery={setQuery}><Links items={entryLinks(EVERYDAY)} /></ToolSearch>
       {!searching && SECTIONS.slice(1).map((section) => <section key={section}><h2>{section}</h2><Links items={entryLinks(CATALOG.filter((entry) => entry.section === section))} /></section>)}
-      {!searching && <section className="index"><h2>All {TOOLS.length} tools</h2>{GROUPS.map((group) => <div key={group}><h3>{group}</h3><ul>{TOOLS.filter((tool) => tool.group === group).map(({ id, name }) => <li key={id}><a href={`/${id}`}>{name}</a></li>)}</ul></div>)}</section>}
+      {!searching && <AllTools />}
       {!searching && <section className="guide"><div className="questions"><h2>Questions</h2><div>{QUESTIONS.map(([question, answer]) => <article key={question}><h3>{question}</h3><p>{answer}</p></article>)}</div></div></section>}
     </main>
   );
 }
 
-/** Whether the first tool is what most people come for, and the others are for a few. */
-const isLed = ({ name, tools: [first] }: Entry): boolean => first!.name.endsWith(name.toLowerCase()) || first!.name === name;
-
 function Variants({ entry, tool }: { entry: Entry; tool: Tool }) {
   if (entry.tools.length <= 6) {
-    return <nav className={`variants ${isLed(entry) ? "led" : ""}`} aria-label={entry.choice}>{entry.tools.map((one) => <a key={one.id} href={`/${one.id}`} aria-current={one === tool ? "page" : undefined}>{one.short ?? one.name}</a>)}</nav>;
+    return <nav className="variants" aria-label={entry.choice}>{entry.tools.map((one) => <a key={one.id} href={`/${one.id}`} aria-current={one === tool ? "page" : undefined}>{one.short ?? one.name}</a>)}</nav>;
   }
   const popular = entry.tools.filter((one) => one.popular);
   const first = popular.length ? popular : entry.tools.slice(0, 4);
@@ -137,7 +146,12 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
 }
 
 function NotFound() {
-  return <main className="home"><h1>This page does not exist</h1><p className="lead">The address may be misspelled, or the tool has moved.</p><p className="row back"><a href="/#tools" className="button primary large">See all the tools</a></p></main>;
+  const [query, setQuery] = useState("");
+  return (
+    <main className="home"><h1>This page does not exist</h1><p className="lead">The address may be misspelled, or the tool has moved.</p><p className="row back"><a href="/#tools" className="button">See all the tools</a></p>
+      <ToolSearch title="Everyday" query={query} onQuery={setQuery}><Links items={entryLinks(EVERYDAY)} /></ToolSearch>
+    </main>
+  );
 }
 
 export function App({ initialPath }: { initialPath?: string }) {

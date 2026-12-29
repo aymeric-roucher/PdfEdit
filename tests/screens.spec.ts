@@ -315,7 +315,7 @@ async function chooseBy(page: Page, button: string | RegExp, ...files: ReturnTyp
   await (await chooser).setFiles(files);
 }
 
-test("with the keyboard and a screen reader: the focus is never lost, and each step is told", async ({ page }) => {
+test("with the keyboard and a screen reader: the focus is never lost, and each step is told", async ({ page, isMobile }) => {
   const step = async (name: string, focus: string | RegExp, words: string | RegExp) => {
     await expect.poll(() => focused(page), name).toMatch(focus);
     if (words) await expect(said(page), name).toContainText(words);
@@ -337,8 +337,10 @@ test("with the keyboard and a screen reader: the focus is never lost, and each s
   await step("added", "Add files", "2 files added");
   await enter("Sort by name");
   await expect(page.locator(".file-name")).toHaveText(["b.pdf", "file 2.pdf", "file 3.pdf", "file 10.pdf"]);
-  await enter("Move file 10.pdf to the start");
-  await step("moved to the start", "Move file 10.pdf later", "file 10.pdf is now 1 of 4");
+  if (!isMobile) { // a phone only has room for the two other arrows
+    await enter("Move file 10.pdf to the start");
+    await step("moved to the start", "Move file 10.pdf later", "file 10.pdf is now 1 of 4");
+  }
   await enter(/^Merge$/);
   await step("done", "Your file is ready", "sent to your downloads");
   await enter("Compress PDF");
@@ -564,4 +566,19 @@ test("a PDF that was just protected opens in the next tool, and its password is 
   await expect(shown.locator(".result")).toContainText("The new file has no password");
   await expect(shown.locator(".result")).toContainText("a-compressed.pdf");
   expect(await page.evaluate(() => indexedDB.databases().then((all) => JSON.stringify([location.href, history.state, { ...localStorage }, { ...sessionStorage }, all])))).toBe(JSON.stringify([page.url(), { step: 3 }, {}, {}, []]));
+});
+
+test("a scan that cannot be converted takes its file along to text recognition", async ({ page }) => {
+  await page.goto("/pdf-to-word");
+  await give(page, pdf("scan.pdf", makeScan(makePdf(1), {})));
+  await press(page, "Convert to Word");
+  await press(page, "Recognize its text");
+  await expect(page).toHaveURL(/ocr-pdf/);
+  await expect(page.locator("main:not([hidden]) .file-name")).toHaveText("scan.pdf");
+});
+
+test("an address that does not exist has the search of the tools", async ({ page }) => {
+  await page.goto("/nothing-here");
+  await page.getByRole("searchbox").fill("merge");
+  await expect(page.locator(".tools a").first()).toContainText("Merge PDF");
 });

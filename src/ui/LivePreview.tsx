@@ -28,7 +28,7 @@ export function LivePreview({ tool, file, options }: { tool: Tool; file: OpenFil
   return (
     <>
       <PdfImage file={made} width={460} />
-      {place && !tool.id.startsWith("watermark") && <span className="closer" data-place={place} aria-hidden><PdfImage file={made} width={900} /></span>}
+      {place && !tool.id.startsWith("watermark") && <><small className="enlarged" aria-hidden>Enlarged</small><span className="closer" data-place={place} aria-hidden><PdfImage file={made} width={900} /></span></>}
     </>
   );
 }

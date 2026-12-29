@@ -70,7 +70,7 @@ main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; 
 .search:focus-within { border-color: var(--accent); background: white; }
 .search input { flex: 1; min-width: 0; border: 0; background: none; padding: 11px 0; outline: none; }
 .tools { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 268px), 1fr)); gap: 14px; margin-top: 20px; }
-.tools a { display: flex; gap: 14px; height: 100%; padding: 18px; text-decoration: none; background: color-mix(in srgb, var(--tint) 6%, white); border: 1px solid color-mix(in srgb, var(--tint) 16%, white); border-radius: 18px; transition: box-shadow 0.18s, translate 0.18s, border-color 0.18s; }
+.tools a { display: flex; gap: 14px; height: 100%; padding: 18px; text-decoration: none; background: color-mix(in srgb, var(--tint) 10%, white); border: 1px solid color-mix(in srgb, var(--tint) 24%, white); border-radius: 18px; transition: box-shadow 0.18s, translate 0.18s, border-color 0.18s; }
 .tools a:hover { border-color: var(--tint); box-shadow: 0 2px 4px #0f14200f, 0 16px 40px color-mix(in srgb, var(--tint) 16%, transparent); translate: 0 -2px; }
 .tools b { display: block; font-weight: 700; font-size: 1.05rem; letter-spacing: -0.01em; }
 .tools small { display: block; font-size: 0.9rem; line-height: 1.4; margin-top: 3px; }
@@ -94,17 +94,19 @@ main { width: 100%; max-width: 1240px; margin: 0 auto; padding: 48px 20px 88px; 
 .questions > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr)); gap: 24px 64px; margin-top: 14px; }
 .questions p { margin-top: 4px; }
 .guide .tools { color: var(--ink); }
-.index ul { display: flex; flex-wrap: wrap; gap: 0 20px; margin-top: 4px; }
+.index summary { display: flex; align-items: center; justify-content: space-between; min-height: 44px; list-style: none; cursor: pointer; }
+.index summary::-webkit-details-marker { display: none; }
+.index summary svg { transition: rotate 0.15s; }
+.index [open] summary svg { rotate: 180deg; }
+.index ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 0 20px; margin-top: 4px; }
 .index div { margin-top: 24px; }
-.index a { display: inline-block; padding: 8px 0; color: var(--muted); text-decoration: none; }
+.index a { display: block; padding: 10px 0; color: var(--muted); text-decoration: none; }
 .index a:hover { color: var(--accent); text-decoration: underline; }
 @media (min-width: 861px) and (max-width: 1160px) { .related li:nth-child(4) { display: none; } } /* three in a row */
 .variants { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; margin: -4px 0 28px; font-weight: 600; }
 .variants a { display: inline-flex; align-items: center; min-height: 44px; padding: 8px 18px; border-radius: 24px; background: var(--wash); text-decoration: none; }
 .variants a:hover { background: var(--soft); }
 .variants a[aria-current] { background: var(--ink); color: white; }
-.variants.led a:not([aria-current], :first-child) { background: none; color: var(--muted); font-weight: 500; }
-.variants.led a:hover:not([aria-current]) { background: var(--wash); }
 .variants select { width: auto; font-weight: 600; }
 .button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 8px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); font-weight: 650; cursor: pointer; text-decoration: none; transition: background 0.15s, box-shadow 0.15s; }
 .button:hover { border-color: var(--accent); }
@@ -186,6 +188,7 @@ progress { width: 100%; height: 8px; accent-color: var(--accent); }
 .outputs img { width: 44px; height: 44px; object-fit: contain; }
 .outputs .file-name { flex: 1; }
 .next { margin-top: 24px; display: grid; gap: 12px; }
+.choices-next { display: grid; grid-template-columns: repeat(3, minmax(0, 180px)); justify-content: center; gap: 8px; }
 .generated-password { font: 600 1.3rem ui-monospace, monospace; overflow-wrap: anywhere; text-align: center; padding: 16px; background: var(--paper); border-radius: 8px; }
 
 @media (max-width: 860px) {
@@ -219,7 +222,11 @@ select { appearance: none; padding-right: 40px; background: var(--paper) url("da
 section[id] { scroll-margin-top: calc(var(--header) + 20px); }
 .link { min-height: 44px; }
 .home > h1, .home .lead { overflow-wrap: anywhere; }
-.chosen .page-image { max-height: 180px; margin-bottom: 20px; border-radius: 6px; box-shadow: var(--shadow); }
+.given { display: flex; align-items: center; gap: 24px; }
+.given .page-image { flex: none; width: 90px; height: auto; max-height: 130px; object-fit: contain; border-radius: 6px; box-shadow: 0 1px 4px #0003; }
+.given .lead { margin-top: 6px; }
+.home .given + section { margin-top: 28px; }
+.home > .said + section { margin-top: 0; }
 .fields:empty { display: none; }
 .choices.pair { grid-template-columns: 1fr 1fr; }
 .more summary { display: flex; align-items: center; min-height: 44px; font-weight: 650; color: var(--accent); cursor: pointer; }
@@ -227,7 +234,7 @@ section[id] { scroll-margin-top: calc(var(--header) + 20px); }
 .problem { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; padding: 14px 16px; border-radius: var(--radius); background: #fff1ef; color: var(--danger); overflow-wrap: anywhere; }
 .broken-page { max-width: 460px; margin: 24px auto; }
 .problem .ways { grid-column: 1 / -1; margin-top: 8px; }
-.problem .ways .button { color: var(--ink); }
+.problem .ways .button:not(.primary) { color: var(--ink); }
 .problem .link { grid-column: 2; justify-self: start; color: inherit; }
 .files li.broken { outline: 2px solid var(--danger); }
 .files li.broken small { color: var(--danger); font-weight: 600; }
@@ -241,6 +248,10 @@ section[id] { scroll-margin-top: calc(var(--header) + 20px); }
   &[data-place^="middle"] { align-items: center; }
   &[data-place^="bottom"] { align-items: flex-end; }
 }
+.enlarged { justify-self: start; margin-top: 12px; }
+/* What is black there takes the color of the tool, to be seen at once. */
+.closer { position: relative; isolation: isolate; }
+.closer::after { content: ""; position: absolute; inset: 0; background: var(--tint); mix-blend-mode: screen; }
 .files.single .picture .closer canvas { flex: none; width: 640px; max-width: none; height: auto; max-height: none; box-shadow: none; }
 
 .result > .page-image, .result > img { justify-self: center; max-width: 100%; max-height: 240px; border-radius: 6px; box-shadow: 0 2px 6px #0f14201f, 0 12px 32px #0f14201f; }
@@ -258,8 +269,6 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
   .result .row { flex-wrap: nowrap; }
   .result .row .button { padding-inline: 14px; }
   .next { margin-top: 0; }
-  .next .row { justify-content: flex-start; overflow-x: auto; margin-inline: -16px; padding: 4px 16px; }
-  .next .button { flex: none; }
   .action-bar .button.large:disabled { opacity: 1; border-color: transparent; background: color-mix(in srgb, var(--accent) 45%, white); }
   :root { scroll-padding-bottom: 96px; }
 }
@@ -270,7 +279,9 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 .problem p { margin: 0; text-align: left; }
 .bottom { align-items: center; }
 .bottom a { display: inline-block; padding: 10px 0; }
-.go-back { margin-bottom: 14px; }
+.go-back { margin-bottom: 24px; }
+/* Going back is the first thing to do there. */
+.go-back + .drop > .button { background: var(--card); border-color: var(--accent); color: var(--accent); }
 .drop + .problem { margin-top: 14px; }
 .field .icon { min-width: 44px; min-height: 44px; }
 .home > .row.back { margin-top: 24px; }
@@ -283,9 +294,9 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 /* The page moved the focus after a mouse or a finger: there is nothing to show. */
 .by-pointer :focus-visible:not(input, select, textarea) { outline: none; }
 .sort { margin-bottom: 14px; }
-/* Four in a row, or two under two where they must be large enough for a finger. */
+/* Four in a row, or only the two that move by one place where they must be large enough for a finger. */
 @media (pointer: fine) { .order .icon { width: 32px; min-width: 32px; } }
-@media (pointer: coarse) { .order { flex-wrap: wrap; width: 88px; margin: 0 auto; } }
+@media (pointer: coarse) { .order .far { display: none; } }
 .sent .muted { white-space: nowrap; }
 
 /* The main button, with how far the work is and what went wrong. On a phone it is always in view. */
@@ -302,6 +313,12 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 }
 
 @media (max-width: 600px) {
+  .index ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .choices-next { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .given { gap: 16px; align-items: flex-start; }
+  .given .page-image { width: 72px; }
+  .given h1 { font-size: 1.6rem; }
+  .given .lead { font-size: 1.05rem; }
   .action-bar { bottom: 0; width: auto; max-width: none; margin: 16px -8px 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); }
   .action-bar .button.large { flex: 1; padding-inline: 12px; font-size: 1rem; white-space: nowrap; }
 }
@@ -319,6 +336,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 @media (forced-colors: active) {
   :focus-visible { outline-color: ButtonText; }
   button:disabled, .action-bar .button.large:disabled { opacity: 1; border-color: GrayText; color: GrayText; }
+  .closer::after { display: none; }
   progress { forced-color-adjust: none; accent-color: Highlight; }
   input[role="switch"] { forced-color-adjust: none; background-color: Canvas; box-shadow: inset 0 0 0 2px ButtonText; }
   input[role="switch"]::after { background: ButtonText; }

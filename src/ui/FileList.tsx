@@ -41,7 +41,7 @@ export function FileList({ files, sortable, preview, onOrder, onRemove, onUnlock
     onOrder(files.toSorted((a, b) => names.compare(a.name, b.name)));
   };
   const many = files.length > 3;
-  const arrow = (file: OpenFile, from: number, to: number, way: string, Icon: typeof ArrowLeft) => <button type="button" className="icon" aria-label={`Move ${file.name} ${way}`} title={`Move ${way}`} disabled={from === to || to < 0 || to >= files.length} onClick={() => press(from, to)}><Icon aria-hidden /></button>;
+  const arrow = (file: OpenFile, from: number, to: number, way: string, Icon: typeof ArrowLeft) => <button type="button" className={`icon ${way.startsWith("to ") ? "far" : ""}`} aria-label={`Move ${file.name} ${way}`} title={`Move ${way}`} disabled={from === to || to < 0 || to >= files.length} onClick={() => press(from, to)}><Icon aria-hidden /></button>;
   return (
     <>
     {sortable && many && <p className="row center sort"><button type="button" className="button" onClick={sort}><ArrowDownAZ aria-hidden /> Sort by name</button></p>}
