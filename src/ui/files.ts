@@ -33,6 +33,13 @@ export function save(file: OutputFile): void {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
+/** The name of several files together: what their names share, and how many they are. */
+export function nameOfAll(names: string[]): string {
+  const [first, ...others] = names.map((name) => name.replace(/\.[^.]+$/, "")), end = [...first!].findIndex((letter, index) => others.some((other) => other[index] !== letter));
+  const shared = (end < 0 ? first! : first!.slice(0, end)).replace(/([-_ ]+pages?)?[-_ (\d]*$/i, "");
+  return shared.length > 2 ? `${shared} (${names.length} files).zip` : `${first} and ${others.length} more.zip`;
+}
+
 /** Many files in one, made in a worker, since the page would freeze. */
 export function zip(name: string, files: OutputFile[]): Promise<OutputFile> {
   const worker = new Worker(new URL("./zip-worker.ts", import.meta.url), { type: "module" });

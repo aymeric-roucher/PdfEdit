@@ -15,6 +15,17 @@ export interface PdfSummary {
   locked: boolean; // it needs a password
   chapters: number; // its bookmarks of the first level
   isForm: boolean;
+  isScan: boolean; // its first page is a picture, without text
+}
+
+const FEW = 50; // letters: with fewer, a page is a scan with a stamped number
+
+function isScan(page: mupdf.PDFPage): boolean {
+  const [left, top, right, bottom] = page.getBounds();
+  let letters = 0, covered = 0;
+  const count = (text: mupdf.Text) => text.walk({ showGlyph: () => { letters++; } }), cover = (_image: mupdf.Image, [a, b, c, d]: mupdf.Matrix) => { covered += Math.abs(a * d - b * c); };
+  page.run(new mupdf.Device({ fillText: count, ignoreText: count, fillImage: cover, fillImageMask: (image, matrix) => cover(image, matrix) }), mupdf.Matrix.identity);
+  return letters < FEW && covered > 0.7 * (right - left) * (bottom - top);
 }
 
 const opened = new Map<string, mupdf.PDFDocument>();
@@ -34,13 +45,13 @@ const api = {
   open(key: string, bytes: Uint8Array): PdfSummary {
     const document = openPdf(bytes);
     opened.set(key, document);
-    if (document.needsPassword()) return { pages: [], locked: true, chapters: 0, isForm: false };
+    if (document.needsPassword()) return { pages: [], locked: true, chapters: 0, isForm: false, isScan: false };
     try {
       const pages = Array.from({ length: document.countPages() }, (_, index) => {
         const [left, top, right, bottom] = document.loadPage(index).getBounds();
         return { width: right - left, height: bottom - top };
       });
-      return { pages, locked: false, chapters: (document.loadOutline() ?? []).filter(({ page }) => page !== undefined && page >= 0).length, isForm: (document.getTrailer().get("Root", "AcroForm", "Fields").length ?? 0) > 0 };
+      return { pages, locked: false, chapters: (document.loadOutline() ?? []).filter(({ page }) => page !== undefined && page >= 0).length, isForm: (document.getTrailer().get("Root", "AcroForm", "Fields").length ?? 0) > 0, isScan: pages.length > 0 && isScan(document.loadPage(0)) };
     } catch (error) {
       throw explainDamage(error);
     }

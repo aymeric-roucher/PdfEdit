@@ -32,8 +32,8 @@ const QUESTIONS = [
 ] as const;
 
 const LARGE = 20e6;
-/** The tool that this very file asks for. */
-const askedBy = (file: InputFile, about: PdfSummary | null): string | undefined => (about?.locked ? "unlock-pdf" : about?.isForm ? "fill-pdf" : file.bytes.length > LARGE ? "compress-pdf" : undefined);
+/** The tools that this very file asks for. */
+const askedBy = (file: InputFile, about: PdfSummary | null): Tool[] => (about?.locked ? ["unlock-pdf"] : [about?.isForm && "fill-pdf", about?.isScan && "ocr-pdf", file.bytes.length > LARGE && "compress-pdf"].filter((id) => typeof id === "string")).map((id) => toolById.get(id)!);
 
 const entryLinks = (entries: Entry[]) => entries.map((entry) => ({ href: address(entry), name: entry.name, blurb: entry.blurb, icon: entry.icon, color: entry.color }));
 
@@ -51,9 +51,9 @@ function Home() {
   const searching = query.trim() !== "";
   useEffect(() => { if (searching) scrollTo(0, 0); }, [searching]); // the picture above goes away, which would push the search out of sight
   if (files.length) {
-    const isPdf = files.length === 1 && accepts([".pdf"], files[0]!.name), asked = toolById.get((isPdf && askedBy(files[0]!, about)) || "");
-    const first = asked ? [{ href: `/${asked.id}`, name: asked.name, blurb: asked.blurb, icon: entryOf.get(asked.id)!.icon, color: entryOf.get(asked.id)!.color }] : [];
-    const fit = CATALOG.filter(({ tools }) => takes(tools[0]!, files) && tools[0] !== asked), left = 8 - first.length;
+    const isPdf = files.length === 1 && accepts([".pdf"], files[0]!.name), asked = isPdf ? askedBy(files[0]!, about) : [];
+    const first = asked.map(({ id, name, blurb }) => ({ href: `/${id}`, name, blurb, icon: entryOf.get(id)!.icon, color: entryOf.get(id)!.color }));
+    const fit = CATALOG.filter(({ tools }) => takes(tools[0]!, files) && !asked.includes(tools[0]!)), left = 8 - first.length;
     return (
       <main className="home chosen" hidden={hidden}>
         {!searching && isPdf && <PdfImage file={files[0]!} width={200} onOpen={(summary) => { setAbout(summary); if (summary.locked) say("This file has a password"); }} />}

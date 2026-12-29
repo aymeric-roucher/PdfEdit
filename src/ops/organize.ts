@@ -54,11 +54,12 @@ export const organize: Op = async (files, options, { progress }) => {
   }
   const all = savePdf(document, "");
   const outputs: OutputFile[] = [];
-  const digits = String(plan.length).length;
+  const pages = plan.flatMap((planned) => ("page" in planned ? [planned.page + 1] : [])), isPlain = files.length === 1 && new Set(pages).size === plan.length; // each file is named after its page
+  const numbers = isPlain ? pages : plan.map((_, position) => position + 1), digits = String(Math.max(...numbers)).length;
   for (const [position, index] of order.entries()) {
     const single = openPdf(all);
     keepPages(single, [index], labeled ? labels : null, shared);
-    outputs.push(pdfFile(rename(files[0]!.name, `-${String(position + 1).padStart(digits, "0")}`), savePdf(single, COMPACT)));
+    outputs.push(pdfFile(rename(files[0]!.name, `${isPlain ? "-page" : ""}-${String(numbers[position]).padStart(digits, "0")}`), savePdf(single, COMPACT)));
     single.destroy();
     progress((position + 1) / plan.length);
   }

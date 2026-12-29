@@ -283,6 +283,11 @@ export default function Organize({ tool }: { tool: Tool }) {
 
   const kept = items.filter((item) => !item.deleted);
   const selected = kept.filter(isChosen);
+  /** What the name of the extracted pages says: which one, or from which to which. */
+  const suffixOf = (wanted: Item[]): string => {
+    const numbers = wanted.map(({ page }) => page + 1), [first] = numbers, isInOrder = files.length === 1 && wanted.every(({ file }, index) => file && numbers[index] === first! + index);
+    return !isInOrder ? "-pages" : wanted.length > 1 ? `-pages-${first}-${numbers.at(-1)}` : `-page-${first}`;
+  };
   function make(wanted: Item[], suffix: string, apart: boolean): void {
     void run.run(async (report, signal) => {
       const used = files.filter((file) => file === files[0] || wanted.some((item) => item.file === file.key));
@@ -355,9 +360,9 @@ export default function Organize({ tool }: { tool: Tool }) {
         </ul>
         <p className="muted keys">With the keyboard: arrows go from page to page, Space selects, Alt and an arrow moves, R turns, Delete deletes.</p>
         <ActionBar run={run} label={extracting ? (selected.length ? `Extract ${plural(selected.length, "page")}` : "Choose pages to extract") : removed ? `Save without ${plural(removed, "page")}` : tool.action}
-          disabled={extracting ? !selected.length : !kept.length} onAction={() => (extracting ? make(selected, "-pages", each) : make(kept, "-organized", false))}>
+          disabled={extracting ? !selected.length : !kept.length} onAction={() => (extracting ? make(selected, suffixOf(selected), each) : make(kept, "-organized", false))}>
           {selected.length > 1 && <label className="apart"><input type="checkbox" checked={each} onChange={(event) => setEach(event.target.checked)} /> One file per page</label>}
-          {!extracting && selected.length > 0 && <button type="button" className="button large" onClick={() => make(selected, "-pages", each)}><Scissors aria-hidden /> Extract {plural(selected.length, "page")}</button>}
+          {!extracting && selected.length > 0 && <button type="button" className="button large" onClick={() => make(selected, suffixOf(selected), each)}><Scissors aria-hidden /> Extract {plural(selected.length, "page")}</button>}
         </ActionBar>
       </div>
       {drag && <div ref={ghost} className="ghost">{plural(chosen.has(drag.id) ? count : 1, "page")}</div>}
