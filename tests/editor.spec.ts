@@ -786,7 +786,7 @@ test("redacted words that are elsewhere are listed before saving", async ({ page
   await expect(more).toHaveCount(0);
   const [download] = await Promise.all([page.waitForEvent("download"), review.getByRole("button", { name: /^Clean/ }).click()]), after = openPdf(new Uint8Array(readFileSync(await download.path())));
   expect(after.getMetaData("info:Title") ?? "").not.toContain("quipe");
-  const warning = page.locator(".warning").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed for good: what was under the black box.");
+  const warning = page.locator(".warning").filter({ hasText: "Still there: the address of a link" }), done = page.getByText("Removed under the black: what was under the black box.");
   await expect(warning).toBeVisible();
   expect((await warning.boundingBox())!.y).toBeLessThan((await done.boundingBox())!.y);
 });

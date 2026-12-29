@@ -394,7 +394,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
       ...(unread.length ? [`${unread.length === 1 ? "An attached file stays" : `${unread.length} attached files stay`} in this PDF: ${list(unread, 5)}. Open ${unread.length === 1 ? "it" : "them"} to check, since documents inside a PDF cannot all be read from here.`] : []),
     ],
     notes: [
-      ...(kept.length ? [`Removed for good: ${removed(kept)}.`] : []),
+      ...(kept.length ? [`${isLeft ? "Removed under the black" : "Removed for good"}: ${removed(kept)}.`] : []),
       ...notes,
       ...(shapes.size ? [`${shapes.size} simple shape${shapes.size === 1 ? "" : "s"} (a line, a frame or a background) that go${shapes.size === 1 ? "es" : ""} past the edge of a zone stay${shapes.size === 1 ? "s" : ""} whole under the black.`] : []),
       isDoubtful ? (looked.length ? `We searched the saved file for ${list(looked, 4)}, but this may not be what was under the ${count === 1 ? "zone" : "zones"}${isLeft ? ". The copies found are listed above" : ""}.` : "Nothing else was searched in the file.")
