@@ -555,13 +555,18 @@ export function docx(file: InputFile): Flow {
     const last = rows.length - 1;
     const body: string[] = [];
     let head = "";
-    let inHead = true;
+    const continues = (merged: Element | undefined): boolean => merged !== undefined && (attr(merged, "val") ?? "continue") === "continue";
+    // A cell cannot go from the rows repeated on each page into the others: those that it reaches are repeated too, unless they are many.
+    const titles = rows.findIndex(({ row }) => !isOn(merge(kid(row, "trPr")).get("tblHeader")));
+    let heads = titles < 0 ? rows.length : titles;
+    while (heads && rows[heads]?.cells.some(({ merge: joined }) => continues(joined))) heads++;
+    if (heads > titles + 3 && titles >= 0) heads = 0;
     for (const [index, { row, before, cells }] of rows.entries()) {
       let html = before ? `<td colspan="${before}" style="border:none"></td>` : "";
       for (const { cell, at, span, merge: joined } of cells) {
-        if (joined && (attr(joined, "val") ?? "continue") === "continue" && index > 0) continue;
+        if (continues(joined) && index > 0) continue;
         let deep = 1;
-        if (joined) while (rows[index + deep]?.cells.some((other) => other.at === at && other.merge && (attr(other.merge, "val") ?? "continue") === "continue")) deep++;
+        if (joined) while (rows[index + deep]?.cells.some((other) => other.at === at && continues(other.merge))) deep++;
         const [bottom, right] = [index + deep - 1, at + span - 1];
         // Each part of the table style, with the rows and columns it covers.
         const regions: [name: string, applies: boolean, area: [number, number, number, number]][] = [];
@@ -604,8 +609,7 @@ export function docx(file: InputFile): Flow {
       }
       const height = twips(attr(kid(row, "trPr", "trHeight"), "val"));
       const line = `<tr${height ? ` style="height:${height}pt"` : ""}>${html}</tr>`;
-      inHead &&= isOn(merge(kid(row, "trPr")).get("tblHeader"));
-      if (inHead) head += line; else body.push(line);
+      if (index < heads) head += line; else body.push(line);
     }
     const right = isOn(props.get("bidiVisual"));
     const align = props.get("jc")?.own.val;

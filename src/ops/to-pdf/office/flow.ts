@@ -61,6 +61,52 @@ export const roman = (number: number): string => {
   return ([["m", 1000], ["cm", 900], ["d", 500], ["cd", 400], ["c", 100], ["xc", 90], ["l", 50], ["xl", 40], ["x", 10], ["ix", 9], ["v", 5], ["iv", 4], ["i", 1]] as const)
     .map(([letter, value]) => { const times = Math.floor(rest / value); rest -= times * value; return letter.repeat(times); }).join("");
 };
+const HAN = "〇一二三四五六七八九";
+/** A number said in the words of East Asia, where 24 is "two ten four". */
+function said(number: number, digits: string, tens: [ten: string, hundred: string, thousand: string], { one = "", gap = "" } = {}): string {
+  if (number > 9999) return String(number);
+  let text = "";
+  for (const [value, name] of [[1000, tens[2]], [100, tens[1]], [10, tens[0]], [1, ""]] as const) {
+    const digit = Math.floor(number / value) % 10;
+    if (digit) text += (digit === 1 && value > 1 && (value === 10 ? !text : !one) ? "" : digits[digit]) + name;
+    else if (text && number % value && !text.endsWith(gap || "\0")) text += gap;
+  }
+  return text;
+}
+const CHINESE = { one: "一", gap: "零" };
+/** The number of a sign in a row of signs: after the last one, Word doubles them. */
+const signOf = (row: string) => (number: number): string => { const all = [...row]; return number > 0 ? all[(number - 1) % all.length]!.repeat(Math.ceil(number / all.length)) : ""; };
+/** Signs that exist up to a number, such as those in a circle. After it, the number is written plainly. */
+const upTo = (first: string, last: number) => (number: number): string => (number > 0 && number <= last ? String.fromCodePoint(first.codePointAt(0)! + number - 1) : String(number));
+const digitsOf = (digits: string) => (number: number): string => String(number).replace(/\d/g, (digit) => [...digits][Number(digit)]!);
+const [STEMS, BRANCHES] = ["甲乙丙丁戊己庚辛壬癸", "子丑寅卯辰巳午未申酉戌亥"];
+const KANA = "アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワヲン";
+const IROHA = "イロハニホヘトチリヌルヲワカヨタレソツネナラムウヰノオクヤマケフコエテアサキユメミシヱヒモセスン";
+const CYRILLIC = "абвгдежзиклмнопрстуфхцчшщыэюя";
+const chinese = (number: number): string => said(number, HAN, ["十", "百", "千"], CHINESE);
+
+/** Formats of numbers outside the West, by the names that Word gives them. */
+const FORMATS: Record<string, (number: number) => string> = {
+  chineseCounting: chinese, chineseCountingThousand: chinese, taiwaneseCounting: chinese, taiwaneseCountingThousand: chinese,
+  ideographDigital: digitsOf(HAN), taiwaneseDigital: digitsOf(HAN), japaneseDigitalTenThousand: digitsOf(HAN), koreanDigital2: digitsOf("零一二三四五六七八九"),
+  japaneseCounting: (number) => said(number, HAN, ["十", "百", "千"]),
+  chineseLegalSimplified: (number) => said(number, "零壹贰叁肆伍陆柒捌玖", ["拾", "佰", "仟"], CHINESE).replace(/^拾/, "壹拾"),
+  ideographLegalTraditional: (number) => said(number, "零壹貳參肆伍陸柒捌玖", ["拾", "佰", "仟"], CHINESE).replace(/^拾/, "壹拾"),
+  japaneseLegal: (number) => said(number, "〇壱弐参四伍六七八九", ["拾", "百", "阡"], { one: "壱" }).replace(/^拾/, "壱拾"),
+  koreanDigital: digitsOf("영일이삼사오육칠팔구"),
+  koreanCounting: (number) => said(number, "영일이삼사오육칠팔구", ["십", "백", "천"]),
+  koreanLegal: (number) => (number > 0 && number < 100 ? ["", "열", "스물", "서른", "마흔", "쉰", "예순", "일흔", "여든", "아흔"][Math.floor(number / 10)]! + ["", "하나", "둘", "셋", "넷", "다섯", "여섯", "일곱", "여덟", "아홉"][number % 10]! : String(number)),
+  ganada: signOf("가나다라마바사아자차카타파하"), chosung: signOf("ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ"),
+  aiueo: signOf(KANA), aiueoFullWidth: signOf(KANA), iroha: signOf(IROHA), irohaFullWidth: signOf(IROHA),
+  ideographTraditional: signOf(STEMS), ideographZodiac: signOf(BRANCHES),
+  ideographZodiacTraditional: (number) => (number > 0 ? STEMS[(number - 1) % 10]! + BRANCHES[(number - 1) % 12]! : ""),
+  ideographEnclosedCircle: upTo("㊀", 10), decimalEnclosedCircle: upTo("①", 20), decimalEnclosedCircleChinese: upTo("①", 20), decimalEnclosedFullstop: upTo("⒈", 20), decimalEnclosedParen: upTo("⑴", 20),
+  decimalFullWidth: digitsOf("０１２３４５６７８９"), decimalFullWidth2: digitsOf("０１２３４５６７８９"), numberInDash: (number) => `- ${number} -`,
+  russianLower: signOf(CYRILLIC), russianUpper: signOf(CYRILLIC.toUpperCase()), hebrew2: signOf("אבגדהוזחטיכלמנסעפצקרשת"),
+  arabicAlpha: signOf("أبتثجحخدذرزسشصضطظعغفقكلمنهوي"), arabicAbjad: signOf("أبجدهوزحطيكلمنسعفصقرشتثخذضظغ"),
+  thaiLetters: signOf("กขคงจฉชซฌญฎฏฐฑฒณดตถทธนบปผฝพฟภมยรลวศษสหฬอฮ"), thaiNumbers: digitsOf("๐๑๒๓๔๕๖๗๘๙"), hindiNumbers: digitsOf("०१२३४५६७८९"),
+};
+
 /** A number written as Word names its formats. */
 export function numbered(number: number, format = "decimal"): string {
   if (format === "none") return "";
@@ -70,7 +116,7 @@ export function numbered(number: number, format = "decimal"): string {
   if (format === "upperRoman") return roman(number).toUpperCase();
   if (format === "decimalZero") return String(number).padStart(2, "0");
   if (format === "ordinal") return `${number}.`;
-  return String(number);
+  return FORMATS[format]?.(number) ?? String(number);
 }
 
 /** The height of lines that are `times` as high as the font asks. */
@@ -81,7 +127,7 @@ export function inColumns(html: string, asked: number, gap: number, inner: numbe
   const count = Math.min(asked, Math.floor((inner + gap) / (gap + 10)));
   if (!(count > 1)) return html;
   const wide = (inner - gap * (count - 1)) / count;
-  return `<div data-columns="${count}" data-step="${wide + gap}" style="width:${wide}pt">${html}</div>`;
+  return `<div data-columns="${count}" data-step="${wide + gap}" style="clear:both;width:${wide}pt">${html}</div>`;
 }
 
 /** Lay out the body, then the headers and footers, that need to know how many pages there are. */
