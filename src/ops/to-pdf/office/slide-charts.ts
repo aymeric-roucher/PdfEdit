@@ -1,13 +1,14 @@
 import { attr, inside, kid, kids } from "./dom";
+import { dateIn, numberIn } from "./numbers";
 
-interface Said { percent?: number }
-interface Label { show?: boolean; position?: string; offset?: [number, number]; formatter?: string | ((said: Said) => string) }
-interface Point { value?: number | null; name?: string; label?: Label; itemStyle?: { color?: string }; selected?: boolean; selectedOffset?: number }
-interface Series { type?: string; center?: (string | number)[]; radius?: string | number | (string | number)[]; data?: (Point | number | null)[]; label?: Label; labelLine?: { show?: boolean }; selectedOffset?: number; labelLayout?: (label: { dataIndex?: number }) => { dx: number; dy: number } }
-interface Axis { type?: string; data?: unknown[]; min?: number; max?: number; inverse?: boolean; axisLabel?: { fontSize?: number }; axisLine?: { show?: boolean }; splitLine?: { show?: boolean } }
+interface Said { percent?: number; dataIndex?: number; name?: string }
+interface Label { show?: boolean; position?: string; offset?: [number, number]; formatter?: string | ((said: Said) => string); fontSize?: number; fontFamily?: string; overflow?: "none" }
+interface Point { value?: number | null; name?: string; label?: Label; labelLine?: Series["labelLine"]; itemStyle?: { color?: string }; selected?: boolean; selectedOffset?: number }
+interface Series { type?: string; name?: string; center?: (string | number)[]; radius?: string | number | (string | number)[]; data?: (Point | number | null)[]; label?: Label; labelLine?: { show?: boolean; length?: number; length2?: number }; selectedOffset?: number; stack?: string; stackStrategy?: "all"; xAxisIndex?: number; yAxisIndex?: number; labelLayout?: (label: { dataIndex?: number }) => { dx: number; dy: number } }
+interface Axis { type?: string; name?: string; nameGap?: number; nameTextStyle?: { fontSize?: number }; data?: unknown[]; min?: number; max?: number; interval?: number; inverse?: boolean; axisLabel?: { show?: boolean; fontSize?: number; fontFamily?: string; showMinLabel?: boolean; showMaxLabel?: boolean; formatter?: string | ((value: number) => string) }; axisLine?: { show?: boolean }; splitLine?: { show?: boolean } }
 interface Title { text?: string; left?: number | string; top?: number | string; textStyle?: { fontSize?: number; fontFamily?: string; fontWeight?: string; width?: number; overflow?: "break" } }
 /** What the library asks to draw for a chart. */
-export interface Option { series?: Series[]; xAxis?: Axis[]; yAxis?: Axis[]; title?: Title[]; grid?: { top?: number | string }[] }
+export interface Option { series?: Series[]; xAxis?: Axis[]; yAxis?: Axis[]; title?: Title[]; color?: string[]; grid?: (Partial<Record<"top" | "bottom" | "left" | "right", number | string>> & { containLabel?: boolean; outerBoundsMode?: "same"; outerBoundsContain?: "all" })[] }
 
 const valueOf = (from: Element | undefined, ...path: string[]): number | undefined => {
   const value = attr(kid(from, ...path), "val");
@@ -15,6 +16,26 @@ const valueOf = (from: Element | undefined, ...path: string[]): number | undefin
 };
 const isHidden = (line: Element | undefined): boolean => Boolean(kid(line, "noFill"));
 const pointOf = (point: Point | number | null): Point => (point !== null && typeof point === "object" ? point : { value: point });
+
+/** Pixels, from a number of them or a part of the whole. */
+const pixels = (length: number | string | undefined, whole: number): number => (String(length).endsWith("%") ? (Number.parseFloat(String(length)) / 100) * whole : Number(length ?? 0));
+const widthOf = (text: string, { fontSize = 12, fontFamily = "sans-serif" }: { fontSize?: number; fontFamily?: string } = {}): number => {
+  const pen = new OffscreenCanvas(1, 1).getContext("2d")!;
+  pen.font = `${fontSize}px ${fontFamily}`;
+  return pen.measureText(text).width;
+};
+
+/** The values or names of the points of a series, by their number, and how the file writes them. */
+function pointsOf(series: Element | undefined, part: "val" | "cat"): { points: Map<number, string>; code: string } {
+  const [holder] = kids(kid(series, part));
+  const list = /Lit$/.test(holder?.localName ?? "") ? holder : kids(holder).find(({ localName }) => /Cache$/.test(localName));
+  return { points: new Map(kids(list, "pt").map((point) => [Number(attr(point, "idx")), kid(point, "v")?.textContent ?? ""])), code: kid(list, "formatCode")?.textContent ?? "General" };
+}
+/** A number or a date, written in its format: the library drops the signs around the figures. */
+const say = (value: number, code: string): string => (code === "General" ? String(Number(value.toPrecision(12))) : dateIn(code, value, false) ?? numberIn(code, value) ?? String(value));
+/** The format that the file asks for, or else that of the values. */
+const codeOf = (format: Element | undefined, values: string): string => (format && attr(format, "sourceLinked") !== "1" ? attr(format, "formatCode")! : values);
+const isShares = (group: Element | null | undefined): boolean => attr(kid(group, "grouping"), "val") === "percentStacked";
 
 /** The size of letters in pixels: their own, or that of the whole chart, or 10 points. */
 function lettersOf(from: Element | undefined): number {
@@ -38,6 +59,11 @@ function settleAxes(option: Option, plot: Element): void {
         if (max !== undefined) axis.max = max;
       }
       axis.axisLabel = { ...axis.axisLabel, fontSize: lettersOf(own) };
+      if (kind === "value" && axis.axisLabel) {
+        const groups = kids(plot).filter((group) => kids(group, "axId").some((id) => attr(id, "val") === attr(kid(own, "axId"), "val")));
+        const code = codeOf(kid(own, "numFmt"), pointsOf(kid(groups[0], "ser"), "val").code);
+        axis.axisLabel.formatter = (value) => say(value, code === "General" && groups.some(isShares) ? "0%" : code);
+      }
       axis.inverse = attr(kid(own, "scaling", "orientation"), "val") === "maxMin";
       if (isHidden(kid(own, "spPr", "ln"))) axis.axisLine = { ...axis.axisLine, show: false };
       if (isHidden(kid(own, "majorGridlines", "spPr", "ln"))) axis.splitLine = { ...axis.splitLine, show: false };
@@ -47,9 +73,109 @@ function settleAxes(option: Option, plot: Element): void {
   const levels = inside(inside(plot, "cat"), "multiLvlStrRef");
   const names = levels && kids(inside(levels, "lvl"), "pt").map((point) => kid(point, "v")?.textContent ?? "");
   if (names?.length) for (const axis of axes) if (axis.type === "category") axis.data = names;
+  else {
+    const { points, code } = pointsOf(inside(plot, "ser"), "cat");
+    if (code !== "General") for (const axis of axes) if (axis.type === "category") axis.data = axis.data?.map((name, index) => (points.get(index) ? say(Number(points.get(index)), code) : name));
+  }
   // Without names the bars have no place of their own, and are not put on one another.
   const most = Math.max(...option.series!.map(({ data }) => data?.length ?? 0));
   for (const axis of axes) if (axis.type === "category" && !axis.data?.length) axis.data = Array.from({ length: most }, (_, index) => index + 1);
+}
+
+/** What the label of a point says. */
+function wordsOf(own: Element, index: number, { name = "", percent = 0 }: Said): string {
+  const { points, code } = pointsOf(own, "val");
+  const whole = kid(own, "dLbls");
+  const from = [kids(whole, "dLbl").find((label) => valueOf(label, "idx") === index), whole, kid(own.parentElement, "dLbls")];
+  const asks = (part: string): boolean => from.map((one) => attr(kid(one, part), "val")).find(Boolean) === "1";
+  const written = codeOf(from.map((one) => kid(one, "numFmt")).find(Boolean), code);
+  const value = points.get(index);
+  const parts = [
+    asks("showSerName") && inside(kid(own, "tx"), "v")?.textContent,
+    asks("showCatName") && name,
+    asks("showVal") && value && say(Number(value), written),
+    asks("showPercent") && say(percent / 100, /%/.test(written) ? written : "0%"),
+  ];
+  return parts.filter(Boolean).join(from.map((one) => kid(one, "separator")?.textContent).find(Boolean) ?? " ");
+}
+/** The labels say what the file asks for, except those that the author wrote. */
+function settleWords(series: Series, own: Element | undefined): void {
+  if (!own || (inside(kid(own, "tx"), "v")?.textContent ?? series.name) !== series.name) return;
+  const formatter = ({ dataIndex = 0, ...said }: Said): string => wordsOf(own, dataIndex, said);
+  const isWritten = new Set(kids(kid(own, "dLbls"), "dLbl").filter((label) => kid(label, "tx")).map((label) => valueOf(label, "idx")));
+  if (series.label?.show) series.label = { ...series.label, formatter };
+  series.data = series.data?.map((written, index) => {
+    const point = pointOf(written);
+    return point.label?.show && !isWritten.has(index) ? { ...point, label: { ...point.label, formatter } } : written;
+  });
+}
+
+/** The library adds up what goes up and what goes down in a pile, and forgets the parts that go down in a pile of percentages. */
+function settlePiles(option: Option, plot: Element, bars: Element[]): void {
+  const shares = bars.map((bar) => (isShares(bar.parentElement) ? new Map([...pointsOf(bar, "val").points].map(([at, value]) => [at, Number(value)])) : undefined));
+  for (const [index, series] of option.series!.filter(({ type }) => type === "bar").entries()) {
+    const own = shares[index];
+    if (!own || ![...shares].some((one) => [...(one?.values() ?? [])].some((value) => value < 0))) continue;
+    series.data = series.data?.map((written, at) => ({ ...pointOf(written), value: (own.get(at) ?? 0) / (shares.reduce((sum, one) => sum + Math.abs(one?.get(at) ?? 0), 0) || 1) }));
+  }
+  for (const [side, axes] of [["xAxisIndex", option.xAxis], ["yAxisIndex", option.yAxis]] as const) for (const [index, axis] of (axes ?? []).entries()) {
+    if (axis.type !== "value") continue;
+    const piled = option.series!.filter((series) => series.stack && (series[side] ?? 0) === index);
+    const reached = [0]; // by the piles
+    for (let at = 0; at < Math.max(0, ...piled.map(({ data }) => data?.length ?? 0)); at++) {
+      const values = piled.map(({ data }) => pointOf(data?.[at] ?? null).value ?? 0);
+      if (piled[0]!.type === "bar") reached.push(...[1, -1].map((way) => values.reduce((sum, value) => sum + (value * way > 0 ? value : 0), 0)));
+      else { let sum = 0; for (const value of values) reached.push(sum += value); }
+    }
+    const [low, high] = [Math.min(...reached), Math.max(...reached)];
+    if (low >= 0) continue;
+    for (const series of piled) if (series.type === "line") series.stackStrategy = "all";
+    const own = kids(plot, "valAx")[index];
+    const given = [valueOf(own, "scaling", "min"), valueOf(own, "scaling", "max")];
+    if (piled[0]!.type === "bar" && bars.some((bar) => isShares(bar.parentElement))) {
+      [axis.min, axis.max] = [given[0] ?? -1, given[1] ?? (high > 0 ? 1 : 0)];
+      continue;
+    }
+    const raw = (high - low) / 8;
+    const unit = 10 ** Math.floor(Math.log10(raw));
+    const step = valueOf(own, "majorUnit") ?? [1, 2, 5, 10].map((one) => one * unit).find((one) => one >= raw)!;
+    const spare = 0.05 * (high - low); // the last line stands a little further than the last bar
+    Object.assign(axis, { interval: step, min: given[0] ?? step * Math.floor((low - spare) / step), max: given[1] ?? (high > 0 ? step * Math.ceil((high + spare) / step) : 0) });
+  }
+}
+
+/** An axis has as many numbers as it has room for, the first and the last included. */
+function settleSteps(option: Option, plot: Element, chart: HTMLElement): void {
+  const { width, height } = chart.getBoundingClientRect();
+  const { top, bottom, left, right } = option.grid?.[0] ?? {};
+  for (const [axes, others, isAcross] of [[option.xAxis, option.yAxis, true], [option.yAxis, option.xAxis, false]] as const) for (const axis of axes ?? []) {
+    const { min, max, interval, axisLabel: label } = axis;
+    if (axis.type !== "value" || !label || label.show === false || min === undefined || max === undefined || !interval) continue;
+    const beside = others?.[0]; // whose names or numbers take their part of the chart
+    const names = beside?.type === "category" ? (beside.data ?? []).map((name) => widthOf(String(name), beside.axisLabel)) : [widthOf(String(beside?.max ?? 0), beside?.axisLabel)];
+    const room = isAcross ? width - pixels(left, width) - pixels(right, width) - Math.max(0, ...names) : height - pixels(top, height) - pixels(bottom, height) - (beside?.axisLabel?.show === false ? 0 : 1.4 * (beside?.axisLabel?.fontSize ?? 12));
+    const { fontSize = 12 } = label;
+    const each = isAcross ? Math.max(...[min, max].map((value) => widthOf(typeof label.formatter === "function" ? label.formatter(value) : String(value), label))) + fontSize / 2 : 1.2 * fontSize;
+    const isGiven = kids(plot, "valAx").some((own) => valueOf(own, "majorUnit") !== undefined);
+    const steps = (isGiven ? [1] : [1, 2, 5, 10, 20, 50, 100]).map((times) => times * interval).filter((step) => ((max - min) / step) * each <= room);
+    const step = steps.find((one) => Math.abs((max - min) / one - Math.round((max - min) / one)) < 1e-6 && Math.abs(min / one - Math.round(min / one)) < 1e-6);
+    if (step) axis.interval = step;
+    if (step || !isGiven) Object.assign(label, { showMinLabel: true, showMaxLabel: true });
+  }
+}
+
+/** The titles of the axes stand beyond their numbers, inside the frame: the library writes them out of it. */
+function settleNames(option: Option): void {
+  const isNamed = (axis: Axis): boolean => Boolean(axis.name);
+  if (!option.xAxis?.some(isNamed) && !option.yAxis?.some(isNamed)) return;
+  for (const grid of option.grid ?? []) Object.assign(grid, { containLabel: false, outerBoundsMode: "same", outerBoundsContain: "all" });
+  for (const [axes, isAcross] of [[option.xAxis, true], [option.yAxis, false]] as const) for (const axis of (axes ?? []).filter(isNamed)) {
+    const { axisLabel: label = {}, min = 0, max = 0, interval = max } = axis;
+    const words = axis.type === "category" ? (axis.data ?? []).map(String) : [min, max, min + interval].map((value) => (typeof label.formatter === "function" ? label.formatter(value) : String(value)));
+    const numbers = label.show === false ? 0 : isAcross ? 1.2 * (label.fontSize ?? 12) : Math.max(0, ...words.map((word) => widthOf(word, label)));
+    axis.nameGap = 8 + numbers + 6; // from the axis to its numbers, then to its title
+    axis.nameTextStyle = { fontSize: 40 / 3, ...axis.nameTextStyle };
+  }
 }
 
 const ENDS: Record<string, [up: string, down: string, right: string, left: string]> = { top: ["top", "bottom", "right", "left"], insideTop: ["insideTop", "insideBottom", "insideRight", "insideLeft"], insideBottom: ["insideBottom", "insideTop", "insideLeft", "insideRight"] };
@@ -116,8 +242,29 @@ const radiiOf = ({ radius }: Series): number[] => [radius ?? "75%"].flat().map((
 /** How far the parts of a pie are pulled out. */
 const outOf = (pie: Series): number => Math.max(pie.selectedOffset ?? 0, ...(pie.data ?? []).map((point) => pointOf(point).selectedOffset ?? 0));
 
+/** The labels of a pie stand in their part when it is wide enough for them, or outside, close to it and whole. Gives the room that they take around the pie. */
+function placeLabels(pie: Series, own: Element | undefined, radius: number): { across: number; down: number } {
+  const total = (pie.data ?? []).reduce<number>((sum, point) => sum + (pointOf(point).value ?? 0), 0) || 1;
+  const written = [kid(own, "dLbls"), kid(own?.parentElement, "dLbls")];
+  const moved = new Set(kids(written[0], "dLbl").filter((label) => kid(label, "layout", "manualLayout")).map((label) => valueOf(label, "idx")));
+  const usual = written.map((labels) => attr(kid(labels, "dLblPos"), "val")).find(Boolean);
+  let [across, down] = [0, 0];
+  pie.data = pie.data?.map((one, index) => {
+    const point = pointOf(one);
+    const label = { ...pie.label, ...point.label };
+    const share = (point.value ?? 0) / total;
+    if (!label.show || !share || moved.has(index)) return point;
+    const place = attr(kid(kids(written[0], "dLbl").find((one) => valueOf(one, "idx") === index), "dLblPos"), "val") ?? usual ?? "bestFit";
+    const width = typeof label.formatter === "function" ? widthOf(label.formatter({ dataIndex: index, name: point.name, percent: 100 * share }), label) : 0;
+    const isInside = /^(ctr|inEnd|inBase)$/.test(place) || (place === "bestFit" && width < 0.8 * radius && width + 8 < 2 * Math.PI * 0.5 * radius * share);
+    if (!isInside) [across, down] = [Math.max(across, width + 14), Math.max(down, 10 + (label.fontSize ?? 12))];
+    return { ...point, label: { ...point.label, show: true, overflow: "none" as const, position: isInside ? "inside" : "outside" }, labelLine: { show: false, length: 10, length2: 0 } };
+  });
+  return { across, down };
+}
+
 /** Pies take the place that the author gave them. Without one they stay inside their frame, beside their legend and below their title. The rings around one another become smaller together. */
-function settlePie(pie: Series, own: Element | undefined, whole: { radius: number; out: number }, below: number, chart: HTMLElement, plot: Element): void {
+function settlePie(pie: Series, own: Element | undefined, whole: { radius: number; out: number }, below: number, chart: HTMLElement, plot: Element, colors: string[]): void {
   const { width: wide, height: high } = chart.getBoundingClientRect();
   // The legend takes the usual colors, even when the parts have their own.
   for (const entry of chart.parentElement!.querySelectorAll(".pptx-chart-custom-legend > div")) {
@@ -126,20 +273,15 @@ function settlePie(pie: Series, own: Element | undefined, whole: { radius: numbe
   }
   const rings = radiiOf(pie);
   const isRing = rings.length > 1;
-  // Percentages have the figures that the file asks for: none, most of the time.
-  const digits = /0\.(0+)%/.exec(attr(kid(own, "dLbls", "numFmt"), "formatCode") ?? "")?.[1]!.length ?? 0;
-  const rounded = (label: Label | undefined): Pick<Label, "formatter"> => {
-    const say = label?.formatter;
-    return typeof say === "function" ? { formatter: (said) => say({ ...said, ...(said.percent !== undefined && { percent: Number(said.percent.toFixed(digits)) }) }) } : {};
-  };
-  pie.label = { ...pie.label, ...rounded(pie.label) };
+  // A part with a color of its own does not take that of the next.
+  pie.data = pie.data?.map((written, index) => { const point = pointOf(written); return { ...point, itemStyle: { ...point.itemStyle, color: point.itemStyle?.color ?? colors[index % colors.length] } }; });
   // A part that is not there has no label, and those of a ring are written on it.
   pie.data = pie.data?.map((written) => {
     const point = pointOf(written);
-    const label = { ...point.label, ...rounded(point.label), ...(isRing && { position: "inside" }), ...(!point.value && { show: false }) };
+    const label = { ...point.label, ...(isRing && { position: "inside" }), ...(!point.value && { show: false }) };
     return { ...point, label, ...(!point.value && { labelLine: { show: false } }) };
   });
-  if (isRing) pie.label.position = "inside";
+  if (isRing) pie.label = { ...pie.label, position: "inside" };
   if (isRing) {
     pie.labelLine = { ...pie.labelLine, show: false };
     const moved = movesOf(own, chart.getBoundingClientRect());
@@ -152,6 +294,10 @@ function settlePie(pie: Series, own: Element | undefined, whole: { radius: numbe
   const [x, y, width, height] = ["x", "y", "w", "h"].map((side) => valueOf(layout, side));
   const isPlaced = x !== undefined && y !== undefined && width !== undefined && height !== undefined;
   const free = besideLegend(chart, below);
+  if (!isRing) {
+    const room = placeLabels(pie, own, Math.min(free.right - free.left, free.bottom - free.top) / 2);
+    free.left += room.across; free.right -= room.across; free.top += room.down; free.bottom -= room.down;
+  }
   const [left, right, top, bottom] = isPlaced ? [x * wide, (x + width) * wide, y * high, (y + height) * high]
     : [free.left + 4, free.right - 4, free.top + 4, free.bottom - 4];
   const most = Math.min(right - left, bottom - top) / 2;
@@ -184,18 +330,24 @@ export function settle(option: Option, chart: HTMLElement, file: Document): void
   const below = settleTitle(option.title ?? [], chart, file);
   if (below && !kid(plot, "layout", "manualLayout")) for (const grid of option.grid ?? []) {
     const { top } = besideLegend(chart, below);
-    const now = String(grid.top ?? 0).endsWith("%") ? (Number.parseFloat(String(grid.top)) / 100) * chart.clientHeight : Number(grid.top ?? 0);
-    grid.top = Math.max(now, top + 8);
+    grid.top = Math.max(pixels(grid.top, chart.clientHeight), top + 8);
   }
+  const seriesOf = (kinds: RegExp): Element[] => kids(plot).filter(({ localName }) => kinds.test(localName)).flatMap((group) => kids(group, "ser"));
+  const parts = seriesOf(/^(pie|pie3D|doughnut|ofPie)Chart$/);
   const bars = kid(plot, "barChart");
   const across = attr(kid(bars, "barDir"), "val") === "bar";
   settleAxes(option, plot);
   const order = (one: Element): number => valueOf(one, "order") ?? 0;
   const written = kids(plot, "barChart").flatMap((group) => kids(group, "ser").sort((one, two) => order(one) - order(two)));
+  for (const [type, own] of [["bar", written], ["line", seriesOf(/^(line|area)(3D)?Chart$/)], ["pie", parts]] as const) {
+    for (const [index, series] of (option.series ?? []).filter((one) => one.type === type).entries()) settleWords(series, own[index]);
+  }
+  settlePiles(option, plot, written);
+  settleSteps(option, plot, chart);
+  settleNames(option);
   for (const [index, series] of (option.series ?? []).filter(({ type }) => type === "bar").entries()) settleLabels(series, written[index], across, chart.getBoundingClientRect());
-  const parts = kids(plot).filter(({ localName }) => /^(pie|pie3D|doughnut|ofPie)Chart$/.test(localName)).flatMap((group) => kids(group, "ser"));
   const pies = (option.series ?? []).filter(({ type }) => type === "pie");
   for (const inner of pies.slice(0, -1)) Object.assign(inner, { selectedOffset: 0, data: inner.data?.map((point) => ({ ...pointOf(point), selected: false, selectedOffset: 0 })) }); // only the parts of the outer ring are pulled out
   const whole = { radius: Math.max(...pies.flatMap(radiiOf)), out: Math.max(...pies.map(outOf)) };
-  for (const [index, pie] of pies.entries()) settlePie(pie, parts[index], whole, below, chart, plot);
+  for (const [index, pie] of pies.entries()) settlePie(pie, parts[index], whole, below, chart, plot, option.color ?? []);
 }

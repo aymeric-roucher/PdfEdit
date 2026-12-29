@@ -140,6 +140,21 @@ async function elsewhere(): Promise<Uint8Array> {
     return [path.replace("ppt/charts/", "ppt/slides/charts/"), strToU8(path === "ppt/slides/slide1.xml" ? xml.replace(/ sz="\d+"/g, "") : xml)];
   })));
 }
+/** Bars on one another that go up and down, a pie where one part has a color of its own, and axes with little room for their numbers. */
+async function counted(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  const bars = [{ name: "Up", labels: ["A"], values: [9] }, { name: "Down", labels: ["A"], values: [-4] }];
+  const looks = { barGapWidthPct: 0, chartColors: ["0000FF", "FF0000"], valAxisLabelFontSize: 18, catAxisHidden: true };
+  slide.addChart("bar", bars, { ...looks, x: 0, y: 0, w: 4, h: 3, barGrouping: "stacked", showValAxisTitle: true, valAxisTitle: "Visits" });
+  slide.addChart("bar", bars, { ...looks, x: 0, y: 3, w: 4, h: 2.5, barGrouping: "percentStacked", barDir: "bar" });
+  slide.addChart("pie", [{ name: "Repairs", labels: ["Paint", "Glass", "Wood"], values: [52, 45, 3] }], { x: 5, y: 1, w: 4, h: 4, showValue: true, showPercent: false, dataLabelFormatCode: '0"%"', dataLabelPosition: "bestFit", chartColors: ["00FF00", "0000FF", "FF0000"] });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  const path = Object.keys(parts).find((name) => /charts\/chart\d+\.xml$/.test(name) && strFromU8(parts[name]!).includes("pieChart"))!;
+  let at = 0;
+  parts[path] = strToU8(strFromU8(parts[path]!).replace(/<c:dPt>.*?<\/c:dPt>/gs, (own) => (at++ ? "" : own)));
+  return zipSync(parts);
+}
 /** Eight hundred small drawings on a slide. */
 async function crowded(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
@@ -353,12 +368,13 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
   { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow \W*Marked ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"], [[130, 280], "fff"], [[155, 280], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "headed.pptx", content: await headed(), pages: [/ North South East A long title that goes over two lines Sales Costs North 34% South 52% East 14% North 33%/], colors: [] },
+  { tool: "powerpoint-to-pdf", name: "counted.pptx", content: await counted(), pages: [/^Visits -6 -4 -2 0 2 4 6 8 10 -100% -50% 0% 50% 100% 52% 45% 3%$/], colors: [[[160, 80], "00f"], [[160, 150], "f00"], [[130, 290], "f00"], [[185, 290], "00f"], [[430, 260], "e73"], [[500, 130], "aaa"]] },
   { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
   { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"]] },
   { tool: "html-to-pdf", name: "strange.html", content: `<p>Before</p><img src="data:image/svg+xml;base64,${Buffer.from('\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>', "utf16le").toString("base64")}"><img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${Array.from({ length: 5000 }, (_, at) => `<clipPath id="c${at + 1}" clip-path="url(#c${at})"><path d="M0 0H9V9"/></clipPath>`).join("")}<rect width="9" height="9" clip-path="url(#c5000)"/></svg>`).toString("base64")}"><p>After</p>`, pages: [/^Before After$/], note: /2 drawings in it cannot be read, and are missing/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },
-  { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/North 75% South 25%/], colors: [[[610, 224], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
+  { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/^North South$/], colors: [[[610, 224], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
   { tool: "excel-to-pdf", name: "debt.xlsx", content: sheet("xlsx"), pages: [/-5/, /^Second/], colors: [["-5", "f00"], ["1,234", "000"]] },
   { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
   { tool: "word-to-pdf", name: "parts.docx", content: word('<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:spacing w:before="480"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>'), pages: [/^One$/, /^Two$/] },
