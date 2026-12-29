@@ -77,7 +77,16 @@ export interface Paint {
   pattern: mupdf.PDFObject | null;
 }
 
+/** A drawing that says how much is seen of what comes after it. */
+export interface Mask {
+  stream: Stream;
+  name: string; // of the setting that chooses it
+  form: mupdf.PDFObject;
+  matrix: Matrix; // when it is chosen
+}
+
 export interface Content {
+  masks: Mask[];
   paints: Paint[];
   streams: Stream[];
   glyphs: Glyph[];
@@ -369,7 +378,7 @@ export function nearby<T extends { x: number; y: number }>(places: Map<number, T
 }
 
 export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
-  const found: Content = { paints: [], streams: [], glyphs: [], pictures: [], strokes: [] };
+  const found: Content = { masks: [], paints: [], streams: [], glyphs: [], pictures: [], strokes: [] };
   const metrics = new Map<number, Metrics>();
   const places = trace(page);
 
@@ -453,6 +462,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
         case "gs": {
           const settings = resources.get("ExtGState", (args[0] as Name).value);
           if (!settings.isDictionary()) break;
+          if (settings.get("SMask", "G").isStream()) found.masks.push({ stream, name: (args[0] as Name).value, form: settings.get("SMask", "G"), matrix: state.matrix });
           if (settings.get("ca").isNumber()) state.opacity = settings.get("ca").asNumber();
           if (settings.get("LW").isNumber()) state.lineWidth = settings.get("LW").asNumber();
           const font = settings.get("Font");

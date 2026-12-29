@@ -1,6 +1,6 @@
 import { boundsOf, cornersOfBox, pagesOf, type Corners, type RedactObject, type Told } from "./edit-types";
 import { mupdf, openPdf, type Pdf } from "./pdf";
-import { copyDictionary, erase, groupsAround, Name, parse, readContent, transformRect, type Paint, type Rect, type Stream } from "./edit-content";
+import { copyDictionary, erase, groupsAround, multiply, Name, numbers, parse, readContent, transformRect, type Mask, type Matrix, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { bandsOf, boxOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
@@ -197,6 +197,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
     page.update();
     page.destroy();
   }
+  for (const { page: number, areas } of zones) for (const removed of cutMasks(document, number, areas)) cut.add(removed);
   for (const page of pages) for (const key of ["Thumb", "PieceInfo"]) page.delete(key);
   for (const { page: number } of zones) keepUsed(document, number, dead);
   dropUnlisted(document, new Set([...cut, ...dead].filter(Boolean)));
@@ -256,6 +257,45 @@ function removeAnnotations(document: Pdf, covered: mupdf.PDFObject[], notes: Set
 }
 
 /** Forget the drawings, patterns and marks that a page no longer uses: they could still be read. A pattern that was removed can still be named without being drawn: an empty one takes its place. */
+/** MuPDF leaves alone what the soft masks of a page draw under some areas. Each mask is laid on a page of its own, where the areas are removed, and comes back. Gives the numbers of what they drew. */
+function cutMasks(document: Pdf, number: number, areas: Rect[], outer: number[] = []): number[] {
+  const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform(), found: number[] = [];
+  const isUnder = ({ form, matrix }: Mask) => { const own = form.get("Matrix"); return !outer.includes(numberOf(form)) && areas.some((area) => overlap(area, transformRect(own.isArray() ? multiply(numbers(own) as Matrix, matrix) : matrix, numbers(form.get("BBox")) as Rect))); };
+  const masks = readContent(document, page).masks.filter(isUnder);
+  page.destroy();
+  for (const { stream, name, form, matrix } of masks) {
+    const own = document.newDictionary(), place = multiply(matrix, mupdf.Matrix.invert(transform)), last = document.countPages();
+    for (const [key, value] of [["Type", document.newName("Page")], ["Contents", document.addStream(`${place.join(" ")} cm /Mask Do`, {})], ["Resources", { XObject: { Mask: stream.resources.get("ExtGState", name, "SMask", "G") } }]] as const) own.put(key, value);
+    for (const key of ["MediaBox", "CropBox", "Rotate", "UserUnit"]) if (!object.getInheritable(key).isNull()) own.put(key, object.getInheritable(key));
+    document.insertPage(-1, document.addObject(own));
+    const laid = document.loadPage(last), drawn = readContent(document, laid);
+    found.push(numberOf(form), ...drawn.pictures.flatMap(drawnBy), ...drawn.streams.flatMap((one) => (one.form ? [numberOf(one.form)] : [])));
+    for (const area of areas) laid.createAnnotation("Redact").setRect(area);
+    laid.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_REMOVE);
+    laid.update();
+    found.push(...cutMasks(document, last, areas, [...outer, numberOf(form)]));
+    const left = readContent(document, laid).streams.find((one) => one.form && one.parent!.stream.form === null), holder = stream.form ?? object;
+    laid.destroy();
+    document.deletePage(last);
+    const [resources, states, state, mask] = [stream.resources, stream.resources.get("ExtGState"), stream.resources.get("ExtGState", name), stream.resources.get("ExtGState", name, "SMask")].map((one) => copyDictionary(document, one)) as [mupdf.PDFObject, mupdf.PDFObject, mupdf.PDFObject, mupdf.PDFObject];
+    mask.put("G", left?.form ?? document.addStream(" ", emptied(document, form)));
+    state.put("SMask", mask);
+    states.put(name, state);
+    resources.put("ExtGState", states);
+    holder.put("Resources", resources);
+    stream.resources = resources; // the next one of the same stream adds to it
+  }
+  return found;
+}
+
+/** The settings of a drawing that draws nothing. */
+function emptied(document: Pdf, form: mupdf.PDFObject): mupdf.PDFObject {
+  const empty = copyDictionary(document, form);
+  for (const key of ["Length", "Filter", "DecodeParms"]) empty.delete(key);
+  empty.put("Resources", document.newDictionary());
+  return empty;
+}
+
 function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
   const page = document.loadPage(number), { streams, paints } = readContent(document, page), kinds: Record<string, string> = { Do: "XObject", scn: "Pattern", SCN: "Pattern", BDC: "Properties", DP: "Properties" };
   const holderOf = (stream: Stream): Stream => (stream.form && !stream.form.get("Resources").isDictionary() ? holderOf(stream.parent!.stream) : stream);
@@ -269,10 +309,7 @@ function keepUsed(document: Pdf, number: number, dead: Set<number>): void {
       resources.get(kind).forEach((value, name) => {
         if (!used.has(`${kind} ${name}`)) return;
         if (!dead.has(numberOf(value)) || drawn.has(numberOf(value))) { kept.put(name, value); return; }
-        const empty = copyDictionary(document, value);
-        for (const key of ["Length", "Filter", "DecodeParms"]) empty.delete(key);
-        empty.put("Resources", document.newDictionary());
-        kept.put(name, document.addStream(" ", empty));
+        kept.put(name, document.addStream(" ", emptied(document, value)));
       });
       resources.put(kind, kept);
     }

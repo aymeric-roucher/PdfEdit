@@ -685,6 +685,36 @@ test.each([
   expect(notes.join(" ")).not.toContain("Removed for good");
 });
 
+const MASK = "/Group<</S/Transparency/CS/DeviceGray>>", OWN = "/Resources<</XObject<</X1 6 0 R>>>>", MASKED = "q /G1 gs 0 0 600 800 re f Q ", G1 = "/ExtGState<</G1<</SMask<</S/Luminosity/G 14 0 R>>>>>>";
+/** Two pages: the first one draws through a mask. */
+const masked = (parts: Record<number, Part>, first = MASKED) => listing({ 13: `<</Font<</F1 5 0 R>>/XObject<</X2 7 0 R/X1 6 0 R>>${G1}>>`, 14: FORM(`${MASK}${OWN}`, PLACED), ...parts }, first);
+test.each<[string, Uint8Array]>([
+  ["in the mask", masked({})],
+  ["in a drawing of the mask", masked({ 14: FORM(`${MASK}/Resources<</XObject<</X1 16 0 R>>>>`, "/X1 Do"), 16: FORM(OWN, PLACED) })],
+  ["in the mask of a mask", masked({ 14: FORM(`${MASK}/Resources<<${G1.replaceAll("14", "16")}>>`, MASKED), 16: FORM(`${MASK}${OWN}`, PLACED) })],
+  ["in the mask that a drawing chooses", masked({ 7: FORM(`/Resources<<${G1}>>`, MASKED) }, "/X2 Do ")],
+  ["in a mask that is chosen at two places", masked({}, `${MASKED}q 1 0 0 1 0 -300 cm /G1 gs 0 0 600 800 re f Q `)],
+  ["seen through a mask", masked({ 14: FORM(MASK, "1 g 0 0 600 800 re f") }, PLACED.replace("q ", "q /G1 gs "))],
+  ["in a mask, with the words of it", masked({ 14: FORM(`${MASK}/Resources<</Font<</F1 5 0 R>>/XObject<</X1 6 0 R>>>>`, `${PLACED}BT /F1 12 Tf 60 650 Td (SECRETPIXELS) Tj ET`) })],
+])("a covered picture goes away %s", async (_, bytes) => {
+  const { bytes: saved, notes, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" } });
+  expect(everything(saved)).not.toContain(PIXELS);
+  expect(everything(saved)).toContain("PIXELS");
+  expect([warnings, notes[0]]).toEqual([[], expect.stringContaining("Removed for good")]);
+});
+
+test("a mask cut on a page stays whole on the next one, and around the box", async () => {
+  const bytes = masked({ 7: FORM(`/Resources<<${G1}>>`, MASKED), 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>`, 12: ["", "/X2 Do"] }, "/X2 Do ");
+  const { bytes: saved } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" } });
+  const look = (file: Uint8Array, page: number) => { const pixmap = openPdf(file).loadPage(page).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray), all = pixmap.getPixels(); return (x: number, y: number) => all[y * pixmap.getStride() + x]!; };
+  const [before, after, next, same] = [look(bytes, 0), look(saved, 0), look(bytes, 1), look(saved, 1)], points = Array.from({ length: 20 }, (_, index) => [52 + 6 * index, 105 + 4 * index] as const);
+  expect(points.map(([x, y]) => same(x, y))).toEqual(points.map(([x, y]) => next(x, y)));
+  const outside = points.filter(([x]) => x > 125);
+  expect(outside.length).toBeGreaterThan(3);
+  expect(outside.map(([x, y]) => after(x, y))).toEqual(outside.map(([x, y]) => before(x, y)));
+  expect(new Set(points.map(([x, y]) => next(x, y))).size).toBeGreaterThan(3);
+});
+
 test.each(LISTINGS)("nothing of a covered picture stays in the file when %s", async (_, bytes) => {
   expect(everything(bytes)).toContain(PIXELS);
   const { bytes: saved, notes, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" } });
