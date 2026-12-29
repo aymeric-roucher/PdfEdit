@@ -1,4 +1,4 @@
-import { decodeText } from "../../engine/decode";
+import { decodeText, encodingOf, guessNote, readText } from "../../engine/decode";
 import { PAPERS, type Paper } from "../../engine/html";
 import { UserError, type InputFile, type Options } from "../../types";
 import { extension } from "../../ui/files";
@@ -27,7 +27,9 @@ export function paperOf(options: Options, margin = 50): Paper {
   return options.orientation === "landscape" ? { ...sheet, width: height, height: width } : { ...sheet, width, height };
 }
 
-export const decodeHtml = (bytes: Uint8Array): string => decodeText(bytes, /<(?:meta|\?xml)[^>]+(?:charset|encoding)\s*=\s*["']?([\w-]+)/i.exec(new TextDecoder("latin1").decode(bytes.subarray(0, 2048)))?.[1]);
+const charsetOf = (bytes: Uint8Array): string | undefined => /<(?:meta|\?xml)[^>]+(?:charset|encoding)\s*=\s*["']?([\w-]+)/i.exec(new TextDecoder("latin1").decode(bytes.subarray(0, 2048)))?.[1];
+export const decodeHtml = (bytes: Uint8Array): string => decodeText(bytes, charsetOf(bytes));
+const guessNotes = (bytes: Uint8Array): string[] => { const guessed = charsetOf(bytes) ? undefined : encodingOf(bytes).guessed; return guessed ? [guessNote(guessed)] : []; };
 
 const dataUrl = async (bytes: Uint8Array, type: string): Promise<string> => new Promise((resolve, reject) => {
   const reader = new FileReader();
@@ -163,7 +165,7 @@ export async function html(file: InputFile, options: Options): Promise<Web> {
   }
   const document = await embed(decodeHtml(source), localAddress(path), reader(files));
   asPrinted(document);
-  return { pages: [{ html: written(document) }], paper: ownPaper(document, options), notes: missingNotes(document, files.size ? "" : undefined) };
+  return { pages: [{ html: written(document) }], paper: ownPaper(document, options), notes: [...guessNotes(source), ...missingNotes(document, files.size ? "" : undefined)] };
 }
 
 /** Footnotes, that Markdown writes as [^name] in the text and "[^name]: words" further down. */
@@ -175,7 +177,8 @@ function footnotes(text: string): { text: string; notes: Map<string, string> } {
 
 export async function markdown(file: InputFile, options: Options): Promise<Web> {
   const { Marked } = await import("marked");
-  const source = decodeText(file.bytes).replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, ""); // the settings that some programs put first
+  const read = readText(file.bytes, options.encoding);
+  const source = read.text.replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, ""); // the settings that some programs put first
   const { text, notes } = footnotes(source);
   const called: string[] = [];
   const marked = new Marked({ extensions: [{
@@ -188,24 +191,26 @@ export async function markdown(file: InputFile, options: Options): Promise<Web> 
   for (let at = 0; at < called.length; at++) list += `<li id="note-${at + 1}">${await marked.parseInline(notes.get(called[at]!)!)}</li>`; // a note can call another one
   if (list) html += `<hr><ol style="font-size:9pt">${list}</ol>`;
   const document = await embed(page(html), LOCAL, () => undefined);
-  return { pages: [{ html: written(document) }], paper: paperOf(options, 57), notes: missingNotes(document) };
+  return { pages: [{ html: written(document) }], paper: paperOf(options, 57), notes: [...read.notes, ...missingNotes(document)] };
 }
 
 export async function text(file: InputFile, options: Options): Promise<Web> {
-  const sheets = decodeText(file.bytes).replace(/\r\n?/g, "\n").replace(/\f\s*$/, "").split("\f");
+  const read = readText(file.bytes, options.encoding);
+  const sheets = read.text.replace(/\r\n?/g, "\n").replace(/\f\s*$/, "").split("\f");
   const style = "body { font: 10pt/1.4 monospace; } pre { margin: 0; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8; } pre + pre { break-before: page; }";
-  return { pages: [{ html: page(sheets.map((sheet) => `<pre>\n${escape(sheet)}</pre>`).join(""), style) }], paper: paperOf(options) };
+  return { pages: [{ html: page(sheets.map((sheet) => `<pre>\n${escape(sheet)}</pre>`).join(""), style) }], paper: paperOf(options), notes: read.notes };
 }
 
 export async function csv(file: InputFile, options: Options): Promise<Web> {
   const { isNumber, readCsv } = await import("../csv");
-  const all = readCsv(decodeText(file.bytes));
+  const { text, notes } = readText(file.bytes, options.encoding);
+  const all = readCsv(text);
   const wide = all.reduce((most, row) => Math.max(most, row.findLastIndex(Boolean) + 1), 0);
   if (wide > 1000) throw new UserError(`${file.name} has ${wide.toLocaleString("en")} columns, and a page cannot show more than 1,000. Keep the columns that matter, then convert it again.`);
   const [head = [], ...rows] = all.map((row) => row.slice(0, wide));
   const cells = (row: string[], tag: string) => `<tr>${row.map((cell) => `<${tag}${isNumber(cell) ? ' class="number"' : ""}>${escape(cell)}</${tag}>`).join("")}</tr>`;
   const style = `${STYLE} body { font-size: 9pt; line-height: 1.35; overflow-wrap: break-word; } table { min-width: 100%; } td, th { max-width: 260pt; } .number { text-align: right; white-space: nowrap; }`;
-  return { pages: [{ html: page(`<table><thead>${cells(head, "th")}</thead><tbody>${rows.map((row) => cells(row, "td")).join("")}</tbody></table>`, style) }], paper: { ...paperOf(options, 36), turn: true } };
+  return { pages: [{ html: page(`<table><thead>${cells(head, "th")}</thead><tbody>${rows.map((row) => cells(row, "td")).join("")}</tbody></table>`, style) }], paper: { ...paperOf(options, 36), turn: true }, notes };
 }
 
 export async function xml(file: InputFile, options: Options): Promise<Web> {

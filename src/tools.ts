@@ -19,6 +19,10 @@ const paper: Field = {
 };
 const together: Field = { id: "together", label: "One PDF with all the files", kind: "toggle", default: null, many: true };
 const separator: Field = { id: "separator", label: "Between the cells", kind: "choice", default: "comma", choices: [["comma", "Comma"], ["semicolon", "Semicolon, for Excel in French, German, Spanish..."]] };
+const encoding: Field = {
+  id: "encoding", label: "Encoding of the letters", kind: "choice", default: "auto", more: true,
+  choices: [["auto", "Automatic"], ["utf-8", "UTF-8"], ["windows-1252", "Western"], ["windows-1250", "Central European"], ["windows-1251", "Cyrillic (Windows)"], ["koi8-u", "Cyrillic (KOI8)"], ["ibm866", "Cyrillic (DOS)"], ["windows-1253", "Greek"], ["windows-1254", "Turkish"], ["windows-1257", "Baltic"], ["windows-1255", "Hebrew"], ["windows-1256", "Arabic"], ["windows-874", "Thai"], ["windows-1258", "Vietnamese"], ["gb18030", "Chinese, simplified (GBK)"], ["big5", "Chinese, traditional (Big5)"], ["shift_jis", "Japanese (Shift JIS)"], ["euc-jp", "Japanese (EUC)"], ["euc-kr", "Korean (EUC-KR)"]],
+};
 const orientation: Field = { id: "orientation", label: "Orientation", kind: "choice", default: "auto", choices: [["auto", "Automatic"], ["portrait", "Portrait"], ["landscape", "Landscape"]] };
 export const LANGUAGE: Extract<Field, { kind: "choice" }> = {
   id: "language", label: "Language of the document", kind: "choice", default: "eng",
@@ -33,7 +37,7 @@ const toPdf = (id: string, name: string, accept: string[], popular = false): Too
   id, name: `${name} to PDF`, group: "Convert to PDF", accept, popular, action: "Convert to PDF",
   blurb: `Turn ${name} files into PDF.`, fields: [together],
 });
-const onPaper = (tool: Tool): Tool => ({ ...tool, fields: [paper, together] });
+const onPaper = (tool: Tool, ...more: Field[]): Tool => ({ ...tool, fields: [paper, together, ...more] });
 
 const fromPdf = (id: string, name: string, blurb: string, fields: Field[] = [], popular = false): Tool => ({
   id, name: `PDF to ${name}`, group: "Convert from PDF", accept: PDF, blurb, fields, popular, action: `Convert to ${name}`,
@@ -156,7 +160,7 @@ export const TOOLS: Tool[] = [
   toPdf("tiff-to-pdf", "TIFF", [".tif", ".tiff"]), toPdf("svg-to-pdf", "SVG", [".svg"]), toPdf("gif-to-pdf", "GIF", [".gif"]), toPdf("bmp-to-pdf", "BMP", [".bmp"]), toPdf("psd-to-pdf", "Photoshop", [".psd"]),
   { ...toPdf("html-to-pdf", "HTML", [".html", ".htm", ".xhtml", ".mhtml", ".zip"]), blurb: "Turn HTML files into PDF, with text you can select.", fields: [{ ...paper, default: "auto", choices: [["auto", "As the page says"], ...paper.choices!] }, { ...orientation, choices: [["auto", "As the page says"], ["portrait", "Portrait"], ["landscape", "Landscape"]] }, { ...margin, label: "Margin", default: mm(18) }] },
   { id: "webpage-to-pdf", name: "Web page to PDF", group: "Convert to PDF", accept: [], max: 0, action: "Convert to PDF", blurb: "Paste an address and get the page as a PDF.", fields: [{ id: "url", label: "Address", kind: "text", default: "", placeholder: "https://example.com" }, paper] },
-  onPaper(toPdf("text-to-pdf", "Text", [".txt", ".log", ".text", ".json"])), onPaper(toPdf("markdown-to-pdf", "Markdown", [".md", ".markdown"])), toPdf("rtf-to-pdf", "RTF", [".rtf"]), onPaper(toPdf("csv-to-pdf", "CSV", [".csv", ".tsv"])),
+  onPaper(toPdf("text-to-pdf", "Text", [".txt", ".log", ".text", ".json"]), encoding), onPaper(toPdf("markdown-to-pdf", "Markdown", [".md", ".markdown"]), encoding), toPdf("rtf-to-pdf", "RTF", [".rtf"]), onPaper(toPdf("csv-to-pdf", "CSV", [".csv", ".tsv"]), encoding),
   { ...toPdf("epub-to-pdf", "EPUB", [".epub", ".mobi", ".azw3", ".azw", ".fb2", ".prc"]), blurb: "Turn EPUB, MOBI and FB2 books into PDF.", fields: [{ id: "paper", label: "Page size", kind: "choice", default: "a5", choices: [["a5", "A5"], ["a4", "A4"], ["letter", "US Letter"]] }, { id: "size", label: "Text size", kind: "number", default: 11, min: 6, max: 30 }] },
   toPdf("comic-to-pdf", "Comic book", [".cbz", ".cbr", ".cb7", ".cbt"]),
   toPdf("odt-to-pdf", "ODT", [".odt", ".ott", ".fodt"]), toPdf("ods-to-pdf", "ODS", [".ods", ".ots", ".fods"]), toPdf("odp-to-pdf", "ODP", [".odp", ".otp", ".fodp"]), toPdf("odg-to-pdf", "ODG", [".odg", ".fodg"]),
@@ -215,7 +219,7 @@ export const TOOLS: Tool[] = [
   { id: "qr-code", name: "QR code", group: "Create", accept: [], max: 0, action: "Create QR code", blurb: "Make a QR code that never expires.", fields: [{ id: "text", label: "Address or text", kind: "text", default: "", placeholder: "https://example.com" }, { id: "format", label: "Format", kind: "choice", default: "png", choices: [["png", "PNG"], ["svg", "SVG"], ["pdf", "PDF"]] }, color("#000000")] },
   { id: "compress-images", name: "Compress images", group: "Create", accept: IMAGES, action: "Compress", blurb: "Make pictures lighter, many at once.", fields: [{ id: "quality", label: "Quality", kind: "slider", default: 75, min: 20, max: 95, step: 5, unit: "%" }, { id: "widest", label: "Largest side", kind: "number", default: 0, min: 0, unit: "px", help: "0 keeps the size" }] },
   imageTo("png-to-jpg", "PNG to JPG", [".png"]), imageTo("jpg-to-png", "JPG to PNG", [".jpg", ".jpeg", ".jfif"]), imageTo("heic-to-jpg", "HEIC to JPG", [".heic", ".heif"]), imageTo("heic-to-png", "HEIC to PNG", [".heic", ".heif"]), imageTo("webp-to-jpg", "WebP to JPG", [".webp"]), imageTo("webp-to-png", "WebP to PNG", [".webp"]), imageTo("png-to-webp", "PNG to WebP", [".png", ".jpg", ".jpeg"]), imageTo("svg-to-jpg", "SVG to JPG", [".svg"]), imageTo("svg-to-png", "SVG to PNG", [".svg"]),
-  { id: "csv-to-excel", name: "CSV to Excel", group: "Create", accept: [".csv", ".tsv"], action: "Convert", blurb: "Turn CSV files into a spreadsheet." },
+  { id: "csv-to-excel", name: "CSV to Excel", group: "Create", accept: [".csv", ".tsv"], action: "Convert", blurb: "Turn CSV files into a spreadsheet.", fields: [encoding] },
   { id: "xls-to-xlsx", name: "XLS to XLSX", group: "Create", accept: [".xls"], action: "Convert", blurb: "Bring the values and formulas of old Excel files into the new format." },
 
   // Smart

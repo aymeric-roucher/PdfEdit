@@ -188,7 +188,7 @@ export const CREATE: Record<string, Guide> = {
     facts: ["Commas, semicolons and tabs are recognized by themselves.", "Codes such as 00123 stay text, so their zeros are not lost.", "The first row is bold and stays in view when you scroll."],
     questions: [
       ["Why does Excel put my CSV in one column?", "It expects another separator than the one of the file. In an .xlsx, the columns are already there."],
-      ["Why are accents broken in Excel?", "Excel guesses the encoding wrongly. It is read from the content here, then saved in a clear way."],
+      ["Why are accents broken in Excel?", "Excel guesses the encoding wrongly. It is read from the content here, even in old Asian or Cyrillic files, then saved in a clear way. You can also choose it under More options."],
     ],
     related: ["csv-to-pdf", "pdf-to-excel", "xls-to-xlsx", "form-to-csv"],
   },

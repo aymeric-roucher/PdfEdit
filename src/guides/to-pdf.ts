@@ -205,7 +205,7 @@ export const TO_PDF: Record<string, Guide> = {
     facts: ["Spaces and columns stay lined up, since all letters have the same width.", "A form feed in the file starts a new page, as on a printer."],
     questions: [
       ["Can I choose the font?", "Not here. Paste the text in Create PDF to give it titles, bold words and lists."],
-      ["Are strange letters a problem?", "The encoding of the file is found from its content, so accents come out right in most old files too."],
+      ["Are strange letters a problem?", "The encoding of the file is found from its content, so accents, Chinese, Japanese, Korean or Cyrillic come out right in most old files too. When it had to be guessed you are told, and you can choose another one under More options."],
     ],
     related: ["create-pdf", "markdown-to-pdf", "pdf-to-text", "rtf-to-pdf"],
   },

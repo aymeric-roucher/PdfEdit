@@ -1,16 +1,19 @@
 import type { Op } from "../types";
 import { rename } from "../engine/pdf";
-import { decodeText } from "../engine/decode";
+import { readText } from "../engine/decode";
 import { isNumber, readCsv } from "./csv";
 
 /** One workbook for each CSV, where numbers are numbers. */
-export const csvToExcel: Op = async (files, _options, { progress }) => {
+export const csvToExcel: Op = async (files, options, { progress }) => {
   const { default: Excel } = await import("exceljs");
   const made = [];
+  const notes: string[] = [];
   for (const [index, file] of files.entries()) {
     const book = new Excel.Workbook();
     const sheet = book.addWorksheet(file.name.replace(/\.[^.]+$/, "").replace(/[[\]*?:\\/]/g, " ").slice(0, 31) || "Sheet");
-    const rows = readCsv(decodeText(file.bytes));
+    const { text, notes: own } = readText(file.bytes, options.encoding);
+    notes.push(...own.map((note) => (files.length > 1 ? `${file.name}: ${note}` : note)));
+    const rows = readCsv(text);
     // In a column with 1.234,56 the comma marks the decimals.
     const comma = rows.flat().some((cell) => isNumber(cell) && /,\d{1,2}\D*$/.test(cell)) && !rows.flat().some((cell) => isNumber(cell) && /\.\d{1,2}\D*$/.test(cell));
     for (const row of rows) sheet.addRow(row.map((cell) => valueOf(cell, comma)));
@@ -20,7 +23,7 @@ export const csvToExcel: Op = async (files, _options, { progress }) => {
     made.push({ name: rename(file.name, "", "xlsx"), bytes: new Uint8Array(await book.xlsx.writeBuffer() as ArrayBuffer), type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     progress((index + 1) / files.length);
   }
-  return { files: made };
+  return { files: made, notes };
 };
 
 /** Phone numbers and codes that start with a zero, or are too long to be exact, stay as text. */
