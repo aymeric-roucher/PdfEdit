@@ -62,6 +62,7 @@ interface Pieces { hidden: Piece[]; other: Piece[]; isSure: boolean } // whether
 export interface Touched {
   zone: RedactObject;
   page: number;
+  kind: "picture" | "mask" | "outline"; // a mask on one plain color carries what one sees, and any other mask only gives an outline
   size: string;
   print: string; // of its bytes
   length: number;
@@ -119,6 +120,7 @@ function withInline<T>(document: Pdf, bytes: Uint8Array, { args, start, end }: O
   return result;
 }
 
+const AS_MASK = "as the mask of a picture on";
 interface Place { role: string; page: number }
 interface Inline { bytes: Uint8Array; op: Op; resources: Obj; places: Place[]; holder: number }
 /** Where the pictures of a file are drawn. */
@@ -139,7 +141,7 @@ function follow(survey: Survey, seen: Set<string>, streams: Obj[], resources: Ob
     if (!isNew(object, role)) return;
     if (isKind(object, "Image")) {
       survey.objects.set(numberOf(object), [...(survey.objects.get(numberOf(object)) ?? []), { ...place, role }]);
-      for (const key of ["SMask", "Mask"]) draw(object.get(key), "as the mask of a picture on");
+      for (const key of ["SMask", "Mask"]) draw(object.get(key), AS_MASK);
       for (const version of entriesOf(object.get("Alternates"))) draw(version.get("Image"), "as another version of a picture on");
     } else if (object.isStream()) follow(survey, seen, [object], object.get("Resources").isDictionary() ? object.get("Resources") : resources, { ...place, role });
   };
@@ -173,8 +175,8 @@ export function touchedOn(document: Pdf, index: number, number: number, zones: R
   const page = document.loadPage(index), { pictures, paints } = readContent(document, page), transform = page.getTransform(), object = page.getObject();
   page.destroy();
   const areas = zones.flatMap((zone) => zone.areas.map((area) => ({ zone, rect: toRect(area) }))), isOver = ([a, b, c, d]: Rect, [e, f, g, h]: Rect) => a < g && e < c && b < h && f < d;
-  const touchedBy = (image: Obj, zones: RedactObject[], hiddenBy: (zone: RedactObject, tones: Tones) => Hides): Touched[] => {
-    const inBits = isInBits(image), own = { page: number, size: sizeOf(image), print: rawPrint(image), length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), inBits };
+  const touchedBy = (image: Obj, kind: Touched["kind"], zones: RedactObject[], hiddenBy: (zone: RedactObject, tones: Tones) => Hides): Touched[] => {
+    const inBits = isInBits(image), own = { page: number, kind, size: sizeOf(image), print: rawPrint(image), length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), inBits };
     const read = withTones(document, image, (tones) => zones.map((zone) => {
       const pieces = piecesOf(tones, hiddenBy(zone, tones));
       if (pieces.isSure) return { pieces, whole: "" };
@@ -185,11 +187,19 @@ export function touchedOn(document: Pdf, index: number, number: number, zones: R
     }));
     return zones.map((zone, index) => ({ zone, ...own, ...(read ? read[index]! : { pieces: null, whole: "" }) }));
   };
-  const versionsOf = (image: Obj): Obj[] => [image, image.get("SMask"), image.get("Mask"), ...entriesOf(image.get("Alternates")).map((version) => version.get("Image"))].filter((one) => isKind(one, "Image"));
+  const versionsOf = (image: Obj): [Obj, Touched["kind"]][] => {
+    const masks = [image.get("SMask"), image.get("Mask")].filter((one) => isKind(one, "Image")), others = entriesOf(image.get("Alternates")).map((version) => version.get("Image")).filter((one) => isKind(one, "Image"));
+    const isVaried = masks.length > 0 && withTones(document, image, ({ width, height, at }) => {
+      let least = 255, most = 0;
+      for (let point = 0; most - least <= PLAIN && point < width * height; point++) { const tone = at(point); least = Math.min(least, tone); most = Math.max(most, tone); }
+      return most - least > PLAIN;
+    }) === true;
+    return [[image, "picture"], ...masks.map((mask): [Obj, Touched["kind"]] => [mask, isVaried ? "outline" : "mask"]), ...others.map((other): [Obj, Touched["kind"]] => [other, "picture"])];
+  };
   const found = pictures.flatMap(({ stream, op, matrix: [a, b, c, d, e, f], box }: Picture) => {
     const own = [...new Set(areas.filter(({ rect }) => isOver(rect, box)).map(({ zone }) => zone))];
     if (!own.length) return [];
-    const read = (image: Obj) => versionsOf(image).flatMap((version) => touchedBy(version, own, (zone, { width, height }) => {
+    const read = (image: Obj) => versionsOf(image).flatMap(([version, kind]) => touchedBy(version, kind, own, (zone, { width, height }) => {
       // The points at the edge of a zone can be in a dot of the picture that stays.
       const across = 1 + Math.abs(a) / width + Math.abs(c) / height, down = 1 + Math.abs(b) / width + Math.abs(d) / height;
       const [ia, ib, ic, id, ie, jf] = mupdf.Matrix.invert([a, b, c, d, e, f]);
@@ -219,7 +229,7 @@ export function touchedOn(document: Pdf, index: number, number: number, zones: R
     const own = [...new Set(areas.filter(({ rect }) => isOver(rect, box)).map(({ zone }) => zone))], survey: Survey = { objects: new Map(), inline: [] };
     if (!own.length) return [];
     follow(survey, new Set(), [drawing], drawing.get("Resources"), { role: "", page: number });
-    const read = (image: Obj) => touchedBy(image, own, () => ({ near: [[-Infinity, -Infinity, Infinity, Infinity]], isIn: () => true }));
+    const read = (image: Obj) => touchedBy(image, "picture", own, () => ({ near: [[-Infinity, -Infinity, Infinity, Infinity]], isIn: () => true }));
     return [...[...survey.objects.keys()].flatMap((one) => read(document.newIndirect(one))), ...survey.inline.flatMap((one) => withInline(document, one.bytes, one.op, one.resources, read))];
   })];
 }
@@ -284,7 +294,11 @@ export function leftIn(document: Pdf, touched: Touched[], known: Known): Left[] 
   return [
     ...[...imagesOf(document)].flatMap((image) => compare(image).map((one): Left => ({ touched: one, number: numberOf(image), places: survey.objects.get(numberOf(image)) ?? [] }))),
     ...survey.inline.flatMap(({ bytes, op, resources, places, holder }) => withInline(document, bytes, op, resources, compare).map((one): Left => ({ touched: one, number: holder, places }))),
-  ];
+  ].flatMap((one) => {
+    // Different photos often share round corners or a shadow.
+    const places = one.touched.kind === "outline" ? one.places.filter(({ role }) => role !== AS_MASK) : one.places;
+    return places.length || !one.places.length ? [{ ...one, places }] : [];
+  });
 }
 
 /** Where the pictures under the black of a page still are, in words: the pages where one can see them, then the places where one may not. */

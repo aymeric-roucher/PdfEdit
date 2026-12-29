@@ -766,6 +766,16 @@ test.each<[where: string, bytes: Uint8Array]>([
   expect(notes.join(" ")).not.toContain("Removed for good");
 });
 
+const VARIED: Part = [IMAGE[0]!, "Aq7Lw!pZ2m#".repeat(11).slice(0, 120)], NEXT = { 11: SECOND("/XObject<</X1 16 0 R>>"), 12: ["", PLACED] as Part };
+test.each<[string, Uint8Array, string[]]>([
+  ["photos with the same mask", listing({ ...NEXT, 6: [`${IMAGE[0]}/SMask 14 0 R`, IMAGE[1]!], 14: VARIED, 16: GRAY("/SMask 14 0 R") }), []],
+  ["photos with the same mask, in two objects", listing({ ...NEXT, 6: [`${IMAGE[0]}/SMask 14 0 R`, IMAGE[1]!], 14: VARIED, 16: GRAY("/SMask 17 0 R"), 17: VARIED }), []],
+  ["plain colors with the same mask", listing({ ...NEXT, 6: GRAY("/SMask 14 0 R"), 14: VARIED, 16: [`${IMAGE[0]}/SMask 14 0 R`, "0".repeat(120)] }), ["as the mask of a picture on page 2"]],
+  ["a photo whose mask is a picture of the next page", listing({ ...NEXT, 6: [`${IMAGE[0]}/SMask 16 0 R`, IMAGE[1]!], 16: VARIED }), ["The same picture as under the black on page 1 is also on page 2"]],
+])("a mask that is also on the next page, with %s", async (_, bytes, told) => {
+  expect((await savedUnder(bytes)).warnings).toEqual(told.map((words) => expect.stringContaining(words)));
+});
+
 const BITS = Array.from({ length: 20 }, (_, index) => (index * 73 + 41) % 256), bits = (keys: string, flip: number): Part => [`/Type/XObject/Subtype/Image/Width 16/Height 10/BitsPerComponent 1${keys}`, String.fromCharCode(...BITS.map((byte) => byte ^ flip))], JPEG = (() => { const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, 48, 40], false); pixmap.getPixels().forEach((_, index, all) => { all[index] = 40 + ((index * 31) % 97); }); return pixmap.asJPEG(70, false).slice(); })();
 const SIZED = "/Type/XObject/Subtype/Image/Width 48/Height 40/ColorSpace/DeviceGray/BitsPerComponent 8", unpacked = (by: number): Part => { const all = new mupdf.Image(JPEG).toPixmap().getPixels(); return [SIZED, String.fromCharCode(...all.map((tone, index) => Math.min(255, tone + (index % 2 ? by : -by))))]; };
 test.each<[string, Part, Part, number]>([
