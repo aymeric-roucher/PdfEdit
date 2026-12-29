@@ -6,7 +6,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { expect, test, vi } from "vitest";
 import * as XLSX from "xlsx";
-import { paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout, type Paragraph, type Table } from "../src/engine/layout";
+import { type Columns, paragraphsOf, plain, readDocument, tablesOf, type DocumentLayout, type Paragraph, type Table } from "../src/engine/layout";
 import { decodeText, readText } from "../src/engine/decode";
 import { readDrawings } from "../src/engine/drawings";
 import { mupdf, openPdf } from "../src/engine/pdf";
@@ -784,6 +784,19 @@ test.each<[what: string, drawn: string[], tables: [frame: boolean, cells: number
   expect(paragraphsOf(page!.blocks).map(plain)).toEqual(Array.from(drawn.join().matchAll(/\(([^()]*)\) Tj/g), ([, text]) => text));
 });
 
+test.each<[what: string, drawn: string, panels: object[], rules: number[][]]>([
+  ["between two contours is a frame, by the rule of odd and even", "60 600 300 60 re 61 601 298 58 re f*", [{ box: [60, 182, 360, 242], border: { width: 1 } }], []],
+  ["between two contours that turn against each other is a frame", "60 600 m 360 600 l 360 660 l 60 660 l h 61 601 m 61 659 l 359 659 l 359 601 l h f", [{ box: [60, 182, 360, 242], border: { width: 1 } }], []],
+  ["between two contours that turn together is a ground", "60 600 300 60 re 61 601 298 58 re f", [{ box: [60, 182, 360, 242], fill: "#333333" }, { box: [61, 183, 359, 241], fill: "#333333" }], []],
+  ["with sides that differ is as many lines", "60 600 300 60 re 64 601 296 59 re f*", [{ box: [60, 182, 64, 241], fill: "#333333" }], [[241.5, 60, 360]]],
+  ["of each side, cut at its corners, is a line", "60 600 m 360 600 l 359 601 l 61 601 l f 60 600 m 60 660 l 61 659 l 61 601 l f", [], [[241.5, 60, 360], [60.5, 182, 242]]],
+])("a shape %s", (_, drawn, panels, rules) => {
+  const found = readDrawings(openPdf(drawnPages([`0.2 g ${drawn}`])).loadPage(0), [0, 0, 595, 842]);
+  expect(found.arts).toEqual([]);
+  expect(found.panels.map(({ box, ...panel }) => ({ box: box.map(Math.round), ...panel }))).toEqual(panels.map((panel) => expect.objectContaining("border" in panel ? { ...panel, border: expect.objectContaining(panel.border) } : panel)));
+  expect(found.rules.map(({ at, from, to }) => [at, from, to].map((value) => Math.round(10 * value) / 10))).toEqual(rules);
+});
+
 const NUMBERS = [["Hall", 1], ["Garden", 2], ["Tower", 3], ["Library", 4]] as const;
 test.each<[what: string, pages: string[][], grounds: [fill: string, text: string][]]>([
   ["a box whose lines are painted apart from its ground keeps it", [["1 0.9 0.6 rg 60 600 300 60 re f", "0.4 w", "59.8 599 m 59.8 661 l S 360.2 599 m 360.2 661 l S 59 660.2 m 361 660.2 l S 59 599.8 m 361 599.8 l S", write(75, 626, "Close the lid before you start.")]], [["#ffe599", "Close the lid before you start."]]],
@@ -811,6 +824,20 @@ test("in Word, drawings are one over the other as on the page, and the marks of 
   const orders = Array.from(strFromU8(parts["word/document.xml"]!).matchAll(/relativeHeight="(\d+)"/g), ([, order]) => Number(order));
   expect(orders).toEqual([1, 2, 3, 4]);
   expect(strFromU8(parts["word/numbering.xml"]!)).toMatch(/w:val="•"(?:(?!<\/w:lvl>)[^])*<w:color w:val="ffffff"\/>/);
+});
+
+const LINES = ["The council reviewed the plan for the road", "and asked for a second study of the traffic", "since residents near the mill say that the", "first deliveries of a day start before six"];
+const COLUMN = (x: number, top: number, count: number): string[] => Array.from({ length: count }, (_, row) => write(x, top - 12 * row, LINES[row % 4]!));
+test.each<[what: string, drawn: string[], left: string[], right: string[]]>([
+  ["the end of a text beside a title", [`0 g BT /F 16 Tf 120 740 Td (Night buses in three small towns) Tj ET`, write(60, 708, "1 Introduction"), ...COLUMN(60, 692, 12), ...["Town", "Alder", "Brook", "Colm"].flatMap((name, row) => [name, row ? `1,20${row}` : "Riders", row ? `3.${row}4` : "Cost"].map((text, column) => write([70, 150, 220][column]!, 530 - 16 * row, text))),
+    write(310, 708, "from the first page of this report."), ...COLUMN(310, 680, 20)], ["1 Introduction", "Alder 1,201 3.14"], ["from the first page of this report.", "The council reviewed"]],
+  ["prices beside a paragraph", [`0 g BT /F 14 Tf 60 740 Td (Repair of what you have at home, by the people of the old town) Tj ET`, write(60, 708, "Do not throw it away"), ...COLUMN(60, 684, 8), ...["Entrance", "Coffee", "Small parts"].flatMap((name, row) => [write(310, 709 - 15 * row, name), write(490, 709 - 15 * row, `${row}.50`)]), write(310, 640, "Lend a hand"), ...COLUMN(310, 615, 4)], ["Do not throw it away", "since residents near the mill say that the"], ["Coffee 1.50", "Lend a hand", "first deliveries"]],
+])("a page in columns is read one column after the other: %s", (_, drawn, left, right) => {
+  const [, block] = readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks;
+  expect(block!.kind).toBe("columns");
+  const read = (block as Columns).columns.map((column) => paragraphsOf(column.blocks).map(plain).join(" ").replace(/\s+/g, " "));
+  expect(read).toHaveLength(2);
+  for (const [side, texts] of [left, right].entries()) expect(texts.filter((text) => !read[side]!.includes(text))).toEqual([]);
 });
 
 test("an index in two columns is columns, even when a long name goes over the second one", () => {

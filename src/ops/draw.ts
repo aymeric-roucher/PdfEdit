@@ -34,14 +34,23 @@ export async function drawScenes([first, ...others]: Scene[]): Promise<Drawn> {
 interface Lost { letters: Set<string>; drawings: number }
 
 const PLACE_WIDTH = 7919; // no real picture is one line of this width
-/** A strange picture, always small, whose first points write a number. */
-function placeOf(number: number): mupdf.Image {
+/** A strange picture, always small, whose first points write a number: eight figures in light and dark grays, that stay apart however the picture is kept. */
+export function placeOf(number: number): mupdf.Image {
   const points = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, PLACE_WIDTH, 1], false);
-  points.clear(255);
-  new DataView(points.getPixels().buffer, points.getPixels().byteOffset).setUint32(0, number);
+  points.clear(128);
+  points.getPixels().set(Array.from(String(number).padStart(8, "0"), (figure) => 20 + 20 * Number(figure)));
   const image = new mupdf.Image(points);
   points.destroy();
   return image;
+}
+/** The number of the place that a picture of a PDF keeps, or nothing when it is a real picture. */
+export function numberOf(document: mupdf.PDFDocument, picture: mupdf.PDFObject): number | undefined {
+  if (picture.get("Width").asNumber() !== PLACE_WIDTH || picture.get("Height").asNumber() !== 1) return undefined;
+  const points = document.loadImage(picture).toPixmap();
+  const each = points.getNumberOfComponents();
+  const number = Number(Array.from({ length: 8 }, (_, at) => Math.round((points.getPixels()[at * each]! - 20) / 20)).join(""));
+  points.destroy();
+  return number;
 }
 /** Signs that change the letters around them and draw nothing. */
 const UNSEEN = /[\u00ad\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufe0e\ufe0f\ufeff]/g;
@@ -81,15 +90,15 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
   }
   for (const letter of lost) left.letters.add(letter);
   const { drawSvg } = await import("../engine/svg");
-  const drawings = new Map<Item, mupdf.Document>();
+  const drawings = new Map<Item, mupdf.PDFDocument>();
   for (const item of everything) if (item.kind === "image" && item.svg) {
     const drawn = await drawSvg(item.bytes);
     if (typeof drawn === "string") left.drawings++;
-    else drawings.set(item, mupdf.Document.openDocument(drawn, "application/pdf"));
+    else drawings.set(item, mupdf.Document.openDocument(drawn, "application/pdf") as mupdf.PDFDocument);
   }
   // Drawings go in the finished PDF as they are, with their text. A strange picture keeps the place of each until then.
-  const waiting = new Map([...drawings.values()].map((drawing, index) => [index + 1, drawing as mupdf.PDFDocument]));
-  const places = new Map([...drawings.keys()].map((item, index) => [item, placeOf(index + 1)]));
+  const waiting = new Map<number, mupdf.PDFDocument>(); // those that are on a page
+  const places = new Map([...drawings.keys()].map((item, index) => [item, { number: index + 1, image: placeOf(index + 1) }]));
   const images = new Map<Item, mupdf.Image>();
   for (const item of everything) if (item.kind === "image" && !item.svg) images.set(item, new mupdf.Image(item.bytes));
 
@@ -212,7 +221,9 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
           device.strokePath(roundedBox(middle), new mupdf.StrokeState({ lineWidth: thick, lineCap: "Butt", lineJoin: "Miter", miterLimit: 10 }), place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
         } else if (item.kind === "box") device.fillPath(roundedBox(item), false, place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
         else {
-          const image = (item.svg ? places : images).get(item);
+          const kept = places.get(item);
+          if (kept) waiting.set(kept.number, drawings.get(item)!);
+          const image = kept?.image ?? images.get(item);
           if (image) device.fillImage(image, mupdf.Matrix.concat([item.width, 0, 0, item.height, item.x, item.y], place), 1); // a drawing that cannot be read leaves its place empty
         }
         if (item.clip) device.popClip();
@@ -284,10 +295,8 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
   for (let page = 0; page < document.countPages(); page++) {
     const pictures = document.findPage(page).get("Resources", "XObject");
     pictures.forEach((picture, name) => {
-      if (picture.get("Width").asNumber() !== PLACE_WIDTH || picture.get("Height").asNumber() !== 1) return;
-      const points = picture.readStream().asUint8Array();
-      const number = new DataView(points.buffer, points.byteOffset).getUint32(0);
-      if (!drawings.has(number)) return;
+      const number = numberOf(document, picture);
+      if (number === undefined) return;
       if (!forms.has(number)) {
         const drawing = drawings.get(number)!.loadPage(0);
         const [left, up, right, down] = drawing.getBounds();
@@ -298,6 +307,7 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
       pictures.put(name, forms.get(number)!);
     });
   }
+  if (forms.size !== drawings.size) throw new Error(`${drawings.size} drawings were put on the pages, and ${forms.size} were found there`);
   const outline = document.outlineIterator();
   let depth = 0;
   const top = Math.min(...scene.headings.map(({ level }) => level));
