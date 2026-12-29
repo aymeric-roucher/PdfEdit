@@ -100,7 +100,7 @@ export function dropUnlisted(pdf: Pdf, gone: Set<number>): void {
     if (gone.has(number)) return true;
     if (free.has(number) || seen.has(number)) return false;
     if (number) seen.add(number);
-    return entries(value).some(([key, inner]) => key !== "Parent" && key !== "P" && leads(inner, seen)) || items(value).some((inner) => leads(inner, seen));
+    return entries(value).some(([key, inner]) => (key !== "Parent" || inner.isStream()) && leads(inner, seen)) || items(value).some((inner) => leads(inner, seen));
   };
   /** Drawings can name each other in a circle: what was seen is known to be free only once all of it was read. */
   const reaches = (value: Obj): boolean => {
