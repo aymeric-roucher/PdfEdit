@@ -732,6 +732,12 @@ test("a mask cut on a page stays whole on the next one, and around the box", asy
   expect(new Set(points.map(([x, y]) => next(x, y))).size).toBeGreaterThan(3);
 });
 
+test.each<[string, PageChanges]>([["a picture is deleted", { "picture:0": null }], ["a box is drawn", { zone: BOXED }]])("a drawing whose own list lacks its picture keeps it on the next page when %s", async (_, changes) => {
+  const bytes = listing({ 7: FORM("/Resources<</Font<</F1 5 0 R>>>>", PLACED), 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>`, 12: ["", "/X2 Do"] }), look = (file: Uint8Array) => Buffer.from(openPdf(file).loadPage(1).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray).getPixels());
+  expect(look((await save(new EditDocument(bytes), changes)).bytes).equals(look(bytes))).toBe(true);
+  expect(new Set(look(bytes)).size).toBeGreaterThan(5);
+});
+
 test.each(LISTINGS)("nothing of a covered picture stays in the file when %s", async (_, bytes) => {
   expect(everything(bytes)).toContain(PIXELS);
   const { bytes: saved, notes, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [IMAGE_ZONE], term: "" } });

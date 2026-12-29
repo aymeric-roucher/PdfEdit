@@ -39,33 +39,39 @@ function paintedWith(operations: Operation[]): Set<string> {
 export const dropUnused = (pdf: Pdf, page: Obj): void => dropUnusedBy(pdf, page, page.getInheritable("Resources"), pageContent(page));
 
 function dropUnusedBy(pdf: Pdf, drawing: Obj, own: Obj, drawn: Uint8Array): void {
-  const seen = new Set<number>();
-  /** Reads what is drawn with the resources of a holder, and what that draws in turn. */
-  const settle = (holder: Obj, resources: Obj, contents: Uint8Array[]): void => {
-    if (!resources.isDictionary()) return;
-    const used = new Map<string, Set<string>>();
+  type Named = [list: string, name: string];
+  const seen = new Set<number>(), missing = new Map<number, Named[]>();
+  /** Reads what is drawn with the resources of a holder, and what that draws in turn. Gives the names that its resources lack: some files have them only in the ones above. */
+  const settle = (holder: Obj, resources: Obj, contents: Uint8Array[]): Named[] => {
+    if (!resources.isDictionary()) return [];
+    const used = new Map<string, Set<string>>(), above: Named[] = [];
     const painted = new Set<string>();
     const waiting = contents;
     /** Something with resources of its own is settled apart. Without them, it draws with these. */
     const follow = (part: Obj, streams: Obj[]) => {
-      if (seen.has(numberOf(part)) && numberOf(part)) return;
+      if (seen.has(numberOf(part)) && numberOf(part)) { lend(missing.get(numberOf(part)) ?? []); return; }
       seen.add(numberOf(part));
       const read = streams.filter((stream) => stream.isStream()).map((stream) => stream.readStream().asUint8Array().slice());
-      if (part.get("Resources").isDictionary()) settle(part, part.get("Resources"), read);
+      if (part.get("Resources").isDictionary()) { const lacking = settle(part, part.get("Resources"), read); missing.set(numberOf(part), lacking); lend(lacking); }
       else waiting.push(...read);
     };
-    for (let content = waiting.pop(); content; content = waiting.pop()) {
-      const operations = parseContent(content);
-      for (const name of paintedWith(operations)) painted.add(name);
-      for (const [list, name] of namesIn(operations)) {
+    const lend = (names: Named[]) => { for (const [list, name] of names) if (list === "Pattern") painted.add(name); use(names); };
+    const use = (names: Iterable<Named>) => {
+      for (const [list, name] of names) {
         if (!used.has(list)) used.set(list, new Set());
         if (used.get(list)!.has(name)) continue;
         used.get(list)!.add(name);
         const value = resources.get(list, name);
+        if (value.isNull()) above.push([list, name]);
         if (isKind(value, "Subtype", "Form") || (list === "Pattern" && value.isStream())) follow(value, [value]);
         else if (isKind(value, "Subtype", "Type3")) follow(value, entries(value.get("CharProcs")).map(([, letter]) => letter));
         else if (value.get("SMask", "G").isStream()) follow(value.get("SMask", "G"), [value.get("SMask", "G")]);
       }
+    };
+    for (let content = waiting.pop(); content; content = waiting.pop()) {
+      const operations = parseContent(content);
+      for (const name of paintedWith(operations)) painted.add(name);
+      use(namesIn(operations));
     }
     const kept = pdf.newDictionary();
     let dropped = false;
@@ -87,6 +93,7 @@ function dropUnusedBy(pdf: Pdf, drawing: Obj, own: Obj, drawn: Uint8Array): void
       if (entries(own).length) kept.put(key, own);
     }
     if (dropped) holder.put("Resources", kept);
+    return above;
   };
   settle(drawing, own, [drawn]);
 }
