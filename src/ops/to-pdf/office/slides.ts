@@ -93,6 +93,12 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       image.style.height ||= `${canvas.height}px`;
       canvas.replaceWith(image);
     }
+    // Rows grow with their text, and a text can go past its box: PowerPoint shows all of it.
+    for (const box of handle.element.querySelectorAll<HTMLElement>("div, td")) {
+      if (/hidden/.test(box.style.overflow) && box.textContent!.trim() && !box.querySelector("img, svg")) box.style.overflow = "visible";
+    }
+    const low = [...handle.element.querySelectorAll("table")].some((table) => table.getBoundingClientRect().bottom > handle.element.getBoundingClientRect().bottom + 1);
+    if (low) notes.add(`A table on slide ${slide.index + 1} is longer than the slide, so its last rows are cut.`);
     bodies.push(`<div style="position:relative;width:${width}px;height:${height}px;overflow:hidden;${index ? "break-before:page" : ""}">${handle.element.outerHTML}</div>`);
     const title = slide.nodes.find((node) => /^(title|ctrTitle)$/.test(node.placeholder?.type ?? ""));
     const words = title && "textBody" in title ? title.textBody?.paragraphs.map(({ runs }) => runs.map(({ text }) => text).join("")).join(" ").trim() : "";
