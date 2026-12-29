@@ -766,6 +766,16 @@ test.each<[where: string, bytes: Uint8Array]>([
   expect(notes.join(" ")).not.toContain("Removed for good");
 });
 
+const BITS = Array.from({ length: 20 }, (_, index) => (index * 73 + 41) % 256), bits = (keys: string, flip: number): Part => [`/Type/XObject/Subtype/Image/Width 16/Height 10/BitsPerComponent 1${keys}`, String.fromCharCode(...BITS.map((byte) => byte ^ flip))], JPEG = (() => { const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceGray, [0, 0, 48, 40], false); pixmap.getPixels().forEach((_, index, all) => { all[index] = 40 + ((index * 31) % 97); }); return pixmap.asJPEG(70, false).slice(); })();
+const SIZED = "/Type/XObject/Subtype/Image/Width 48/Height 40/ColorSpace/DeviceGray/BitsPerComponent 8", unpacked = (by: number): Part => { const all = new mupdf.Image(JPEG).toPixmap().getPixels(); return [SIZED, String.fromCharCode(...all.map((tone, index) => Math.min(255, tone + (index % 2 ? by : -by))))]; };
+test.each<[string, Part, Part, number]>([
+  ["a stencil with the other sign", bits("/ColorSpace/DeviceGray", 0), bits("/ImageMask true", 0), 1], ["one bit for each dot, turned to its negative", bits("/ColorSpace/DeviceGray", 0), bits("/ColorSpace/DeviceGray", 255), 1], ["other dots of one bit", bits("/ColorSpace/DeviceGray", 0), bits("/ColorSpace/DeviceGray", 85), 0],
+  ["the points of the photo, a few tones away", [`${SIZED}/Filter/DCTDecode`, String.fromCharCode(...JPEG)], unpacked(5), 1], ["points that are further away", [`${SIZED}/Filter/DCTDecode`, String.fromCharCode(...JPEG)], unpacked(20), 0], ["the same packing, a few tones away", unpacked(0), unpacked(5), 0],
+])("a covered picture, when a stamp has %s", async (_, own, other, count) => {
+  const { warnings } = await savedUnder(STAMPED(FORM("/Resources<</XObject<</X1 16 0 R>>>>", PLACED), { 6: own, 16: other }));
+  expect(warnings).toHaveLength(count);
+});
+
 const DOT = { x: 62, y: 112, w: 15, h: 15 }; // the picture has dots of 10 points
 test.each<[string, Uint8Array, number]>([
   ["the same", STAMPED(FORM(OWN, PLACED)), 1], ["the same, packed in another way", STAMPED(FORM("/Resources<</XObject<</X1 16 0 R>>>>", PLACED), { 16: [`${IMAGE[0]}/Filter/ASCIIHexDecode`, `${Buffer.from(IMAGE[1]!).toString("hex")}>`] }), 1],

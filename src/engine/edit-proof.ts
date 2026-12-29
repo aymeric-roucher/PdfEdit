@@ -9,7 +9,7 @@ import { dropUnlisted } from "./leftovers";
 
 type Obj = mupdf.PDFObject;
 const TILE = 8, MOST = 1000; // the size of the pieces that are compared, in points of the picture, and how many of each kind
-const NEAR = 3, PLAIN = 8; // tones of 255: what counts as the same, and what a piece in one tone can hold
+const NEAR = 3, NEAR_PHOTO = 8, PLAIN = 8; // tones of 255: what counts as the same, also when another program unpacked a photo, and what a piece in one tone can hold
 
 const numberOf = (object: Obj): number => object.asIndirect();
 const isKind = (object: Obj, kind: string): boolean => object.isStream() && object.get("Subtype").toString() === `/${kind}`;
@@ -26,8 +26,11 @@ const rawPrint = (image: Obj): string => `${image.get("Filter")} ${printOf(image
 /** What stays the same when a picture is saved: one that was not packed is packed then. */
 const loosePrint = (image: Obj): string => `${sizeOf(image)} ${printOf(image.readStream().asUint8Array())}`;
 const packedKey = (image: Obj): string => `${sizeOf(image)} ${image.get("Filter")} ${image.get("Length")}`;
-/** Whether packing the same picture twice gives other points. */
-const isLossy = (image: Obj): boolean => /DCT|JPX|JBIG2|CCITT/.test(image.get("Filter").toString());
+/** Whether a packing changes the points of a picture a little. */
+const isLossy = (filter: string): boolean => /DCT|JPX/.test(filter);
+/** Pictures in black and white are often kept as their negative. */
+const isInBits = (image: Obj): boolean => image.get("BitsPerComponent").asNumber() === 1 || image.get("ImageMask").toString() === "true" || /CCITT|JBIG2/.test(image.get("Filter").toString());
+const wholePrint = (all: Uint8Array, inBits: boolean): string => printOf(inBits && all[0]! > 127 ? all.map((tone) => 255 - tone) : all);
 interface Tones { width: number; height: number; all: Uint8Array }
 
 /** The tones of a picture, or nothing when it cannot be decoded. */
@@ -59,6 +62,7 @@ export interface Touched {
   print: string; // of its bytes
   length: number;
   filter: string;
+  inBits: boolean;
   pieces: Pieces | null; // nothing when it cannot be decoded
   whole: string; // a number for all its points when the box is too small to say which ones it hides
 }
@@ -89,7 +93,7 @@ function piecesOf({ width, height, all }: Tones, { near, isIn }: Hides): Pieces 
   return { hidden: spread(found.hidden), other: spread(found.other), isSure };
 }
 
-const has = (tones: Tones) => ({ points, tones: before }: Piece): boolean => points.every((point, index) => Math.abs(tones.all[point]! - before[index]!) <= NEAR);
+const has = (tones: Tones, near: number, isNegative: boolean) => ({ points, tones: before }: Piece): boolean => points.every((point, index) => Math.abs((isNegative ? 255 - tones.all[point]! : tones.all[point]!) - before[index]!) <= near);
 
 const KEYS: Record<string, string> = { W: "Width", H: "Height", BPC: "BitsPerComponent", CS: "ColorSpace", F: "Filter", DP: "DecodeParms", D: "Decode", IM: "ImageMask", I: "Interpolate" };
 const VALUES: Record<string, string> = { G: "DeviceGray", RGB: "DeviceRGB", CMYK: "DeviceCMYK", I: "Indexed", AHx: "ASCIIHexDecode", A85: "ASCII85Decode", LZW: "LZWDecode", Fl: "FlateDecode", RL: "RunLengthDecode", CCF: "CCITTFaxDecode", DCT: "DCTDecode" };
@@ -167,10 +171,10 @@ export function touchedOn(document: Pdf, index: number, number: number, zones: R
   const areas = zones.flatMap((zone) => zone.areas.map((area) => ({ zone, rect: toRect(area) }))), isOver = ([a, b, c, d]: Rect, [e, f, g, h]: Rect) => a < g && e < c && b < h && f < d;
   const touchedBy = (image: Obj, own: RedactObject[], hiddenBy: (zone: RedactObject, tones: Tones) => Hides): Touched[] => {
     const tones = tonesOf(document, image), print = rawPrint(image);
-    const isPlain = !tones || tones.all.every((tone) => tone === tones.all[0]); // as the masks that many pictures share
+    const inBits = isInBits(image), isPlain = !tones || tones.all.every((tone) => tone === tones.all[0]); // as the masks that many pictures share
     return own.map((zone) => {
       const pieces = tones && piecesOf(tones, hiddenBy(zone, tones));
-      return { zone, page: number, size: sizeOf(image), print, length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), pieces, whole: pieces && !pieces.isSure && !isPlain ? printOf(tones.all) : "" };
+      return { zone, page: number, size: sizeOf(image), print, length: image.get("Length").asNumber(), filter: image.get("Filter").toString(), inBits, pieces, whole: pieces && !pieces.isSure && !isPlain ? wholePrint(tones.all, inBits) : "" };
     });
   };
   const versionsOf = (image: Obj): Obj[] => [image, image.get("SMask"), image.get("Mask"), ...entriesOf(image.get("Alternates")).map((version) => version.get("Image"))].filter((one) => isKind(one, "Image"));
@@ -239,17 +243,17 @@ export function leftIn(document: Pdf, touched: Touched[], known: Set<string>): L
     if (!same.length) return [];
     const twins = same.filter((one) => one.length === length && one.filter === filter && one.print === rawPrint(image) && (!one.pieces || one.pieces.hidden.length)), isKnown = known.has(packedKey(image)) || known.has(loosePrint(image));
     if (twins.length === same.length) return twins;
-    const able = same.filter((one) => !twins.includes(one) && one.pieces?.hidden.length && !(isKnown && isLossy(image) && one.filter === filter && one.length !== length));
+    const able = same.filter((one) => !twins.includes(one) && one.pieces?.hidden.length && !(isKnown && isLossy(filter) && one.filter === filter && one.length !== length));
     const small = same.filter(({ whole }) => whole), tones = able.length || small.length ? tonesOf(document, image) : null;
     if (!tones) return twins;
-    const print = small.length ? printOf(tones.all) : "";
-    return [...twins, ...small.filter(({ whole }) => whole === print), ...able.filter(({ pieces }) => {
-      const { hidden, other } = pieces!, part = (all: Piece[]) => all.filter(has(tones)).length / Math.max(1, all.length), varied = hidden.filter(({ isPlain }) => !isPlain);
+    const inBits = isInBits(image), print = small.length ? wholePrint(tones.all, inBits) : "";
+    return [...twins, ...small.filter(({ whole }) => whole === print), ...able.filter((one) => (one.inBits && inBits ? [false, true] : [false]).some((isNegative) => {
+      const { hidden, other } = one.pieces!, near = isKnown && isLossy(filter) !== isLossy(one.filter) ? NEAR_PHOTO : NEAR, part = (all: Piece[]) => all.filter(has(tones, near, isNegative)).length / Math.max(1, all.length), varied = hidden.filter(({ isPlain }) => !isPlain);
       // Another picture of the file can have a frame or a title in common. One that saving made comes from the touched one when they agree around the boxes.
       const telling = varied.length ? varied : hidden, around = other.some(({ isPlain }) => !isPlain) ? other.filter(({ isPlain }) => !isPlain) : other;
       if (isKnown) return part(telling) > 0.9 && (varied.length > 0 || !other.length || part(other) > 0.9);
       return around.length ? part(telling) > 0 && part(around) > 0.5 : part(telling) > 0.1;
-    })];
+    }))];
   };
   return [
     ...[...imagesOf(document)].flatMap((image) => compare(image).map((one): Left => ({ touched: one, number: numberOf(image), places: survey.objects.get(numberOf(image)) ?? [] }))),
