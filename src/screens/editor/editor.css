@@ -295,3 +295,10 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
     .find-panel { max-height: 100%; overflow-y: auto; }
   }
 }
+@media (forced-colors: active) {
+  :is(.editor-shell, .side-page) .sheet, .editor-shell :is(.swatch, .thumbs canvas, .pad, .signature) { forced-color-adjust: none; }
+  .editor-shell .swatch::before { border-color: ButtonText; }
+  .editor-shell .swatch:is([aria-pressed="true"], [data-chosen="true"])::before { outline: 3px solid Highlight; }
+  .editor-shell .swatch:focus-visible { outline-color: ButtonText; }
+  .editor-shell .find-panel li.current { outline: 2px solid Highlight; }
+}

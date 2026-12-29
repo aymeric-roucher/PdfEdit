@@ -254,7 +254,7 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
   .result .row { flex-wrap: nowrap; }
   .result .row .button { padding-inline: 14px; }
   .next { margin-top: 0; }
-  .next .row { justify-content: flex-start; overflow-x: auto; margin-inline: -20px; padding: 4px 20px; }
+  .next .row { justify-content: flex-start; overflow-x: auto; margin-inline: -16px; padding: 4px 16px; }
   .next .button { flex: none; }
   .action-bar .button.large:disabled { opacity: 1; border-color: transparent; background: color-mix(in srgb, var(--accent) 45%, white); }
   :root { scroll-padding-bottom: 96px; }
@@ -310,3 +310,19 @@ main.tool:has(.result .button) > header h1 { font-size: 1.2rem; color: var(--mut
 .searched summary { min-height: 44px; align-content: center; text-align: center; cursor: pointer; }
 /* What only the page can give the focus to is told, and needs no ring. What one reaches with Tab keeps it. */
 :is(h1, h2, h3, ul, .problem, .error)[tabindex="-1"]:focus-visible { outline: none; }
+/* With the colors of the system, as in the high contrast of Windows, there are no backgrounds and no shadows to tell a state. */
+@media (forced-colors: active) {
+  :focus-visible { outline-color: ButtonText; }
+  button:disabled, .action-bar .button.large:disabled { opacity: 1; border-color: GrayText; color: GrayText; }
+  progress { forced-color-adjust: none; accent-color: Highlight; }
+  input[role="switch"] { forced-color-adjust: none; background-color: Canvas; box-shadow: inset 0 0 0 2px ButtonText; }
+  input[role="switch"]::after { background: ButtonText; }
+  input[role="switch"]:checked { background-color: Highlight; }
+  input[role="switch"]:checked::after { background: HighlightText; }
+  :is([aria-pressed="true"]:not(.stop, .swatch), [aria-selected="true"], [aria-current]:not([aria-current="false"]), .tool-button[aria-expanded="true"], .clicks .chosen, .sides-switch .chosen) {
+    forced-color-adjust: none; border-color: Highlight !important; background: Highlight !important; color: HighlightText !important;
+    & * { color: inherit; }
+  }
+  .variants select.chosen, .tile.chosen, .choices .chosen { outline: 3px solid Highlight; }
+  .live-page { forced-color-adjust: none; } /* a page keeps its colors, and the letters over it stay unseen */
+}

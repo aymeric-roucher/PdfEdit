@@ -148,6 +148,23 @@ test("without the font for Chinese, Japanese and Korean, nothing is made with em
   await download;
 });
 
+test("the colors of the system still tell what is on, and the end page fits a narrow screen", async ({ page }) => {
+  await page.emulateMedia({ forcedColors: "active", reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 320, height: 740 });
+  const background = (selector: string) => page.locator(selector).first().evaluate((element) => getComputedStyle(element).backgroundColor);
+  await page.goto("/protect-pdf");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await page.getByText("More options").click();
+  const on = await background("[role=switch]:checked");
+  await page.locator("[role=switch]").first().click();
+  expect(await background("[role=switch]:not(:checked)")).not.toBe(on);
+  expect(await background("nav [aria-current]")).toBe(on);
+  await page.getByLabel("Password", { exact: true }).fill("open");
+  await page.getByRole("button", { name: "Protect", exact: true }).click();
+  await expect(page.locator(".result .next")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
 /** Many pages, all the same. */
 function longPdf(count: number): Buffer {
   const objects = ["<</Type/Catalog/Pages 2 0 R>>", `<</Type/Pages/Count ${count}/Kids[${Array.from({ length: count }, (_, index) => `${index + 4} 0 R`).join(" ")}]>>`, "<</Length 22>>stream\n0 0 200 200 re f      \nendstream", ...Array.from({ length: count }, () => "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents 3 0 R>>")];
@@ -175,6 +192,7 @@ test("stopping a tool gives its button back for good", async ({ page }) => {
   for (let time = 0; time < 3; time++) {
     await page.getByRole("button", { name: /^Convert/ }).click();
     await expect.poll(() => page.locator("progress").evaluate((bar: HTMLProgressElement) => bar.value)).toBeGreaterThan(0.005);
+    await page.waitForTimeout(500); // before that, Stop takes the second half of a double click
     await page.getByRole("button", { name: "Stop" }).click();
     await page.waitForTimeout(700);
     await expect(page.getByRole("button", { name: /^Convert/ })).toBeEnabled();
