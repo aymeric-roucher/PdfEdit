@@ -2,10 +2,13 @@ import { attr, kid, kids, number } from "./dom";
 
 export type Theme = Record<string, string>; // the colors of a document by name, as RRGGBB
 
+/** Those of Office, for the files that do not tell theirs. */
+const USUAL: Theme = { dk1: "000000", lt1: "FFFFFF", dk2: "44546A", lt2: "E7E6E6", accent1: "4472C4", accent2: "ED7D31", accent3: "A5A5A5", accent4: "FFC000", accent5: "5B9BD5", accent6: "70AD47", hlink: "0563C1", folHlink: "954F72" };
+
 export function themeOf(root: Element | undefined): Theme {
-  const theme: Theme = {};
+  const theme: Theme = { ...USUAL };
   for (const color of kids(kid(root, "themeElements", "clrScheme"))) theme[color.localName] = attr(color.firstElementChild, "lastClr") ?? attr(color.firstElementChild, "val") ?? "000000";
-  return { ...theme, bg1: theme.lt1 ?? "FFFFFF", tx1: theme.dk1 ?? "000000", bg2: theme.lt2 ?? "FFFFFF", tx2: theme.dk2 ?? "000000" };
+  return { ...theme, bg1: theme.lt1!, tx1: theme.dk1!, bg2: theme.lt2!, tx2: theme.dk2! };
 }
 
 const parts = (hex: string): number[] => [0, 2, 4].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));

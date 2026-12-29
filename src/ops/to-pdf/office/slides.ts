@@ -155,6 +155,8 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
   }
   for (const text of slide.querySelectorAll<HTMLElement>("span")) {
     if (text.style.whiteSpace === "pre" && !text.style.width) text.style.whiteSpace = "pre-wrap"; // with tabs, the library keeps it on one line
+    // The browser drops the space that starts a line, as those of a program.
+    if (text.firstChild instanceof Text && (/^ \u00a0/.test(text.firstChild.data) || text.previousElementSibling?.lastChild instanceof HTMLBRElement)) text.firstChild.data = text.firstChild.data.replace(/^ /, "\u00a0");
     if (/^\u200b\s*$/.test(text.textContent!)) text.textContent = ""; // a bullet that is not seen
     const font = text.style.fontFamily.replace(/^["']/, "");
     if (/^(symbol|wingdings|webdings)/i.test(font)) for (const node of text.childNodes) if (node.nodeType === Node.TEXT_NODE) node.textContent = signs(node.textContent!, font);

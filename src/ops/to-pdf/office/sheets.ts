@@ -9,6 +9,7 @@ import { attr, kid, kids, number, Package, pictureUrl } from "./dom";
 import { escape, PAGE, PAGES, runningOf, type Flow, type Running, type Section } from "./flow";
 import { readOds } from "./odf";
 import type { Rule } from "./conditions";
+import { tableLooks } from "./table-styles";
 import type { Computed } from "./formulas";
 import { isWaiting, MOST_CELLS, readBook, tooMany } from "../../xls-to-xlsx";
 import { inWorker } from "../../../engine/client";
@@ -128,13 +129,14 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
     const color = kid(fill, "gradientFill") ? colorOf(kid(fill, "gradientFill", "stop", "color")) : kind === "none" ? undefined : colorOf(kind === "solid" ? kid(pattern, "fgColor") ?? kid(pattern, "bgColor") : kid(pattern, "bgColor") ?? kid(pattern, "fgColor"));
     return color ? [`background:${color}`] : [];
   };
-  const borderCss = (border: Element | undefined): string[] => ["left", "right", "top", "bottom"].flatMap((side) => {
+  const linesOf = (border: Element | undefined): Record<string, string> => Object.fromEntries(["left", "right", "top", "bottom", "horizontal", "vertical"].flatMap((side) => {
     const found = kid(border, side) ?? kid(border, side === "left" ? "start" : "end");
     const kind = attr(found, "style");
     if (!kind || kind === "none" || !found) return [];
     const width = /thick|double/.test(kind) ? 2 : /medium/i.test(kind) ? 1.5 : kind === "hair" ? 0.4 : 0.75;
-    return [`border-${side}:${width}pt ${kind === "double" ? "double" : /dash/i.test(kind) ? "dashed" : kind === "dotted" ? "dotted" : "solid"} ${colorOf(kid(found, "color")) ?? "#000"}`];
-  });
+    return [[side, `${width}pt ${kind === "double" ? "double" : /dash/i.test(kind) ? "dashed" : kind === "dotted" ? "dotted" : "solid"} ${colorOf(kid(found, "color")) ?? "#000"}`]];
+  }));
+  const borderCss = (border: Element | undefined): string[] => Object.entries(linesOf(border)).flatMap(([side, line]) => (/horizontal|vertical/.test(side) ? [] : [`border-${side}:${line}`]));
   const [fonts, fills, borders] = ["fonts", "fills", "borders"].map((name) => kids(kid(styles, name))) as [Element[], Element[], Element[]];
   const looks = kids(kid(styles, "cellXfs"), "xf").map((format): Look => {
     const font = fonts[number(attr(format, "fontId"))];
@@ -175,6 +177,12 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
         const look = looks[number(attr(cell, "s"))];
         if (look) cells.set(`${rowAt} ${columnAt}`, look);
       }
+    }
+    // The style of a table is under what its cells say themselves. The usual color of the letters says nothing.
+    const usualInk = /(?:^|;)color:[^;]*/.exec(looks[0]?.css ?? "")?.[0].replace(";", "");
+    for (const { type, target: path } of own.values()) if (type === "table") for (const [row, column, css] of tableLooks(pack.xml(path)!, styles, theme, areaOf, rowAt, (look) => [...fontCss(kid(look, "font")), ...fillCss(kid(look, "fill"))].join(";"), (look) => linesOf(kid(look, "border")))) {
+      const look = cells.get(`${row} ${column}`) ?? rowLooks.get(row) ?? columnLooks.get(column) ?? looks[0] ?? PLAIN;
+      cells.set(`${row} ${column}`, { ...look, css: `${css};${look.css.split(";").filter((one) => one !== usualInk).join(";")}` });
     }
     // Newer programs write some rules apart, at the end, with their look inside. For a bar, only what is new is there.
     const newer = kids(kid(root, "extLst"), "ext").flatMap((extension) => kids(kid(extension, "conditionalFormattings"), "conditionalFormatting"));
@@ -357,7 +365,9 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const textOf = (row: number, column: number): string => { const cell = sheet[utils.encode_cell({ r: row, c: column })]; const text = cell === undefined || cell.t === "z" ? "" : String(cell.w ?? utils.format_cell(cell)); return cell?.t === "n" ? numberText(cell, text) : text; };
     if (!own.widths.size) {
       context.font = "11px Calibri, Carlito, sans-serif";
-      for (const column of columns) own.widths.set(column + 1, Math.min(260, Math.max(36, ...rows.slice(0, 400).map((row) => context.measureText(textOf(row, column)).width * 1.08 + 8))));
+      const first = rows.slice(0, 400);
+      const alone = new Set(columns.length > 1 ? first.filter((row) => columns.filter((column) => textOf(row, column)).length === 1) : []); // a remark goes over the empty cells beside it
+      for (const column of columns) own.widths.set(column + 1, Math.min(260, Math.max(36, ...first.filter((row) => !alone.has(row)).map((row) => context.measureText(textOf(row, column)).width * 1.08 + 8))));
     }
 
     const merged = new Map<string, { across: number; down: number } | undefined>();

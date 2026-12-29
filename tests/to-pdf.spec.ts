@@ -198,6 +198,7 @@ async function columned(): Promise<Uint8Array> {
   slide.addText("word ".repeat(60).trim(), { x: 1, y: 1, w: 6, h: 1, margin: 0, fontSize: 12, valign: "top" });
   slide.addText([{ text: "Wide", options: { bullet: { type: "number", style: "arabicParenR", indent: 10 } } }], { x: 1, y: 3, w: 6, h: 1, margin: 0, fontSize: 48, valign: "top" });
   slide.addText("\t", { x: 1, y: 4.5, w: 6, h: 0.5, margin: 0, fontSize: 48, color: "FF0000", underline: { style: "sng" }, tabStops: [{ position: 3 }] });
+  slide.addText([{ text: "for", options: { breakLine: false } }, { text: "    plant", options: { softBreakBefore: true } }], { x: 1, y: 2.3, w: 6, h: 0.6, margin: 0, fontSize: 12, fontFace: "Courier New" });
   slide.addShape("rect", { x: 8, y: 1, w: 1, h: 1, fill: { color: "FF0000" }, shadow: { type: "outer", blur: 1, offset: 10, angle: 45, color: "000000", opacity: 1 } });
   const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
   const path = "ppt/slides/slide1.xml";
@@ -228,6 +229,16 @@ function ruled(): Uint8Array {
   const change = (path: string, from: RegExp, to: string): void => { parts[path] = strToU8(strFromU8(parts[path]!).replace(from, to)); };
   change("xl/worksheets/sheet1.xml", /(?<=<\/sheetData>)/, RULES.map((rule, at) => { const column = utils.encode_col(at); return `<conditionalFormatting sqref="${column}1:${column}1048576">${rule.replace("A1", `${column}1`)}</conditionalFormatting>`; }).join(""));
   change("xl/styles.xml", /<dxfs[^>]*\/>/, '<dxfs count="1"><dxf><fill><patternFill><bgColor rgb="FFFF0000"/></patternFill></fill></dxf></dxfs>');
+  return zipSync(parts);
+}
+/** A table in a style of Excel, in a sheet that tells neither its widths nor its theme. */
+function styled(): Uint8Array {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, utils.aoa_to_sheet([["Name", "May"], ["A", 1], ["B", 2], ["Total", 3], ["A remark that goes over the empty cells beside it"]]), "Table");
+  const parts = unzipSync(new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer));
+  parts["xl/worksheets/_rels/sheet1.xml.rels"] = strToU8('<Relationships><Relationship Id="t" Type="x/table" Target="../tables/table1.xml"/></Relationships>');
+  parts["xl/tables/table1.xml"] = strToU8('<table ref="A1:B4" totalsRowCount="1"><tableStyleInfo name="TableStyleMedium2" showRowStripes="1"/></table>');
+  delete parts["xl/theme/theme1.xml"];
   return zipSync(parts);
 }
 /** A small workbook with a value in its last cell, and a text that doubles in each row. */
@@ -437,7 +448,7 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "counted.pptx", content: await counted(), pages: [/^Visits -6 -4 -2 0 2 4 6 8 10 -100% -50% 0% 50% 100% 52% 45% 3%$/], colors: [[[160, 80], "00f"], [[160, 150], "f00"], [[130, 290], "f00"], [[185, 290], "00f"], [[430, 260], "e73"], [[500, 130], "aaa"]] },
   { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
   { tool: "powerpoint-to-pdf", name: "spread.pptx", content: await spread(), pages: [/^Performance( \w+ity){4} 5$/], within: 505 },
-  { tool: "powerpoint-to-pdf", name: "columned.pptx", content: await columned(), pages: [/^(word ){60}1\) Wide$/i], colors: [[[200, 362], "f00"], [[651, 120], "000"]], within: 500 },
+  { tool: "powerpoint-to-pdf", name: "columned.pptx", content: await columned(), pages: [/^(word ){60}1\) Wide for\s+plant$/i], lefts: { plant: 101 }, colors: [[[200, 362], "f00"], [[651, 120], "000"]], within: 500 },
   { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End Name$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"], [[200, 397], "f00"], [[540, 382], "66f"]] },
   { tool: "html-to-pdf", name: "strange.html", content: `<p>Before</p><img src="data:image/svg+xml;base64,${Buffer.from('\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>', "utf16le").toString("base64")}"><img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${Array.from({ length: 5000 }, (_, at) => `<clipPath id="c${at + 1}" clip-path="url(#c${at})"><path d="M0 0H9V9"/></clipPath>`).join("")}<rect width="9" height="9" clip-path="url(#c5000)"/></svg>`).toString("base64")}"><p>After</p>`, pages: [/^Before After$/], note: /2 drawings in it cannot be read, and are missing/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
@@ -450,7 +461,9 @@ const cases: Case[] = [
   { tool: "word-to-pdf", name: "footed.docx", content: footed(), pages: [/^L1 .*L8$/, /^L9 .*L16$/, /^(Foot ){3}L17 .*L20$|^L17 .*L20( Foot){3}$/] },
   { tool: "html-to-pdf", name: "thick.html", content: '<body style="margin:0"><p style="margin:0;font:bold 100px/120px Arial">一粗', pages: [/^一粗$/], colors: [[[85, 89], "000"]] },
   { tool: "csv-to-pdf", name: "japanese.csv", content: Uint8Array.from([0x95, 0x69, 0x96, 0xbc, 0x2c, 0x90, 0x94, 0x97, 0xca]), pages: [/^品名 数量$/], note: /read as Japanese/ },
+  { tool: "html-to-pdf", name: "lined.html", content: `<style>body { margin: 0 } td { width: 40px; height: 40px; padding: 0 } td.a { border-bottom: 16px solid #f00 } td.b { background: #00f }</style><table style="border-collapse:collapse"><tr><td class="a"></td></tr><tr><td class="b"></td></tr></table><hr style="border:0;border-top:16px dashed #f00;margin:20px 0">End`, pages: [/^End$/], colors: [[[65, 90], "f00"], [[65, 110], "00f"], [[65, 144], "f00"], [[99, 144], "fff"]] },
   { tool: "excel-to-pdf", name: "ruled.xlsx", content: ruled(), pages: [/^1 1 1 .* 4 4$/], colors: RULED.flatMap((found, column) => found.split(" ").map((color, row): [[number, number], string] => [[Math.round(36 + 59.3 * column) + 10, 36 + 15 * row + 7], color])) },
+  { tool: "excel-to-pdf", name: "styled.xlsx", content: styled(), pages: [/^Name May A 1 B 2 Total 3 A remark/], colors: [[[60, 40], "47c"], [[60, 58], "dde"], [[60, 73], "fff"], ["May", "fff"], [[130, 40], "fff"]] },
   { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },
   { tool: "excel-to-pdf", name: "charted.xlsx", content: charted(), pages: [/^30\/11\/2026 812 .*Income.* 30\/11\/2026/] },
   { tool: "rtf-to-pdf", name: "lines.rtf", content: "{\\rtf1\\paperw6000\\margl1000 One\\u8232 ?Two\\par}", pages: [/^One Two$/], lefts: { Two: 50 } },
