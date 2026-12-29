@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useSyncExternalStore } from "react";
 import { entryOf } from "../catalog";
 import { toolById } from "../tools";
-import type { InputFile, Result } from "../types";
+import type { GivenFile, Result } from "../types";
 
 /** A page that is open, or was, and waits behind until the person comes back to it. Its files are only in memory. */
 export interface Page {
@@ -9,13 +9,13 @@ export interface Page {
   path: string;
   shown: boolean;
   result?: Result; // the one to show instead of the settings
-  carried: InputFile[]; // brought from the page before, and not taken yet
+  carried: GivenFile[]; // brought from the page before, and not taken yet
   isKept: boolean; // it has something to come back to
   files: Held[]; // what it holds
   isUnsaved?: () => boolean; // changes that would be lost with it
   about?: () => string; // what one comes back to, in words
 }
-interface Held { bytes: Uint8Array; hadPassword?: boolean }
+type Held = Pick<GivenFile, "bytes" | "hadPassword">;
 /** One entry of the history of the browser, known by its place there. The browser itself only holds this number. */
 interface Step { page: number; path: string; result?: Result }
 
@@ -26,7 +26,7 @@ let at = 0, made = FIRST;
 let pages: Page[] = []; // the one that is shown comes first, then the last ones that were
 
 const pathNow = (): string => location.pathname.replace(/(.)\/$/, "$1");
-const newPage = (path: string, carried: InputFile[] = []): Page => ({ id: ++made, path, shown: false, carried, isKept: carried.length > 0, files: carried });
+const newPage = (path: string, carried: GivenFile[] = []): Page => ({ id: ++made, path, shown: false, carried, isKept: carried.length > 0, files: carried });
 
 /** Forget what is too old, or too heavy with the rest. The last page is always there to come back to. */
 function forget(): void {
@@ -87,7 +87,7 @@ function isSamePage(from: string, to: string): boolean {
 }
 
 /** Go to a page without reloading, with files to open there. */
-export function go(address: string, files: InputFile[] = []): void {
+export function go(address: string, files: GivenFile[] = []): void {
   const { pathname, hash } = new URL(address, location.href), [now] = present();
   if (!mayGoOn()) return;
   if (!files.length && isSamePage(now!.path, pathname)) push({ page: now!.id, path: pathname }, address);
@@ -95,7 +95,7 @@ export function go(address: string, files: InputFile[] = []): void {
   scrollTo(0, 0);
   if (hash) requestAnimationFrame(() => document.querySelector(`main:not([hidden]) ${hash}`)?.scrollIntoView());
 }
-function open(path: string, files: InputFile[], address = path): void {
+function open(path: string, files: GivenFile[], address = path): void {
   const page = newPage(path, files);
   pages = [pages[0]!, page, ...pages.slice(1)];
   push({ page: page.id, path }, address);
@@ -176,7 +176,7 @@ export function useOwnStep(close: () => void): void {
 }
 
 /** The files brought from the previous page. They are given once. */
-export function useCarried(): () => InputFile[] {
+export function useCarried(): () => GivenFile[] {
   const { id } = useContext(PageContext);
   return () => {
     const page = present().find((one) => one.id === id)!, files = page.carried;

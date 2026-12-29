@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { engine, isBusy, openFile, restartEngine } from "../engine/client";
-import type { InputFile } from "../types";
+import type { GivenFile, InputFile } from "../types";
 import { extension } from "./files";
 import { say } from "./live";
 import { hasOthers, useCarried, useHeld } from "./router";
 
-export interface OpenFile extends InputFile {
+export interface OpenFile extends GivenFile {
   key: string;
   pages: { width: number; height: number }[]; // empty when it is not a PDF
   chapters: number;
   state: "opening" | "ready" | "locked" | "broken";
-  hadPassword?: boolean;
 }
 
 /** The files of a tool. PDFs are opened to show their pages, and wait for their password if they have one. */
@@ -43,8 +42,8 @@ export function useFiles() {
     await open({ ...file, name });
   }
 
-  function add(added: InputFile[]): void {
-    const fresh = added.map(({ name, bytes }): OpenFile => ({ name, bytes, key: crypto.randomUUID(), pages: [], chapters: 0, state: extension(name) === ".pdf" ? "opening" : "ready" }));
+  function add(added: GivenFile[]): void {
+    const fresh = added.map(({ name, bytes, hadPassword }): OpenFile => ({ name, bytes, hadPassword, key: crypto.randomUUID(), pages: [], chapters: 0, state: extension(name) === ".pdf" ? "opening" : "ready" }));
     setFiles((all) => [...all, ...fresh]);
     if (fresh.length) say(`${fresh.length > 1 ? `${fresh.length} files` : fresh[0]!.name} added`);
     fresh.forEach((file, index) => { if (file.state === "opening") void open({ ...file, password: added[index]!.password }); });

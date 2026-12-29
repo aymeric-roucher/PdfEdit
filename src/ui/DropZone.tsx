@@ -1,6 +1,6 @@
 import { FileUp, TriangleAlert } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { InputFile } from "../types";
+import type { GivenFile } from "../types";
 import { maxFiles, toolById, TOOLS } from "../tools";
 import { accepts, kinds, readFiles } from "./files";
 import { useSaid } from "./live";
@@ -18,7 +18,7 @@ interface Props {
   compact?: boolean; // once files are there
   label?: string; // of the button, instead of "Add files"
   room?: number; // how many more files fit
-  onFiles: (files: InputFile[]) => void;
+  onFiles: (files: GivenFile[]) => void;
   onLeftOut?: (leftOut: LeftOut | null) => void; // for a page that removes this area once it has files
 }
 

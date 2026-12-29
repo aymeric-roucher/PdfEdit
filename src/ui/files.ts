@@ -1,5 +1,5 @@
 import { IMAGES } from "../tools";
-import type { InputFile, OutputFile } from "../types";
+import type { GivenFile, OutputFile } from "../types";
 
 export const extension = (name: string): string => (/\.[^.]+$/.exec(name)?.[0] ?? "").toLowerCase();
 
@@ -17,8 +17,8 @@ export function kinds(accept: string[]): string {
 /** A long name without its middle. */
 export const shorten = (name: string): string => (name.length > 44 ? `${name.slice(0, 26).trim()}…${name.slice(-14).trim()}` : name);
 
-export const readFiles = (files: Iterable<File>): Promise<InputFile[]> =>
-  Promise.all(Array.from(files, async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })));
+export const readFiles = (files: Iterable<File>): Promise<GivenFile[]> =>
+  Promise.all(Array.from(files, async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()), hadPassword: false })));
 
 export function formatSize(bytes: number): string {
   if (bytes < 1000) return `${bytes} B`;

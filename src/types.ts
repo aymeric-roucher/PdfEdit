@@ -4,6 +4,11 @@ export interface InputFile {
   password?: string; // of a PDF that was just protected, for the next tool to open it. Only in memory, and never shown
 }
 
+/** A file of a page, which goes from tool to tool. */
+export interface GivenFile extends InputFile {
+  hadPassword: boolean; // it was opened with its password, which what is made of it does not have
+}
+
 export interface OutputFile extends InputFile {
   type: string; // its media type
 }

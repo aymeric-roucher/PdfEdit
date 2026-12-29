@@ -7,7 +7,7 @@ import { HEADINGS } from "../headings";
 import { GROUPS, maxFiles, toolById, TOOLS } from "../tools";
 import type { PdfSummary } from "../engine/api";
 import { engine } from "../engine/client";
-import type { InputFile, Tool } from "../types";
+import type { GivenFile, InputFile, Tool } from "../types";
 import { Boundary } from "./Boundary";
 import { DownloadNotice } from "./DownloadNotice";
 import { DropZone, EarlyContext, FileBox, type Early } from "./DropZone";
@@ -59,7 +59,7 @@ function AllTools() {
 function Home() {
   const hidden = !useShown();
   const [query, setQuery] = useState("");
-  const [files, setFiles] = useState<InputFile[]>([]);
+  const [files, setFiles] = useState<GivenFile[]>([]);
   useHeld(files, files.length > 0);
   const [about, setAbout] = useState<PdfSummary | null>(null), [scan, setScan] = useState<InputFile | null>(null);
   const searching = query.trim() !== "";

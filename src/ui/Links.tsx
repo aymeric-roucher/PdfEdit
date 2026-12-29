@@ -1,6 +1,6 @@
 import type { CSSProperties } from "react";
 import type { Entry } from "../catalog";
-import type { InputFile } from "../types";
+import type { GivenFile } from "../types";
 import { go } from "./router";
 
 export interface LinkItem { href: string; name: string; blurb: string; icon: Entry["icon"]; color: string }
@@ -11,7 +11,7 @@ export function Badge({ icon: Icon }: Pick<LinkItem, "icon">) {
   return <span className="badge"><Icon aria-hidden /></span>;
 }
 
-export function Links({ items, files = [] }: { items: LinkItem[]; files?: InputFile[] }) {
+export function Links({ items, files = [] }: { items: LinkItem[]; files?: GivenFile[] }) {
   return (
     <ul className="tools">
       {items.map(({ href, name, blurb, icon, color }) => (

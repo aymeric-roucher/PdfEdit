@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useRef, useState, type KeyboardEvent, typ
 import { engine, runTool } from "../engine/client";
 import { parsePages } from "../engine/pages";
 import type { PlannedPage } from "../ops/organize";
-import { UserError, type InputFile, type Tool } from "../types";
+import { UserError, type GivenFile, type Tool } from "../types";
 import { DropZone } from "../ui/DropZone";
 import { extension, readFiles } from "../ui/files";
 import { say } from "../ui/live";
@@ -168,12 +168,12 @@ export default function Organize({ tool }: { tool: Tool }) {
     change(items.toSpliced(at, 0, ...fresh), `${plural(fresh.length, "page")} added`);
   }, [files]);
 
-  async function addFiles(added: InputFile[]): Promise<void> {
+  async function addFiles(added: GivenFile[]): Promise<void> {
     await run.run(async (report) => {
-      const pdfs: InputFile[] = [];
+      const pdfs: GivenFile[] = [];
       for (const [index, file] of added.entries()) {
         report(index / added.length, `Opening ${file.name}`);
-        pdfs.push(extension(file.name) === ".pdf" ? file : { name: file.name.replace(/\.[^.]+$/, ".pdf"), bytes: await engine().imageToPdf(file) });
+        pdfs.push(extension(file.name) === ".pdf" ? file : { ...file, name: file.name.replace(/\.[^.]+$/, ".pdf"), bytes: await engine().imageToPdf(file) });
       }
       add(pdfs);
       return null; // nothing to download yet

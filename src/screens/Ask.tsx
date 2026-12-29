@@ -288,7 +288,7 @@ export function usePages(file: OpenFile): string[] | null {
 }
 
 export function NoText({ file }: { file: OpenFile }) {
-  return <div className="model"><p>This PDF has no text, only pictures of pages. Its text must be recognized first.</p><button type="button" className="button primary large" onClick={() => go("/ocr-pdf", [{ name: file.name, bytes: file.bytes }])}>Recognize its text</button></div>;
+  return <div className="model"><p>This PDF has no text, only pictures of pages. Its text must be recognized first.</p><button type="button" className="button primary large" onClick={() => go("/ocr-pdf", [file])}>Recognize its text</button></div>;
 }
 
 function Reading({ file, start }: { file: OpenFile; start: Mode }) {

@@ -2,7 +2,7 @@ import { Search } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { entryOf } from "../catalog";
 import type { search } from "../search";
-import type { InputFile, Tool } from "../types";
+import type { GivenFile, Tool } from "../types";
 import { Links } from "./Links";
 import { say } from "./live";
 import { go } from "./router";
@@ -12,7 +12,7 @@ interface Props {
   title: string; // of what is there before a search
   query: string;
   onQuery: (query: string) => void;
-  files?: InputFile[]; // to open in the tool
+  files?: GivenFile[]; // to open in the tool
   fits?: (tool: Tool) => boolean;
   children: ReactNode; // what is there before a search
 }

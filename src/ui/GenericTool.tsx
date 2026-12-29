@@ -91,7 +91,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
         <div className={max > 0 ? "action-bar" : ""}>
           {problem && (
             <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
-              {scan && <div className="row ways"><button type="button" className="button primary" onClick={() => go("/ocr-pdf", [{ name: scan.name, bytes: scan.bytes }])}><ScanText aria-hidden /> Recognize its text</button></div>}
+              {scan && <div className="row ways"><button type="button" className="button primary" onClick={() => go("/ocr-pdf", [scan])}><ScanText aria-hidden /> Recognize its text</button></div>}
               {isAboutFile && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
             </div>
           )}

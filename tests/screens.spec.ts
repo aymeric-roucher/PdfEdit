@@ -568,13 +568,22 @@ test("a PDF that was just protected opens in the next tool, and its password is 
   expect(await page.evaluate(() => indexedDB.databases().then((all) => JSON.stringify([location.href, history.state, { ...localStorage }, { ...sessionStorage }, all])))).toBe(JSON.stringify([page.url(), { step: 3 }, {}, {}, []]));
 });
 
-test("a scan that cannot be converted takes its file along to text recognition", async ({ page }) => {
+test("a scan that cannot be converted takes its file along to text recognition, and each tool after says that the password is gone", async ({ page }) => {
+  test.slow(); // it reads a page
   await page.goto("/pdf-to-word");
-  await give(page, pdf("scan.pdf", makeScan(makePdf(1), {})));
+  await give(page, pdf("scan.pdf", mupdf.Document.openDocument(makeScan(makePdf(1), {}), "application/pdf").asPDF()!.saveToBuffer("encrypt=aes-256,user-password=secret,owner-password=secret").asUint8Array()));
+  await page.getByLabel("Password of scan.pdf").fill("secret");
+  await page.keyboard.press("Enter");
   await press(page, "Convert to Word");
   await press(page, "Recognize its text");
   await expect(page).toHaveURL(/ocr-pdf/);
-  await expect(page.locator("main:not([hidden]) .file-name")).toHaveText("scan.pdf");
+  const shown = page.locator("main:not([hidden])");
+  await expect(shown.locator(".file-name")).toHaveText("scan.pdf");
+  await shown.getByRole("button", { name: /^Recognize/ }).last().click();
+  await expect(shown.locator(".result")).toContainText("The new file has no password", { timeout: 60_000 });
+  await press(page, "Compress PDF");
+  await shown.getByRole("button", { name: /^Compress/ }).click();
+  await expect(shown.locator(".result")).toContainText("The new file has no password");
 });
 
 test("an address that does not exist has the search of the tools", async ({ page }) => {
