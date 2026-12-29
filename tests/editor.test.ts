@@ -29,9 +29,9 @@ const find = (pdf: EditDocument, start: string, page = 0): [string, TextBlock] =
 };
 const save = async (pdf: EditDocument, objects: PageChanges, values: Changes["values"] = {}, images = {}): Promise<{ bytes: Uint8Array; after: EditDocument } & Told> => {
   const saved = await pdf.save({ pages: { 0: objects }, values }, images);
-  return { ...saved, after: new EditDocument(saved.bytes) };
+  return { ...saved, notes: [...saved.notes, ...saved.quiet], after: new EditDocument(saved.bytes) };
 };
-const IDENTICAL = "Only identical pictures were looked for: the same photo saved at another size or quality is not recognized, so look through the pages for it.";
+const IDENTICAL = "We looked for other copies of this picture, but not for the same photo at another size or quality, nor for words inside pictures. Look through the pages once more.";
 const plain = (text: string): string => text.replace(/\s/g, "");
 
 /** The letters of a text one after the other, as the browser would place them. */
@@ -314,10 +314,10 @@ test.each([
   const words = (state: string, x = 60) => `q BT ${state} /F 14 Tf ${x} 400 Td (Louis Marchetti) Tj ET Q `, state = /Tr|gs| g/.test(how) ? how : "";
   for (let page = 0; page < 30; page++) document.insertPage(-1, document.addPage([0, 0, 600, 800], 0, resources, page ? picture : how === "behind" ? words("") + picture : picture + words(state) + (how === "both" ? words("3 Tr", 160) : "")));
   const pdf = new EditDocument(savePdf(document)), zone: RedactObject = { kind: "redact", areas: [{ x: 50, y: 380, w: how === "far" ? 400 : how === "both" ? 220 : 120, h: 30 }], term: "", texts: [], under: "", pictures: [] };
-  const { warnings, notes } = await pdf.save({ pages: { 0: { zone }, 1: how === "copied" ? { b: { kind: "picture", box: { x: 0, y: 0, w: 300, h: 400 }, image: "0 picture:0" } } : {} }, values: {} }, { "0 picture:0": pdf.picture(0, "picture:0", 1) }, []);
+  const { warnings, notes, quiet } = await pdf.save({ pages: { 0: { zone }, 1: how === "copied" ? { b: { kind: "picture", box: { x: 0, y: 0, w: 300, h: 400 }, image: "0 picture:0" } } : {} }, values: {} }, { "0 picture:0": pdf.picture(0, "picture:0", 1) }, []);
   expect(warnings.filter((text) => text.includes("picture")).join()).toMatch(level === "mild" ? /^$/ : /is also on pages 2 to 30\. Look at pages 2 to 30 before/);
-  expect(notes.includes("A picture under a zone is also on pages 2 to 30, where it stays whole.")).toBe(level === "mild");
-  expect(notes.filter((words) => words === IDENTICAL)).toHaveLength(1);
+  expect(quiet.includes("A picture under a zone is also on pages 2 to 30, where it stays whole.")).toBe(level === "mild");
+  expect(quiet.filter((words) => words.startsWith("We looked for other copies of this picture, but"))).toHaveLength(1);
   expect(notes.some((text) => text.startsWith("Removed for good"))).toBe(level === "mild");
 });
 
@@ -470,7 +470,7 @@ test("the same words elsewhere are only taken out where the person agrees", asyn
 
   const all = await pdf.save(changes, {}, traces.map(({ id }) => id)), clean = everything(all.bytes);
   expect(clean).not.toContain("invoice");
-  expect(all.notes.join(" ")).toContain("found no other copy");
+  expect(all.quiet.join(" ")).toContain("found no other copy");
 });
 
 const second = (content: string): Record<number, Part> => ({ 2: "<</Type/Pages/Kids[3 0 R 11 0 R]/Count 2>>", 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>>>/Contents 12 0 R>>", 12: ["", content] });
@@ -808,6 +808,13 @@ test.each<[string, Uint8Array]>([
   expect([warnings, notes[0]]).toEqual([[], expect.stringContaining("Removed for good")]);
 });
 
+test("the memory of a save is given back, with its pictures and its file", async () => {
+  const large = 3000, bytes = savePdf(openPdf(listing({ 6: [`/Type/XObject/Subtype/Image/Width ${large}/Height ${large}/ColorSpace/DeviceGray/BitsPerComponent 8`, PIXELS.repeat((large * large) / PIXELS.length)] }))), editor = new EditDocument(bytes);
+  const used = async (saves: number) => { for (let index = 0; index < saves; index++) await editor.save({ pages: { 0: { zone: BOXED } }, values: {} }, {}); return new mupdf.Buffer("").asUint8Array().buffer.byteLength; };
+  const first = await used(3);
+  expect(await used(20)).toBeLessThan(first + 20 * large * large); // the engine takes memory in large steps
+});
+
 test("a covered picture that cannot be read is never said to be gone", async () => {
   const { notes, warnings } = await savedUnder(listing({ 6: [`${IMAGE[0]}/Filter/JPXDecode`, "broken"] }));
   expect(warnings.join()).toContain("could not be read, so we could not check that it is gone");
@@ -818,13 +825,6 @@ test("a picture that saving made is still found with only some of what was cover
   const wide = Array.from({ length: 120 }, (_, index) => String.fromCharCode(33 + ((index * 37) % 90))).join(""), of = (data: string) => openPdf(listing({ 6: [IMAGE[0]!, data] })), touched = touchedOn(of(wide), 0, 0, [BOXED]), blank = (from: number, to: number) => [...wide].map((letter, index) => (index % 12 < 6 && index >= from && index < to ? "~" : letter)).join("");
   expect([wide, blank(0, 96), blank(0, 120), "~".repeat(120)].map((data) => leftIn(of(data), touched, { before: new Set(), clear: new Set() }).length)).toEqual([1, 1, 0, 0]);
 });
-test("the memory of a save is given back, with its pictures and its file", async () => {
-  const large = 3000, bytes = savePdf(openPdf(listing({ 6: [`/Type/XObject/Subtype/Image/Width ${large}/Height ${large}/ColorSpace/DeviceGray/BitsPerComponent 8`, PIXELS.repeat((large * large) / PIXELS.length)] }))), editor = new EditDocument(bytes);
-  const used = async (saves: number) => { for (let index = 0; index < saves; index++) await editor.save({ pages: { 0: { zone: BOXED } }, values: {} }, {}); return new mupdf.Buffer("").asUint8Array().buffer.byteLength; };
-  const first = await used(3);
-  expect(await used(20)).toBeLessThan(first + 20 * large * large); // the engine takes memory in large steps
-});
-
 
 test("a flat drawing that was under a box and moved is told as one that is seen", async () => {
   const under: InkObject = { kind: "ink", strokes: [[[50, 150], [100, 150]]], color: "#ff0000", width: 20, opacity: 1, content: false }, ink = { ...under, strokes: [[[50, 400], [100, 400]]] as InkObject["strokes"] };
@@ -833,13 +833,18 @@ test("a flat drawing that was under a box and moved is told as one that is seen"
   expect(warnings.join()).not.toContain("cropped");
 });
 
-test.each<[string, Uint8Array, Box, number]>([
-  ["a picture", listing({}), IMAGE_ZONE, 1], ["a picture that is also on the next page", listing({ 11: SECOND(WITH), 12: ["", PLACED] }), IMAGE_ZONE, 1], ["only words, beside a picture", listing({}, `${PLACED}${line(SECRET)}`), { x: 45, y: 480, w: 400, h: 40 }, 0],
-])("a box over %s says what was looked for", async (_, bytes, area, count) => {
-  const { notes, warnings } = await save(new EditDocument(bytes), { zone: { ...BOXED, areas: [area] } });
-  expect(notes.filter((words) => words === IDENTICAL)).toHaveLength(count);
-  expect([...notes, ...warnings].join(" ").split("identical pictures")).toHaveLength(count + 1);
-  if (!warnings.length) expect(notes[0]).toBe("Removed for good: what was under the black box.");
+const WORDS_ON = `${PLACED}BT /F1 10 Tf 3 Tr 52 620 Td (${SECRET}) Tj ET `, GONE = "Removed for good: what was under the black box.", SEARCHED = `We searched the saved file for “${SECRET}” and found no other copy written this way.`, BAR = "The length of a black bar still shows how long the words were.";
+test.each<[string, Uint8Array, Box, number, string[], string[]]>([
+  ["a logo", listing({}), IMAGE_ZONE, 0, [GONE], [IDENTICAL]],
+  ["a scan with recognized words", listing({}, WORDS_ON), IMAGE_ZONE, 0, [GONE], [SEARCHED, BAR, IDENTICAL.replace("inside pictures.", "inside pictures, initials or other spellings.")]],
+  ["a picture with only an ordinary word", listing({}, WORDS_ON.replace(SECRET, "the")), IMAGE_ZONE, 0, [GONE], ["There were only ordinary words under the zone, so they were not looked for elsewhere in the file. Use “Find words” to look for them.", BAR, IDENTICAL]],
+  ["a logo that is also on the next page", listing({ 11: SECOND(WITH), 12: ["", PLACED] }), IMAGE_ZONE, 1, [], [IDENTICAL]],
+  ["two pictures", listing({ 13: "<</Font<</F1 5 0 R>>/XObject<</X1 6 0 R/X2 14 0 R>>>>", 14: GRAY("") }, `${PLACED}${PLACED.replace("X1", "X2")}`), IMAGE_ZONE, 0, [GONE], [IDENTICAL.replace("this picture", "these pictures")]],
+  ["only words, beside a picture", listing({}, `${PLACED}${line(SECRET, 200)}`), { x: 45, y: 580, w: 400, h: 40 }, 0, [GONE], [SEARCHED, BAR, "Words inside pictures, initials and other spellings were not searched: look at the pages once more."]],
+  ["nothing", listing({}), { x: 300, y: 600, w: 40, h: 40 }, 0, [GONE], ["No text could be read under the zone, so nothing else was searched in the file. Words drawn as shapes cannot be read."]],
+])("a box over %s gives one line that stands out and one quiet text", async (_, bytes, area, warned, notes, quiet) => {
+  const told = await new EditDocument(bytes).save({ pages: { 0: { zone: { ...BOXED, areas: [area] } } }, values: {} }, {});
+  expect([told.warnings.length, told.notes, told.quiet]).toEqual([warned, notes, quiet]);
 });
 
 test.each(LISTINGS)("nothing of a covered picture stays in the file when %s", async (_, bytes) => {

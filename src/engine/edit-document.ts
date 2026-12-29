@@ -144,7 +144,7 @@ export class EditDocument {
     const { document, redaction, zones } = await this.make(changes, images, chosen);
     const listed = redaction ? forgetLetters(document, redaction.fonts) : [], bytes = savePdf(document, "garbage=3,compress=yes");
     document.destroy();
-    return { bytes, ...(redaction ? check(bytes, redaction, zones.map(({ object }) => object), listed) : { notes: [], warnings: [], details: [] }) };
+    return { bytes, ...(redaction ? check(bytes, redaction, zones.map(({ object }) => object), listed) : { warnings: [], notes: [], quiet: [], details: [] }) };
   }
 
   /** The letters of a page, without its paragraphs, or nothing when they do not say enough. */

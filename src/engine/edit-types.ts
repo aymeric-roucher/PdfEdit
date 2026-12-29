@@ -400,7 +400,8 @@ export function withLinks(objects: Objects, before: TextBlock | undefined, after
 /** What the person should know about a saved file. */
 export interface Told {
   warnings: string[]; // to look at first
-  notes: string[];
+  notes: string[]; // what was done
+  quiet: string[]; // what was looked at and what was not, read as one text
   details: string[]; // for those who want to know all of it
 }
 

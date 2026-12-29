@@ -349,7 +349,10 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, touched, known: before, told, ink, fonts: new Set(fonts) };
 }
 
-const ONLY_IDENTICAL = "Only identical pictures were looked for: the same photo saved at another size or quality is not recognized, so look through the pages for it.";
+/** What was not looked for, in one sentence for the pictures and the words together. */
+const limitsOf = (pictures: number, hasWords: boolean): string[] => (pictures
+  ? [`We looked for other copies of ${pictures === 1 ? "this picture" : "these pictures"}, but not for the same photo at another size or quality, nor for words inside pictures${hasWords ? ", initials or other spellings" : ""}. Look through the pages once more.`]
+  : hasWords ? ["Words inside pictures, initials and other spellings were not searched: look at the pages once more."] : []);
 
 /** The black of an object. The areas of words that were found follow their letters, whose number and widths would tell them: they never show. */
 function barsOf(document: Pdf, number: number, { areas, bars, term }: RedactObject): Corners[] {
@@ -406,6 +409,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched,
   const left = leftIn(document, touched, known).map((one) => ({ ...one, places: one.places.filter(({ role, page }) => role !== "on" || !told.get(one.touched.zone)!.has(page)), isTold: one.places.length > 0 })).filter(({ places, isTold }) => places.length || !isTold), broken = touched.filter(({ pieces }) => !pieces);
   document.destroy();
   const kept = objects.filter((object) => !slipped.some((other) => other.object === object) && !left.some(({ touched: { zone } }) => zone === object) && !broken.some(({ zone }) => zone === object)), isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
+  const pictures = Math.max(new Set(touched.filter(({ kind }) => kind === "picture").map(({ print }) => print)).size, slipped.filter(({ picture }) => picture?.name === "picture").length), elsewhere = "so they were not looked for elsewhere in the file. Use “Find words” to look for them.";
   return {
     warnings: [
       ...new Set(slipped.flatMap(({ page, words: left, picture }) => {
@@ -427,20 +431,21 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched,
     ],
     notes: [
       ...(kept.length ? [`${isLeft ? "Removed under the black" : "Removed for good"}: ${removed(kept)}.`] : []),
+    ],
+    quiet: [
       ...notes,
-      ...(touched.length || slipped.some(({ picture }) => picture?.name === "picture") ? [ONLY_IDENTICAL] : []),
       ...(shapes.size ? [`${shapes.size} simple shape${shapes.size === 1 ? "" : "s"} (a line, a frame or a background) that go${shapes.size === 1 ? "es" : ""} past the edge of a zone stay${shapes.size === 1 ? "s" : ""} whole under the black.`] : []),
-      isDoubtful ? (looked.length ? `We searched the saved file for ${list(looked, 4)}, but this may not be what was under the ${count === 1 ? "zone" : "zones"}${isLeft ? ". The copies found are listed above" : ""}.` : "Nothing else was searched in the file.")
-        : looked.length ? `We searched the saved file for ${list(looked, 4)}, in the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information, ${isLeft ? "and found the copies listed above." : "and found no other copy written this way."}`
-        : words.hasOrdinary ? "There were only ordinary words under the zone, so nothing else was searched in the file. Use “Find words” to look for them."
-        : hadText ? "There were only single letters under the zone, so nothing else was searched in the file."
-        : "No text could be read under the zone, so nothing else was searched in the file. Words in a picture or drawn as shapes cannot be read.",
-      "The length of a black bar still shows how long the words were.",
-      ...(looked.length ? ["Words inside pictures, initials and other spellings were not searched: look at the pages once more."] : []),
+      ...(looked.length ? [isDoubtful ? `We searched the saved file for ${list(looked, 4)}, but this may not be what was under the ${count === 1 ? "zone" : "zones"}${isLeft ? ". The copies found are listed above" : ""}.` : `We searched the saved file for ${list(looked, 4)} and found ${isLeft ? "the copies listed above" : "no other copy written this way"}.`]
+        : isDoubtful ? ["The words were not looked for elsewhere in the file."]
+        : words.hasOrdinary ? [`There were only ordinary words under the zone, ${elsewhere}`]
+        : hadText ? [`There were only single letters under the zone, ${elsewhere}`]
+        : pictures ? [] : ["No text could be read under the zone, so nothing else was searched in the file. Words drawn as shapes cannot be read."]),
+      ...(hadText || isDoubtful ? ["The length of a black bar still shows how long the words were."] : []),
+      ...limitsOf(pictures, looked.length > 0),
     ],
     details: [
       `Removed: the text, the parts of pictures and the drawings inside the ${count === 1 ? "zone" : `${count} zones`}, with the comments, links, fields and descriptions attached to them.`,
-      ...(looked.length ? [`Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, words written only in letters of another alphabet that look the same, days and amounts written in another form (like 90k), single letters, words parted between zones, words of less than 5 letters inside longer ones or with spaces between their letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one (like “the”), " : ""}coded text, hidden text whose font uses its own codes, the tables of fonts, and what is packed inside attached files.`] : []),
+      ...(looked.length ? ["Searched: the text of the pages, comments, fields, bookmarks, links, descriptions, scripts, attached files and hidden information.", `Not searched: words inside pictures or drawn as shapes, initials, other spellings and translations, words written only in letters of another alphabet that look the same, days and amounts written in another form (like 90k), single letters, words parted between zones, words of less than 5 letters inside longer ones or with spaces between their letters, ${words.hasOrdinary ? "the ordinary words of the zone one by one (like “the”), " : ""}coded text, hidden text whose font uses its own codes, the tables of fonts, and what is packed inside attached files.`] : []),
     ],
   };
 }

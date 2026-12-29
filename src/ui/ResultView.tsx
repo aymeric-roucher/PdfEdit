@@ -29,7 +29,7 @@ const sent = new WeakSet<Result>();
 
 /** The end of every tool: the file goes to the downloads by itself, then one can share it, go on with it, or come back to change something. */
 export function ResultView({ result, before = 0, onAgain }: { result: Result; before?: number; onAgain: () => void }) {
-  const { files, warnings, details, report } = result, hadPassword = useHadPassword() && files.length > 0 && !/^\/(un)?(lock|protect)-pdf/.test(location.pathname);
+  const { files, warnings, quiet, details, report } = result, hadPassword = useHadPassword() && files.length > 0 && !/^\/(un)?(lock|protect)-pdf/.test(location.pathname);
   const notes = [...(result.notes ?? []), ...(hadPassword ? ["The new file has no password. Use Protect PDF to give it one again."] : [])];
   const total = files.reduce((sum, file) => sum + file.bytes.length, 0);
   const asker = useAsker(), pdfs = files.filter((file) => extension(file.name) === ".pdf"), further = pdfs.map((file) => ({ ...file, hadPassword }));
@@ -46,7 +46,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
     setFailed(false);
     save(await zip(name!, files).catch((error: Error) => { setFailed(true); throw error; }).finally(() => setPacking(false)));
   }
-  const tell = () => say(inSentences(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...notes]));
+  const tell = () => say(inSentences(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...notes, ...(quiet ?? [])]));
   // It follows a press on the main button. A browser can still refuse it or ask first, without telling the page.
   useEffect(() => {
     if (sent.has(result)) return;
@@ -76,6 +76,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
         <div className="warning"><h3><TriangleAlert aria-hidden /> Check before you share</h3><ul>{warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul></div>
       )}
       {notes.map((note) => <p key={note} className="note">{note}</p>)}
+      {quiet && quiet.length > 0 && <p className="limits">{quiet.join(" ")}</p>}
       {details && details.length > 0 && <details className="searched"><summary>What was removed, and what was not searched</summary>{details.map((detail) => <p key={detail}>{detail}</p>)}</details>}
       {report?.map(({ title, rows }) => (
         <div key={title} className="report"><h3>{title}</h3><dl>{rows.map(([name, value], index) => <div key={index}><dt>{name}</dt><dd>{value}</dd></div>)}</dl></div>

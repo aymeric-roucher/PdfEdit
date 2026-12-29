@@ -21,6 +21,7 @@ export interface Result {
   files: OutputFile[];
   notes?: string[]; // what the person should know, like "2 images were already small"
   warnings?: string[]; // what the person must look at before using the files, shown first
+  quiet?: string[]; // what limits that, in one text that does not stand out
   details?: string[]; // what was done and what was not, one by one, folded
   page?: number; // the one to show, when the first one says nothing of what was done
   report?: { title: string; rows: [string, string][] }[];

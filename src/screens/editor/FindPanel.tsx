@@ -151,7 +151,7 @@ export function FindPanel({ editor, redacting }: { editor: Editor; redacting: bo
   const recognized = onPages.recognized.length > 0 && `The words of ${pagesOf(onPages.recognized, 6)} come from text recognition, which can miss words or misread a letter or a digit: look at ${onPages.recognized.length === 1 ? "it" : "them"} yourself.`;
   const other = redacting && kinds.some((kind) => kind !== "email") && "Numbers written in other ways, or cut between two columns or pages, are not found: look at the pages yourself.";
   const isRead = redacting && isAsked && searched === count;
-  useEffect(() => { if (isRead) editor.unread = { warnings: [unsure, pictures, recognized].filter((note) => note !== false), notes: other ? [other] : [] }; }, [isRead, unsure, pictures, recognized, other]);
+  useEffect(() => { if (isRead) editor.unread = { warnings: [unsure, pictures, recognized].filter((note) => note !== false), quiet: other ? [other] : [] }; }, [isRead, unsure, pictures, recognized, other]);
   // What was found is told once the person stops typing, even when it is the same as before.
   useEffect(() => {
     if (!isAsked || searched < count) return;
