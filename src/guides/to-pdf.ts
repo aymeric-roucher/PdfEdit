@@ -53,7 +53,7 @@ export const TO_PDF: Record<string, Guide> = {
     facts: [
       "The print settings of .xlsx files are followed: paper, orientation, scale, fit to page and print area.",
       "Hidden sheets are left out, and a sheet wider than the paper goes on over several pages.",
-      "The colors of conditional formatting are not shown.",
+      "The rarer icons of conditional formatting, such as stars and quarters, are not shown.",
     ],
     questions: [
       ["How do I fit my sheet on one page?", "A wide sheet is made smaller by itself, down to 55%. If it is still cut, choose Fit to 1 page wide in the page setup of Excel, save as .xlsx, and convert again."],

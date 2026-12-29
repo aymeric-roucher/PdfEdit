@@ -562,15 +562,18 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
     }
   }
 
-  /** How far the lines of a drawing go out of its frame. */
+  /** How far the lines and the shadows of a drawing go out of its frame. */
   function sticksOut(drawing: SVGSVGElement, box: Box): number {
     let most = 0;
     for (const shape of drawing.querySelectorAll<SVGGeometryElement>("path, line, rect, ellipse, circle, polygon, polyline")) {
       if (shape.closest("defs, clipPath, marker, pattern, mask, symbol")) continue;
       const css = view.getComputedStyle(shape);
       const matrix = shape.getScreenCTM();
-      if (css.stroke === "none" || !matrix) continue;
-      const thick = Number.parseFloat(css.strokeWidth) * (css.vectorEffect === "non-scaling-stroke" ? 1 : Math.hypot(matrix.a, matrix.b));
+      const blur = drawing.querySelector(`[id="${/url\("?#([^")]+)/.exec(css.filter)?.[1] ?? ""}"] feDropShadow`);
+      if ((css.stroke === "none" && !blur) || !matrix) continue;
+      const [far, across, down] = ["stdDeviation", "dx", "dy"].map((name) => Math.abs(Number(blur?.getAttribute(name) ?? 0))) as [number, number, number];
+      const line = css.stroke === "none" ? 0 : Number.parseFloat(css.strokeWidth);
+      const thick = Math.max(line, blur ? 3 * far + Math.max(across, down) : 0) * (css.vectorEffect === "non-scaling-stroke" ? 1 : Math.hypot(matrix.a, matrix.b));
       const { x, y, width, height } = shape.getBBox();
       const corners = [[x, y], [x + width, y], [x, y + height], [x + width, y + height]].map(([left, top]) => new view.DOMPoint(left, top).matrixTransform(matrix));
       const [left, top] = [box.x - view.scrollX, box.y - view.scrollY];

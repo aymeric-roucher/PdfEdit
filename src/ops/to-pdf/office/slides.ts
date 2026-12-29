@@ -5,6 +5,7 @@ import { strFromU8 } from "fflate";
 import { layOut, type Scene } from "../../../engine/html";
 import { UserError, type InputFile } from "../../../types";
 import { inside, kids, Package, parse } from "./dom";
+import { mathEquation } from "./equations";
 import { emfToSvg } from "./emf";
 import { pageOf, signs } from "./flow";
 import { settle, type Option } from "./slide-charts";
@@ -157,6 +158,13 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
     if (/^\u200b\s*$/.test(text.textContent!)) text.textContent = ""; // a bullet that is not seen
     const font = text.style.fontFamily.replace(/^["']/, "");
     if (/^(symbol|wingdings|webdings)/i.test(font)) for (const node of text.childNodes) if (node.nodeType === Node.TEXT_NODE) node.textContent = signs(node.textContent!, font);
+  }
+  for (const math of slide.querySelectorAll("math")) {
+    const equation = document.createElement("span");
+    equation.style.fontFamily = "Cambria";
+    equation.innerHTML = mathEquation(math);
+    Object.assign(math.parentElement!.style, { display: "inline", verticalAlign: "baseline" });
+    math.replaceWith(equation);
   }
   for (const paragraph of slide.querySelectorAll<HTMLElement>('div[style*="overflow-wrap"]')) {
     const { paddingLeft, textAlign } = paragraph.style;

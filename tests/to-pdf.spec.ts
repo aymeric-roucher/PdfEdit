@@ -191,13 +191,14 @@ async function spread(): Promise<Uint8Array> {
   const root = '<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr></a:p></c:txPr></c:chartSpace>';
   return zipSync(Object.fromEntries(Object.entries(parts).map(([path, bytes]) => [path, /charts\/chart\d+\.xml$/.test(path) && strFromU8(bytes).includes("barChart") ? strToU8(strFromU8(bytes).replace(/(<c:dLbls>.*?)<c:txPr>.*?<\/c:txPr>/gs, "$1").replace(/<c:txPr>(?:(?!<\/c:txPr>).)*<\/c:txPr>(?=<c:externalData|<\/c:chartSpace>)/s, "").replace("</c:chartSpace>", root)) : bytes])));
 }
-/** A text in two columns, a number wider than its indent, and a box that only holds a line to write on. */
+/** A text in two columns, a number wider than its indent, a box that only holds a line to write on, and a shape with a shadow. */
 async function columned(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
   slide.addText("word ".repeat(60).trim(), { x: 1, y: 1, w: 6, h: 1, margin: 0, fontSize: 12, valign: "top" });
   slide.addText([{ text: "Wide", options: { bullet: { type: "number", style: "arabicParenR", indent: 10 } } }], { x: 1, y: 3, w: 6, h: 1, margin: 0, fontSize: 48, valign: "top" });
   slide.addText("\t", { x: 1, y: 4.5, w: 6, h: 0.5, margin: 0, fontSize: 48, color: "FF0000", underline: { style: "sng" }, tabStops: [{ position: 3 }] });
+  slide.addShape("rect", { x: 8, y: 1, w: 1, h: 1, fill: { color: "FF0000" }, shadow: { type: "outer", blur: 1, offset: 10, angle: 45, color: "000000", opacity: 1 } });
   const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
   const path = "ppt/slides/slide1.xml";
   return zipSync({ ...parts, [path]: strToU8(strFromU8(parts[path]!).replace("<a:bodyPr ", '<a:bodyPr numCol="2" spcCol="914400" ')) });
@@ -436,7 +437,7 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "counted.pptx", content: await counted(), pages: [/^Visits -6 -4 -2 0 2 4 6 8 10 -100% -50% 0% 50% 100% 52% 45% 3%$/], colors: [[[160, 80], "00f"], [[160, 150], "f00"], [[130, 290], "f00"], [[185, 290], "00f"], [[430, 260], "e73"], [[500, 130], "aaa"]] },
   { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
   { tool: "powerpoint-to-pdf", name: "spread.pptx", content: await spread(), pages: [/^Performance( \w+ity){4} 5$/], within: 505 },
-  { tool: "powerpoint-to-pdf", name: "columned.pptx", content: await columned(), pages: [/^(word ){60}1\) Wide$/i], colors: [[[200, 362], "f00"]], within: 500 },
+  { tool: "powerpoint-to-pdf", name: "columned.pptx", content: await columned(), pages: [/^(word ){60}1\) Wide$/i], colors: [[[200, 362], "f00"], [[651, 120], "000"]], within: 500 },
   { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End Name$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"], [[200, 397], "f00"], [[540, 382], "66f"]] },
   { tool: "html-to-pdf", name: "strange.html", content: `<p>Before</p><img src="data:image/svg+xml;base64,${Buffer.from('\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>', "utf16le").toString("base64")}"><img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${Array.from({ length: 5000 }, (_, at) => `<clipPath id="c${at + 1}" clip-path="url(#c${at})"><path d="M0 0H9V9"/></clipPath>`).join("")}<rect width="9" height="9" clip-path="url(#c5000)"/></svg>`).toString("base64")}"><p>After</p>`, pages: [/^Before After$/], note: /2 drawings in it cannot be read, and are missing/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },

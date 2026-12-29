@@ -270,6 +270,25 @@ function settleTitle([title]: Title[], chart: HTMLElement, file: Document): numb
   return end;
 }
 
+/** The plot goes up to the legend beside it, and leaves the room of the labels at the end of its longest bars. */
+function settleSides(option: Option, plot: Element, chart: HTMLElement, across: boolean): void {
+  if (kid(plot, "layout", "manualLayout")) return;
+  const { left, right } = besideLegend(chart, 0);
+  const width = chart.clientWidth;
+  const most = option.xAxis?.[0]?.max ?? 0;
+  const labels = across && most > 0 ? (option.series ?? []).filter(({ type }) => type === "bar").flatMap((series) => (series.data ?? []).map((written, dataIndex) => {
+    const { value, label: own } = pointOf(written);
+    const label = { ...series.label, ...own };
+    if (!label.show || label.position !== "right" || !value || value < 0) return 0;
+    return widthOf(typeof label.formatter === "function" ? label.formatter({ dataIndex, name: "" }) : String(value), label) + 10 - (1 - value / most) * 0.5 * width;
+  })) : [];
+  for (const grid of option.grid ?? []) {
+    if (left > 0) grid.left = left + 12;
+    if (right < width) grid.right = width - right + 12;
+    grid.right = Math.max(pixels(grid.right, width), width - right + Math.max(0, ...labels));
+  }
+}
+
 /** The part of a chart that its legend leaves free, from its own corner. */
 function besideLegend(chart: HTMLElement, below: number): { left: number; right: number; top: number; bottom: number } {
   const all = chart.getBoundingClientRect();
@@ -392,10 +411,11 @@ export function settle(option: Option, chart: HTMLElement, file: Document, famil
     for (const [index, series] of (option.series ?? []).filter((one) => one.type === type).entries()) { settleLetters(series, own[index], letters); settleWords(series, own[index]); }
   }
   settlePiles(option, plot, written);
-  settleSteps(option, plot, chart);
-  settleNames(option, plot, letters);
   for (const web of option.radar ?? []) settleWeb(web, plot, below, chart);
   for (const [index, series] of (option.series ?? []).filter(({ type }) => type === "bar").entries()) settleLabels(series, written[index], across, chart.getBoundingClientRect());
+  settleSides(option, plot, chart, across);
+  settleSteps(option, plot, chart);
+  settleNames(option, plot, letters);
   const pies = (option.series ?? []).filter(({ type }) => type === "pie");
   for (const inner of pies.slice(0, -1)) Object.assign(inner, { selectedOffset: 0, data: inner.data?.map((point) => ({ ...pointOf(point), selected: false, selectedOffset: 0 })) }); // only the parts of the outer ring are pulled out
   const whole = { radius: Math.max(...pies.flatMap(radiiOf)), out: Math.max(...pies.map(outOf)) };
