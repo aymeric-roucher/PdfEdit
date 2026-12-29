@@ -13,6 +13,7 @@ import { convertOps } from "../src/ops/convert";
 import { readCsv, writeCsv } from "../src/ops/csv";
 import { pdfOps } from "../src/ops/pdf";
 import { cadToSvg } from "../src/ops/to-pdf/cad";
+import { emfToSvg } from "../src/ops/to-pdf/office/emf";
 import { compute } from "../src/ops/to-pdf/office/formulas";
 import { numbered } from "../src/ops/to-pdf/office/flow";
 import { numberIn } from "../src/ops/to-pdf/office/numbers";
@@ -929,4 +930,24 @@ test("a text of a slide has smaller letters when its font is replaced by a wider
   expect(sizes()[0]).toBeGreaterThan(8);
   expect(sizes()[0]).toBeLessThan(11);
   expect(new Set(sizes()).size).toBe(1); // one size for the texts of a page
+});
+
+/** A record of a Windows drawing (EMF), and a drawing of such records, on a screen of 1000 dots and this many millimeters. */
+const record = (type: number, ...values: number[]): number[] => [type, 8 + 4 * values.length, ...values];
+const metafile = (records: number[], millimeters = 300): Uint8Array => new Uint8Array(new Int32Array([...record(1, 0, 0, 99, 99, 0, 0, 10000, 10000, 0x464d4520, 0x10000, 0, 0, 0, 0, 0, 0, 1000, 1000, millimeters, millimeters), ...records].map((value) => value | 0)).buffer);
+const BOX = record(43, 0, 0, 50, 50);
+test.each<[what: string, drawing: Uint8Array, shapes: number]>([
+  ["more points than it holds", metafile([...BOX, ...record(4, 0, 0, 0, 0, 1e6, 0, 0)]), 1],
+  ["fewer than no points", metafile([...BOX, ...record(4, 0, 0, 0, 0, -5, 0, 0)]), 1],
+  ["more parts than it holds", metafile([...BOX, ...record(8, 0, 0, 0, 0, 0x7fffffff, 1, 0, 0)]), 1],
+  ["parts that go past its points", metafile([...BOX, ...record(8, 0, 0, 0, 0, 1, 2, 900, 0, 0, 9, 9)]), 1],
+  ["a text longer than itself", metafile([...BOX, ...record(84, 0, 0, 0, 0, 0, 0, 0, 0, 0, 900, 52, 0x410041)]), 1],
+  ["no place for what it says, at the end of the file", metafile([...BOX, ...record(43)]), 1],
+  ["a way back to states that never were", metafile([...BOX, ...Array.from({ length: 10 }, () => record(34, -2147483648)).flat(), ...BOX]), 2],
+  ["the points of all the records after it", metafile(Array.from({ length: 7000 }, () => record(4, 0, 0, 0, 0, 12000)).flat()), 0],
+  ["a screen of no size", metafile(BOX, 0), 0],
+])("a damaged drawing of Windows is drawn without the record that claims %s", (_, drawing, shapes) => {
+  const start = performance.now();
+  expect(emfToSvg(drawing)?.match(/<(path|text) /g)?.length ?? 0).toBe(shapes);
+  expect(performance.now() - start).toBeLessThan(500);
 });

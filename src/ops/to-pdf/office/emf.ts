@@ -16,14 +16,20 @@ const times = (one: Matrix, two: Matrix): Matrix => [
   one[0] * two[0] + one[1] * two[2], one[0] * two[1] + one[1] * two[3], one[2] * two[0] + one[3] * two[2], one[2] * two[1] + one[3] * two[3],
   one[4] * two[0] + one[5] * two[2] + two[4], one[4] * two[1] + one[5] * two[3] + two[5],
 ];
+/** The least size of the records that are read, by their kind. A shorter one is damaged. */
+const LEAST: Record<number, number> = {
+  2: 28, 3: 28, 4: 28, 5: 28, 6: 28, 7: 32, 8: 32, 85: 28, 86: 28, 87: 28, 88: 28, 89: 28, 90: 32, 91: 32, 9: 16, 10: 16, 11: 16, 12: 16, 19: 12, 22: 12, 24: 12, 27: 16, 30: 24, 34: 12,
+  35: 32, 36: 36, 37: 12, 38: 28, 39: 24, 40: 12, 42: 24, 43: 24, 44: 24, 45: 40, 46: 40, 47: 40, 54: 16, 57: 12, 82: 104, 84: 52, 95: 44,
+};
 const escape = (text: string): string => text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`);
 
-/** A Windows drawing (EMF) as SVG, or nothing when it holds no shape that can be read. */
+/** A Windows drawing (EMF) as SVG, or nothing when it holds no shape that can be read. A record that claims more than it holds is left out. */
 export function emfToSvg(bytes: Uint8Array): string | undefined {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 88 || view.getUint32(0, true) !== 1 || view.getUint32(40, true) !== 0x464d4520) return undefined;
   const long = (at: number): number => view.getInt32(at, true);
   const color = (at: number): string => `rgb(${bytes[at]},${bytes[at + 1]},${bytes[at + 2]})`;
+  if (!long(80) || !long(84)) return undefined; // a screen of no size
   // The frame is in hundredths of a millimeter, the drawing in the dots of a screen.
   const [across, down] = [long(72) / long(80) / 100, long(76) / long(84) / 100];
   const frame = [long(24) * across, long(28) * down, (long(32) - long(24)) * across, (long(36) - long(28)) * down];
@@ -84,21 +90,25 @@ export function emfToSvg(bytes: Uint8Array): string | undefined {
   const pointsAt = (at: number, count: number, short: boolean): Point[] => Array.from({ length: count }, (_, index) => (short ? [view.getInt16(at + 4 * index, true), view.getInt16(at + 4 * index + 2, true)] : [long(at + 8 * index), long(at + 8 * index + 4)]));
   const through = (points: Point[], curved: boolean): string => (curved ? points.map((point, index) => `${index % 3 ? " " : "C"}${put(point)}`).join("") : points.map((point) => `L${put(point)}`).join(""));
   /** Lines and curves: 2 to 8 with long numbers, 85 to 91 with short ones. */
-  function lines(kind: number, at: number, short: boolean): void {
+  function lines(kind: number, at: number, size: number, short: boolean): void {
+    const bytesOf = (count: number): number => count * (short ? 4 : 8);
     if (kind >= 7) { // several at once
       const [parts, all] = [long(at + 24), long(at + 28)];
       let from = at + 32 + 4 * parts;
-      if (all * (short ? 4 : 8) > bytes.length) return;
+      if (parts < 0 || all < 0 || 32 + 4 * parts + bytesOf(all) > size) return;
+      const counts = Array.from({ length: parts }, (_, part) => view.getUint32(at + 32 + 4 * part, true));
+      if (counts.reduce((sum, count) => sum + count, 0) > all) return;
       let outline = "";
-      for (let part = 0; part < parts; part++) {
-        const count = long(at + 32 + 4 * part);
+      for (const count of counts) {
         const [first, ...rest] = pointsAt(from, count, short);
         if (first) outline += `M${put(first)}${through(rest, false)}${kind === 8 ? "Z" : ""}`;
-        from += count * (short ? 4 : 8);
+        from += bytesOf(count);
       }
       return shape(outline, kind === 8);
     }
-    const points = pointsAt(at + 28, long(at + 24), short);
+    const count = view.getUint32(at + 24, true);
+    if (28 + bytesOf(count) > size) return;
+    const points = pointsAt(at + 28, count, short);
     const goesOn = kind === 5 || kind === 6;
     const [first, ...rest] = goesOn ? [here, ...points] : points;
     if (!first) return;
@@ -106,23 +116,25 @@ export function emfToSvg(bytes: Uint8Array): string | undefined {
     shape(`${start}${through(rest, kind === 2 || kind === 5)}${kind === 3 ? "Z" : ""}`, kind === 3);
     if (goesOn) here = rest.at(-1) ?? here;
   }
-  function write(at: number): void {
-    const [x, y, count, from] = [long(at + 36), long(at + 40), long(at + 44), long(at + 48)];
+  function write(at: number, size: number): void {
+    const [x, y, count, from] = [long(at + 36), long(at + 40), view.getUint32(at + 44, true), view.getUint32(at + 48, true)];
+    if (from + 2 * count > size) return;
     const text = new TextDecoder("utf-16le").decode(bytes.subarray(at + from, at + from + 2 * count)).replace(/[\0-\x1f]/g, "");
     if (!text.trim()) return;
     const { font, align, ink } = state;
-    const size = font.size * Math.abs(scale()[1] * state.world[3] || zoom());
+    const high = font.size * Math.abs(scale()[1] * state.world[3] || zoom());
     const [left, top] = place(align & 1 ? here : [x, y]);
-    const base = top + ((align & 24) === 24 ? 0 : align & 8 ? -0.21 * size : 0.905 * size);
-    add(`<text x="${left.toFixed(3)}" y="${base.toFixed(3)}" fill="${ink}" font-size="${size.toFixed(3)}" font-family="${escape(font.family)}" text-anchor="${(align & 6) === 6 ? "middle" : align & 2 ? "end" : "start"}"${font.bold ? ' font-weight="bold"' : ""}${font.italic ? ' font-style="italic"' : ""}${font.turn ? ` transform="rotate(${-font.turn} ${left.toFixed(3)} ${top.toFixed(3)})"` : ""}>${escape(text)}</text>`);
+    const base = top + ((align & 24) === 24 ? 0 : align & 8 ? -0.21 * high : 0.905 * high);
+    add(`<text x="${left.toFixed(3)}" y="${base.toFixed(3)}" fill="${ink}" font-size="${high.toFixed(3)}" font-family="${escape(font.family)}" text-anchor="${(align & 6) === 6 ? "middle" : align & 2 ? "end" : "start"}"${font.bold ? ' font-weight="bold"' : ""}${font.italic ? ' font-style="italic"' : ""}${font.turn ? ` transform="rotate(${-font.turn} ${left.toFixed(3)} ${top.toFixed(3)})"` : ""}>${escape(text)}</text>`);
   }
   const matrixAt = (at: number): Matrix => Array.from({ length: 6 }, (_, index) => view.getFloat32(at + 4 * index, true)) as Matrix;
 
   for (let at = 0; at + 8 <= bytes.length;) {
     const [type, size] = [view.getUint32(at, true), view.getUint32(at + 4, true)];
     if (size < 8 || at + size > bytes.length || type === 14) break;
-    if (type >= 2 && type <= 8) lines(type, at, false);
-    else if (type >= 85 && type <= 91) lines(type === 85 ? 2 : type === 86 ? 3 : type === 87 ? 4 : type === 88 ? 5 : type === 89 ? 6 : type === 90 ? 7 : 8, at, true);
+    if (size < (LEAST[type] ?? 0)) { /* damaged */ }
+    else if (type >= 2 && type <= 8) lines(type, at, size, false);
+    else if (type >= 85 && type <= 91) lines(type === 85 ? 2 : type === 86 ? 3 : type === 87 ? 4 : type === 88 ? 5 : type === 89 ? 6 : type === 90 ? 7 : 8, at, size, true);
     else switch (type) {
       case 9: state.extent = [long(at + 8) || 1, long(at + 12) || 1]; break;
       case 10: state.origin = [long(at + 8), long(at + 12)]; break;
@@ -134,7 +146,7 @@ export function emfToSvg(bytes: Uint8Array): string | undefined {
       case 27: here = [long(at + 8), long(at + 12)]; if (path !== undefined) path += `M${put(here)}`; break;
       case 30: clipTo(rectangle(at + 8)); break;
       case 33: saved.push({ ...state }); break;
-      case 34: for (let back = long(at + 8); back < 0; back++) state = saved.pop() ?? state; break;
+      case 34: for (let back = Math.min(-long(at + 8), saved.length); back > 0; back--) state = saved.pop()!; break;
       case 35: state.world = matrixAt(at + 8); break;
       case 36: { const way = long(at + 32); state.world = way === 1 ? [1, 0, 0, 1, 0, 0] : way === 2 ? times(matrixAt(at + 8), state.world) : way === 3 ? times(state.world, matrixAt(at + 8)) : matrixAt(at + 8); break; }
       case 37: { const id = view.getUint32(at + 8, true); Object.assign(state, id >= 0x80000000 ? STOCK[id - 0x80000000] : tools.get(id)); break; }
@@ -153,7 +165,7 @@ export function emfToSvg(bytes: Uint8Array): string | undefined {
       case 62: case 63: case 64: draw(path ?? "", type !== 64, type !== 62); path = undefined; break;
       case 67: clipTo(path ?? ""); path = undefined; break;
       case 68: path = undefined; break;
-      case 84: write(at); break;
+      case 84: write(at, size); break;
     }
     at += size;
   }
