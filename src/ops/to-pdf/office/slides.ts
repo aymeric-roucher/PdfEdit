@@ -33,6 +33,21 @@ const askedOf = (xml: string, asked: Map<string, Asked>): string => xml.replace(
   return made.replace(/<a:t>(?=[^<])/, `<a:t>\u2060${mark}\u2060`);
 });
 
+/** The numbers of a list go on from a paragraph to the next, even when each says again where the list starts: the library would start again. */
+const counted = (xml: string): string => xml.replace(/<(p:txBody|a:txBody)>[^]*?<\/\1>/g, (body) => {
+  const lists: { kind: string; count: number }[] = []; // the one under way at each level
+  return body.replace(/<a:p>(?:(?!<\/?a:p>)[^])*<\/a:p>/g, (paragraph) => {
+    if (!paragraph.includes("<a:t>")) return paragraph;
+    const level = Number(/<a:pPr[^>]*\blvl="(\d)"/.exec(paragraph)?.[1] ?? 0);
+    lists.length = Math.min(lists.length, level + 1);
+    const list = /<a:buAutoNum\b[^>]*\bstartAt="(\d+)"[^>]*>/.exec(paragraph);
+    if (!list) { delete lists[level]; return paragraph; }
+    const count = lists[level]?.kind === list[0] ? lists[level].count + 1 : 0;
+    lists[level] = { kind: list[0], count };
+    return paragraph.replace(list[0], list[0].replace(/startAt="\d+"/, `startAt="${Number(list[1]) + count}"`));
+  });
+});
+
 /** PowerPoint only makes a text smaller when the file says by how much. The library also does it for boxes that grow with their text, and for those that say nothing. */
 const asLarge = (xml: string): string => xml.replace(/<a:spAutoFit\s*(\/>|>\s*<\/a:spAutoFit>)/g, "<a:noAutofit/>")
   .replace(/<p:sp\b(?:(?!<\/?p:sp\b)[^])*<\/p:sp>/g, (shape) => (/<p:ph\b|<a:(no|norm)Autofit\b/.test(shape) ? shape : shape.replace(/<a:bodyPr\b([^>]*?)(\/?)>/, (_, looks: string, isEmpty: string) => `<a:bodyPr${looks}>${isEmpty ? "<a:noAutofit/></a:bodyPr>" : "<a:noAutofit/>"}`)));
@@ -140,7 +155,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   gather(pack, parts, "ppt/presentation.xml", new Set());
   parts.presentation = withSize(parts.presentation);
   const asked = new Map<string, Asked>();
-  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(xml)), asked));
+  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(counted(xml))), asked));
   for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(xml)));
   for (const [name, xml] of parts.charts) parts.charts.set(name, xml.replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
   // Drawings of Windows become drawings that the browser knows.

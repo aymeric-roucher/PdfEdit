@@ -102,6 +102,7 @@ async function asked(): Promise<Uint8Array> {
   second.addText("Large words stay large", { x: 1, y: 1, w: 3, h: 0.2, fontSize: 24, margin: 0, align: "right", valign: "top", fit: "resize" });
   second.addText("Narrow", { x: 1, y: 3, w: 4, h: 1, fontSize: 12, margin: 0 });
   second.addText("\u2060\u2062\u2061\u2062\u2062\u2060Marked", { x: 1, y: 4, w: 4, h: 1, fontSize: 12, margin: 0 });
+  second.addText(["One", "Two", "Three"].map((text, at) => ({ text, options: { bullet: { type: "number" }, indentLevel: Number(at === 1), breakLine: true } })), { x: 6, y: 3, w: 3, h: 1, fontSize: 12, margin: 0 });
   second.addText("v", { x: 6, y: 1, w: 1, h: 1, fontSize: 12, margin: 0, fontFace: "Wingdings" });
   const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
   const change = (name: RegExp, by: (xml: string) => string): void => { for (const path of Object.keys(parts)) if (name.test(path)) parts[path] = strToU8(by(strFromU8(parts[path]!))); };
@@ -366,7 +367,7 @@ const cases: Case[] = [
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
   { tool: "excel-to-pdf", name: "dates.xlsx", content: dated(), pages: [new RegExp(`^${DATES.map(([, text]) => text.replace(/[.[\]]/g, "\\$&")).join(" ")}$`)] },
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
-  { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow \W*Marked ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"], [[130, 280], "fff"], [[155, 280], "f00"]] },
+  { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow \W*Marked 1. One 1. Two 2. Three ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"], [[130, 280], "fff"], [[155, 280], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "headed.pptx", content: await headed(), pages: [/ North South East A long title that goes over two lines Sales Costs North 34% South 52% East 14% North 33%/], colors: [] },
   { tool: "powerpoint-to-pdf", name: "counted.pptx", content: await counted(), pages: [/^Visits -6 -4 -2 0 2 4 6 8 10 -100% -50% 0% 50% 100% 52% 45% 3%$/], colors: [[[160, 80], "00f"], [[160, 150], "f00"], [[130, 290], "f00"], [[185, 290], "00f"], [[430, 260], "e73"], [[500, 130], "aaa"]] },
   { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
