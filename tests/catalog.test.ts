@@ -171,15 +171,16 @@ const HTML = await pages();
 const ADDRESSES = new Set(HTML.map(({ path }) => path));
 
 test("no two pages have the same title, description or question and answer", () => {
-  expect(HTML.length).toBe(TOOLS.length + 2);
+  expect(HTML.length).toBe(TOOLS.length + 3);
   for (const list of [HTML.map(({ title }) => title), HTML.map(({ description }) => description), HTML.map(({ html }) => /<h1.*?<\/h1>/.exec(html)![0]), HTML.flatMap(({ html }) => [...html.matchAll(/<h3[^>]*>[^<]*<\/h3><p>[^<]*<\/p>/g)].map(String))]) {
     expect(list.filter((text, index) => list.indexOf(text) !== index)).toEqual([]);
   }
 });
 
+const UNLISTED = ["/not-found", "/licenses"];
 test.each(HTML.map((page) => [page.path, page] as const))("search engines can read %s", (path, { title, description, html }) => {
   expect(title.length).toBeLessThanOrEqual(62);
-  expect(description.length).toBeGreaterThanOrEqual(path === "/not-found" ? 20 : 110);
+  expect(description.length).toBeGreaterThanOrEqual(UNLISTED.includes(path) ? 20 : 110);
   expect(description.length).toBeLessThanOrEqual(160);
   expect(html).not.toMatch(/—|undefined|<!--(head|app)-->/);
   expect(html).not.toMatch(/<script(?![^>]*(application\/ld\+json|type="module"))/); // the security policy refuses scripts in the page
@@ -189,6 +190,7 @@ test.each(HTML.map((page) => [page.path, page] as const))("search engines can re
   expect(levels.every((level, index) => !index || level <= levels[index - 1]! + 1)).toBe(true);
   for (const [, link] of html.matchAll(/<a [^>]*?href="(\/[^"#]*)/g)) expect(ADDRESSES).toContain(link);
   const [data] = [...html.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)].map(([, json]) => JSON.parse(json!) as { "@graph": { "@type": string; name?: string }[] });
-  expect(data?.["@graph"].map((thing) => thing["@type"]) ?? []).toEqual(path === "/not-found" ? [] : path === "/" ? ["WebSite", "WebApplication"] : ["WebApplication", "BreadcrumbList"]);
-  expect(html.includes('content="noindex"')).toBe(path === "/not-found");
+  expect(data?.["@graph"].map((thing) => thing["@type"]) ?? []).toEqual(UNLISTED.includes(path) ? [] : path === "/" ? ["WebSite", "WebApplication"] : ["WebApplication", "BreadcrumbList"]);
+  expect(html.includes('content="noindex"')).toBe(UNLISTED.includes(path));
+  expect(html.includes("github.com/aymeric-roucher")).toBe(path === "/licenses");
 });

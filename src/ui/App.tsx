@@ -161,10 +161,18 @@ function NotFound() {
   );
 }
 
+function Licenses() {
+  return (
+    <main className="home"><h1>Licenses</h1>
+      <p className="lead">{SITE.name} is free software under the <a href="https://www.gnu.org/licenses/agpl-3.0.html">GNU Affero General Public License</a>. It uses MuPDF, by Artifex Software, under the same license. <a href="https://github.com/aymeric-roucher/PdfEdit">Source code</a>.</p>
+    </main>
+  );
+}
+
 export function App({ initialPath }: { initialPath?: string }) {
   const pages = usePages(initialPath), { id, path, result } = pages[0]!;
   const tool = toolById.get(path.slice(1));
-  useEffect(() => { if (!tool) document.title = pageTitle(path === "/" ? HOME_TITLE : "This page does not exist"); }, [path, tool]); // a tool has its title in its guide
+  useEffect(() => { if (!tool) document.title = pageTitle(path === "/" ? HOME_TITLE : path === "/licenses" ? "Licenses" : "This page does not exist"); }, [path, tool]); // a tool has its title in its guide
   useEffect(keepFocus, []);
   const arrived = useRef(`${id} ${path}`);
   useEffect(() => {
@@ -182,10 +190,10 @@ export function App({ initialPath }: { initialPath?: string }) {
       </header>
       {pages.map((page) => {
         const own = toolById.get(page.path.slice(1));
-        return <PageContext key={page.id} value={page}><Boundary at={page.path}>{page.path === "/" ? <Home /> : own ? <ToolPage key={entryOf.get(own.id)!.name} tool={own} entry={entryOf.get(own.id)!} /> : <NotFound />}</Boundary></PageContext>;
+        return <PageContext key={page.id} value={page}><Boundary at={page.path}>{page.path === "/" ? <Home /> : own ? <ToolPage key={entryOf.get(own.id)!.name} tool={own} entry={entryOf.get(own.id)!} /> : page.path === "/licenses" ? <Licenses /> : <NotFound />}</Boundary></PageContext>;
       })}
       <DownloadNotice />
-      <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p></footer>
+      <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p><p><a href="/licenses">Licenses</a></p></footer>
     </>
   );
 }

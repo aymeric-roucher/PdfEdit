@@ -26,7 +26,7 @@ const application = (name: string, description: string, url: string) => ({
 const data = (...things: object[]) => `<script type="application/ld+json">${JSON.stringify({ "@context": "https://schema.org", "@graph": things }).replaceAll("<", "\\u003c")}</script>`;
 
 async function page(path: string, name: string, description: string, things: object[], canonical = path): Promise<Page> {
-  const title = pageTitle(name), known = path !== "/not-found";
+  const title = pageTitle(name), known = path !== "/not-found" && path !== "/licenses";
   const { prelude } = await prerender(<App initialPath={path} />, { progressiveChunkSize: Infinity }); // in one piece, without the scripts that would put pieces in place
   const head = [
     `<title>${escape(title)}</title>`,
@@ -44,6 +44,7 @@ export async function pages(): Promise<Page[]> {
   const all = [
     await page("/", HOME_TITLE, about, [{ "@type": "WebSite", name: SITE.name, alternateName: "EveryPDF", url: HOME }, application(SITE.name, about, HOME)]),
     await page("/not-found", "This page does not exist", "This page does not exist", []),
+    await page("/licenses", "Licenses", "Licenses of the site and of its PDF engine", []),
   ];
   for (const tool of TOOLS) {
     const { title, description, sameAs } = (await guidesOf(tool.group))[tool.id]!;
