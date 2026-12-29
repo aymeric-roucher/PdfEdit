@@ -1,4 +1,4 @@
-import { mupdf, type Pdf } from "./pdf";
+import { loadPicture, mupdf, type Pdf } from "./pdf";
 import { Name, parse, readContent, type Arg, type Op, type Picture, type Rect } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { looksOf } from "./edit-letters";
@@ -43,7 +43,7 @@ interface Tones { width: number; height: number; at: (point: number) => number }
 function withTones<T>(document: Pdf, image: Obj, work: (tones: Tones) => T): T | null {
   let pixmap: mupdf.Pixmap;
   // MuPDF only says that a picture is broken by failing.
-  try { const read = document.loadImage(image); pixmap = read.toPixmap(); read.destroy(); } catch { return null; }
+  try { const read = loadPicture(document, image); pixmap = read.toPixmap(); read.destroy(); } catch { return null; }
   const width = pixmap.getWidth(), height = pixmap.getHeight(), stride = pixmap.getStride(), parts = pixmap.getNumberOfComponents(), pixels = pixmap.getPixels(), from = (point: number) => Math.floor(point / width) * stride + (point % width) * parts;
   // Each ink has another weight: two colors as bright as each other stay apart.
   const at = parts === 1 ? (point: number) => pixels[from(point)]!

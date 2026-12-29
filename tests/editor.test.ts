@@ -808,6 +808,13 @@ test("a picture that saving made is still found with only some of what was cover
   const wide = Array.from({ length: 120 }, (_, index) => String.fromCharCode(33 + ((index * 37) % 90))).join(""), of = (data: string) => openPdf(listing({ 6: [IMAGE[0]!, data] })), touched = touchedOn(of(wide), 0, 0, [BOXED]), blank = (from: number, to: number) => [...wide].map((letter, index) => (index % 12 < 6 && index >= from && index < to ? "~" : letter)).join("");
   expect([wide, blank(0, 96), blank(0, 120), "~".repeat(120)].map((data) => leftIn(of(data), touched, { before: new Set(), clear: new Set() }).length)).toEqual([1, 1, 0, 0]);
 });
+test("the memory of a save is given back, with its pictures and its file", async () => {
+  const large = 3000, bytes = savePdf(openPdf(listing({ 6: [`/Type/XObject/Subtype/Image/Width ${large}/Height ${large}/ColorSpace/DeviceGray/BitsPerComponent 8`, PIXELS.repeat((large * large) / PIXELS.length)] }))), editor = new EditDocument(bytes);
+  const used = async (saves: number) => { for (let index = 0; index < saves; index++) await editor.save({ pages: { 0: { zone: BOXED } }, values: {} }, {}); return new mupdf.Buffer("").asUint8Array().buffer.byteLength; };
+  const first = await used(3);
+  expect(await used(20)).toBeLessThan(first + 20 * large * large); // the engine takes memory in large steps
+});
+
 
 test("a flat drawing that was under a box and moved is told as one that is seen", async () => {
   const under: InkObject = { kind: "ink", strokes: [[[50, 150], [100, 150]]], color: "#ff0000", width: 20, opacity: 1, content: false }, ink = { ...under, strokes: [[[50, 400], [100, 400]]] as InkObject["strokes"] };

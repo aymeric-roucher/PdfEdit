@@ -65,7 +65,16 @@ export function openPdf(bytes: Uint8Array, asWritten = false): Pdf {
 
 /** The bytes of a PDF, without what it no longer uses. They are copied, since MuPDF reuses its memory. */
 export function savePdf(document: Pdf, options = "garbage=2,compress=yes"): Uint8Array {
-  return document.saveToBuffer(options).asUint8Array().slice();
+  const buffer = document.saveToBuffer(options), bytes = buffer.asUint8Array().slice();
+  buffer.destroy();
+  return bytes;
+}
+
+/** A picture of a PDF. MuPDF 1.28 counts it twice when it loads it, and would keep it for ever: one is given back here, and the other by `destroy`. */
+export function loadPicture(document: Pdf, object: mupdf.PDFObject): mupdf.Image {
+  const image = document.loadImage(object);
+  mupdf.Image._drop(image.pointer);
+  return image;
 }
 
 /** The same lists and dictionaries for a second place. Kept in two places at once, MuPDF would change their references twice when it numbers the objects anew. */
