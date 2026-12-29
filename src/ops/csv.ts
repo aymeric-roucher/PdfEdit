@@ -26,12 +26,18 @@ export function readCsv(text: string): string[][] {
 
 export const isNumber = (cell: string): boolean => /^\s*[-+(]?[$€£]?\s?\d[\d\s.,\u00a0\u202f']*\)?\s?[%$€£]?\s*$/.test(cell);
 
+// "-12,50 €", "- CHF 12.00", "+33 (0)6 12 34 56 78", "-5 %", "-1.2E-05", and signs alone such as "-" or "+/-".
+const SIGNED = /^(?:[+-]\s*(?:\p{Lu}{3}\s|\p{Lu}{0,3}\p{Sc})?\s*[\d.,][\d\s.,'’()]*(?:E[+-]?\d+)?\s*[%‰°\p{Sc}]?\p{L}{0,3}\s*|[+\-/\s]+)$/u;
+
+/** Whether a spreadsheet would compute this text, or run it. Excel in Japanese and Chinese also reads the wide signs. */
+const isFormula = (cell: string): boolean => /^\s*[=@＝＠＋－]/.test(cell) || (/^\s*[+-]/.test(cell) && !SIGNED.test(cell.trim()));
+
 /** A table as a CSV file. The mark at its start tells Excel how the accents are written. */
 export function writeCsv(rows: string[][], separator: string): Uint8Array<ArrayBuffer> {
   const sign = separator === "semicolon" ? ";" : ",";
-  // A value that starts like a formula would run when the spreadsheet opens: the quote mark keeps it a text.
+  // The quote mark keeps a formula a text.
   const cell = (value: string) => {
-    const safe = /^[=+\-@\t\r]/.test(value) && !/^[+-]?[\d\s.,]+$/.test(value) ? `'${value}` : value;
+    const safe = isFormula(value) ? `'${value}` : value;
     return /["\n\r]/.test(safe) || safe.includes(sign) ? `"${safe.replaceAll('"', '""')}"` : safe;
   };
   return new TextEncoder().encode(`\ufeff${rows.map((row) => row.map(cell).join(sign)).join("\r\n")}\r\n`);

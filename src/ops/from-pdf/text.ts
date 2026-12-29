@@ -1,6 +1,7 @@
 import { paragraphsOf, plain, tablesOf, type Paragraph, type Run, type Table } from "../../engine/layout";
 import { rename } from "../../engine/pdf";
 import { UserError, type Op } from "../../types";
+import { writeCsv } from "../csv";
 import { cellText, documentOp, encode, flowOf, isCode, readText, sayMissing, unboxed } from "./shared";
 
 /** The rows of a table. The places that a merged cell covers are empty. */
@@ -86,11 +87,8 @@ export const markdown = documentOp({ extension: "md", type: "text/markdown", pic
   return encode(parts.join("").trimStart());
 });
 
-const quoted = (value: string, separator: string): string => (/["\n]/.test(value) || value.includes(separator) ? `"${value.replaceAll('"', '""')}"` : value);
-
 /** A file for each table. One cut by the end of a page is whole again. */
 export const csv: Op = async (files, options, { progress }) => {
-  const separator = options.separator === "semicolon" ? ";" : ",";
   const made = [];
   const notes: string[] = [];
   for (const [index, file] of files.entries()) {
@@ -101,9 +99,8 @@ export const csv: Op = async (files, options, { progress }) => {
     const written = new Set(tables.flatMap((table) => paragraphsOf([table])));
     if (paragraphsOf(flow).some((paragraph) => !written.has(paragraph))) notes.push(`${file.name}: only the tables are in the result. "PDF to Excel" and "PDF to text" also keep the texts around them.`);
     for (const [number, table] of tables.entries()) {
-      const rows = gridOf(table, (cell) => quoted(cellText(cell).replace(/\u00a0|\u202f/g, " "), separator));
-      // The first character tells Excel how the letters are written.
-      made.push({ name: rename(file.name, tables.length > 1 ? `-table-${number + 1}` : "", "csv"), bytes: encode(`\ufeff${rows.map((row) => row.join(separator)).join("\r\n")}\r\n`), type: "text/csv" });
+      const rows = gridOf(table, (cell) => cellText(cell).replace(/\u00a0|\u202f/g, " "));
+      made.push({ name: rename(file.name, tables.length > 1 ? `-table-${number + 1}` : "", "csv"), bytes: writeCsv(rows, options.separator as string), type: "text/csv" });
     }
   }
   return { files: made, notes };
