@@ -1,5 +1,5 @@
 import { Check } from "lucide-react";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { renew, SCREENS } from "../screens";
 import { SITE } from "../site";
 import { CATALOG, entryOf, SECTIONS, type Entry } from "../catalog";
@@ -10,7 +10,7 @@ import { engine } from "../engine/client";
 import type { InputFile, Tool } from "../types";
 import { Boundary } from "./Boundary";
 import { DownloadNotice } from "./DownloadNotice";
-import { DropZone } from "./DropZone";
+import { DropZone, EarlyContext, FileBox, type Early } from "./DropZone";
 import { accepts, shorten } from "./files";
 import { GenericTool } from "./GenericTool";
 import { GuideText } from "./GuideText";
@@ -116,13 +116,21 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   const [ready, setReady] = useState(false); // tools need a browser, so the page prepared in advance only has their text
   useEffect(() => setReady(true), []);
   const [tries, setTries] = useState(0); // a screen loaded again is a new one
-  const waiting = <div className={maxFiles(tool) && tool.screen !== "workflow" ? "drop" : "space"} />; // a workflow asks for its steps before its files
+  const [early] = useState<Early>({ files: [], take: null }), [, keepMore] = useState(0), coming = [...useContext(PageContext).carried, ...early.files];
+  const keep = (files: File[]) => {
+    if (early.take) return early.take(files);
+    keepMore(early.files.push(...files));
+  };
+  const waiting = !maxFiles(tool) || tool.screen === "workflow" ? <div className="space" /> // a workflow asks for its steps before its files
+    : tool.screen === "scan" ? <div className="drop" /> // its first button depends on the device
+    : coming.length ? <p className="muted center-text">Opening {coming.length > 1 ? `${coming.length} files` : coming[0]!.name}</p>
+    : <FileBox accept={tool.accept} multiple={maxFiles(tool) > 1} onChosen={keep} />;
   const guide = useMemo(() => <Boundary quiet at={tool.id}><Suspense><GuideText tool={tool} /></Suspense></Boundary>, [tool]); // the same element each time, so that the text written in advance stays while its file loads
   return (
     <main className={`tool ${maxFiles(tool) ? "takes-files" : ""} ${tool.screen ? `screen-${tool.screen}` : ""}`} style={tint(entry.color)} hidden={!useShown()}>
       <header><Badge icon={entry.icon} /><h1>{HEADINGS[tool.id] ?? tool.name}</h1><p className="lead">{tool.blurb}</p></header>
       {entry.choice && <Variants entry={entry} tool={tool} />}
-      {ready ? <Boundary at={tool.id} onRetry={tool.screen ? () => { renew(tool.screen!); setTries(tries + 1); } : undefined}><Suspense fallback={waiting}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense></Boundary> : waiting}
+      <EarlyContext value={early}>{ready ? <Boundary at={tool.id} onRetry={tool.screen ? () => { renew(tool.screen!); setTries(tries + 1); } : undefined}><Suspense fallback={waiting}>{Screen ? <Screen key={tool.id} tool={tool} /> : <GenericTool tool={tool} />}</Suspense></Boundary> : waiting}</EarlyContext>
       {guide}
     </main>
   );

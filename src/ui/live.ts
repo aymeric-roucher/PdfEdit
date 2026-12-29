@@ -41,7 +41,7 @@ const within = (nodes: Node[], selector: string): HTMLElement | undefined =>
 /** Follows the focus. When its element only changes place, it keeps it. When it can no longer be used, its neighbour has it. When it leaves the page, what came instead has it, or what was beside. */
 export function keepFocus(): () => void {
   const stop = new AbortController(), { signal } = stop;
-  let held: Element | null = null;
+  let held = document.activeElement === document.body ? null : document.activeElement; // the box for files may have had it before the script came
   const hand = (event: Event) => { byPointer = event.type !== "keydown"; document.documentElement.classList.toggle("by-pointer", byPointer); };
   for (const kind of ["keydown", "pointerdown", "drop"]) addEventListener(kind, hand, { capture: true, signal });
   // Enter held a little long repeats, on the button that has the focus by then: the one that starts a tool would also stop it.

@@ -1,5 +1,5 @@
 import { FileUp, TriangleAlert } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { InputFile } from "../types";
 import { maxFiles, toolById, TOOLS } from "../tools";
 import { accepts, kinds, readFiles } from "./files";
@@ -51,27 +51,23 @@ export function Refused({ leftOut: { message, files } }: { leftOut: LeftOut }) {
   );
 }
 
+/** The files that a page got before the code of its tool, which the box of the tool takes when it comes. */
+export interface Early { files: File[]; take: ((files: File[]) => void) | null }
+export const EarlyContext = createContext<Early>({ files: [], take: null });
+
+interface BoxProps extends Pick<Props, "accept" | "multiple" | "compact" | "label"> {
+  onChosen: (files: File[]) => void;
+  children?: ReactNode;
+}
+
 /** Takes files from the picker, from a drop anywhere on the page, or pasted. */
-export function DropZone({ accept, multiple, compact = false, label = "Add files", room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
+export function FileBox({ accept, multiple, compact = false, label = "Add files", onChosen, children }: BoxProps) {
   const input = useRef<HTMLInputElement>(null), button = useRef<HTMLButtonElement>(null), words = compact ? label : multiple ? "Choose files" : "Choose a file";
   const [ready, setReady] = useState(false);
   const [over, setOver] = useState(false);
-  const [refused, setRefused] = useState<LeftOut | null>(null);
   const shown = useShown();
-  const latest = useRef<(files: Iterable<File>) => void>(() => {});
-
-  latest.current = async (files) => {
-    const all = Array.from(files);
-    const good = all.filter((file) => accepts(accept, file.name));
-    const bad = all.filter((file) => !good.includes(file));
-    const extra = good.slice(room);
-    const message = [
-      bad.length ? `${named(bad)} cannot be used here. This tool takes ${kinds(accept)}.` : "",
-      extra.length ? `${named(extra)} left out: there is room for ${room === 1 ? "one file" : `${room} files`}.` : "",
-    ].filter(Boolean).join(" ");
-    (onLeftOut ?? setRefused)(message ? { message, files: bad } : null);
-    if (good.length) onFiles(await readFiles(good.slice(0, room)));
-  };
+  const latest = useRef(onChosen);
+  latest.current = onChosen;
 
   useEffect(() => {
     if (!shown) return;
@@ -85,9 +81,9 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
       event.preventDefault();
       depth = 0;
       setOver(false);
-      latest.current(event.dataTransfer!.files);
+      latest.current(Array.from(event.dataTransfer!.files));
     };
-    const paste = (event: ClipboardEvent) => { if (event.clipboardData?.files.length) latest.current(event.clipboardData.files); };
+    const paste = (event: ClipboardEvent) => { if (event.clipboardData?.files.length) latest.current(Array.from(event.clipboardData.files)); };
     addEventListener("dragenter", enter);
     addEventListener("dragleave", leave);
     addEventListener("dragover", drag);
@@ -104,11 +100,16 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
 
   // In the page written in advance, the file input itself lies over the button, since it works without a script. It keeps what it got until here.
   useLayoutEffect(() => {
-    const early = input.current!;
+    const own = input.current!;
+    const take = () => {
+      const files = Array.from(own.files!);
+      own.value = "";
+      if (files.length) latest.current(files);
+    };
     setReady(true);
-    if (document.activeElement === early) button.current!.focus();
-    if (early.files!.length) latest.current(Array.from(early.files!));
-    early.value = "";
+    if (document.activeElement === own || own.files!.length) button.current!.focus();
+    own.addEventListener("change", take); // not by React, which hears nothing of an input whose box was replaced while the person chose
+    take();
   }, []);
 
   return (
@@ -117,9 +118,35 @@ export function DropZone({ accept, multiple, compact = false, label = "Add files
         <FileUp aria-hidden /> {words}
       </button>
       {!compact && <p>or drop {multiple ? "them" : "it"} anywhere on this page</p>}
-      <input ref={input} type="file" hidden={ready} aria-label={words} autoComplete="off" multiple={multiple} accept={accept.join(",")} data-testid="file-input"
-        onChange={(event) => { latest.current(Array.from(event.target.files!)); event.target.value = ""; }} />
-      {refused && <Refused leftOut={refused} />}
+      <input ref={input} type="file" hidden={ready} aria-label={words} autoComplete="off" multiple={multiple} accept={accept.join(",")} data-testid="file-input" />
+      {children}
     </div>
   );
+}
+
+/** The box of a tool, which tells what it cannot take. */
+export function DropZone({ accept, multiple, compact, label, room = multiple ? Infinity : 1, onFiles, onLeftOut }: Props) {
+  const [refused, setRefused] = useState<LeftOut | null>(null), early = useContext(EarlyContext);
+
+  async function choose(all: File[]): Promise<void> {
+    const good = all.filter((file) => accepts(accept, file.name));
+    const bad = all.filter((file) => !good.includes(file));
+    const extra = good.slice(room);
+    const message = [
+      bad.length ? `${named(bad)} cannot be used here. This tool takes ${kinds(accept)}.` : "",
+      extra.length ? `${named(extra)} left out: there is room for ${room === 1 ? "one file" : `${room} files`}.` : "",
+    ].filter(Boolean).join(" ");
+    (onLeftOut ?? setRefused)(message ? { message, files: bad } : null);
+    if (good.length) onFiles(await readFiles(good.slice(0, room)));
+  }
+
+  const latest = useRef(choose);
+  latest.current = choose;
+  useEffect(() => {
+    early.take = (files) => void latest.current(files);
+    if (early.files.length) early.take(early.files.splice(0));
+    return () => { early.take = null; };
+  }, []);
+
+  return <FileBox accept={accept} multiple={multiple} compact={compact} label={label} onChosen={(files) => void choose(files)}>{refused && <Refused leftOut={refused} />}</FileBox>;
 }
