@@ -94,14 +94,18 @@ function dropUnusedBy(pdf: Pdf, drawing: Obj, own: Obj, drawn: Uint8Array): void
 /** Takes some pictures, drawings and patterns, given by their numbers, out of all the lists of the pages, of their stamps and of what these draw, wherever they are named without being drawn: with one list for several pages, what was taken off a page could still be read. */
 export function dropUnlisted(pdf: Pdf, gone: Set<number>): void {
   if (!gone.size) return;
-  const known = new Map<number, boolean>();
-  const reaches = (value: Obj): boolean => {
+  const free = new Set<number>(); // what does not lead to them
+  const leads = (value: Obj, seen: Set<number>): boolean => {
     const number = numberOf(value);
     if (gone.has(number)) return true;
-    if (known.has(number)) return known.get(number)!;
-    if (number) known.set(number, false); // while it is read
-    const found = (value.isDictionary() && entries(value).some(([key, inner]) => key !== "Parent" && key !== "P" && reaches(inner))) || (value.isArray() && items(value).some(reaches));
-    if (number) known.set(number, found);
+    if (free.has(number) || seen.has(number)) return false;
+    if (number) seen.add(number);
+    return entries(value).some(([key, inner]) => key !== "Parent" && key !== "P" && leads(inner, seen)) || items(value).some((inner) => leads(inner, seen));
+  };
+  /** Drawings can name each other in a circle: what was seen is known to be free only once all of it was read. */
+  const reaches = (value: Obj): boolean => {
+    const seen = new Set<number>(), found = leads(value, seen);
+    if (!found) for (const number of seen) free.add(number);
     return found;
   };
   const pages = Array.from({ length: pdf.countPages() }, (_, index) => pdf.findPage(index)), held = pages.filter((page) => reaches(page.getInheritable("Resources")));
