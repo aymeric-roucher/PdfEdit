@@ -544,5 +544,6 @@ test("a PDF that was just protected opens in the next tool, and its password is 
   const shown = page.locator("main:not([hidden])");
   await shown.getByRole("button", { name: /^Compress/ }).click();
   await expect(shown.locator(".result")).toContainText("The new file has no password");
+  await expect(shown.locator(".result")).toContainText("a-compressed.pdf");
   expect(await page.evaluate(() => indexedDB.databases().then((all) => JSON.stringify([location.href, history.state, { ...localStorage }, { ...sessionStorage }, all])))).toBe(JSON.stringify([page.url(), { step: 3 }, {}, {}, []]));
 });

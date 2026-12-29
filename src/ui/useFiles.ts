@@ -35,11 +35,12 @@ export function useFiles() {
     );
   }
 
-  /** Open a file without its password. */
+  /** Open a file without its password. What is made of it has none, so its name no longer says "protected". */
   async function openAgain(file: InputFile & { key: string }): Promise<void> {
+    const name = file.name.replace(/-protected(?=\.pdf$)/i, "");
     await engine().close(file.key);
-    update(file.key, { hadPassword: true });
-    await open(file);
+    update(file.key, { name, hadPassword: true });
+    await open({ ...file, name });
   }
 
   function add(added: InputFile[]): void {
