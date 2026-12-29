@@ -12,12 +12,13 @@ import { settle, type Option } from "./slide-charts";
 const LARGEST = 300_000_000; // the side of a shape, about 8 meters in the units of PowerPoint: it makes none over 4 meters
 const EMPTY = 200; // the bytes of an old drawing that holds nothing
 
-/** What the library does not read in a paragraph. It goes with its text as a number written with invisible signs, and is asked again once it is laid out. */
+/** What the library does not read in a paragraph. It goes with its text under a mark of invisible signs, and is asked again once it is laid out. */
 interface Asked { justified: boolean; right: number }
-const invisible = (number: number): string => `\u2060${number.toString(2).replaceAll("0", "\u2061").replaceAll("1", "\u2062")}\u2060`;
+/** A mark drawn by lot, so that no text of the file can hold it. */
+const newMark = (): string => Array.from({ length: 48 }, () => (Math.random() < 0.5 ? "\u2061" : "\u2062")).join("");
 const INVISIBLE = /\u2060([\u2061\u2062]+)\u2060/;
 /** The library only sets the tabs of paragraphs that start at the left and say where the tabs stop: the others are written so, and justified afterwards. A hanging indent is a stop too. */
-const askedOf = (xml: string, asked: Asked[]): string => xml.replace(/<a:p>(?:(?!<\/a:p>)[^])*<\/a:p>/g, (paragraph) => {
+const askedOf = (xml: string, asked: Map<string, Asked>): string => xml.replace(/<a:p>(?:(?!<\/?a:p>)[^])*<\/a:p>/g, (paragraph) => {
   const own = /<a:pPr[^>]*>/.exec(paragraph)?.[0] ?? "";
   const hasTabs = paragraph.includes("\t");
   const hanging = hasTabs && /\bindent="-/.test(own) && !paragraph.includes("<a:tabLst>") && /\bmarL="(\d+)"/.exec(own)?.[1];
@@ -26,16 +27,25 @@ const askedOf = (xml: string, asked: Asked[]): string => xml.replace(/<a:p>(?:(?
   let made = paragraph;
   if (hanging) made = made.replace(own, `${own.replace(/\/?>$/, ">")}<a:tabLst><a:tab pos="${hanging}" algn="l"/></a:tabLst>${own.endsWith("/>") ? "</a:pPr>" : ""}`);
   if (justified) made = made.replace(/\balgn="just"/, 'algn="l"');
-  return justified || right ? made.replace(/<a:t>(?=[^<])/, `<a:t>${invisible(asked.push({ justified, right }) - 1)}`) : made;
+  if (!justified && !right) return made;
+  const mark = newMark();
+  asked.set(mark, { justified, right });
+  return made.replace(/<a:t>(?=[^<])/, `<a:t>\u2060${mark}\u2060`);
 });
 
 /** PowerPoint only makes a text smaller when the file says by how much. The library also does it for boxes that grow with their text, and for those that say nothing. */
 const asLarge = (xml: string): string => xml.replace(/<a:spAutoFit\s*(\/>|>\s*<\/a:spAutoFit>)/g, "<a:noAutofit/>")
-  .replace(/<p:sp\b(?:(?!<\/p:sp>)[^])*<\/p:sp>/g, (shape) => (/<p:ph\b|<a:(no|norm)Autofit\b/.test(shape) ? shape : shape.replace(/<a:bodyPr\b([^>]*?)(\/?)>/, (_, looks: string, isEmpty: string) => `<a:bodyPr${looks}>${isEmpty ? "<a:noAutofit/></a:bodyPr>" : "<a:noAutofit/>"}`)));
+  .replace(/<p:sp\b(?:(?!<\/?p:sp\b)[^])*<\/p:sp>/g, (shape) => (/<p:ph\b|<a:(no|norm)Autofit\b/.test(shape) ? shape : shape.replace(/<a:bodyPr\b([^>]*?)(\/?)>/, (_, looks: string, isEmpty: string) => `<a:bodyPr${looks}>${isEmpty ? "<a:noAutofit/></a:bodyPr>" : "<a:noAutofit/>"}`)));
 
 /** A color that no slide has, for shapes that take the color of the page behind them. */
 const BEHIND = "FE01FD";
-const withPageColor = (xml: string): string => xml.replace(/(<p:sp )useBgFill="1"((?:(?!<\/p:sp>)[^])*?<\/a:(?:prst|cust)Geom>)/g, `$1$2<a:solidFill><a:srgbClr val="${BEHIND}"/></a:solidFill>`);
+const withPageColor = (xml: string): string => xml.replace(/(<p:sp )useBgFill="1"((?:(?!<\/?p:sp\b)[^])*?<\/a:(?:prst|cust)Geom>)/g, `$1$2<a:solidFill><a:srgbClr val="${BEHIND}"/></a:solidFill>`);
+
+/** Boxes of text take the style of the presentation, not this one of the master. */
+function withoutOtherStyle(xml: string): string {
+  const [from, to] = [xml.indexOf("<p:otherStyle>"), xml.lastIndexOf("</p:otherStyle>")];
+  return from >= 0 && to > from ? xml.slice(0, from) + xml.slice(to + "</p:otherStyle>".length) : xml;
+}
 
 /** The place of the words before and after a tab. */
 function besideTab(paragraph: HTMLElement, tab: HTMLElement): [before: DOMRect, after: DOMRect] | undefined {
@@ -54,12 +64,13 @@ function besideTab(paragraph: HTMLElement, tab: HTMLElement): [before: DOMRect, 
 }
 
 /** Correct how the library set the texts of a slide. */
-function settleTexts(slide: HTMLElement, asked: Asked[]): void {
+function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
   const walker = document.createTreeWalker(slide, NodeFilter.SHOW_TEXT);
   for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
     const number = INVISIBLE.exec(text.data);
-    if (!number) continue;
-    const { justified, right } = asked[Number.parseInt(number[1]!.replaceAll("\u2061", "0").replaceAll("\u2062", "1"), 2)]!;
+    const own = number && asked.get(number[1]!);
+    if (!own) continue; // signs of the file itself
+    const { justified, right } = own;
     text.data = text.data.replace(number[0], "");
     let paragraph = text.parentElement!;
     while (paragraph.style.overflowWrap !== "anywhere") paragraph = paragraph.parentElement!;
@@ -95,9 +106,9 @@ function settleTexts(slide: HTMLElement, asked: Asked[]): void {
 export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes: string[] }> {
   const pack = new Package(file); // says when the file is protected or damaged
   const parts = await parseZip(file.bytes.slice().buffer, RECOMMENDED_ZIP_LIMITS);
-  const asked: Asked[] = [];
+  const asked = new Map<string, Asked>();
   for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(xml)), asked));
-  for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, asLarge(xml).replace(/<p:otherStyle>[^]*<\/p:otherStyle>/, "")); // boxes of text take the style of the presentation, not this one
+  for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(xml)));
   for (const [name, xml] of parts.charts) parts.charts.set(name, xml.replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
   // Drawings of Windows become drawings that the browser knows.
   let isOld = false;
