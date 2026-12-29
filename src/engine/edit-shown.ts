@@ -116,7 +116,7 @@ export function uncovered(hidden: { shown: Shown; areas: Box[] }[], isGround: (s
     const places = placesUnder(areas, shown), same = all.filter(({ source }) => isSame(source, shown.source));
     const seen = same.filter((other) => !isSamePlace(other, shown) && places.some(([across, down]) => { const [x, y] = at(other.matrix, across, down); return !(black.get(other.page) ?? []).some((area) => isIn(x, y, area, EDGE)); }));
     if (!seen.length) continue;
-    const isSeen = (other: Shown) => places.some(([across, down]) => { const [x, y] = at(other.matrix, across, down); return isIn(x, y, other.box, -EDGE) && !(black.get(other.page) ?? []).some((area) => isIn(x, y, area, EDGE)); });
+    const isSeen = (other: Shown) => places.some(([across, down]) => { const [x, y] = at(other.matrix, across, down); return isIn(x, y, other.box, 0.01 - Math.min(EDGE, other.box.w / 4, other.box.h / 4)) && !(black.get(other.page) ?? []).some((area) => isIn(x, y, area, EDGE)); });
     const [pages, cropped] = [seen.filter(isSeen), seen.filter((other) => !isSeen(other))].map((all) => all.map(({ page }) => page)) as [number[], number[]], isCopy = same.some((other) => isSamePlace(other, shown)), isUnder = isGround(shown) && seen.every(({ isOwn }) => isOwn), known = found.find((one) => isSame(one.source, shown.source));
     if (known) { known.pages.push(...pages); known.cropped.push(...cropped); known.isCopy ||= isCopy; known.isGround &&= isUnder; } else found.push({ name: shown.name, pages, cropped, isCopy, isGround: isUnder, source: shown.source });
   }

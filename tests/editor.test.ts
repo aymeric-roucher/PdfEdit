@@ -8,7 +8,7 @@ import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlin
 import { shrink } from "../src/engine/edit-shrink";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
-import { pagesOf, countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type Found, type Fragment, type PageChanges, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
+import { pagesOf, countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type InkObject, type Found, type Fragment, type PageChanges, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold, selectText } from "../src/screens/editor/objects";
@@ -744,6 +744,13 @@ test.each<[string, PageChanges]>([["a picture is deleted", { "picture:0": null }
   const bytes = listing({ 7: FORM("/Resources<</Font<</F1 5 0 R>>>>", PLACED), 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>`, 12: ["", "/X2 Do"] }), look = (file: Uint8Array) => Buffer.from(openPdf(file).loadPage(1).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray).getPixels());
   expect(look((await save(new EditDocument(bytes), changes)).bytes).equals(look(bytes))).toBe(true);
   expect(new Set(look(bytes)).size).toBeGreaterThan(5);
+});
+
+test("a flat drawing that was under a box and moved is told as one that is seen", async () => {
+  const under: InkObject = { kind: "ink", strokes: [[[50, 150], [100, 150]]], color: "#ff0000", width: 20, opacity: 1, content: false }, ink = { ...under, strokes: [[[50, 400], [100, 400]]] as InkObject["strokes"] };
+  const { warnings } = await save(new EditDocument(written("")), { ink, zone: { ...BOXED, pictures: [{ page: 0, id: "ink", object: under, areas: BOXED.areas }] } });
+  expect(warnings.join()).toContain("The drawing under the black on page 1 changed after you covered it. Look at page 1");
+  expect(warnings.join()).not.toContain("cropped");
 });
 
 test.each(LISTINGS)("nothing of a covered picture stays in the file when %s", async (_, bytes) => {
