@@ -406,7 +406,9 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
   // Tables drawn with lines, from the largest: the others may be inside its cells.
   const grids = gridOf(rules).filter(({ box }) => pieces.some((piece) => holds(box, middle(piece.box))));
   const frames = panels.filter((panel) => isFrame(panel, panels, pieces)).map((panel) => ({ box: panel.box, panel }));
-  const containers = [...grids.map((grid) => ({ box: grid.box, grid })), ...frames].toSorted((a, b) => width(b.box) * height(b.box) - width(a.box) * height(a.box));
+  // A table goes before the box that is its outline.
+  const sizeOf = (container: { box: Box; grid?: Grid }): number => width(container.box) * height(container.box) * (container.grid ? 1.02 : 1);
+  const containers = [...grids.map((grid) => ({ box: grid.box, grid })), ...frames].toSorted((a, b) => sizeOf(b) - sizeOf(a));
   const done: Box[] = [];
   for (const container of containers) {
     if (done.some((box) => meet(grow(box, -1), grow(container.box, -1)))) continue;
@@ -415,7 +417,10 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
       const { grid, unsure } = splitRows(container.grid, (box) => inside(box).pieces);
       const cells: Cell[] = grid.cells.map((cell) => {
         const fill = panels.findLast((panel) => panel.fill && holds(grow(panel.box, 1), middle(cell.box)) && height(panel.box) < 1.5 * height(grid.box))?.fill;
-        return { ...cell, fill, blocks: region(inside(cell.box), cell.box, within) };
+        const blocks = region(inside(cell.box), cell.box, within), [only] = blocks;
+        // A color that fills most of a cell, without a line around it, is the one of the cell.
+        if (blocks.length === 1 && only!.kind === "table" && only!.frame && !only!.cells[0]!.borders.top && width(only!.box) * height(only!.box) > 0.5 * width(cell.box) * height(cell.box)) return { ...cell, fill: only!.cells[0]!.fill, blocks: only!.cells[0]!.blocks };
+        return { ...cell, fill, blocks };
       });
       items.push({ kind: "table", box: grid.box, columns: grid.columns, rows: grid.rows, cells: alignCells(cells), frame: false, radius: 0, unsure });
     } else {
@@ -1408,7 +1413,15 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const area: Box = [x0, y0, x1, y1];
   const drawings = readDrawings(page, area);
   const raw = readLetters(page, drawings.rules, drawings.beyond);
-  const rules = drawings.rules.filter((rule) => !raw.used.has(rule));
+  const lines = drawings.rules.filter((rule) => !raw.used.has(rule));
+  // An outlined box with lines from side to side in it is the edge of a table.
+  const outlines = drawings.panels.filter(({ box, border, radius }) => border && !radius && lines.some(({ flat, at, from, to }) => {
+    const [start, end, top, bottom] = flat ? [box[0], box[2], box[1], box[3]] : [box[1], box[3], box[0], box[2]];
+    return near(from, start, 2) && near(to, end, 2) && at > top + 3 && at < bottom - 3;
+  }));
+  const rules = [...lines, ...outlines.flatMap(({ box: [left, top, right, bottom], border }): Rule[] => [
+    ...[top, bottom].map((at) => ({ ...border!, flat: true, at, from: left, to: right })), ...[left, right].map((at) => ({ ...border!, flat: false, at, from: top, to: bottom })),
+  ])];
   let { pieces } = raw;
   const wholePage = (box: Box): boolean => width(box) * height(box) > 0.85 * width(area) * height(area);
   const background = drawings.panels.findLast((panel) => panel.fill && wholePage(panel.box))?.fill ?? "";

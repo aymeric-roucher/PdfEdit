@@ -70,9 +70,9 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
               height: bottom - block.rows[row]!,
               cells: block.cells.filter((cell) => cell.row === row).map((cell) => {
                 const content = cellText(cell);
-                const [first] = cell.blocks;
+                const [first] = paragraphsOf(cell.blocks);
                 const shape = { column: cell.column, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, fill: cell.fill, borders: cell.borders };
-                return first ? { ...text(first, shape, content), align: first.kind === "paragraph" ? first.align : "left", value: readNumber(content, conventions), date: readDate(content, conventions) } : text(block.cells[0]!.blocks[0] ?? block, { ...shape, bold: false }, "");
+                return first ? { ...text(first, shape, content), align: first.align, value: readNumber(content, conventions), date: readDate(content, conventions) } : text(block.cells[0]!.blocks[0] ?? block, { ...shape, bold: false }, "");
               }),
             });
           }

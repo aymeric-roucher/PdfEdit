@@ -49,7 +49,7 @@ export function sayMissing({ pages }: DocumentLayout, { name }: InputFile, notes
   if (drawn.length) notes.push(`${name}: some words are part of a drawing, so they are not in the text: ${quoted(drawn)}.`);
 }
 
-const picturesOf = (blocks: Block[]): Picture[] => blocks.flatMap((block) => {
+export const picturesOf = (blocks: Block[]): Picture[] => blocks.flatMap((block) => {
   if (block.kind === "picture") return [block];
   if (block.kind === "table") return block.cells.flatMap((cell) => picturesOf(cell.blocks));
   return block.kind === "columns" ? block.columns.flatMap((column) => picturesOf(column.blocks)) : [];

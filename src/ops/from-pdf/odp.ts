@@ -1,4 +1,4 @@
-import { height, width, type Box, type Paragraph, type Table } from "../../engine/layout";
+import { height, paragraphsOf, width, type Box, type Paragraph, type Table } from "../../engine/layout";
 import { ALIGN, borderProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { alignOf } from "./document";
 import { documentOp } from "./shared";
@@ -68,7 +68,7 @@ function tableOf(file: Package, table: Table, scale: number): string {
     const cells = rowCells(rows, index, count).map((cell) => {
       if (cell === "covered") return "<table:covered-table-cell/>";
       if (!cell) return "<table:table-cell/>";
-      const paragraphs = cell.blocks.filter((block) => block.kind === "paragraph");
+      const paragraphs = paragraphsOf(cell.blocks);
       const side = (space: number): string => pt(Math.max(0, Math.min(8, space - 1)) * scale);
       const [left, right] = [Math.min(...paragraphs.map((own) => own.box[0])) - cell.box[0], cell.box[2] - Math.max(...paragraphs.map((own) => own.box[2]))];
       const align = paragraphs[0]?.align ?? "left";

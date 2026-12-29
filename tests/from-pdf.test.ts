@@ -317,24 +317,56 @@ test.each<[what: string, texts: Parameters<typeof anyLetters>[0], paragraphs: st
 const wordsIn = (text: string): string[] => text.normalize("NFKC").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean).map((word) => (/[\u0590-\u08ff]/.test(word) ? [...word].sort().join("") : word));
 /** What a result shows, as its reader sees it. */
 function shown(tool: string, { bytes }: { bytes: Uint8Array }): string {
+  if (tool === "pdf-to-powerpoint") return Object.entries(unzipSync(bytes)).filter(([name]) => /slides\/slide\d+\.xml$/.test(name)).map(([, part]) => strFromU8(part).replace(/<\/a:p>|<a:br\/>/g, " ").replace(/<[^>]*>/g, "").replaceAll("&apos;", "'")).join("\n");
   if (tool !== "pdf-to-excel") return inside({ bytes }).replace(/<\/w:p>|<w:tab\/>|<w:br\/>/g, " ").replace(/<[^>]*>/g, "").replaceAll("&apos;", "'");
   const { Sheets } = XLSX.read(bytes);
   return Object.values(Sheets).flatMap((sheet) => Object.values(sheet).map((cell: XLSX.CellObject) => cell.w ?? "")).join("\n");
 }
 
-test.each(["chrome", "columns", "invoice", "latex", "report", "slides", "a statement", "Arabic"])("no word of %s is lost without a note", async (name) => {
-  const bytes = name === "a statement" ? statement() : name === "Arabic" ? arabic() : fixture(name);
+/** A table with a box in each cell: colored, outlined, or two in one. Under it a form, an outlined box whose lines inside do not go to its bottom. */
+function boxesInCells(): Uint8Array {
+  const pdf = new mupdf.PDFDocument();
+  const font = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  const text = (x: number, y: number, words: string): string => `0 g BT /F 10 Tf ${x} ${y} Td (${words}) Tj ET`;
+  const lines = [...[40, 200, 360, 520].map((x) => `${x} 600 m ${x} 780 l S`), ...[600, 660, 720, 780].map((y) => `40 ${y} m 520 ${y} l S`)];
+  const colored = [0, 1, 2].flatMap((row) => [0, 1].map((column) => `0.9 0.9 1 rg ${45 + 160 * column} ${604 + 60 * row} 150 52 re f ${text(60 + 160 * column, 626 + 60 * row, `Stop ${"ABCDEF"[2 * row + column]} at 1${row}:${column}5`)}`));
+  const outlined = `370 610 140 40 re S ${text(380, 632, "Only on")} ${text(380, 618, "weekdays")} 0.9 1 0.9 rg 365 665 70 50 re 445 665 70 50 re f ${text(370, 690, "Quay left")} ${text(450, 690, "Quay right")} ${text(370, 750, "Plain")}`;
+  const form = `40 400 480 120 re S 40 490 m 520 490 l S 40 460 m 520 460 l S 180 520 m 180 460 l S 360 520 m 360 460 l S ${text(50, 500, "Date")} ${text(190, 500, "To")} ${text(370, 500, "From")} ${text(50, 440, "Message")}`;
+  pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: font } }, [...lines, ...colored, outlined, form].join("\n")));
+  return pdf.saveToBuffer("").asUint8Array().slice();
+}
+
+test("a color that fills most of a cell is the color of the cell, and an outlined form keeps its lines", () => {
+  const layout = readDocument(openPdf(boxesInCells())), [table, form] = tablesOf(layout.pages[0]!.blocks);
+  expect([table!.cells[0]!.fill, table!.cells[0]!.blocks.map((block) => block.kind)]).toEqual(["#e5e5ff", ["paragraph"]]);
+  expect(form!.cells.filter((cell) => cell.row === 0).map((cell) => paragraphsOf(cell.blocks).map(plain).join())).toEqual(["Date", "To", "From"]);
+});
+
+test.each(["report", "slides", "boxes in cells"])("the slides of %s follow the standard", async (name) => {
+  const { files } = await convert("pdf-to-powerpoint", "file", name === "boxes in cells" ? boxesInCells() : fixture(name));
+  const parts = unzipSync(files[0]!.bytes), read = (part: string): string => strFromU8(parts[part]!);
+  for (const slide of Object.keys(parts).filter((part) => /slides\/slide\d+\.xml$/.test(part))) for (const [paragraph] of read(slide).matchAll(/<a:p>[^]*?<\/a:p>/g)) {
+    // At most one description of the paragraph, before its texts.
+    expect(paragraph.replace(/<a:(pPr|r|endParaRPr)\b(?:[^>]*\/>|[^]*?<\/a:\1>)/g, "$1 ")).toMatch(/^<a:p>\s*(pPr )?\s*((r|<a:br\/>)\s*)*(endParaRPr )?\s*<\/a:p>$/);
+  }
+  for (const [, part] of read("[Content_Types].xml").matchAll(/PartName="\/([^"]+)"/g)) expect(Object.keys(parts)).toContain(part);
+  expect(read("ppt/presentation.xml")).toMatch(/<\/p:sldMasterIdLst><p:notesMasterIdLst>.*<\/p:notesMasterIdLst><p:sldIdLst>/);
+});
+
+test.each(["chrome", "columns", "invoice", "latex", "report", "slides", "a statement", "Arabic", "boxes in cells"])("no word of %s is lost without a note", async (name) => {
+  const made: Record<string, () => Uint8Array> = { "a statement": statement, Arabic: arabic, "boxes in cells": boxesInCells };
+  const bytes = made[name]?.() ?? fixture(name);
   const pdf = openPdf(bytes);
   const pages = Array.from({ length: pdf.countPages() }, (_, page) => pdf.loadPage(page).toStructuredText("preserve-whitespace").asText());
   // Words cut at the end of a line are whole again in the results.
   const expected = Map.groupBy(wordsIn(pages.join("\n").replace(/\p{L}+[-\u00ad\u2010]\s*\n\s*\p{L}+/gu, " ")), (word) => word);
-  for (const tool of ["pdf-to-text", "pdf-to-csv", "pdf-to-excel", "pdf-to-word"]) {
+  for (const tool of ["pdf-to-text", "pdf-to-csv", "pdf-to-excel", "pdf-to-word", "pdf-to-powerpoint"]) {
     if (tool === "pdf-to-csv" && ["columns", "latex", "Arabic"].includes(name)) continue; // they have no table
     const { files, notes } = await convert(tool, "file", bytes, { sheets: "page" });
     const said = notes!.join("\n"), found = Map.groupBy(wordsIn(files.map((file) => shown(tool, file)).join("\n")), (word) => word);
     if (said.includes("only the tables are in the result")) continue;
-    // Word numbers its lists and its pages by itself, and the note about page numbers shows only the first one.
-    const excused = (word: string): boolean => wordsIn(said).includes(word) || (tool === "pdf-to-word" ? /^\d$/.test(word) || pages.every((page) => wordsIn(page).includes(word)) : said.includes("come back") && Number(word) <= pages.length);
+    // Word and PowerPoint number their lists and Word its pages by themselves, and the note about page numbers shows only the first one.
+    const excused = (word: string): boolean => wordsIn(said).includes(word) || (/word|powerpoint/.test(tool) ? /^\d$/.test(word) || pages.every((page) => wordsIn(page).includes(word)) : said.includes("come back") && Number(word) <= pages.length);
     const missing = [...expected].filter(([word, all]) => (found.get(word)?.length ?? 0) < all.length && !excused(word));
     expect(missing.map(([word, all]) => `${tool}: ${word} ${found.get(word)?.length ?? 0}/${all.length}`)).toEqual([]);
   }

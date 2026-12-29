@@ -1,4 +1,5 @@
 import { height, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
+import { picturesOf } from "./shared";
 
 /** Something at its place on a slide, in points, from back to front. */
 export type Item =
@@ -64,7 +65,10 @@ function itemsOf(blocks: Block[]): Item[] {
     else if (block.frame) {
       const [cell] = block.cells as [Table["cells"][number]];
       items.push({ kind: "shape", box: block.box, fill: cell.fill, border: cell.borders.top, radius: block.radius, order: block.order }, ...itemsOf(cell.blocks));
-    } else items.push({ kind: "table", box: block.box, table: block });
+    } else {
+      // The pictures of its cells go over the table: its cells hold only texts.
+      items.push({ kind: "table", box: block.box, table: block }, ...picturesOf([block]).map((picture) => ({ ...drawingOf(picture), order: undefined })));
+    }
   }
   close();
   return items;

@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type PptxGenJS from "pptxgenjs";
-import { height, width, type Border, type Box, type Paragraph, type Table } from "../../engine/layout";
+import { height, paragraphsOf, width, type Border, type Box, type Paragraph, type Table } from "../../engine/layout";
 import { base64, documentOp, sizeOf } from "./shared";
 import { slidesOf, spaceAbove, textBox, type Item, type Slide } from "./slides";
 
@@ -44,9 +44,25 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
   const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
   // The library moves a title to the place of its layout, so the title is named here and becomes one after, instead of the empty one that the library adds.
   const title = new RegExp(`(<p:cNvPr id="\\d+" name=")${named}(".*?<p:nvPr>)(</p:nvPr>)`, "s");
-  for (const [name, bytes] of Object.entries(parts)) if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) parts[name] = strToU8(strFromU8(bytes).replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3'));
+  const change = (name: string, work: (content: string) => string): void => { parts[name] = strToU8(work(strFromU8(parts[name]!))); };
+  for (const name of Object.keys(parts)) if (/^ppt\/slides\/slide\d+\.xml$/.test(name)) change(name, (slide) => slide
+    .replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3')
+    .replace(/<a:p>[^]*?<\/a:p>/g, describedOnce));
+  // It also announces a master for each slide, though there is one, and puts the master of the notes after the slides.
+  change("[Content_Types].xml", (types) => types.replace(/<Override PartName="\/([^"]+)"[^>]*>/g, (part, name: string) => (parts[name] ? part : "")));
+  change("ppt/presentation.xml", (deck) => deck.replace(/(<p:sldIdLst>.*?<\/p:sldIdLst>)(<p:notesMasterIdLst>.*?<\/p:notesMasterIdLst>)/s, "$2$1"));
   return zipSync(parts);
 });
+
+/** The library describes a paragraph again before each of its texts. The standard allows it once, before all of them. */
+function describedOnce(paragraph: string): string {
+  let described = false;
+  return paragraph.replace(/<a:pPr\b(?:[^>]*\/>|[^]*?<\/a:pPr>)/g, (description) => {
+    if (described) return "";
+    described = true;
+    return description;
+  });
+}
 
 /** The largest title of a slide, which PowerPoint shows in its list of slides. */
 function titleOf({ items }: Slide): Item | undefined {
@@ -91,7 +107,7 @@ function runsOf(paragraphs: Paragraph[], scale: number): PptxGenJS.TextProps[] {
 function tableRows(table: Table, scale: number): PptxGenJS.TableRow[] {
   const line = (border: Border | undefined): PptxGenJS.BorderProps => (border ? { type: "solid", color: hex(border.color), pt: Math.max(0.25, border.width * scale) } : { type: "none" });
   return table.rows.slice(1).map((_, row) => table.cells.filter((cell) => cell.row === row).map((cell) => {
-    const paragraphs = cell.blocks.filter((block) => block.kind === "paragraph");
+    const paragraphs = paragraphsOf(cell.blocks);
     const box = cell.blocks.length ? cell.blocks.map((block) => block.box) : [cell.box];
     const [left, right] = [Math.min(...box.map((own) => own[0])) - cell.box[0], cell.box[2] - Math.max(...box.map((own) => own[2]))];
     const align = paragraphs[0]?.align ?? "left";
