@@ -806,3 +806,12 @@ test.each(Object.keys(NUMBERED))("two files that differ only by the removed name
   }));
   expect(one === other).toBe(true);
 });
+
+test.each([["/Encoding<</Type/Encoding/Differences[65/B 66/A]>>", 1], ["/Encoding/WinAnsiEncoding", 0]])("a font that fields are typed with says when its codes can tell something: %s", async (encoding, warned) => {
+  const pdf = new EditDocument(written("BT /F2 14 Tf 60 700 Td (Dear Margaret) Tj ET ", {
+    3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R/Annots[7 0 R]>>", 6: `<</Type/Font/Subtype/Type1/BaseFont/Courier/FirstChar 32/LastChar 122/Widths[${Array.from({ length: 91 }, () => 600).join(" ")}]${encoding}>>`,
+    7: "<</Type/Annot/Subtype/Widget/FT/Tx/T(a)/DA(/F2 10 Tf 0 g)/Rect[20 20 200 40]/P 3 0 R>>",
+  }, { root: "/AcroForm<</Fields[7 0 R]/DR<</Font<</F2 6 0 R>>>>/DA(/F2 10 Tf)>>" })), { found } = pdf.find(0, "Margaret");
+  const { warnings } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Margaret" } });
+  expect(warnings.filter((warning) => warning.includes("could not be cleaned"))).toHaveLength(warned);
+});

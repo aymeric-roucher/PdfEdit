@@ -1,5 +1,5 @@
 import { codesIn, compositeMetrics, contentsOf, copyDictionary, Name, numbers, parse, simpleMetrics, writeArg, type Arg } from "./edit-content";
-import { readFont, readMeanings, type FontFile } from "./edit-outlines";
+import { characterOf, readFont, readMeanings, type FontFile } from "./edit-outlines";
 import { isNameOfLetter, shrink } from "./edit-shrink";
 import { mupdf, type Pdf } from "./pdf";
 
@@ -132,6 +132,9 @@ function differencesOf(font: Obj): Map<number, string> {
   return names;
 }
 
+/** Whether letters or digits have other codes than in the alphabet, like the ones that follow the order of a text. */
+const isShuffled = (font: Obj): boolean => [...differencesOf(font)].some(([code, name]) => { const letter = characterOf(name) ?? ""; return /^[A-Za-z0-9]$/.test(letter) && letter.charCodeAt(0) !== code; });
+
 /** What MuPDF writes for some codes of a font, on a page of its own: which letter of the file, with which meaning. And what it looks like. */
 function tryFont(font: Obj, codes: number[], size: number): { glyphs: { glyph: number; text: string }[]; pixels: Uint8ClampedArray } {
   const other = new mupdf.PDFDocument(), side = 60, across = 40, down = Math.ceil(codes.length / across), glyphs = codes.map(() => ({ glyph: -1, text: "" }));
@@ -201,7 +204,7 @@ export function forgetLetters(document: Pdf, touched: Set<number>): string[] {
   for (const fonts of groups.values()) {
     const written = fonts.filter((font) => uses.get(font)!.codes.size), all = fonts.map((font) => document.newIndirect(font));
     if (fonts.some((font) => typed.has(font)) || all.some((font) => !codesIn(font))) { // people type with it, or its codes cannot be read
-      for (const font of all) if (fileOf(font) || isStream(font.get("ToUnicode"))) unknown.add(nameOf(font));
+      for (const font of all) if (fileOf(font) || isStream(font.get("ToUnicode")) || isShuffled(font)) unknown.add(nameOf(font));
       continue;
     }
     for (const font of fonts) if (!written.includes(font)) {
