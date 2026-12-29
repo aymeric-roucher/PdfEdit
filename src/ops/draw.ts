@@ -17,18 +17,21 @@ interface Face {
 }
 interface Glyph { face: Face; id: number; x: number; y: number; advance: number; letter: number; said?: string; bold?: boolean }
 
-/** Web pages written in a PDF, and the letters that no font has. */
-export interface Drawn { bytes: Uint8Array; missing: string[] }
+/** Web pages written in a PDF, the letters that no font has, and how many drawings could not be read. */
+export interface Drawn { bytes: Uint8Array; missing: string[]; unread: number }
 
 /** Write web pages laid out by the browser one after the other in a PDF. */
 export async function drawScenes([first, ...others]: Scene[]): Promise<Drawn> {
-  const missing = new Set<string>();
-  const pdf = await drawScene(first!, missing);
-  if (!others.length) return { bytes: pdf, missing: [...missing] };
+  const lost: Lost = { letters: new Set(), drawings: 0 };
+  const pdf = await drawScene(first!, lost);
+  if (!others.length) return { bytes: pdf, missing: [...lost.letters], unread: lost.drawings };
   const document = openPdf(pdf);
-  for (const scene of others) appendPages(document, openPdf(await drawScene(scene, missing)));
-  return { bytes: savePdf(document, "garbage=4,compress=yes"), missing: [...missing] };
+  for (const scene of others) appendPages(document, openPdf(await drawScene(scene, lost)));
+  return { bytes: savePdf(document, "garbage=4,compress=yes"), missing: [...lost.letters], unread: lost.drawings };
 }
+
+/** What the pages leave out, to be told. */
+interface Lost { letters: Set<string>; drawings: number }
 
 const PLACE_WIDTH = 7919; // no real picture is one line of this width
 /** A strange picture, always small, whose first points write a number. */
@@ -48,7 +51,7 @@ const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
 const layersOf = (scene: Scene): Scene[] => (scene.under ? [scene, scene.under] : [scene]);
 
 /** Write a page laid out by the browser as a PDF, with text that can be selected. */
-async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array> {
+async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
   const faces = new Map<string, Face>();
   const load = async (file: string): Promise<void> => {
     if (faces.has(file)) return;
@@ -76,10 +79,14 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
     if (found.length) scripts.push(file);
     for (const letter of found) lost.delete(letter);
   }
-  for (const letter of lost) missing.add(letter);
-  const { svgToPdf } = await import("../engine/svg");
+  for (const letter of lost) left.letters.add(letter);
+  const { drawSvg } = await import("../engine/svg");
   const drawings = new Map<Item, mupdf.Document>();
-  for (const item of everything) if (item.kind === "image" && item.svg) drawings.set(item, mupdf.Document.openDocument(await svgToPdf(item.bytes), "application/pdf"));
+  for (const item of everything) if (item.kind === "image" && item.svg) {
+    const drawn = await drawSvg(item.bytes);
+    if (typeof drawn === "string") left.drawings++;
+    else drawings.set(item, mupdf.Document.openDocument(drawn, "application/pdf"));
+  }
   // Drawings go in the finished PDF as they are, with their text. A strange picture keeps the place of each until then.
   const waiting = new Map([...drawings.values()].map((drawing, index) => [index + 1, drawing as mupdf.PDFDocument]));
   const places = new Map([...drawings.keys()].map((item, index) => [item, placeOf(index + 1)]));
@@ -204,7 +211,10 @@ async function drawScene(scene: Scene, missing: Set<string>): Promise<Uint8Array
           const middle: Round = { x: item.x + thick / 2, y: item.y + thick / 2, width: item.width - thick, height: item.height - thick, radius: [Math.max(0, across - thick / 2), Math.max(0, down - thick / 2)] };
           device.strokePath(roundedBox(middle), new mupdf.StrokeState({ lineWidth: thick, lineCap: "Butt", lineJoin: "Miter", miterLimit: 10 }), place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
         } else if (item.kind === "box") device.fillPath(roundedBox(item), false, place, rgb, item.fill.slice(0, 3) as mupdf.Color, item.fill[3]);
-        else device.fillImage((item.svg ? places : images).get(item)!, mupdf.Matrix.concat([item.width, 0, 0, item.height, item.x, item.y], place), 1);
+        else {
+          const image = (item.svg ? places : images).get(item);
+          if (image) device.fillImage(image, mupdf.Matrix.concat([item.width, 0, 0, item.height, item.x, item.y], place), 1); // a drawing that cannot be read leaves its place empty
+        }
         if (item.clip) device.popClip();
       }
       flush();

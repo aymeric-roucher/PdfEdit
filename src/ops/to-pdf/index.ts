@@ -57,8 +57,9 @@ function every<T>(kinds: string[], value: T): Record<string, T> {
 }
 
 async function draw(scenes: Scene[], api: Engine, notes: string[]): Promise<Uint8Array> {
-  const { bytes, missing } = await api.drawScenes(scenes);
+  const { bytes, missing, unread } = await api.drawScenes(scenes);
   if (missing.length) notes.push(`No font here has these letters, so they are left blank: ${missing.slice(0, 20).join(" ")}${missing.length > 20 ? "..." : ""}`);
+  if (unread) notes.push(unread === 1 ? "One drawing in it cannot be read, and is missing." : `${unread} drawings in it cannot be read, and are missing.`);
   return bytes;
 }
 
