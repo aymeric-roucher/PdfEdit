@@ -203,9 +203,8 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   .handle.side.w { left: -7px; }
   .handle.side.e { left: calc(100% + 7px); }
   .handle.corner { left: calc(100% + 7px); top: calc(100% + 7px); cursor: nwse-resize; }
-  .grip { position: absolute; bottom: calc(100% + 7px); left: -4px; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; cursor: move; touch-action: none; pointer-events: auto; }
+  .grip { position: absolute; display: grid; place-items: center; width: 28px; height: 28px; padding: 4px; border: 0; border-radius: 12px; background: var(--accent); color: #fff; cursor: move; touch-action: none; pointer-events: auto; }
   .grip { opacity: 0.92; }
-  .grip.beside { bottom: auto; top: -4px; left: -44px; }
   .grip svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .found-box { position: absolute; margin-left: 8px; outline: 2.5px solid #d97a1d; outline-offset: 2px; border-radius: 2px; pointer-events: none; }
 }
@@ -223,9 +222,6 @@ html.editing body { visibility: hidden; } /* nothing behind the editor can be re
   }
   :is(.editor-shell, .side-page) .handle::after { inset: -18px; }
   :is(.editor-shell, .side-page) .grip::after { content: ""; position: absolute; inset: -8px; }
-  /* Away from the room that the handle of the side takes for a finger. */
-  .frame .grip { bottom: calc(100% + 28px); }
-  .frame .grip.beside { bottom: auto; left: -66px; }
 }
 
 /* The options of a text stay on one row. */

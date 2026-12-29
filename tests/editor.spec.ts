@@ -751,6 +751,25 @@ for (const way of ["dragged away", "dragged over a box and away", "duplicated", 
   await expect(page.getByText("Removed for good: what was under the black box.")).toHaveCount(isTold ? 0 : 1);
 });
 
+for (const start of ["Facture de", "Camille Durand", "Bonjour, voici", "Développement", "Le présent", "Deuxième point", "new"]) test(`the handle that moves a text hides no words: ${start}`, async ({ page }) => {
+  const sheet = await open(page, "/edit-pdf", sample("chrome")), texts = objects(pdfOf(sample("chrome")), "text");
+  if (start === "new") { // at the right of the last line, as a signature
+    await choose(page, "Text");
+    await clickAt(sheet, 270, 528);
+    await page.keyboard.type("Zoé");
+    await page.waitForTimeout(400);
+    await page.keyboard.press("Escape");
+  } else await sheet.locator(".text-box", { hasText: start }).click();
+  await page.waitForTimeout(700);
+  const grip = page.getByRole("button", { name: "Move this text" }), { x, y, width, height } = (await grip.boundingBox())!, { x: left, y: top, width: whole } = (await sheet.boundingBox())!, zoom = whole / 595;
+  const hidden = texts.filter((block) => !textOf(block).startsWith(start)).flatMap(({ fragments, baseline, leading }) => fragments.filter(({ xs, right, line, style: { size } }) => {
+    const base = top + (baseline + line * leading) * zoom;
+    return left + xs[0]! * zoom < x + width && left + right * zoom > x && base - 0.7 * size * zoom < y + height && base > y;
+  }).map(({ text }) => text));
+  expect(hidden).toEqual([]);
+  await expect(grip).toBeInViewport({ ratio: 1 });
+});
+
 test("a copy of a paragraph shows its covered word, which is offered before saving", async ({ page }) => {
   const sheet = await open(page, "/redact-pdf", sample("chrome")), { fragments: [first], baseline } = starting(pdfOf(sample("chrome")), "Le présent document"), at = first!.text.indexOf("établi");
   await page.locator(".option-bar").getByRole("button", { name: "Text", exact: true }).click();

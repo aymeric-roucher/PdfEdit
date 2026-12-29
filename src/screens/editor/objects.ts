@@ -148,3 +148,20 @@ export function mayHold(plain: string, words: string): boolean {
     return new RegExp([escape(word), ...cut].join("|"), "imu").test(plain);
   });
 }
+
+export const GRIP = 28; // the side of the handle that moves a text, in pixels
+
+/** Where the handle that moves a text goes, in pixels from its corner: the first place in view where it hides nothing, or the one where it hides the least. `view` is what one sees of the page, in pixels. A finger needs room around the handles of the sides. */
+export function gripPlace(own: Box, others: EditorObject[], view: Box, zoom: number, isFinger: boolean): { left: number; top: number } {
+  const w = own.w * zoom, h = own.h * zoom, side = !isFinger ? 16 : h > 120 ? 10 : 38, over = !isFinger ? 7 : h > 120 ? 10 : 28;
+  const along = [-4, w - GRIP + 4].map((left) => Math.max(view.x, Math.min(view.x + view.w - GRIP, own.x * zoom + left)) - own.x * zoom); // over a line that is longer than the screen
+  const places = [{ left: -side - GRIP, top: -4 }, { left: along[0]!, top: -over - GRIP }, { left: w + side, top: -4 }, { left: along[1]!, top: -over - GRIP }, ...along.map((left) => ({ left, top: h + over }))];
+  const seen = others.flatMap((object) => (object.kind === "text" && !object.angle ? object.fragments.map(({ xs, right, line, style: { size } }) => ({ x: xs[0]!, y: object.baseline + line * object.leading - 0.8 * size, w: right - xs[0]!, h: size })) : object.kind === "link" ? [] : [frameOf(object)]))
+    .filter(({ x, y, w, h }) => !(x <= own.x && y <= own.y && x + w >= own.x + own.w && y + h >= own.y + own.h)); // not what is behind the whole text
+  const hidden = ({ left, top }: { left: number; top: number }): number => {
+    const x = own.x * zoom + left, y = own.y * zoom + top;
+    if (x < view.x || y < view.y || x + GRIP > view.x + view.w || y + GRIP > view.y + view.h) return Infinity;
+    return seen.reduce((sum, box) => sum + Math.max(0, Math.min(x + GRIP, (box.x + box.w) * zoom) - Math.max(x, box.x * zoom)) * Math.max(0, Math.min(y + GRIP, (box.y + box.h) * zoom) - Math.max(y, box.y * zoom)), 0);
+  };
+  return places.reduce((best, place) => (hidden(place) < hidden(best) ? place : best));
+}

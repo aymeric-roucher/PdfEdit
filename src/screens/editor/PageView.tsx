@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { arrowPath, boxOf, cornersOfBox, contains, ellipse, extentOf, keptLines, rectangle, redactionOver, smooth, SOFT_HYPHEN, stampText, symbolPath, textOf, touches, type Box, type EditorObject, type FieldObject, type FieldType, type Fragment, type Hidden, type HiddenLetter, type Segment, type TextBlock } from "../../engine/edit-types";
 import { areasOf, spotsOf } from "./FindPanel";
-import { around, canMove, canResize, frameOf, keepsShape, move, nameOf, reframe, selectText } from "./objects";
+import { around, canMove, canResize, frameOf, gripPlace, keepsShape, move, nameOf, reframe, selectText } from "./objects";
 import { say } from "../../ui/live";
 import { FILLING, nameOfPlace, type Editor, type Place, type ToolName } from "./store";
 import { TextBoxElement } from "./text";
@@ -211,6 +211,20 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
   const frame = frameOf(object), line = object.kind === "shape" && (object.shape === "line" || object.shape === "arrow"), text = object.kind === "text";
   const at = (x: number, y: number) => ({ left: `calc(var(--pt) * ${x})`, top: `calc(var(--pt) * ${y})` });
 
+  const grip = useRef<ReturnType<typeof gripPlace> | null>(null), others = text ? Object.entries(editor.objects(place.page)).filter(([id]) => id !== place.id).map(([, other]) => other) : [];
+  const { width, height } = editor.sizes[place.page]!, [view, setView] = useState<Box>({ x: 0, y: 0, w: width * editor.zoom, h: height * editor.zoom }), box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!text) return;
+    const sheets = document.querySelector<HTMLElement>(".sheets, .side-stage")!, look = () => {
+      const { left, top, right, bottom } = box.current!.closest(".sheet")!.getBoundingClientRect(), seen = sheets.getBoundingClientRect(), x = Math.max(0, seen.left - left), y = Math.max(0, seen.top - top);
+      setView({ x, y, w: Math.min(right, seen.right) - left - x, h: Math.min(bottom, seen.bottom) - top - y });
+    }, observer = new ResizeObserver(look);
+    observer.observe(sheets);
+    sheets.addEventListener("scroll", look, { passive: true });
+    return () => { observer.disconnect(); sheets.removeEventListener("scroll", look); };
+  }, [text, editor.zoom]);
+  if (text && !(editor.dragging && grip.current)) grip.current = gripPlace(frame, others, view, editor.zoom, matchMedia("(max-width: 1099px), (pointer: coarse)").matches); // under the pointer it stays
+
   /** Follow the pointer, and undo the whole gesture at once. */
   function follow(event: ReactPointerEvent, change: (x: number, y: number) => EditorObject | Promise<void>): void {
     event.preventDefault();
@@ -246,9 +260,9 @@ function Frame({ editor, place, object, point }: { editor: Editor; place: Place;
   }
 
   return (
-    <div className={`frame ${text ? "around-text" : ""} ${canMove(object) ? "" : "still"}`} data-frame style={{ ...at(frame.x, frame.y), width: `calc(var(--pt) * ${frame.w})`, height: `calc(var(--pt) * ${frame.h})` }}
+    <div ref={box} className={`frame ${text ? "around-text" : ""} ${canMove(object) ? "" : "still"}`} data-frame style={{ ...at(frame.x, frame.y), width: `calc(var(--pt) * ${frame.w})`, height: `calc(var(--pt) * ${frame.h})` }}
       onPointerDown={canMove(object) && !text ? drag : undefined}>
-      {text && <button type="button" tabIndex={-1} className={`grip ${frame.x * editor.zoom > (matchMedia("(pointer: coarse)").matches ? 76 : 44) ? "beside" : ""}`} aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
+      {text && <button type="button" tabIndex={-1} className="grip" style={grip.current!} aria-label="Move this text" title="Drag to move" onPointerDown={drag}><svg viewBox="0 0 24 24" aria-hidden><path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3" /></svg></button>}
       {text && !object.angle && [false, true].map((right) => <span key={String(right)} className={`handle side ${right ? "e" : "w"}`} onPointerDown={(event) => widen(event, right)} />)}
       {text && !object.angle && !object.wraps && <span className="handle corner" title="Drag to make it larger or smaller" onPointerDown={(event) => resize(event, 1, 1)} />}
       {line ? object.points.map(([x, y], index) => <span key={index} className="handle" style={{ left: `calc(var(--pt) * ${x - frame.x})`, top: `calc(var(--pt) * ${y - frame.y})` }}
