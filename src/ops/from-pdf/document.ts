@@ -88,6 +88,7 @@ export interface ListLevel {
   start: number;
   left: number;
   hanging: number;
+  color: string; // of its markers
 }
 
 /** The lists of a document. An item goes on with the list whose next number it has. */
@@ -99,17 +100,17 @@ export class Lists {
     const { marker, ordered, level } = paragraph.list!;
     const number = ordered ? /\d+|[a-z]+/i.exec(marker)![0] : "";
     const [before, after] = ordered ? [marker.slice(0, marker.indexOf(number)), marker.slice(marker.indexOf(number) + number.length)] : ["", ""];
-    const known = this.open.get(level);
+    const known = this.open.get(level), { color } = paragraph.runs[0]!.style;
     const roman = /^[ivx]+$/.test(number) && (number === "i" || known?.level.format === "roman");
     const format = !ordered ? "bullet" : /\d/.test(number) ? "decimal" : roman ? "roman" : "letter";
     const value = format === "decimal" ? Number(number) : format === "roman" ? romanValue(number) : format === "letter" ? number.toLowerCase().charCodeAt(0) - 96 : 1;
-    if (known && known.level.format === format && known.level.before === before && known.level.after === after && (ordered ? known.next === value : known.level.marker === marker)) {
+    if (known && known.level.format === format && known.level.color === color && known.level.before === before && known.level.after === after && (ordered ? known.next === value : known.level.marker === marker)) {
       known.next++;
     } else {
       const parent = this.open.get(level - 1)?.list;
       const joins = parent !== undefined && value === 1 && !this.found[parent]!.some((other) => other.level === level);
       const list = joins ? parent : this.found.push([]) - 1;
-      const added: ListLevel = { level, format, marker, before, after, start: value, left: (paragraph.rtl ? place.right - paragraph.box[2] : paragraph.box[0] - place.left) - paragraph.indent, hanging: Math.max(9, -paragraph.indent) };
+      const added: ListLevel = { level, format, marker, before, after, start: value, left: (paragraph.rtl ? place.right - paragraph.box[2] : paragraph.box[0] - place.left) - paragraph.indent, hanging: Math.max(9, -paragraph.indent), color };
       this.found[list]!.push(added);
       this.open.set(level, { list, level: added, next: value + 1 });
     }
@@ -168,9 +169,10 @@ export function withoutEdges(layout: DocumentLayout): DocumentLayout {
       behind.push(color(block.box, cell.fill));
       return cell.blocks;
     };
+    const end = Math.max(...page.blocks.filter((block) => block.kind !== "picture").map((block) => block.box[3]), 0.85 * page.height);
     const blocks = page.blocks.flatMap((block): Block[] => {
       const [left, top, right, bottom] = block.box, fill = block.kind === "table" && block.frame && !block.cells[0]!.borders.top ? block.cells[0]!.fill : undefined;
-      if (block.kind === "picture" && page.footer.length && top > Math.max(...page.footer.map((side) => side.box[3]))) {
+      if (block.kind === "picture" && (top > end || (page.footer.length && top > Math.max(...page.footer.map((side) => side.box[3]))))) {
         behind.push(block);
         return [];
       }
@@ -257,6 +259,7 @@ export interface Part {
   key: string; // the same for parts that can be in one section
   sides: string; // what its header and its footer say
   first: boolean; // on its page
+  gap: number; // above columns. The programs leave out the space above a text that starts a column, so it goes before them all
   groups: { blocks: Block[]; place: Place; break?: "page" | "column" }[];
 }
 
@@ -279,9 +282,11 @@ export function partsOf(pages: PageLayout[], file: InputFile, notes: string[]): 
     const sides = sidesKey(pages, page), tight = tightnessOf(page, frame);
     let y = frame.top;
     for (const [index, { columns, blocks }] of own.entries()) {
+      const gap = columns && index ? Math.max(0, Math.min(...columns.columns.flatMap(({ blocks: own }) => own.slice(0, 1).map((block) => block.box[1]))) - y - 2) : 0;
+      y += gap;
       const edges = columns?.columns.flatMap(({ box }) => [Math.round(box[0] / 6), Math.round(box[2] / 6)]) ?? [];
       const part: Part = {
-        page, frame, columns, sides, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges, sides].join(" "),
+        page, frame, columns, sides, gap, first: index === 0, key: [Math.round(page.width), Math.round(page.height), Math.round(frame.top), ...edges, sides].join(" "),
         groups: columns ? columns.columns.map(({ blocks, box }, at) => ({ blocks: [...blocks], place: { left: box[0], right: box[2], y, tight, spare: Math.max(0, (columns.columns[at + 1]?.box[0] ?? page.width) - box[2] - 6) } })) : [{ blocks, place: { left: frame.left, right: frame.right, y, tight, spare: Math.max(0, page.width - frame.right - 4) } }],
       };
       const previous = parts.at(-1);

@@ -64,9 +64,9 @@ class Writer {
     const formats = { bullet: LevelFormat.BULLET, decimal: LevelFormat.DECIMAL, letter: LevelFormat.LOWER_LETTER, roman: LevelFormat.LOWER_ROMAN };
     return this.lists.found.map((levels, index) => ({
       reference: `list-${index}`,
-      levels: levels.map(({ level, start, format, before, after, marker, left, hanging }) => ({
+      levels: levels.map(({ level, start, format, before, after, marker, left, hanging, color }) => ({
         level, start, alignment: AlignmentType.LEFT, format: formats[format], text: format === "bullet" ? marker : `${before}%${level + 1}${after}`,
-        style: { paragraph: { indent: { left: twips(left), hanging: twips(hanging) } } },
+        style: { run: { color: hex(color) }, paragraph: { indent: { left: twips(left), hanging: twips(hanging) } } },
       })),
     }));
   }
@@ -90,7 +90,7 @@ class Writer {
     });
   }
 
-  image(picture: Picture, place: "inline" | "behind" | "over"): ImageRun {
+  image(picture: Picture, place: "inline" | "behind" | "over", order = 0): ImageRun {
     const [across, down] = [width(picture.box), height(picture.box)];
     const emu = (points: number): number => Math.round(points * 12700);
     return new ImageRun({
@@ -98,7 +98,7 @@ class Writer {
       altText: picture.words ? { name: "Drawing", description: picture.words } : undefined,
       transformation: { width: across * (4 / 3), height: down * (4 / 3) },
       floating: place !== "inline" ? {
-        behindDocument: place === "behind", allowOverlap: true,
+        behindDocument: place === "behind", allowOverlap: true, zIndex: order,
         horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: emu(picture.box[0]) },
         verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: emu(picture.box[1]) },
       } : undefined,
@@ -129,20 +129,22 @@ class Writer {
       // Tables cannot have a space above them: a small paragraph makes it, and keeps two tables apart.
       const spacer = new Text({ pageBreakBefore: first.pageBreakBefore, children: first.before ?? [], spacing: { before: 0, after: 0, line: Math.max(20, twips(before)), lineRule: LineRuleType.EXACT } });
       const needed = before > 1 || first.pageBreakBefore || first.before?.length || (index > 0 && blocks[index - 1]!.kind !== "paragraph");
-      const grid = block.kind === "table" ? this.table(block, place) : this.sideBySide(block, place);
+      const grid = block.kind === "table" ? this.table(block, place, more.page) : this.sideBySide(block, place);
       return needed ? [spacer, grid] : [grid];
     });
   }
 
-  private cellChildren(blocks: Block[], box: Box, { tight, spare }: Pick<Place, "tight" | "spare">, centered: boolean): Child[] {
+  private cellChildren(blocks: Block[], box: Box, { tight, spare }: Pick<Place, "tight" | "spare">, centered: boolean, page?: PageLayout): Child[] {
     const place: Place = { left: box[0], right: box[2], y: centered && blocks.length ? Math.min(...blocks.map((block) => block.box[1])) - 2 : box[1], tight, spare };
-    const children = this.blocks(blocks, place);
-    // A cell has to end with a paragraph.
-    if (!children.length || children.at(-1) instanceof Grid) children.push(new Text({ spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT } }));
-    return children;
+    return this.ended(this.blocks(blocks, place, { page }));
   }
 
-  private table(drawn: Table, place: Place): Grid {
+  /** A cell, a header and a footer have to end with a paragraph. */
+  ended(children: Child[]): Child[] {
+    return !children.length || children.at(-1) instanceof Grid ? [...children, new Text({ spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT } })] : children;
+  }
+
+  private table(drawn: Table, place: Place, page?: PageLayout): Grid {
     const rtl = isRtl([drawn]), table = rtl ? fromRight(drawn) : drawn;
     const offsets = table.cells.filter((cell) => cell.blocks.length).map((cell) => Math.min(...cell.blocks.map((block) => block.box[0])) - cell.box[0]);
     const padding = Math.min(Math.max(0, Math.min(5.4, ...offsets)), 20);
@@ -161,7 +163,7 @@ class Writer {
           shading: cell.fill ? { type: ShadingType.CLEAR, fill: hex(cell.fill), color: "auto" } : undefined,
           verticalAlign: centered ? VerticalAlignTable.CENTER : VerticalAlignTable.TOP,
           borders: { top: borderOf(cell.borders.top), bottom: borderOf(cell.borders.bottom), left: borderOf(cell.borders.left), right: borderOf(cell.borders.right) },
-          children: this.cellChildren(cell.blocks, [cell.box[0] + padding, cell.box[1], cell.box[2] - after, cell.box[3]], { tight: table.frame ? place.tight : 1, spare: after }, centered),
+          children: this.cellChildren(cell.blocks, [cell.box[0] + padding, cell.box[1], cell.box[2] - after, cell.box[3]], { tight: table.frame ? place.tight : 1, spare: after }, centered, page),
         });
       }),
     }));
@@ -202,10 +204,11 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
   const [hasHeader, hasFooter] = [pages.some((page) => page.header.length), pages.some((page) => page.footer.length)];
   const startOf = numbering(pages);
   const sections: { options: Omit<ISectionOptions, "children">; children: Child[]; key: string }[] = [];
-  for (const { page, frame, columns, key, first, groups } of partsOf(pages, file, notes)) {
+  for (const { page, frame, columns, key, first, gap, groups } of partsOf(pages, file, notes)) {
+    if (gap) sections.at(-1)!.children.push(new Text({ spacing: { before: 0, after: 0, line: Math.max(20, twips(gap)), lineRule: LineRuleType.EXACT } }));
     if (!first || sections.at(-1)?.key !== key) {
       // A section without a header would take the one before it, so it has an empty one.
-      const edge = (blocks: Block[]): { children: Child[] } => ({ children: blocks.length ? writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2, tight: 1, spare: 0 }, { page }) : [new Text({})] });
+      const edge = (blocks: Block[]): { children: Child[] } => ({ children: blocks.length ? writer.ended(writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2, tight: 1, spare: 0 }, { page })) : [new Text({})] });
       const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];
       const start = first ? startOf(page) : undefined;
       sections.push({
@@ -220,7 +223,7 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
               size: { width: twips(page.width), height: twips(page.height) },
               margin: {
                 left: twips(left), right: twips(page.width - right), top: twips(frame.top), bottom: twips(page.height - frame.bottom),
-                header: twips(page.header.length ? page.header[0]!.box[1] - 2 : frame.top / 2), footer: twips(page.height - (page.footer.length ? Math.max(...page.footer.map((block) => block.box[3])) + 2 : (page.height + frame.bottom) / 2)),
+                header: twips(page.header.length ? Math.max(0, page.header[0]!.box[1] - 2) : frame.top / 2), footer: twips(page.height - (page.footer.length ? Math.min(page.height, Math.max(...page.footer.map((block) => block.box[3])) + 2) : (page.height + frame.bottom) / 2)),
               },
             },
             column: columns && {
@@ -233,7 +236,7 @@ export const word = documentOp({ extension: "docx", type: "application/vnd.openx
     }
     const drawn = first ? drawnOn(page) : [];
     if (first && page.background && !background) drawn.unshift({ picture: { kind: "picture", box: [0, 0, page.width, page.height], bytes: colorPicture(page.background), type: "image/png" }, behind: true });
-    const anchors: ParagraphChild[] = drawn.map(({ picture, behind }) => writer.image(picture, behind ? "behind" : "over"));
+    const anchors: ParagraphChild[] = drawn.map(({ picture, behind }, order) => writer.image(picture, behind ? "behind" : "over", order + 1));
     if (anchors.length && !groups.some((group) => group.blocks.length)) sections.at(-1)!.children.push(new Text({ children: anchors }));
     for (const { blocks, place, break: cut } of groups) {
       if (!blocks.length) continue;

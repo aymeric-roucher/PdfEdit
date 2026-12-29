@@ -35,6 +35,7 @@ export interface Drawings {
   order: Map<Box, number>; // from back to front, for the panels, the arts and the images
   hiddenText: boolean; // text under a scan
   beyond: Map<string, string>; // the characters above U+FFFF, by their place
+  faded: Map<string, string>; // the colors, as they are seen, of the letters that let the page show through
 }
 
 const THIN = 3;
@@ -153,7 +154,7 @@ function rectangle(outline: Outline, box: Box): { radius: number; ring: boolean 
 
 /** The lines, boxes, drawings and pictures of a page. */
 export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
-  const drawings: Drawings = { rules: [], panels: [], arts: [], images: [], order: new Map(), hiddenText: false, beyond: new Map() };
+  const drawings: Drawings = { rules: [], panels: [], arts: [], images: [], order: new Map(), hiddenText: false, beyond: new Map(), faded: new Map() };
   const clips: Box[] = [area];
   let masks = 0, tiles = 0;
   const seen = (box: Box): Box | undefined => {
@@ -214,6 +215,8 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
           const shown = overlap([line[0] - half, line[1] - half, line[2] + half, line[3] + half], clips.at(-1)!);
           const width = Math.max(0.25, flat ? tall(shown) : wide(shown));
           if (Math.max(wide(line), tall(line)) < width) continue;
+          // A line as thick as a text is high is the ground of a label, or a bar.
+          if (width > 2 * THIN) { drawings.panels.push({ box: drawn(flat ? [line[0], shown[1], line[2], shown[3]] : [shown[0], line[1], shown[2], line[3]]), fill: paint, radius: 0 }); continue; }
           drawings.rules.push(flat ? { flat, at: line[1], from: line[0], to: line[2], width, color: paint, dotted } : { flat, at: line[0], from: line[1], to: line[3], width, color: paint, dotted });
         }
       }
@@ -236,12 +239,13 @@ export function readDrawings(page: mupdf.PDFPage, area: Box): Drawings {
     beginTile(box) { const shown = seen(box as Box); if (shown) drawings.arts.push({ box: drawn(shown), filled: true, color: "" }); tiles++; return 0; },
     endTile() { tiles--; },
     ignoreText() { drawings.hiddenText = true; },
-    fillText(text, matrix) {
+    fillText(text, matrix, space, color, alpha) {
       text.walk({
         showGlyph(_font, place, _glyph, code) {
-          if (code <= 0xffff) return;
+          if (code <= 0xffff && alpha > 0.99) return;
           const [x, y] = [place[4] * matrix[0] + place[5] * matrix[2] + matrix[4], place[4] * matrix[1] + place[5] * matrix[3] + matrix[5]];
-          drawings.beyond.set(`${Math.round(x)} ${Math.round(y)}`, String.fromCodePoint(code));
+          if (code > 0xffff) drawings.beyond.set(`${Math.round(x)} ${Math.round(y)}`, String.fromCodePoint(code));
+          if (alpha > 0.01 && alpha <= 0.99) drawings.faded.set(`${Math.round(x)} ${Math.round(y)}`, hex(toRgb(space, color as number[]), alpha));
         },
       });
     },

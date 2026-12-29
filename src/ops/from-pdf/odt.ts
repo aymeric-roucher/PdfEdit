@@ -87,7 +87,7 @@ class Writer {
   }
 
   /** A line of no height, where only its space or its border counts. */
-  private thin(before: number, more: More, properties: Record<string, string> = {}): string {
+  thin(before: number, more: More, properties: Record<string, string> = {}): string {
     return xml("text:p", { "text:style-name": this.style({ "fo:margin-top": pt(Math.max(0, before)), "fo:line-height": "1pt", ...properties }, more) }, more.before ?? "");
   }
 
@@ -106,7 +106,7 @@ class Writer {
         return this.thin(before - 1, first, { "fo:margin-left": pt(Math.max(0, block.box[0] - place.left)), "fo:margin-right": pt(Math.max(0, place.right - block.box[2])), "fo:border-bottom": `${pt(Math.max(0.25, block.border.width))} solid ${block.border.color}` });
       }
       const needed = before > 1 || first.cut || first.master || first.before || (index > 0 && blocks[index - 1]!.kind !== "paragraph");
-      return (needed ? this.thin(before - 1, first) : "") + (block.kind === "table" ? this.table(block, place) : this.sideBySide(block, place));
+      return (needed ? this.thin(before - 1, first) : "") + (block.kind === "table" ? this.table(block, place, more.page) : this.sideBySide(block, place));
     });
     const parts: (string | Item[])[] = [];
     for (const part of written) {
@@ -118,9 +118,9 @@ class Writer {
     return parts.map((part) => (typeof part === "string" ? part : this.items(part))).join("");
   }
 
-  private cell(blocks: Block[], box: Box, centered: boolean): string {
+  private cell(blocks: Block[], box: Box, centered: boolean, page?: PageLayout): string {
     const y = centered && blocks.length ? Math.min(...blocks.map((block) => block.box[1])) - 2 : box[1];
-    const content = this.blocks(blocks, { left: box[0], right: box[2], y, tight: 1, spare: 0 });
+    const content = this.blocks(blocks, { left: box[0], right: box[2], y, tight: 1, spare: 0 }, { page });
     return !blocks.length || blocks.at(-1)!.kind === "table" || blocks.at(-1)!.kind === "columns" ? content + this.thin(0, {}) : content;
   }
 
@@ -137,14 +137,14 @@ class Writer {
       }).join(""))).join(""));
   }
 
-  private table(table: Table, place: Place): string {
+  private table(table: Table, place: Place, page?: PageLayout): string {
     const { rows, cells } = table, edges = edgesOf(table, place);
     const offsets = (space: (cell: Cell, block: Block) => number): number => Math.max(0, Math.min(5.4, ...cells.flatMap((cell) => cell.blocks.map((block) => space(cell, block)))));
     const padding: [number, number] = [offsets((cell, block) => block.box[0] - cell.box[0]), offsets((cell, block) => cell.box[2] - block.box[2] - 0.5)];
     return this.grid(edges, edges[0]! - place.left, rows.slice(1).map((edge, row) => edge - rows[row]!), cells.map((cell) => {
       const [top, bottom] = [Math.min(...cell.blocks.map((block) => block.box[1])) - cell.box[1], cell.box[3] - Math.max(...cell.blocks.map((block) => block.box[3]))];
       const centered = Math.abs(top - bottom) < 4;
-      return { ...cell, centered, padding, content: this.cell(cell.blocks, [cell.box[0] + padding[0], cell.box[1], cell.box[2] - padding[1], cell.box[3]], centered) };
+      return { ...cell, centered, padding, content: this.cell(cell.blocks, [cell.box[0] + padding[0], cell.box[1], cell.box[2] - padding[1], cell.box[3]], centered, page) };
     }));
   }
 
@@ -189,12 +189,13 @@ export const odt = documentOp({ extension: "odt", type: "application/vnd.oasis.o
     open = undefined;
   };
   for (const part of partsOf(layout.pages, source, notes)) {
-    const { page, frame, columns, key, sides, first, groups } = part;
+    const { page, frame, columns, key, sides, first, gap, groups } = part;
     const kind = [page.width, page.height, page.background, frame.top, frame.left, sides].map((value) => (typeof value === "number" ? Math.round(value) : value)).join(" ");
     const starts = first && last?.kind !== kind;
     if (starts) kinds.push(writer.master(part, kinds.length + 1));
     const name = `Page_${kinds.length}`;
     if (starts || last?.key !== key || !first) close();
+    if (gap) written.push(writer.thin(gap - 1, {}));
     let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.image(picture, behind ? "behind" : "over")).join("") : "";
     if (anchors && !groups.some((group) => group.blocks.length)) groups[0]!.blocks.push({ kind: "separator", box: [frame.left, frame.top, frame.left, frame.top], border: { color: "#ffffff", width: 0, dotted: false } });
     let master = starts ? { name, start: startOf(page) } : undefined;

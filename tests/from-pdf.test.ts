@@ -656,6 +656,11 @@ test.each<[kind: string, drawn: string[], words: string]>([
   expect(page!.blocks.flatMap((block) => (block.kind === "picture" ? [block.words] : []))).toEqual([words]);
 });
 
+test("a page that is one chart is one picture, with its title", () => {
+  const [page] = readDocument(openPdf(drawnPages(["q 1.25 0 0 2 -95 -680 cm", ...COLUMNS, "Q", write(200, 800, "Visits by quarter")]))).pages;
+  expect(page!.blocks.map((block) => block.kind === "picture" && block.words)).toEqual(["0 100 200 300 120 250 180 Visits by quarter"]);
+});
+
 test("a large word across a page is apart from the texts over it, and alone in its picture", () => {
   const pdf = new mupdf.PDFDocument();
   const lines = ["The supplier carries out the services", "that are described in the schedule", "with all the care of a professional"].map((text, row) => `BT /F 10 Tf 60 ${540 - 14 * row} Td (${text}) Tj ET`).join(" ");
@@ -747,6 +752,7 @@ test.each<[what: string, drawn: string[], paragraphs: string[]]>([
   ["letters far apart are words", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`, write(60, 670, "Eight years in transport")], ["DATA ANALYST", "Eight years in transport"]],
   ["hours and addresses keep their lines", ["April to June: 10:00 to 17:00", "July and August: 9:30 to 20:00", "September: 10:00 to 17:00"].map((text, row) => write(60, 700 - 12 * row, text)).concat(["+420 601 222 333", "lena@novak.example", "Brno, Czechia"].map((text, row) => write(60, 640 - 12 * row, text))), ["April to June: 10:00 to 17:00\nJuly and August: 9:30 to 20:00\nSeptember: 10:00 to 17:00", "+420 601 222 333\nlena@novak.example\nBrno, Czechia"]],
   ["small squares between a name and its price are a dotted line", ["Lasagne", "Risotto"].flatMap((name, row) => [write(60, 700 - 30 * row, name), ...Array.from({ length: 90 }, (_, dot) => `${110 + 2 * dot} ${700 - 30 * row} 0.8 0.8 re f`), write(292, 700 - 30 * row, `1${row}.50`)]), ["Lasagne\t\t10.50", "Risotto\t\t11.50"]],
+  ["a large first letter goes back to its word", ["0 g BT /F 26 Tf 60 688 Td (V) Tj ET", write(80, 700, "isitors do not walk through a museum as its plans expect"), write(80, 688, "them to, and the counts of a whole year show it for each"), write(60, 676, "of the eight rooms, whatever the season and the weather.")], ["Visitors do not walk through a museum as its plans expect them to, and the counts of a whole year show it for each of the eight rooms, whatever the season and the weather."]],
   ["entries of an index are apart", INDEX.map((text, row) => write(86, 700 - 12 * row, text)), INDEX],
 ])("%s", (_, drawn, paragraphs) => expect(texts(readDocument(openPdf(drawnPages(drawn))))).toEqual(paragraphs));
 
@@ -766,6 +772,35 @@ test.each<[what: string, drawn: string[], tables: [frame: boolean, cells: number
   expect(page!.blocks.flatMap((block) => (block.kind === "table" ? [[block.frame, block.cells.length]] : []))).toEqual(tables);
   expect(picturesOf(page!.blocks)).toHaveLength(pictures);
   expect(paragraphsOf(page!.blocks).map(plain)).toEqual(Array.from(drawn.join().matchAll(/\(([^()]*)\) Tj/g), ([, text]) => text));
+});
+
+const NUMBERS = [["Hall", 1], ["Garden", 2], ["Tower", 3], ["Library", 4]] as const;
+test.each<[what: string, pages: string[][], grounds: [fill: string, text: string][]]>([
+  ["a box whose lines are painted apart from its ground keeps it", [["1 0.9 0.6 rg 60 600 300 60 re f", "0.4 w", "59.8 599 m 59.8 661 l S 360.2 599 m 360.2 661 l S 59 660.2 m 361 660.2 l S 59 599.8 m 361 599.8 l S", write(75, 626, "Close the lid before you start.")]], [["#ffe599", "Close the lid before you start."]]],
+  ["a thick line under white letters is their ground", [["0 0.4 0.6 RG 16 w 60 704 m 150 704 l S 1 g BT /F 10 Tf 66 700 Td (KEY FIGURES) Tj ET", write(60, 600, "What the year has shown")]], [["#006699", "KEY FIGURES"]]],
+  ["the band of a footer goes with it", [1, 2, 3].map((page) => [...["Visitors", "Members", "Groups"].map((text, row) => write(60, 700 - 40 * page - 90 * row, `${text} of year ${page} came back`)), `0 0.4 0.6 rg 0 0 595 42 re f 1 g BT /F 9 Tf 60 17 Td (Museum report ${page}) Tj ET`]), [1, 2, 3].map((page) => ["#006699", `Museum report ${page}`])],
+  ["numbers side by side are in columns, though no line stands between them", [["0.5 w", ...[700, 670, 600].map((y) => `60 ${y} m 460 ${y} l S`), ...[60, 460].map((x) => `${x} 600 m ${x} 700 l S`), "160 670 m 160 700 l S 160 600 m 160 656 l S",
+    ...["Spring", "Summer", "Autumn"].map((title, column) => write(190 + 100 * column, 682, title)), write(64, 660, "Where the visits of the whole year ended"),
+    ...NUMBERS.flatMap(([name, value], row) => [row < 3 ? `0.8 g ${160 + 100 * row} ${643 - 14 * row} 100 13 re f` : "", write(64, 646 - 14 * row, name), ...[0, 1, 2].map((column) => write(238 + 100 * column, 646 - 14 * row, `${value}${column}.5`))])]], [["#cccccc", "10.5"], ["#cccccc", "21.5"], ["#cccccc", "32.5"]]],
+])("%s", (_, pages, grounds) => {
+  const cells = readDocument(openPdf(drawnPages(...pages))).pages.flatMap((page) => [...page.header, ...page.blocks, ...page.footer]).flatMap((block) => (block.kind === "table" ? block.cells : []));
+  const found = cells.map((cell) => ({ fill: cell.fill, runs: paragraphsOf(cell.blocks).flatMap(({ runs }) => runs) }));
+  expect(found.filter(({ fill }) => fill).map(({ fill, runs }) => [fill, runs.map((run) => run.text).join("")])).toEqual(grounds);
+  expect(found.some(({ runs }) => runs.some((run) => run.style.strike))).toBe(false);
+});
+
+test("a large pale word that comes back on each page is apart from the texts, also where none is under it", () => {
+  const pdf = new mupdf.PDFDocument(), F = pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin");
+  for (const y of [500, 500, 700]) pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F }, ExtGState: { G: { ca: 0.2 } } }, `q /G gs 1 0 0 rg BT /F 120 Tf 50 490 Td (DRAFT) Tj ET Q ${["The supplier carries out the services", "that are described in the schedule", "with all the care of a professional"].map((text, row) => write(60, y - 14 * row, text)).join(" ")}`));
+  expect(readDocument(pdf).pages.map(({ turned }) => turned.map(({ paragraph }) => [plain(paragraph), paragraph.runs[0]!.style.color]))).toEqual([0, 1, 2].map(() => [["DRAFT", "#ffcccc"]]));
+});
+
+test("in Word, drawings are one over the other as on the page, and the marks of a list have its color", async () => {
+  const drawn = ["0.1 0.2 0.4 rg 0 0 595 842 re f", "1 0.8 0 RG 2 w 20 20 555 802 re S", "1 g BT /F 12 Tf 60 700 Td (\\225  Students account for half of the growth) Tj 0 -20 Td (\\225  Trips of the weekend doubled) Tj ET"];
+  const parts = unzipSync((await convert("pdf-to-word", "slide", drawnPages(drawn))).files[0]!.bytes);
+  const orders = Array.from(strFromU8(parts["word/document.xml"]!).matchAll(/relativeHeight="(\d+)"/g), ([, order]) => Number(order));
+  expect(orders).toEqual([1, 2, 3, 4]);
+  expect(strFromU8(parts["word/numbering.xml"]!)).toMatch(/w:val="•"(?:(?!<\/w:lvl>)[^])*<w:color w:val="ffffff"\/>/);
 });
 
 test("an index in two columns is columns, even when a long name goes over the second one", () => {
@@ -807,6 +842,7 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
     ...["Item", "Qty", "Price", "Total"].map((title, index) => `0.1 0.2 0.4 rg ${AT[index]} 700 ${(AT[index + 1] ?? 300) - AT[index]!} 18 re f 1 g BT /F 10 Tf ${AT[index]! + 3} 706 Td (${title}) Tj ET`),
     ...["Tea", "Coffee", "Water"].flatMap((name, row) => [name, String(row + 2), `${row}.50`, `${row + 3}.00`].map((text, index) => write(AT[index]! + 3, 684 - 18 * row, text))),
   ], ["Item", "Qty", "Price", "Total"].map((title) => new RegExp(`<a:t>${title}</a:t>(?:(?!<a:tc[ >])[^])*?<a:tcPr[^>]*>(?:(?!</a:tcPr>)[^])*<a:solidFill><a:srgbClr val="1A3366"/></a:solidFill>\\s*</a:tcPr>`))],
+  ["a line to write on ends where it is drawn", ["0.5 w", write(60, 700, "Name"), "95 698 m 250 698 l S", write(270, 700, "Town"), "300 698 m 500 698 l S"], [/<a:ext cx="1968500"/]],
   ["lines are never closer than the size of their letters", ["0 g BT /F 12 Tf 60 700 Td (Repair of the oven) Tj ET", "0 g BT /F 12 Tf 60 691 Td (with its thermostat) Tj ET"], [/<a:spcPts val="1200"\/>/]],
   ["the first line of a paragraph starts further, and a tab goes to its place", [
     write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
@@ -879,10 +915,11 @@ test("the lines of a full page are closer when its font is replaced by a wider o
 });
 
 test("a text of a slide has smaller letters when its font is replaced by a wider one, and keeps its number of lines", () => {
-  const layout = readDocument(openPdf(drawnPages(PROSE.match(/.{1,95}( |$)/g)!.map((line, row) => `0 g BT /T 11 Tf 60 ${790 - 14 * row} Td (${line.trim()}) Tj ET`))));
+  const layout = readDocument(openPdf(drawnPages([95, 88].flatMap((long, index) => Array.from(PROSE.matchAll(new RegExp(`.{1,${long}}( |$)`, "g")), ([line], row) => `0 g BT /T 11 Tf 60 ${790 - 400 * index - 14 * row} Td (${line.trim()}) Tj ET`)))));
   const sizes = (): number[] => slidesOf(layout).slides[0]!.items.flatMap((item) => (item.kind === "text" ? item.paragraphs.flatMap(({ runs }) => runs.map(({ style }) => style.size)) : []));
-  expect(sizes()).toEqual([11]);
+  expect(new Set(sizes())).toEqual(new Set([11]));
   for (const { runs } of paragraphsOf(layout.pages[0]!.blocks)) for (const { style } of runs) style.font = "Calluna";
   expect(sizes()[0]).toBeGreaterThan(8);
   expect(sizes()[0]).toBeLessThan(11);
+  expect(new Set(sizes()).size).toBe(1); // one size for the texts of a page
 });

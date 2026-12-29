@@ -1,12 +1,12 @@
-import { height, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
+import { height, inOrderOf, paragraphsOf, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { isUsual, linesIn, picturesOf } from "./shared";
 
 /** Something at its place on a slide, in points, from back to front. */
 export type Item =
-  | { kind: "text"; box: Box; paragraphs: Paragraph[]; angle: number }
+  | { kind: "text"; box: Box; paragraphs: Paragraph[]; angle: number; order?: undefined }
   | { kind: "shape"; box: Box; fill?: string; border?: Border; radius: number; order?: number }
   | { kind: "picture"; box: Box; picture: Picture; order?: number }
-  | { kind: "table"; box: Box; table: Table };
+  | { kind: "table"; box: Box; table: Table; order?: undefined };
 
 export interface Slide {
   page: PageLayout;
@@ -26,47 +26,56 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
       const scale = Math.min(wide / page.width, tall / page.height);
       return {
         page, scale, left: (wide - page.width * scale) / 2, top: (tall - page.height * scale) / 2,
-        items: stacked([
+        items: inOrderOf(fitted([
           ...page.backdrop.map(drawingOf),
           ...turned(true),
           ...itemsOf([...page.header, ...page.blocks, ...page.footer]),
           ...turned(false),
-        ].map((item) => fitted(item, page.width))),
+        ], page.width)),
       };
     }),
   };
 }
 
-/** A text whose font can be replaced by a wider one has smaller letters when it would take more lines than on the page, and go over the next text. */
-function fit(paragraph: Paragraph, room: number): Paragraph {
-  if (isUsual(paragraph) || paragraph.angle || paragraph.tabs.length) return paragraph;
+/** How much smaller the letters of a text must be when its font can be replaced by a wider one: it would take more lines than on the page, and go over the next text. */
+function scaleOf(paragraph: Paragraph, room: number): number {
+  if (isUsual(paragraph) || paragraph.angle || paragraph.tabs.length) return 1;
   const wider = 1.16; // than the usual font that is measured
   const takes = (scale: number): number => linesIn(paragraph.runs.map(({ text, style }) => ({ text, size: wider * scale * style.size, bold: style.bold })), room);
   let scale = 1;
   while (scale > 0.68 && takes(scale) > paragraph.lines.length) scale -= 0.02;
-  return scale === 1 ? paragraph : { ...paragraph, runs: paragraph.runs.map((run) => ({ ...run, style: { ...run.style, size: Math.round(10 * scale * run.style.size) / 10 } })) };
+  return scale;
 }
 
-function fitted(drawn: Item, right: number): Item {
-  const isPlaced = drawn.kind === "text" && !drawn.angle;
-  // The items of a list that take one line each have the room on their right.
-  const more = isPlaced && drawn.paragraphs.every((paragraph) => paragraph.list && !paragraph.wraps) ? 0.15 * width(drawn.box) + 20 : 0;
-  const item: Item = isPlaced ? { ...drawn, box: [drawn.box[0], drawn.box[1], Math.max(...drawn.paragraphs.map((paragraph) => paragraph.box[2]), Math.min(drawn.box[2] + more, right - 4)), drawn.box[3]] } : drawn;
-  if (item.kind === "text") {
-    const { box, wraps } = textBox(item);
-    return { ...item, paragraphs: item.paragraphs.map((paragraph) => fit(paragraph, wraps ? box[2] - paragraph.box[0] + Math.min(0, paragraph.indent) : 1.06 * width(paragraph.box) + 4)) };
+/** The items of a slide, with letters that fit. The texts of one size and one font keep one size, apart from those of its tables. */
+function fitted(items: Item[], right: number): Item[] {
+  const placed = items.map((item) => (item.kind === "text" && !item.angle ? widened(item, right) : item));
+  const rooms = new Map<Paragraph, { kind: string; scale: number }>();
+  const add = (paragraph: Paragraph, room: number, kind: string): void => { rooms.set(paragraph, { kind: `${kind} ${paragraph.runs[0]!.style.font} ${Math.round(paragraph.lines[0]!.size)}`, scale: scaleOf(paragraph, room) }); };
+  for (const item of placed) {
+    if (item.kind === "text") {
+      const { box, wraps } = textBox(item);
+      for (const paragraph of item.paragraphs) add(paragraph, wraps ? box[2] - paragraph.box[0] + Math.min(0, paragraph.indent) : 1.06 * width(paragraph.box) + 4, "text");
+    } else if (item.kind === "table") for (const cell of item.table.cells) for (const paragraph of paragraphsOf(cell.blocks)) add(paragraph, width(cell.box) - 4, "table");
   }
-  if (item.kind !== "table") return item;
-  return { ...item, table: { ...item.table, cells: item.table.cells.map((cell) => ({ ...cell, blocks: cell.blocks.map((block) => (block.kind === "paragraph" ? fit(block, width(cell.box) - 4) : block)) })) } };
+  const least = new Map([...Map.groupBy(rooms.values(), ({ kind }) => kind)].map(([kind, own]) => [kind, Math.min(...own.map(({ scale }) => scale))]));
+  const fit = (paragraph: Paragraph): Paragraph => {
+    const scale = least.get(rooms.get(paragraph)!.kind)!;
+    return scale === 1 ? paragraph : { ...paragraph, runs: paragraph.runs.map((run) => ({ ...run, style: { ...run.style, size: Math.round(10 * scale * run.style.size) / 10 } })) };
+  };
+  return placed.map((item): Item => {
+    if (item.kind === "text") return { ...item, paragraphs: item.paragraphs.map(fit) };
+    return item.kind === "table" ? { ...item, table: { ...item.table, cells: item.table.cells.map((cell) => ({ ...cell, blocks: paragraphsOf(cell.blocks).map(fit) })) } } : item;
+  });
+}
+
+/** The items of a list that take one line each have the room on their right. */
+function widened(drawn: Item & { kind: "text" }, right: number): Item {
+  const more = drawn.paragraphs.every((paragraph) => paragraph.list && !paragraph.wraps) ? 0.15 * width(drawn.box) + 20 : 0;
+  return { ...drawn, box: [drawn.box[0], drawn.box[1], Math.max(...drawn.paragraphs.map((paragraph) => paragraph.box[2]), Math.min(drawn.box[2] + more, right - 4)), drawn.box[3]] };
 }
 
 const drawingOf = (picture: Picture): Item => (picture.shape ? { kind: "shape", box: picture.box, order: picture.order, ...picture.shape } : { kind: "picture", box: picture.box, order: picture.order, picture });
-
-/** The drawings as they are on the page, one over the other, then the texts. */
-function stacked(items: Item[]): Item[] {
-  const orderOf = (item: Item): number | undefined => ("order" in item ? item.order : undefined);
-  return [...items.filter((item) => orderOf(item) !== undefined).toSorted((a, b) => orderOf(a)! - orderOf(b)!), ...items.filter((item) => orderOf(item) === undefined)];
-}
 
 function itemsOf(blocks: Block[]): Item[] {
   const items: Item[] = [];

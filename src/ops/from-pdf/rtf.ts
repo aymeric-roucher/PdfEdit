@@ -99,14 +99,14 @@ class Writer {
       }
       const spacer = `${start(own)}\\sl${-twips(Math.max(1, before))}\\slmult0\\fs2 ${own.before ?? ""}\\par\n`;
       const depth = (more.depth ?? 0) + 1;
-      if (block.kind === "table") return spacer + this.table(edgesOf(block, place), block.rows, block.cells, place.left, depth);
+      if (block.kind === "table") return spacer + this.table(edgesOf(block, place), block.rows, block.cells, place.left, depth, false, more.page);
       const edges = [Math.min(place.left, block.box[0]), ...block.columns.slice(1).map((column) => column.box[0]), Math.max(place.right, block.box[2])];
       const [, top, , bottom] = block.box;
       return spacer + this.table(edges, [top, bottom], block.columns.map((column, at) => ({ row: 0, column: at, rowSpan: 1, columnSpan: 1, box: [edges[at]!, top, edges[at + 1]!, bottom], blocks: column.blocks, borders: {} })), place.left, depth, true);
     }).join("");
   }
 
-  private table(columns: number[], rows: number[], cells: Cell[], left: number, depth: number, invisible = false): string {
+  private table(columns: number[], rows: number[], cells: Cell[], left: number, depth: number, invisible = false, page?: PageLayout): string {
     const padding = invisible ? 0 : Math.max(0, Math.min(5.4, ...cells.flatMap((cell) => cell.blocks.map((block) => block.box[0] - cell.box[0]))));
     const cellEnd = depth > 1 ? "\\nestcell{\\nonesttables\\par}\n" : "\\cell\n";
     return rows.slice(1).map((edge, row) => {
@@ -123,7 +123,7 @@ class Writer {
         const last = cell.blocks.at(-1);
         const empty = `${start({ depth })} `;
         if (continued || !last) return empty + cellEnd;
-        const content = this.blocks(cell.blocks, { left: cell.box[0] + padding, right: cell.box[2] - padding, y: centered ? first - 2 : cell.box[1], tight: 1, spare: 0 }, { depth });
+        const content = this.blocks(cell.blocks, { left: cell.box[0] + padding, right: cell.box[2] - padding, y: centered ? first - 2 : cell.box[1], tight: 1, spare: 0 }, { depth, page });
         // The end of the cell is the end of its last paragraph, and a table cannot be last.
         return (last.kind === "table" || last.kind === "columns" ? content + empty : content.slice(0, -"\\par\n".length)) + cellEnd;
       });
@@ -139,7 +139,7 @@ class Writer {
       const nine = Array.from({ length: 9 }, (_, level) => {
         const own = levels.find((one) => one.level === level) ?? { ...levels[0]!, level };
         const text = own.format === "bullet" ? `\\'01${escape(own.marker)}` : `\\'${(own.before.length + 1 + own.after.length).toString(16).padStart(2, "0")}${escape(own.before)}\\'0${level}${escape(own.after)}`;
-        return `{\\listlevel\\levelnfc${kinds[own.format]}\\levelnfcn${kinds[own.format]}\\leveljc0\\levelfollow0\\levelstartat${own.start}{\\leveltext ${text};}{\\levelnumbers ${own.format === "bullet" ? "" : `\\'0${own.before.length + 1}`};}\\li${twips(own.left)}\\fi${-twips(own.hanging)}}`;
+        return `{\\listlevel\\levelnfc${kinds[own.format]}\\levelnfcn${kinds[own.format]}\\leveljc0\\levelfollow0\\levelstartat${own.start}{\\leveltext ${text};}{\\levelnumbers ${own.format === "bullet" ? "" : `\\'0${own.before.length + 1}`};}\\li${twips(own.left)}\\fi${-twips(own.hanging)}\\cf${this.color(own.color)}}`;
       });
       return `{\\list\\listtemplateid${index + 1}${nine.join("")}\\listid${index + 1}}`;
     });
@@ -154,15 +154,16 @@ export const rtf = documentOp({ extension: "rtf", type: "application/rtf", draws
   const [hasHeader, hasFooter] = [pages.some((page) => page.header.length), pages.some((page) => page.footer.length)];
   const written: string[] = [], startOf = numbering(pages);
   let last = "";
-  for (const { page, frame, columns, key, first, groups } of partsOf(pages, file, notes)) {
+  for (const { page, frame, columns, key, first, gap, groups } of partsOf(pages, file, notes)) {
+    if (gap) written.push(`\\pard\\sl${-twips(Math.max(1, gap))}\\slmult0\\fs2\\par\n`);
     if (last !== key || !first) {
       const [left, right] = columns ? [columns.columns[0]!.box[0], columns.columns.at(-1)!.box[2]] : [frame.left, frame.right];
-      const edge = (name: string, blocks: Block[]): string => `{\\${name} ${blocks.length ? writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2, tight: 1, spare: 0 }, { page }) : "\\pard\\par"}}`;
+      const edge = (name: string, blocks: Block[]): string => `{\\${name} ${blocks.length ? writer.blocks(blocks, { left: frame.left, right: frame.right, y: blocks[0]!.box[1] - 2, tight: 1, spare: 0 }, { page }) + (blocks.at(-1)!.kind === "table" ? "\\pard\\sl-20\\slmult0\\par" : "") : "\\pard\\par"}}`;
       const start = first ? startOf(page) : undefined;
-      const footer = page.footer.length ? Math.max(...page.footer.map((block) => block.box[3])) + 2 : (page.height + frame.bottom) / 2;
+      const footer = page.footer.length ? Math.min(page.height, Math.max(...page.footer.map((block) => block.box[3])) + 2) : (page.height + frame.bottom) / 2;
       const widths = columns?.columns.map(({ box }, at, all) => `\\colno${at + 1}\\colw${twips(width(box))}${at < all.length - 1 ? `\\colsr${twips(all[at + 1]!.box[0] - box[2])}` : ""}`).join("") ?? "";
       written.push(`${last ? "\\sect" : ""}\\sectd${first ? "\\sbkpage" : "\\sbknone"}\\pgwsxn${twips(page.width)}\\pghsxn${twips(page.height)}${page.width > page.height ? "\\lndscpsxn" : ""}\\marglsxn${twips(left)}\\margrsxn${twips(page.width - right)}\\margtsxn${twips(frame.top)}\\margbsxn${twips(page.height - frame.bottom)}`
-        + `\\headery${twips(page.header.length ? page.header[0]!.box[1] - 2 : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${widths}` : ""}${start === undefined ? "" : `\\pgnrestart\\pgnstarts${start}`}\n${hasHeader ? edge("header", page.header) : ""}${hasFooter ? edge("footer", page.footer) : ""}\n`);
+        + `\\headery${twips(page.header.length ? Math.max(0, page.header[0]!.box[1] - 2) : frame.top / 2)}\\footery${twips(page.height - footer)}${columns ? `\\cols${columns.columns.length}${widths}` : ""}${start === undefined ? "" : `\\pgnrestart\\pgnstarts${start}`}\n${hasHeader ? edge("header", page.header) : ""}${hasFooter ? edge("footer", page.footer) : ""}\n`);
     }
     last = key;
     let anchors = first ? drawnOn(page).map(({ picture, behind }) => writer.drawing(picture, behind)).join("") : "";
