@@ -4,7 +4,7 @@ import { contrast } from "./color";
 import { attr, attributes, kid, kids, number, Package, parse, pictureUrl } from "./dom";
 import { MOST_CELLS, tooMany } from "../../xls-to-xlsx";
 import type { Look as CellLook, Looks } from "./sheets";
-import { escape, inColumns, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
+import { equalColumns, escape, inColumns, letters, lineHeight, PAGE, PAGES, pageOf, roman, RULE, runningOf, type Flow, type Running, type Section } from "./flow";
 
 type Look = Record<string, Record<string, string>>; // the settings of a style by kind: text, paragraph, graphic...
 
@@ -280,7 +280,7 @@ class Reader {
           const inner = this.blocks(kids(element), depth, options);
           if (count < 2) return inner;
           const gap = length(attr(columns, "column-gap")) || 14;
-          return inColumns(inner, count, gap, this.inner);
+          return inColumns(inner, equalColumns(count, gap, this.inner));
         }
         case "frame": case "custom-shape": case "rect": case "ellipse": case "g": return `<div style="position:relative">${this.anchored(element)}</div>`;
         case "sequence-decls": case "forms": case "tracked-changes": case "variable-decls": case "user-field-decls": case "soft-page-break": case "table-of-content-source": case "alphabetical-index-source": return "";
@@ -460,9 +460,9 @@ export function odt(file: InputFile): Flow {
     reader.ruled = before;
     let body = reader.blocks(elements, 0);
     const count = number(attr(kid(layout, "page-layout-properties", "columns"), "column-count"));
-    if (count > 1) { const gap = length(attr(kid(layout, "page-layout-properties", "columns"), "column-gap")) || 14; body = inColumns(body, count, gap, inner); }
+    if (count > 1) { const gap = length(attr(kid(layout, "page-layout-properties", "columns"), "column-gap")) || 14; body = inColumns(body, equalColumns(count, gap, inner)); }
     if (elements === groups.at(-1)!.elements && reader.endnotes.length) body += `<div style="width:30%;border-top:0.5pt solid #000;margin:12pt 0 4pt"></div>${reader.endnotes.join("")}`;
-    return { body: body + reader.footnotes.slice(before).join(""), paper, header, footer, headerAt: paper.margins![0], footerAt: paper.margins![2], titlePage: Boolean(next || kid(master, "header-first") || kid(master, "footer-first")), ...(first && { firstPage: number(first) }) };
+    return { body: body + reader.footnotes.slice(before).join(""), paper, header, footer, headerAt: paper.margins![0], footerAt: paper.margins![2], background: own["background-color"] ?? "transparent", titlePage: Boolean(next || kid(master, "header-first") || kid(master, "footer-first")), ...(first && { firstPage: number(first) }) };
   });
   if (kids(reader.body).some((one) => one.localName === "tracked-changes" && one.children.length)) reader.notes.add("The tracked changes are shown as accepted: what was added is there, and what was deleted is not.");
   return { sections, evenAndOdd: sections.some(({ header, footer }) => header.even || footer.even), title: reader.title, notes: [...reader.notes] };

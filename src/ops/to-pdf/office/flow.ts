@@ -10,6 +10,7 @@ export interface Section {
   footer: Running;
   headerAt: number; // from the edge of the sheet, in points
   footerAt: number;
+  background: string; // the color of the whole sheet, "transparent" when it has none
   titlePage: boolean; // the first page has its own header
   firstPage?: number; // the number of its first page, when it does not follow
   numbers?: string; // how pages are numbered
@@ -122,12 +123,20 @@ export function numbered(number: number, format = "decimal"): string {
 /** The height of lines that are `times` as high as the font asks. */
 export const lineHeight = (times: number, font: string): string => (Math.abs(times - 1) < 0.01 ? "normal" : (times * FAMILIES[familyOf(font)].line).toFixed(3));
 
-/** The text in columns, on `inner` points in all. No column is thinner than 10 points, whatever their number says. */
-export function inColumns(html: string, asked: number, gap: number, inner: number): string {
-  const count = Math.min(asked, Math.floor((inner + gap) / (gap + 10)));
-  if (!(count > 1)) return html;
-  const wide = (inner - gap * (count - 1)) / count;
-  return `<div data-columns="${count}" data-step="${wide + gap}" style="clear:both;width:${wide}pt">${html}</div>`;
+/** A column of text: its place from the left margin and its width, in points. */
+export interface Column { left: number; width: number }
+
+/** Columns that are alike, on `inner` points in all. None is thinner than 10 points, whatever their number says. */
+export function equalColumns(asked: number, gap: number, inner: number): Column[] {
+  const count = Math.max(1, Math.min(asked, Math.floor((inner + gap) / (gap + 10))));
+  const width = (inner - gap * (count - 1)) / count;
+  return Array.from({ length: count }, (_, index) => ({ left: index * (width + gap), width }));
+}
+
+/** The text in columns. When they have different widths, each of its blocks takes the width of its column. */
+export function inColumns(html: string, columns: Column[]): string {
+  if (columns.length === 1) return html;
+  return `<div data-columns="${columns.map(({ left, width }) => `${left},${width}`).join(";")}" style="clear:both;width:${Math.max(...columns.map(({ width }) => width))}pt">${html}</div>`;
 }
 
 /** Lay out the body, then the headers and footers, that need to know how many pages there are. */
@@ -141,7 +150,7 @@ export async function flowScenes({ sections, evenAndOdd, title }: Flow): Promise
     const { width, height } = section.paper;
     const [, right, , left] = marginsOf(section.paper);
     const place = `position:absolute;left:${left}pt;width:${width - left - right}pt`;
-    return layOut(pageOf(contents.map(([top, bottom], index) => `<div style="position:relative;height:${height}pt;overflow:hidden;${index ? "break-before:page" : ""}">
+    return layOut(pageOf(contents.map(([top, bottom], index) => `<div style="position:relative;height:${height}pt;overflow:hidden;background:${escape(section.background)};${index ? "break-before:page" : ""}">
       ${top.loose}${bottom.loose}<div data-mark="top${index}" style="${place};top:${section.headerAt}pt">${top.html}</div><div data-mark="bottom${index}" style="${place};bottom:${section.footerAt}pt">${bottom.html}</div></div>`).join("")), { width, height, margin: 0, exact: true });
   };
   const scenes: Scene[] = [];
@@ -182,7 +191,7 @@ export async function flowScenes({ sections, evenAndOdd, title }: Flow): Promise
       const [top, bottom] = running(section, kindOf(section, index, number));
       return [filled(top), filled(bottom)];
     });
-    if (contents.flat().some(({ html, loose }) => html || loose)) scene.under = await sheets(section, contents);
+    if (section.background !== "transparent" || contents.flat().some(({ html, loose }) => html || loose)) scene.under = await sheets(section, contents);
   }
   return scenes;
 }

@@ -102,6 +102,17 @@ function footed(): Uint8Array {
     "word/footer.xml": strToU8(`<w:ftr xmlns:w="w">${line("Foot").repeat(3)}</w:ftr>`), "word/settings.xml": strToU8('<w:settings xmlns:w="w"><w:evenAndOddHeaders/></w:settings>'),
   });
 }
+/** Red pages with a wide column and a thin one: the first texts are cut by a column break, and the last ones go from column to column. */
+function sided(shown: boolean): Uint8Array {
+  const text = (words: string, before = ""): string => `<w:p><w:r>${before}<w:t>${words}</w:t></w:r></w:p>`;
+  const parts = unzipSync(word(`${text(`${"wide ".repeat(12)}end`)}${text("Thin", '<w:br w:type="column"/>')}${text("many words ".repeat(12))}${text("Next", '<w:br w:type="column"/>')}${text("flowing ".repeat(16)).repeat(5)}${text("last")}
+    <w:sectPr><w:pgSz w:w="8000" w:h="4000"/><w:pgMar w:top="400" w:bottom="400" w:left="400" w:right="400"/><w:cols w:num="2" w:equalWidth="0" w:space="100"><w:col w:w="5400" w:space="400"/><w:col w:w="1400"/></w:cols></w:sectPr>`, {
+    "word/_rels/document.xml.rels": strToU8('<Relationships><Relationship Id="s" Type="x/settings" Target="settings.xml"/></Relationships>'),
+    "word/settings.xml": strToU8(`<w:settings xmlns:w="w">${shown ? "<w:displayBackgroundShape/>" : ""}</w:settings>`),
+  }));
+  parts["word/document.xml"] = strToU8(strFromU8(parts["word/document.xml"]!).replace("<w:body>", '<w:background w:color="FF0000"/><w:body>'));
+  return zipSync(parts);
+}
 async function spoken(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
@@ -140,7 +151,7 @@ function colorOf(pdf: mupdf.PDFDocument, at: string | [x: number, y: number]): s
   pdf.loadPage(0).toStructuredText("").walk({ onChar: (letter, _origin, _font, _size, _quad, color) => { text += letter; colors.push(hex(color.map((part) => part * 255))); } });
   return colors[text.indexOf(at)]!;
 }
-interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number]; colors?: [at: string | [x: number, y: number], color: string][] }
+interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number]; colors?: [at: string | [x: number, y: number], color: string][]; lefts?: Record<string, number>; within?: number }
 
 const cases: Case[] = [
   {
@@ -204,6 +215,8 @@ const cases: Case[] = [
   { tool: "csv-to-pdf", name: "wide.csv", content: `${",".repeat(20000)}a`, pages: [], refused: /has 20,001 columns/ },
   { tool: "rtf-to-pdf", name: "size.rtf", content: "{\\rtf1\\paperw2000000000\\paperh1\\fs2000000 A\\par}", pages: [], refused: /pages of 3,527,336\.9 by 0 cm/ },
   { tool: "word-to-pdf", name: "space.docx", content: word('<w:p><w:pPr><w:spacing w:before="2000000000"/></w:pPr><w:r><w:t>A</w:t></w:r></w:p>'), pages: [], refused: /would make about [\d,]+ pages/ },
+  { tool: "word-to-pdf", name: "sided.docx", content: sided(true), pages: [/^(wide ){12}end Thin( many words){12}$/, /^Next flowing .*last$/], colors: [[[1, 1], "f00"], [[398, 198], "f00"]], lefts: { wide: 20, Thin: 310 }, within: 381 },
+  { tool: "word-to-pdf", name: "plain.docx", content: sided(false), pages: [/^wide/, /^Next/], colors: [[[1, 1], "fff"]] },
   { tool: "word-to-pdf", name: "columns.docx", content: word('<w:p><w:r><w:rPr><w:sz w:val="2000000000"/></w:rPr><w:t>A</w:t></w:r></w:p><w:sectPr><w:cols w:num="2000000000"/></w:sectPr>'), pages: [/^A$/] },
   { tool: "zip-to-pdf", name: "names.zip", content: zipSync({ "a.txt": strToU8("A"), "b\u202efdp.exe": strToU8("?"), [`${"n".repeat(400)}.bar`]: strToU8("?") }), pages: [/^A/], note: /here: bfdp\.exe, n{26}…n{10}\.bar\.$/ },
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
@@ -223,7 +236,7 @@ const cases: Case[] = [
 
 test("every kind of file becomes a PDF with its text", async ({ page }) => {
   test.slow(); // one page for each format
-  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size, colors = [] } of cases) await test.step(`${tool} ${name}`, async () => {
+  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size, colors = [], lefts = {}, within = Infinity } of cases) await test.step(`${tool} ${name}`, async () => {
     await page.goto(`/${tool}`);
     await page.getByTestId("file-input").setInputFiles(Object.entries({ [name]: content, ...others }).map(([name, bytes]) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(bytes) })));
     await page.getByRole("button", { name: "Convert to PDF" }).click();
@@ -235,6 +248,9 @@ test("every kind of file becomes a PDF with its text", async ({ page }) => {
     expect(pdf.countPages()).toBe(pages.length);
     expect(colors.map(([at]) => [at, colorOf(pdf, at)])).toEqual(colors);
     for (const [index, words] of pages.entries()) expect(textOf(pdf, index).trim()).toMatch(words);
+    const lines = pages.flatMap((_, index) => (JSON.parse(pdf.loadPage(index).toStructuredText("").asJSON()) as { blocks: { lines: { text: string; bbox: { x: number; w: number } }[] }[] }).blocks.flatMap(({ lines }) => lines));
+    for (const [word, left] of Object.entries(lefts)) expect(lines.find(({ text }) => text.startsWith(word))!.bbox.x).toBeCloseTo(left, -1);
+    expect(Math.max(0, ...lines.map(({ bbox }) => bbox.x + bbox.w))).toBeLessThan(within);
     if (links) expect(pdf.loadPage(0).getLinks().map((link) => link.getURI())).toEqual(expect.arrayContaining(links.map((link) => expect.stringContaining(link))));
     if (outline) expect(pdf.loadOutline()!.map(({ title }) => title)).toEqual(outline);
   });

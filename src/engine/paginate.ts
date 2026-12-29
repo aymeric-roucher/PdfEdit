@@ -10,7 +10,7 @@ export interface Layout {
   forced: number[]; // a page starts here
   heads: { from: number; to: number; end: number }[]; // the rows that a table shows again on each page, and where the table ends
   notes: Note[];
-  columns: { from: number; to: number; count: number; step: number }[];
+  columns: { from: number; to: number; lefts: number[] }[]; // the text in columns, and where each of them starts from the side
 }
 
 /** The place of the text on a page: how far it starts below the margin, and how high it is. */
@@ -75,13 +75,14 @@ export function paginate({ end, whole, lines, forced, heads, notes, columns }: L
   const segments: Layout["columns"] = [];
   let from = 0;
   for (const one of columns) {
-    if (one.from > from) segments.push({ from, to: one.from, count: 1, step: 0 });
+    if (one.from > from) segments.push({ from, to: one.from, lefts: [0] });
     segments.push(one);
     from = one.to;
   }
-  if (from < end) segments.push({ from, to: end, count: 1, step: 0 });
+  if (from < end) segments.push({ from, to: end, lefts: [0] });
 
-  for (const { from: start, to: stop, count, step } of segments) {
+  for (const { from: start, to: stop, lefts } of segments) {
+    const count = lefts.length;
     let top = start;
     if (page.length && forced.some((one) => Math.abs(one - top) <= 1)) close();
     while (top < stop - 0.5) {
@@ -119,7 +120,7 @@ export function paginate({ end, whole, lines, forced, heads, notes, columns }: L
         const level = fill(less);
         if (level.at(-1)! >= stop - 0.5) { cuts = level; break; }
       }
-      cuts.slice(1).forEach((cut, index) => page.push({ from: cuts[index]!, to: cut, at: above + used, left: index * step }));
+      cuts.slice(1).forEach((cut, index) => page.push({ from: cuts[index]!, to: cut, at: above + used, left: lefts[index]! }));
       call(top, cuts.at(-1)!);
       used += Math.max(0, ...cuts.slice(1).map((cut, index) => cut - cuts[index]!));
       top = cuts.at(-1)!;

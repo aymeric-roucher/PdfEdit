@@ -3,7 +3,7 @@ import { UserError, type InputFile } from "../../../types";
 import { chart } from "./chart";
 import { contrast, drawnColor, themeOf } from "./color";
 import { attr, attributes, inside, kid, kids, number, Package, pictureUrl } from "./dom";
-import { RULE, escape, inColumns, lineHeight, numbered, PAGE, PAGES, signs, type Flow, type Running, type Section } from "./flow";
+import { RULE, equalColumns, escape, inColumns, lineHeight, numbered, PAGE, PAGES, signs, type Column, type Flow, type Running, type Section } from "./flow";
 
 type Attributes = Record<string, string>;
 /** Paragraph or run settings, the last word on each. */
@@ -626,17 +626,33 @@ export function docx(file: InputFile): Flow {
   function flatten(elements: Element[]): Element[] {
     return elements.flatMap((element) => (/^(sdt|sdtContent|customXml|ins|moveTo)$/.test(element.localName) ? flatten([...element.children]) : [element]));
   }
-  function blocks(elements: Element[], around: Around): string {
+  const blocks = (elements: Element[], around: Around): string => blocksOf(elements, around).join("");
+  function blocksOf(elements: Element[], around: Around): string[] {
     const flat = flatten(elements).filter(({ localName }) => /^(p|tbl|altChunk)$/.test(localName));
     return flat.map((element, index) => {
       if (element.localName === "p") return paragraph(element, around, flat[index - 1], flat[index + 1]);
       if (element.localName === "tbl") return table(element, around);
       notes.add("A document inserted in this one is not shown.");
       return "";
-    }).join("");
+    });
   }
 
   // Sections
+
+  /** The columns of a section, on `inner` points in all. They are equal unless each has its own width. */
+  function columnsOf(settings: Element | undefined, inner: number): Column[] {
+    const own = kids(settings, "col");
+    if (!own.length || /^(1|true|on)$/.test(attr(settings, "equalWidth") ?? "")) return equalColumns(number(attr(settings, "num")), twips(attr(settings, "space") ?? "720"), inner);
+    let left = 0;
+    return own.map((column) => {
+      const at = left;
+      const width = Math.max(10, twips(attr(column, "w")));
+      left += width + twips(attr(column, "space"));
+      return { left: at, width };
+    });
+  }
+  const backdrop = attr(kid(root, "background"), "color") ?? "auto";
+  const background = isOn(merge(settings).get("displayBackgroundShape")) && backdrop !== "auto" ? `#${backdrop}` : "transparent";
 
   const noteParts = { footnote: part("footnotes"), endnote: part("endnotes") };
   const noteLinks = { footnote: [...links.values()].find(({ type }) => type === "footnotes")?.target, endnote: [...links.values()].find(({ type }) => type === "endnotes")?.target };
@@ -669,15 +685,13 @@ export function docx(file: InputFile): Flow {
     const paper: Paper = { width: twips(size.w ?? "12240"), height: twips(size.h ?? "15840"), margin: 0, exact: true, margins: [Math.abs(twips(margin.top ?? "1440")), twips(margin.right ?? "1440"), Math.abs(twips(margin.bottom ?? "1440")), twips(margin.left ?? "1440") + gutter] };
     const inner = paper.width - paper.margins![1] - paper.margins![3];
     const before = sections.at(-1);
-    const columns = kid(own, "cols");
-    const count = Math.max(1, number(attr(columns, "num")));
-    const gap = twips(attr(columns, "space") ?? "720");
-    const wide = count > 1 ? Math.max(10, (inner - gap * (count - 1)) / count) : inner;
+    const columns = columnsOf(kid(own, "cols"), inner);
+    const thinnest = Math.min(...columns.map(({ width }) => width));
     const continues = before !== undefined && attr(kid(own, "type"), "val") === "continuous" && before.paper.width === paper.width && before.paper.height === paper.height;
     story = { links, paper, loose: [] };
     const firstCall = called.length;
-    let body = blocks(elements, { table: [], width: wide });
-    body = inColumns(body, count, gap, inner);
+    const written = blocksOf(elements, { table: [], width: thinnest });
+    let body = inColumns(columns.some(({ width }) => width !== thinnest) ? written.map((block) => `<div>${block}</div>`).join("") : written.join(""), columns);
     if (index === groups.length - 1 && called.some(({ kind }) => kind === "endnote")) {
       body += `<div style="width:30%;border-top:0.5pt solid #000;margin:12pt 0 4pt"></div>${called.filter(({ kind }) => kind === "endnote").map((note) => noteText(note, inner)).join("")}`;
     }
@@ -696,7 +710,7 @@ export function docx(file: InputFile): Flow {
     }));
     const pageNumbers = kid(own, "pgNumType");
     sections.push({
-      body: `${body}<!--notes-->${below}`, paper, header: running(header), footer: running(footer), headerAt, footerAt, titlePage: isOn(merge(own).get("titlePg")),
+      body: `${body}<!--notes-->${below}`, paper, header: running(header), footer: running(footer), headerAt, footerAt, background, titlePage: isOn(merge(own).get("titlePg")),
       ...(attr(pageNumbers, "start") !== undefined && { firstPage: number(attr(pageNumbers, "start")) }), ...(attr(pageNumbers, "fmt") && { numbers: attr(pageNumbers, "fmt") }),
     });
     pendingBreak = false;

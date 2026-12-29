@@ -3,6 +3,7 @@ export function setTabs(page: Document): void {
   const tabs = [...page.querySelectorAll<HTMLElement>(".pdf-tab")];
   const range = page.createRange();
   const view = page.defaultView!;
+  for (const tab of tabs) { tab.textContent = ""; tab.style.width = ""; } // set before, for another width of the text
   for (const tab of tabs) {
     const paragraph = tab.closest<HTMLElement>("[data-stops]");
     if (!paragraph) continue;

@@ -435,7 +435,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
       return `<div style="position:relative;${groupAt ? "break-before:page;" : ""}min-height:${size(deep)}">${first.length ? table(first) : ""}${table(rest, head)}${drawings}</div>`;
     });
     if (groups.length > 1) notes.add(`The sheet "${name}" is wider than a page: its columns go on over several pages.`);
-    sections.push({ body: `<style>td{padding:0 ${size(2)};line-height:1.15}</style>${tables.join("")}`, paper, header: own.header ?? {}, footer: own.footer ?? {}, headerAt: own.headerAt ?? 0, footerAt: own.footerAt ?? 0, titlePage: own.titlePage ?? false, ...(own.firstPage !== undefined && { firstPage: own.firstPage }), heading: name });
+    sections.push({ body: `<style>td{padding:0 ${size(2)};line-height:1.15}</style>${tables.join("")}`, paper, header: own.header ?? {}, footer: own.footer ?? {}, headerAt: own.headerAt ?? 0, footerAt: own.footerAt ?? 0, background: "transparent", titlePage: own.titlePage ?? false, ...(own.firstPage !== undefined && { firstPage: own.firstPage }), heading: name });
   }
   if (!sections.length) throw new UserError(`${file.name} has nothing to print: its sheets are empty or hidden.`);
   if (/^\.xl[st]m$/.test(kind)) notes.add("The macros are left out.");

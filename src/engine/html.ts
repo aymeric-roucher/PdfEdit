@@ -114,12 +114,50 @@ export async function layOutBetween(html: string, paper: Paper, taken: (page: nu
     frame.remove();
     throw new UserError(`This file would make about ${count.toLocaleString("en")} pages, and ${MOST_PAGES.toLocaleString("en")} is the most that can be made at once. If it is that long, cut it in several files. If it is not, a size or a space inside it is far too large.`);
   }
-  const scene = await read(page, (index) => {
+  const roomOf = (index: number): Room => {
     const [above, below] = taken(index);
     return { above: above / scale, height: sheet - (above + below) / scale };
-  });
+  };
+  let scene = await read(page, roomOf);
+  for (let pass = 1; fitColumns(page, scene.pages, pass > FREE_PASSES); pass++) {
+    setTabs(page);
+    scene = await read(page, roomOf);
+  }
   frame.remove();
   return { ...scene, paper, scale, replaced };
+}
+
+/** The columns of a text, in pixels. They are written as `left,width;left,width`, in points. */
+const columnsOf = (holder: HTMLElement): { left: number; width: number }[] => holder.dataset.columns!.split(";").map((column) => {
+  const [left, width] = column.split(",").map((value) => (Number(value) * 96) / 72) as [number, number];
+  return { left, width };
+});
+
+const FREE_PASSES = 30;
+
+/**
+ * Where columns have different widths, give each block the width of its column, or of the thinnest one when it is cut between several.
+ * This moves what follows, so it is done again until nothing changes. To be sure to end, the last passes leave the thinnest width to all that is not settled.
+ */
+function fitColumns(page: Document, pages: Part[][], last: boolean): boolean {
+  let changed = false;
+  for (const holder of page.querySelectorAll<HTMLElement>("[data-columns]")) {
+    const columns = columnsOf(holder);
+    const thinnest = Math.min(...columns.map(({ width }) => width));
+    if (columns.every(({ width }) => width === thinnest)) continue;
+    let settled = true;
+    const blocks = ([...holder.children] as HTMLElement[]).map((block) => ({ block, box: block.getBoundingClientRect() }));
+    for (const { block, box: { top, bottom, width: now } } of blocks) {
+      const parts = pages.flat().filter(({ from, to, items }) => !items && from < bottom - 1 && to > top + 1);
+      const own = columns.filter(({ left }) => parts.some((part) => part.left === left)).map(({ width }) => width);
+      const width = settled || !last ? Math.min(...own) : thinnest;
+      if (width === Infinity || Math.abs(width - now) < 0.1 || (last && width > now)) continue;
+      block.style.width = `${width}px`;
+      changed = true;
+      settled = false;
+    }
+  }
+  return changed;
 }
 
 const BLOCK = /^(block|list-item|flex|grid|table|flow-root)$/;
@@ -479,12 +517,14 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
 
   /** What is turned or stretched is read straight, and turned when it is drawn. */
   function visitTurned(element: HTMLElement | SVGSVGElement, turn: DOMMatrix, origin: string, above: State): void {
+    const own = element.style.cssText;
     element.style.setProperty("transform", "none", "important");
     const { x, y } = boxOf(element.getBoundingClientRect());
     const [across, down] = origin.split(" ").map(Number.parseFloat) as [number, number];
     const matrix = new DOMMatrix().translate(x + across, y + down).multiply(turn).translate(-x - across, -y - down);
     const [item, link] = [items.length, links.length];
     visit(element, { ...above, clip: undefined });
+    element.style.cssText = own;
     for (const one of items.slice(item)) {
       one.turn = matrixOf(one.turn ? matrix.multiply(new DOMMatrix(one.turn)) : matrix);
     }
@@ -544,11 +584,11 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
     if (css.breakInside !== "auto" || element.tagName === "TR") whole.push([top + 1, bottom - 1]);
     if (css.breakAfter === "avoid") whole.push([top, bottom + 2 * Number.parseFloat(css.fontSize)]);
     if (element instanceof view.HTMLElement) {
-      const { mark, call, note, columns: count, step } = element.dataset;
+      const { mark, call, note, columns: inColumns } = element.dataset;
       if (mark) marks[mark] = box;
       if (call) calls.set(call, top + 1);
       if (note && calls.has(note)) notes.push({ at: calls.get(note)!, from: top, to: bottom });
-      if (count) columns.push({ from: top, to: bottom, count: Number(count), step: (Number(step) * 96) / 72 });
+      if (inColumns) columns.push({ from: top, to: bottom, lefts: columnsOf(element).map(({ left }) => left) });
     }
     if (element.tagName === "THEAD") heads.push({ from: top, to: bottom, end: boxOf(element.parentElement!.getBoundingClientRect()).y + element.parentElement!.getBoundingClientRect().height });
     const level = /^H([1-6])$/.exec(element.tagName)?.[1];
