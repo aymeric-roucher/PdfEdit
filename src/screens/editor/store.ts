@@ -1,7 +1,7 @@
 import type * as Comlink from "comlink";
 import type { EngineApi } from "../../engine/api";
 import { contains, countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
-import { coveredIn, editOf, laidOver, lettersIn, withField, withText, type Edit } from "../../engine/edit-follow";
+import { coveredIn, editOf, laidOver, lettersIn, withField, withPicture, withText, type Edit } from "../../engine/edit-follow";
 import { runTool } from "../../engine/client";
 import { known } from "../../ui/Boundary";
 import { say } from "../../ui/live";
@@ -211,8 +211,11 @@ export class Editor {
     this.record(this.applied(this.changes, pages, values), merge);
   }
 
+  /** Whether a change is a part of the last one. */
+  private goesOn(merge: string): boolean { return merge !== "" && merge === this.merging.key && Date.now() - this.merging.time < 1500; }
+
   private record(changes: Changes, merge: string): void {
-    const now = Date.now(), merged = merge && merge === this.merging.key && now - this.merging.time < 1500;
+    const now = Date.now(), merged = this.goesOn(merge);
     if (!merged) this.past.push(this.changes);
     if (!merged || this.merging.time !== Infinity) this.merging = { key: merge, time: now }; // a new text is undone whole
     if (merge.includes("drag")) this.message = ""; // the person knows how to move it
@@ -233,8 +236,9 @@ export class Editor {
 
   /** `edits` are what changed in the words of a text. */
   change({ page, id }: Place, object: EditorObject | null, merge = "", edits: Edit[] = []): void {
-    const before = this.object({ page, id }), others = before?.kind === "text" && (object === null || object.kind === "text") ? withText(this.objects(page), id, before, object, edits) : before?.kind === "field" ? withField(this.objects(page), before, this.value(before.name, page)) : {};
-    this.commit({ [page]: { [id]: object, ...others } }, {}, merge && (merge.startsWith("drag") ? merge : `${page} ${merge}`));
+    const before = this.object({ page, id }), objects = this.objects(page), key = merge && (merge.startsWith("drag") ? merge : `${page} ${merge}`), isLaid = !this.goesOn(key);
+    const others = before?.kind === "text" && (object === null || object.kind === "text") ? withText(objects, id, before, object, edits, isLaid) : before?.kind === "field" ? (isLaid ? withField(objects, before, this.value(before.name, page)) : {}) : before ? withPicture(objects, id, before, id, isLaid) : {};
+    this.commit({ [page]: { [id]: object, ...others } }, {}, key);
   }
 
   /** Whether an object can go to another page. What belongs to a page of the PDF, like its fields, links and comments, stays there. */
@@ -245,7 +249,7 @@ export class Editor {
 
   /** Take an object to another page, as a part of a gesture. `object` is as it will be there. */
   cross(from: Place, page: number, object: EditorObject, merge: string): Place {
-    const to = { page, id: this.original(from) ? crypto.randomUUID() : from.id }, before = this.object(from)!, objects = this.objects(from.page), others = before.kind === "text" ? withText(objects, from.id, before, null, []) : {}, brought: PageChanges = { [to.id]: object };
+    const to = { page, id: this.original(from) ? crypto.randomUUID() : from.id }, before = this.object(from)!, objects = this.objects(from.page), others = before.kind === "text" ? withText(objects, from.id, before, null, [], !this.goesOn(merge)) : withPicture(objects, from.id, before, to.id, !this.goesOn(merge)), brought: PageChanges = { [to.id]: object };
     for (const [id, zone] of Object.entries(objects)) if (zone.kind === "redact" && zone.texts.some((part) => part.id === from.id)) { // the bar goes with its words
       const own = zone.texts.filter((part) => part.id === from.id).map((part) => ({ ...part, id: to.id })), isWhole = own.length === zone.texts.length;
       if (isWhole) others[id] = null;
@@ -266,6 +270,12 @@ export class Editor {
   held(page: number, zone: RedactObject): RedactObject {
     const { areas, term } = zone, isScan = (this.contents.get(page)?.hidden ?? []).some(({ box: { x, y, w, h } }) => areas.some((area) => contains(area, x + w / 2, y + h / 2)));
     return term && !isScan ? { ...zone, texts: this.texts(page).flatMap(([id, block]) => coveredIn(id, block, areas)) } : zone;
+  }
+
+  /** Copies of an object. What a black box hides of a picture shows in them. */
+  private withSource(from: Place, source: EditorObject, copies: Record<number, PageChanges>): Record<number, PageChanges> {
+    const objects = this.objects(from.page), zones = Object.values(copies).flatMap((all) => Object.keys(all)).reduce<PageChanges>((changed, id) => ({ ...changed, ...withPicture({ ...objects, ...changed } as Objects, from.id, source, id, true) }), {});
+    return { ...copies, [from.page]: { ...zones, ...copies[from.page] } };
   }
 
   /** A text where nothing was written goes away. If it was just added, undo does not bring it back. */
@@ -320,7 +330,7 @@ export class Editor {
 
   copy(): void {
     const object = this.object(this.selected);
-    if (object) copied = { object: this.free(object, this.selected!), editor: this };
+    if (object) copied = { object: this.free(object, this.selected!), editor: this, from: this.selected!, source: object };
   }
 
   /** The same object, that does not depend on what is in the PDF. */
@@ -333,15 +343,16 @@ export class Editor {
 
   async paste(): Promise<void> {
     if (!copied) return;
-    const { object, editor } = copied;
+    const { object, editor, from, source } = copied;
     if (object.kind === "picture" && !this.pictures[object.image]) {
       const known = editor.pictures[object.image], [page, id] = object.image.split(" ");
       if (known) this.pictures[object.image] = known;
       else await this.keepPicture(object.image, await editor.engine.editPicture(editor.key, Number(page), id!, 3));
     }
     const { width, height } = this.sizes[this.page]!, frame = frameOf(object), inside = frame.x + 12 < width && frame.y + 12 < height;
-    const place = this.add(this.page, this.free(move(object, inside ? 12 : 0, inside ? 12 : 0), { page: this.page, id: "" }));
-    copied = { object: this.object(place)!, editor: this };
+    const place = { page: this.page, id: crypto.randomUUID() }, made = this.free(move(object, inside ? 12 : 0, inside ? 12 : 0), { page: this.page, id: "" }), copies = { [place.page]: { [place.id]: made.kind === "redact" ? this.held(this.page, made) : made } };
+    this.commit(editor === this ? this.withSource(from, source, copies) : copies);
+    copied = { object: made, editor: this, from: place, source: made };
     this.set({ selected: place, typing: null, tool: "edit" });
   }
 
@@ -358,7 +369,7 @@ export class Editor {
     const object = this.free(now, place), { width, height } = this.sizes[page]!, frame = frameOf(object);
     const copies: Record<number, PageChanges> = {};
     this.sizes.forEach((size, other) => { if (other !== page) copies[other] = { [crypto.randomUUID()]: reframe(object, { ...frame, x: (frame.x * size.width) / width, y: (frame.y * size.height) / height }) }; });
-    this.commit(copies);
+    this.commit(this.withSource(place, now, copies));
     this.set({ message: `Added to the ${this.sizes.length - 1} other page${this.sizes.length > 2 ? "s" : ""}.` });
   }
 
@@ -429,7 +440,7 @@ export class Editor {
     if (element.block === before && element.box.isConnected) { element.remove(none); after = this.read(place, element); }
     else after = this.orOriginal(place, layOutNow(this.fonts, { ...before, spans: before.spans.map((span) => ({ ...span, text: [...span.text].filter((letter) => !none.has(letter)).join("") })) }));
     const gone = lettersIn(textOf(before)).flatMap((letter, at): Edit[] => (none.has(letter) ? [{ at, removed: 1, added: 0, joined: 0 }] : [])).reverse(); // the places before each one stay
-    const swap = (changes: Changes): Changes => (changes.pages[page]?.[id] === before ? this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, before, after, gone) } }) : changes);
+    const swap = (changes: Changes): Changes => (changes.pages[page]?.[id] === before ? this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, before, after, gone, true) } }) : changes);
     this.past = this.past.map(swap);
     this.future = this.future.map(swap);
     this.changes = swap(this.changes);
@@ -447,7 +458,7 @@ export class Editor {
       let changes = this.changes;
       texts.forEach(({ place, block }, index) => {
         const { page, id } = place, laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
-        changes = this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, block, after, edits(place)) } }); // two texts can share a zone
+        changes = this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, block, after, edits(place), true) } }); // two texts can share a zone
       });
       if (texts.length) this.record(changes, "");
       return;
@@ -547,14 +558,14 @@ export class Editor {
       return;
     }
     const object: EditorObject | null = tool === "rectangle" || tool === "ellipse" || tool === "line" || tool === "arrow" ? { kind: "shape", shape: tool, points: [[x - 60, y - 30], [x + 60, y + 30]], color: look.shape, fill: look.fill, width: look.width, opacity: 1 }
-      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" || isScan ? { kind: "redact", areas: [zone], term: "", texts: [], under: "" } : null;
+      : tool === "cover" ? { kind: "cover", box: zone, color: "#ffffff" } : tool === "link" ? { kind: "link", areas: [zone], url: "https://", page: 0 } : tool === "redact" || isScan ? { kind: "redact", areas: [zone], term: "", texts: [], under: "", pictures: [] } : null;
     if (object) this.set({ selected: this.add(page, object) }); else await this.put(page, x, y);
   }
 
   /** What the tool in hand makes of some words. */
   marked(areas: Box[], text: string, zones: { areas: Box[]; bars: Corners[] }): EditorObject {
     const { tool, look } = this;
-    return tool === "redact-text" ? { kind: "redact", ...(text ? zones : { areas }), term: text, texts: [], under: "" } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
+    return tool === "redact-text" ? { kind: "redact", ...(text ? zones : { areas }), term: text, texts: [], under: "", pictures: [] } : { kind: "mark", mark: tool as "highlight" | "underline" | "strike", areas, color: tool === "highlight" ? look.marker : look.shape };
   }
 
   stamp(text: string, color: string, x: number, y: number, size: number): EditorObject {
@@ -642,7 +653,7 @@ export class Editor {
   }
 }
 
-let copied: { object: EditorObject; editor: Editor } | null = null;
+let copied: { object: EditorObject; editor: Editor; from: Place; source: EditorObject } | null = null;
 export const hasCopied = (): boolean => copied !== null;
 
 /** PDFs take JPEG and PNG. The browser turns the other pictures into PNG. */

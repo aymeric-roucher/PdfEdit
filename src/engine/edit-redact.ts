@@ -6,6 +6,7 @@ import { bandsOf, boxOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
 import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, hasWords, ordinaryIn, redraw, removeFiles, search, wordsOf, zonesOn, type Search, type Trace, type Words } from "./edit-traces";
+import type { shownOf } from "./edit-follow";
 import { prune, remember } from "./structure";
 
 /** Really remove parts of a PDF: what is under a zone goes away with all that is attached to it, and the same words are looked for in the rest of the file. */
@@ -14,6 +15,7 @@ export interface Zone {
   page: number;
   object: RedactObject;
   isShifted: boolean; // whether a text or a field of its page changed: its words may be elsewhere
+  showing: ReturnType<typeof shownOf>; // the pictures that were under it and no longer are
 }
 
 export interface Redaction {
@@ -40,7 +42,8 @@ type Bars = { page: number; corners: Corners }[];
 interface Slipped {
   page: number;
   object: RedactObject;
-  words: string; // that had to be there
+  words: string; // that had to be there: none for a picture
+  picture: { name: string; page: number } | null; // and where it is now
 }
 
 const overlap = (a: Rect, b: Rect): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
@@ -100,13 +103,14 @@ function linesIn(letters: Letter[], areas: Rect[]): string[] {
 /** The zones that a text left when it changed, after they were laid. The words that they now cut go away whole: a few letters would tell the others. */
 function slippedFrom(document: Pdf, zones: Zone[]): { slipped: Slipped[]; cut: { page: number; areas: Rect[]; bars: Corners[] }[] } {
   const slipped: Slipped[] = [], cut: { page: number; areas: Rect[]; bars: Corners[] }[] = [];
-  for (const { page: number, object, isShifted } of zones) {
+  for (const { page: number, object, isShifted, showing } of zones) {
+    slipped.push(...showing.map((picture) => ({ page: number, object, words: "", picture })));
     const words = object.under || object.term;
     if (!isShifted || !words || !object.areas.length) continue;
     const page = document.loadPage(number), letters = inOrder(lettersOf(page)), areas = object.areas.map(toRect), gone = new Set(lettersUnder(letters, areas));
     const values = page.getWidgets().filter((widget) => areas.some((area) => overlap(area, widget.getBounds()))).map((widget) => widget.getValue());
     if (!hasWords([[...gone].map(({ text }) => text).join(""), ...values].join(" "), words)) {
-      slipped.push({ page: number, object, words });
+      slipped.push({ page: number, object, words, picture: null });
       const whole = [...Map.groupBy(letters, startOf()).values()].filter((word) => word.some((letter) => gone.has(letter) || (!object.term && areas.some((area) => overlap(area, boxOf(letter)))))).flat().filter(({ text }) => text.trim());
       if (whole.length) cut.push({ page: number, areas: zonesOn(page, letters)(whole), bars: barsOver(whole) });
     }
@@ -308,7 +312,7 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   for (const { page, areas } of cut) first.find((zone) => zone.page === page)!.areas.push(...areas);
   const whole = wholeOn(document, first), drawn = zones.flatMap(({ page, object }) => barsOf(document, page, object).map((corners) => ({ page, corners })));
   drawn.push(...cut.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners }))));
-  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first), words = known?.words ?? wordsOf([...lines, ...slipped.map(({ words: left }) => left)], zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
+  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first), words = known?.words ?? wordsOf([...lines, ...slipped.flatMap(({ words: left }) => left || [])], zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more, matches } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual), false, known?.matches);
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
@@ -374,7 +378,11 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
   const kept = objects.filter((object) => !slipped.some((other) => other.object === object)), isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
   return {
     warnings: [
-      ...slipped.map(({ page, words: left }) => `${quoted(left)} ${/\s/.test(left.trim()) ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${/\s/.test(left.trim()) ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`),
+      ...new Set(slipped.map(({ page, words: left, picture }) => {
+        const isMany = /\s/.test(left.trim());
+        return picture ? `The ${picture.name} under the black on page ${page + 1} changed after you covered it. Look at page ${picture.page + 1} before you share this file: what you still see there was not removed.`
+          : `${quoted(left)} ${isMany ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${isMany ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`;
+      })),
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
       ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be cleaned, so the file may still let the removed words be guessed: a font lists the letters that were used, often in the order of the text.`] : []),
       ...(drawings.size ? [`${isOne ? "A drawing crosses" : `${drawings.size} drawings cross`} the edge of a zone and ${isOne ? "is" : "are"} still whole under the black. Draw a larger zone to remove ${isOne ? "it" : "them"}.`] : []),

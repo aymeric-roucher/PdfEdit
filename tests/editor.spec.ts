@@ -726,6 +726,49 @@ test("a word that leaves a box drawn by hand is told", async ({ page }) => {
   expect(saved).not.toMatch(/étab|tabli|abli\b/); // the whole word, not only the letters that are still under the box
 });
 
+for (const way of ["dragged away", "dragged over a box and away", "duplicated", "cut and pasted", "moved, then back with undo"]) test(`a picture under a black box is ${way}`, async ({ page }) => {
+  const pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 50, 50], false), document = new mupdf.PDFDocument();
+  pixmap.getPixels().fill(90);
+  document.insertPage(0, document.addPage([0, 0, 595, 842], 0, { XObject: { P: document.addImage(new mupdf.Image(pixmap)) }, Font: { F: document.addSimpleFont(new mupdf.Font("Helvetica")) } }, "BT /F 14 Tf 60 40 Td (Hello) Tj ET q 100 0 0 100 100 600 cm /P Do Q"));
+  const sheet = await open(page, "/redact-pdf", Buffer.from(savePdf(document))), isUnder = way !== "dragged over a box and away", isTold = isUnder && way !== "moved, then back with undo"; // the picture is from 142 to 242
+  await drag(page, sheet, isUnder ? [90, 130] : [90, 330], isUnder ? [150, 200] : [250, 420]);
+  await choose(page, "Edit");
+  await clickAt(sheet, 180, 220);
+  if (way === "duplicated") await page.getByRole("button", { name: "Duplicate" }).click();
+  else if (way === "cut and pasted") for (const key of ["ControlOrMeta+c", "Delete", "ControlOrMeta+v"]) { await page.keyboard.press(key); await page.waitForTimeout(300); }
+  else if (way === "moved, then back with undo") for (const key of ["Shift+ArrowRight", "ControlOrMeta+z"]) await page.keyboard.press(key);
+  else {
+    const { x, y, width } = (await sheet.boundingBox())!, at = (left: number, top: number): [number, number] => [x + (left * width) / 595, y + (top * width) / 595];
+    await page.mouse.move(...at(180, 220));
+    await page.mouse.down();
+    await page.mouse.move(...at(180, 400), { steps: 6 });
+    await page.mouse.move(...at(420, isUnder ? 400 : 230), { steps: 6 });
+    await page.mouse.up();
+  }
+  await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: /^Save/ }).first().click()]);
+  await expect(page.locator(".result")).toBeVisible();
+  await expect(page.locator(".warning").filter({ hasText: "The picture under the black on page 1 changed after you covered it" })).toHaveCount(isTold ? 1 : 0);
+  await expect(page.getByText("Removed for good: what was under the black box.")).toHaveCount(isTold ? 0 : 1);
+});
+
+test("a copy of a paragraph shows its covered word, which is offered before saving", async ({ page }) => {
+  const sheet = await open(page, "/redact-pdf", sample("chrome")), { fragments: [first], baseline } = starting(pdfOf(sample("chrome")), "Le présent document"), at = first!.text.indexOf("établi");
+  await page.locator(".option-bar").getByRole("button", { name: "Text", exact: true }).click();
+  await drag(page, sheet, [first!.xs[at]! + 1, baseline - 4], [first!.xs[at + 6]! - 1, baseline - 4]);
+  await choose(page, "Edit");
+  await sheet.locator(".text-box", { hasText: "document est" }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ControlOrMeta+d");
+  await expect(sheet.locator(".text-box", { hasText: "document est" })).toHaveCount(2);
+  await page.getByRole("button", { name: /^Save/ }).first().click();
+  const review = page.getByRole("dialog");
+  await expect(review.getByRole("checkbox", { name: /The text of page 1/ })).toBeVisible();
+  await review.getByRole("checkbox", { name: /The text of page 1/ }).check();
+  const [download] = await Promise.all([page.waitForEvent("download"), review.getByRole("button", { name: /^Clean/ }).click()]), saved = openPdf(new Uint8Array(readFileSync(await download.path()))).loadPage(0).toStructuredText("").asText();
+  expect(saved.match(/Le présent document/g)).toHaveLength(2);
+  expect(saved).not.toContain("établi");
+});
+
 test("redacted words that are elsewhere are listed before saving", async ({ page }) => {
   const document = openPdf(new Uint8Array(sample("macos")));
   document.setMetaData("info:Title", "Réunion d’équipe");

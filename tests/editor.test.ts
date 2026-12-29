@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { beforeAll, expect, test, vi } from "vitest";
 import { EditDocument } from "../src/engine/edit-document";
-import { coveredIn, editOf, withField, withText } from "../src/engine/edit-follow";
+import { coveredIn, editOf, withField, withPicture, withText } from "../src/engine/edit-follow";
 import type { Rect } from "../src/engine/edit-content";
 import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlines";
 import { shrink } from "../src/engine/edit-shrink";
@@ -239,7 +239,7 @@ test.each([["a word", "Durand"], ["a turned page", "Durand"]])("removes %s from 
   const pdf = new EditDocument(savePdf(document)), [, block] = find(pdf, "Camille Durand"), { x, y, w } = extentOf({ ...block, fragments: block.fragments.filter(({ line }) => !line) });
   const start = block.fragments[0]!.xs["Camille ".length]!, corners = [rotate(start - 0.5, y + 2, block.angle), rotate(x + w, y + block.leading - 3, block.angle)];
   const area = { x: Math.min(corners[0]![0], corners[1]![0]), y: Math.min(corners[0]![1], corners[1]![1]), w: Math.abs(corners[1]![0] - corners[0]![0]), h: Math.abs(corners[1]![1] - corners[0]![1]) };
-  const { bytes, notes, after } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", areas: [area], term: word } });
+  const { bytes, notes, after } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [area], term: word } });
   expect(notes[0]).toBe(`Removed for good: “${word}”.`);
   expect(notes.join(" ")).toMatch(/found no other copy[^]*pictures[^]*not searched/);
   expect(textOf(find(after, "Camille")[1])).toContain("12 rue de la République");
@@ -257,7 +257,7 @@ const further = (block: TextBlock, by: number): TextBlock => ({ ...block, left: 
 test.each([[0, 0], [1, 0], [6, 0], [12, 0], [20, 0], [60, 0], [6, 90], [20, 90], [12, 30]].flatMap(([by, angle]) => [true, false].map((isDrawn) => [by!, angle!, isDrawn] as const)))("a word that moved by %i points from under its bar is never said to be gone, nor cut: at %i degrees, drawn by hand: %s", async (by, angle, isDrawn) => {
   const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)].map((value) => value.toFixed(5)), pdf = new EditDocument(written(`BT /F1 14 Tf ${cos} ${sin} -${sin} ${cos} 200 300 Tm (Ask Louis about it) Tj ET `));
   const { found } = pdf.find(0, "Louis"), [id, block] = find(pdf, "Ask Louis"), zone = { kind: "redact" as const, ...overAll(found), texts: [] };
-  const { bytes, notes, warnings } = await save(pdf, { [id]: by ? further(block, by) : { ...block, background: "#ffffff" }, zone: isDrawn ? { ...zone, term: "", under: "Louis" } : { ...zone, term: "Louis", under: "" } });
+  const { bytes, notes, warnings } = await save(pdf, { [id]: by ? further(block, by) : { ...block, background: "#ffffff" }, zone: isDrawn ? { ...zone, term: "", under: "Louis", pictures: [] } : { ...zone, term: "Louis", under: "", pictures: [] } });
   const left = openPdf(bytes).loadPage(0).toStructuredText("").asText(), told = warnings.join(" ");
   expect(left).toContain("it");
   if (by < 2) { expect(left).not.toMatch(/Louis/); expect(told).not.toContain("no longer"); expect(notes[0]).toContain("Removed for good"); return; }
@@ -270,13 +270,13 @@ test.each([[0, 0], [1, 0], [6, 0], [12, 0], [20, 0], [60, 0], [6, 90], [20, 90],
 test.each([[20, 0], [20, 90], [12, 30]])("a bar follows its word by %i points at %i degrees, and a field that leaves its box is told", async (by, angle) => {
   const [cos, sin] = [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)].map((value) => value.toFixed(5)), pdf = new EditDocument(written(`BT /F1 14 Tf ${cos} ${sin} -${sin} ${cos} 200 300 Tm (Ask Louis about it) Tj ET `));
   const { found } = pdf.find(0, "Louis"), [id, block] = find(pdf, "Ask Louis"), { areas, bars } = overAll(found), after = further(block, by);
-  const zone: RedactObject = { kind: "redact", areas, bars, term: "Louis", texts: coveredIn(id, block, areas), under: "" };
-  const { bytes, notes, warnings } = await save(pdf, { zone, [id]: after, ...withText({ ...pdf.page(0).objects, zone }, id, block, after, []) });
+  const zone: RedactObject = { kind: "redact", areas, bars, term: "Louis", texts: coveredIn(id, block, areas), under: "", pictures: [] };
+  const { bytes, notes, warnings } = await save(pdf, { zone, [id]: after, ...withText({ ...pdf.page(0).objects, zone }, id, block, after, [], true) });
   expect(plain(openPdf(bytes).loadPage(0).toStructuredText("").asText())).toMatch(/Askaboutit/);
   expect(notes[0]).toBe("Removed for good: “Louis”.");
   expect(warnings.join(" ")).not.toContain("no longer");
   const field: FieldObject = { kind: "field", type: "text", name: "Name", box: { x: 100, y: 100, w: 120, h: 20 }, options: [], choice: "", required: false, readOnly: false, multiline: false, maxLength: 0, size: 0 }, { after: form } = await save(pdf, { field }), key = "field:0", old = form.page(0).objects[key] as FieldObject;
-  const box: RedactObject = { kind: "redact", areas: [{ x: 95, y: 95, w: 130, h: 30 }], term: "", texts: [], under: "" }, away = { ...old, box: { ...old.box, y: 200 } };
+  const box: RedactObject = { kind: "redact", areas: [{ x: 95, y: 95, w: 130, h: 30 }], term: "", texts: [], under: "", pictures: [] }, away = { ...old, box: { ...old.box, y: 200 } };
   const left = await save(form, { box, [key]: away, ...withField({ ...form.page(0).objects, box }, old, "Zoé") }, { Name: "Zoé" }), kept = await save(form, { box, [key]: { ...old, box: { ...old.box, x: 102 } }, ...withField({ ...form.page(0).objects, box }, old, "Zoé") }, { Name: "Zoé" });
   expect(left.warnings.join(" ")).toContain("“Zoé” is no longer all under the black on page 1");
   expect(kept.warnings.join(" ")).not.toContain("no longer");
@@ -284,11 +284,29 @@ test.each([[20, 0], [20, 90], [12, 30]])("a bar follows its word by %i points at
 });
 
 test.each([
+  ["moved out", { x: 300, y: 100, w: 100, h: 100 }, 0, [1]], ["moved under the box with what it hid", { x: 97, y: 98, w: 100, h: 100 }, 0, []], ["enlarged", { x: 100, y: 100, w: 200, h: 200 }, 0, [1]],
+  ["on the next page", { x: 100, y: 100, w: 100, h: 100 }, 1, [2]], ["deleted", null, 0, []], ["copied beside", "copy", 0, [1]],
+] as const)("a picture that was under a box: %s", async (_, to, number, pages) => {
+  const document = openPdf(written("")), pixmap = new mupdf.Pixmap(mupdf.ColorSpace.DeviceRGB, [0, 0, 50, 50], false);
+  pixmap.getPixels().fill(90);
+  document.graftPage(-1, document, 0);
+  const image = pixmap.asPNG(), pdf = new EditDocument(savePdf(document)), picture = { kind: "picture", box: { x: 100, y: 100, w: 100, h: 100 }, image: "a" } as const;
+  const zone: RedactObject = { kind: "redact", areas: [{ x: 95, y: 95, w: 60, h: 60 }], term: "", texts: [], under: "", pictures: [] }, away = to === "copy" ? { ...picture, box: { ...picture.box, x: 300 } } : to && { ...picture, box: to };
+  const followed = withPicture({ picture, zone }, "picture", picture, number || to === "copy" ? "other" : "picture", true), page: PageChanges = { zone, picture, ...followed }, changes: Changes = { pages: { 0: page, 1: {} }, values: {} };
+  if (to === "copy") page.other = away; else if (number) { page.picture = null; changes.pages[1] = { other: away }; } else page.picture = away;
+  const { warnings, notes } = await pdf.save(changes, { a: image }, []);
+  expect(warnings.filter((words) => words.startsWith("The picture"))).toEqual(pages.map((page) => expect.stringContaining(`Look at page ${page} before you share this file`)));
+  expect(notes.some((words) => words.startsWith("Removed for good"))).toBe(!pages.length);
+  expect(withPicture({ picture, zone }, "picture", picture, "picture", false)).toEqual({}); // it only passes over the box
+  expect(withPicture({ zone }, "ink", { kind: "ink", strokes: [[[100, 120], [200, 120]]], color: "#000000", width: 1, opacity: 1, content: false }, "ink", true)).toMatchObject({ zone: { pictures: [{ id: "ink", name: "drawing" }] } });
+});
+
+test.each([
   ["before, with the same first letter", "Ask Louis now", "Ask LLouis now", 5, "Louis"], ["in it", "Ask Louis now", "Ask Loxuis now", 7, "Loxuis"], ["right after it", "Ask Louis now", "Ask Louise now", 10, "Louise"], ["after a space", "Ask Louis now", "Ask Louis e now", 11, "Louis"],
   ["over it", "Ask Louis now", "Ask L now", 5, "L"], ["over more than it", "Ask Louis now", "A", 1, ""], ["over its start", "Ask Louis now", "Ask Zuis now", 5, "Zuis"], ["the word is deleted", "Ask Louis now", "Ask  now", 4, ""], ["letters before it are deleted", "Ask Louis now", "Louis now", 0, "Louis"],
 ])("what is typed around a covered word: %s", (_, before, after, cursor, covered) => {
   const block = (text: string): TextBlock => ({ kind: "text", left: 0, right: 500, baseline: 50, leading: 14, indent: 0, angle: 0, align: "left", wraps: false, endings: [""], spans: null, background: "", locked: false, fragments: [{ text, xs: [...text].map((_, index) => 10 * index), right: 10 * text.length, line: 0, style: { font: "", name: "", size: 12, color: "", opacity: 1, rise: 0, spacing: 0, stroke: 0, underline: null, link: "" } }] });
-  const zone: RedactObject = { kind: "redact", areas: [], term: "Louis", texts: [{ id: "a", start: 3, end: 8 }], under: "" }, { zone: now } = withText({ a: block(before), zone }, "a", block(before), block(after), [editOf(before, after, [cursor, cursor])]);
+  const zone: RedactObject = { kind: "redact", areas: [], term: "Louis", texts: [{ id: "a", start: 3, end: 8 }], under: "", pictures: [] }, { zone: now } = withText({ a: block(before), zone }, "a", block(before), block(after), [editOf(before, after, [cursor, cursor])], true);
   expect(now).toMatchObject({ term: "Louis", under: covered, areas: covered ? [{ x: 10 * after.indexOf(covered), w: 10 * covered.length }] : [] });
 });
 
@@ -358,7 +376,7 @@ const REDACTED: [string, Uint8Array, string?, Box[]?][] = [
 
 test.each(REDACTED)("redacts %s", async (_, bytes, secret = SECRET, areas = [ZONE]) => {
   expect(everything(bytes)).toMatch(new RegExp(secret === "Kowalczyk" ? `About ${secret}` : secret));
-  const { bytes: saved, warnings, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", areas, term: "" } });
+  const { bytes: saved, warnings, after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas, term: "" } });
   expect(everything(saved)).not.toMatch(new RegExp(secret));
   expect(warnings.join(" ")).not.toContain("Still there");
   expect(texts(after).map(([, block]) => textOf(block))).toContain("NEIGHBOR");
@@ -369,7 +387,7 @@ test("the same words elsewhere are only taken out where the person agrees", asyn
     6: ["/Type/EmbeddedFile", "the invoice"], 7: "<</Type/Filespec/F(a.txt)/EF<</F 6 0 R>>>>", 8: ["", "var a = 'invoice'"], 9: "<</Type/Annot/Subtype/Link/Rect[50 290 200 330]/A<</S/URI/URI(https://example.com/invoice/123)>>>>",
     10: "<</Type/Annot/Subtype/Widget/FT/Tx/T(invoice_number)/DA(/F1 12 Tf 0 g)/V(my invoices)/Rect[50 500 250 520]>>", 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>>>/Contents 12 0 R>>", 12: ["", line("Another invoice")], 2: "<</Type/Pages/Kids[3 0 R 11 0 R]/Count 2>>",
   }, { info: "/Title(One invoice)", page: "/Annots[9 0 R 10 0 R]", root: "/Names<</EmbeddedFiles<</Names[(a)7 0 R]>>>>/OpenAction<</S/JavaScript/JS 8 0 R>>/AcroForm<</Fields[10 0 R]/DR<</Font<</F1 5 0 R>>>>>>" });
-  const pdf = new EditDocument(bytes), changes: Changes = { pages: { 0: { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term: "" } } }, values: {} };
+  const pdf = new EditDocument(bytes), changes: Changes = { pages: { 0: { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } } }, values: {} };
   const traces = await pdf.traces(changes, {});
   expect(traces.filter(({ usual }) => usual).map(({ where }) => where)).toEqual(["The title of the document"]);
   expect(traces.filter(({ usual }) => !usual).map(({ where }) => where).sort()).toEqual(["A script", "An attached file", "The address of a link", "A form field", "The name of a form field", "The text of page 2"].sort());
@@ -411,7 +429,7 @@ test.each<[string, Uint8Array, RegExp]>([
   ["single letters", written(line("A")), /only single letters/i],
   ["a simple shape across the zone", written("50 700 400 15 re f "), /1 simple shape .* stays whole/],
 ])("never says that nothing is left with %s", async (_, bytes, told) => {
-  const { notes, warnings, details } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term: "" } });
+  const { notes, warnings, details } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
   expect([...warnings, ...notes, ...details].join("\n")).toMatch(told);
   expect(notes.join("\n")).not.toContain("found no other copy");
 });
@@ -424,7 +442,7 @@ const ALIKE: [string, string][] = [
 ];
 test.each(ALIKE.flatMap(([one, other]) => [[one, other], [other, one]]))("“%s” under the zone finds “%s”", async (term, other) => {
   const bytes = written(line("X"), {}, { info: `/Title<FEFF${[...`File ${other} end`].map((letter) => letter.charCodeAt(0).toString(16).padStart(4, "0")).join("")}>` });
-  const pdf = new EditDocument(bytes), traces = await pdf.traces({ pages: { 0: { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term } } }, values: {} }, {});
+  const pdf = new EditDocument(bytes), traces = await pdf.traces({ pages: { 0: { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term } } }, values: {} }, {});
   expect(traces.map(({ where }) => where)).toEqual(["The title of the document"]);
 });
 test.each([["Together", "sent to get here"], ["Zorg", "Zo rg"], ["Сара", "Capa"], ["The", "The end"]])("“%s” under the zone does not find “%s”", async (term, other) => {
@@ -455,7 +473,7 @@ function placesOf(page: mupdf.PDFPage, words: string): Box[] {
 const SCRIPTS: [string, string][] = [["hebrew", "משה כהן"], ["hebrewpoints", "שָׂרָה לֵוִי"], ["arabicjust", "عبد الرحمن"], ["arabic", "محمد الخطيب"], ["hindi", "प्रिया शर्मा"], ["urdu", "احمد علی"], ["thai", "สมชาย ใจดี"]];
 test.each(SCRIPTS)("%s: a name under a zone is read, and found on the other page and in the title", async (name, words) => {
   const bytes = sample(`scripts/${name}`), areas = placesOf(openPdf(bytes).loadPage(0), words);
-  const { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", areas, term: "" } });
+  const { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas, term: "" } });
   expect(openPdf(bytes).getMetaData("info:Title")).toContain(words);
   expect(openPdf(saved).getMetaData("info:Title")).not.toContain(words);
   expect(warnings.join("\n")).toMatch(/Still there: the text of page 2/);
@@ -463,7 +481,7 @@ test.each(SCRIPTS)("%s: a name under a zone is read, and found on the other page
   // The same words, typed by the person.
   const found = (file: Uint8Array) => { const pdf = new EditDocument(file); return pdf.sizes.flatMap((_, page) => pdf.find(page, words).found.map(({ areas: own }) => ({ page, areas: own }))); }, typed = found(bytes);
   expect(new Set(typed.map(({ page }) => page))).toEqual(new Set([0, 1]));
-  const again = await new EditDocument(bytes).save({ pages: Object.fromEntries(typed.map(({ page, areas: own }, index) => [page, { [`zone${index}`]: { kind: "redact" as const, texts: [], under: "", areas: own, term: words } }])), values: {} }, {});
+  const again = await new EditDocument(bytes).save({ pages: Object.fromEntries(typed.map(({ page, areas: own }, index) => [page, { [`zone${index}`]: { kind: "redact" as const, texts: [], under: "", pictures: [], areas: own, term: words } }])), values: {} }, {});
   expect(found(again.bytes)).toEqual([]);
   const pages = search(openPdf(bytes), wordsOf([], [words], () => false), () => false).traces.map(({ where }) => where);
   expect(pages).toEqual(expect.arrayContaining(["The title of the document", "The text of page 1", "The text of page 2"]));
@@ -476,13 +494,13 @@ const coded = (codes: string, info: string): Uint8Array => written(`BT /F2 20 Tf
   3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 7 0 R>>>>/Contents 4 0 R>>`,
 }, { info });
 test.each([["without a code", "FFFD FFFD FFFD FFFD FFFD"], ["with a private code", "E001 E002 E003 E004 E005"], ["in a script that joins, without what they stand for", "092A 094D 0930 093F 092F"]])("letters %s are never said to be nowhere else", async (_, codes) => {
-  const { warnings, notes } = await save(new EditDocument(coded(codes, "/Title(Kowalczyk)")), { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term: "" } });
+  const { warnings, notes } = await save(new EditDocument(coded(codes, "/Title(Kowalczyk)")), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
   expect(warnings.join("\n")).toMatch(/could not be read for certain[^]*may have been missed[^]*Find words[^]*title[^]*Remove metadata/);
   expect(notes.join("\n")).not.toMatch(/no other copy|only single letters/);
 });
 
 test.each([["Rose", "Ros\xe9 wine and rose garden of Rose", "Ros\xe9 wine and rose garden of"], ["Marin", "Mar-in and Marin", "Mar-in and"], ["Kowalczyk", "KOWALCZYK, kowalczyk", ", kowalczyk"]])("only the exact copies of “%s” go without a question", async (words, title, left) => {
-  const bytes = written(line(words), {}, { info: `/Title(${title})` }), { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term: "" } });
+  const bytes = written(line(words), {}, { info: `/Title(${title})` }), { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
   expect(openPdf(saved).getMetaData("info:Title")!.trim()).toBe(left);
   expect(warnings.join("\n")).toContain("Still there: the title of the document");
 });
@@ -492,7 +510,7 @@ test.each(["vertical", "rotated", "slanted"])("%s: a part of a turned line can b
   page.toStructuredText("").walk({ onChar(letter, [x, y]) { letters.push([letter, x, y]); } });
   const line = letters.slice(0, 32), [x0, y0, x1, y1] = [Math.min(...line.map(([, x]) => x)), Math.min(...line.map(([, , y]) => y)), Math.max(...line.map(([, x]) => x)), Math.max(...line.map(([, , y]) => y))];
   for (let from = 0.1; from < 0.8; from += 0.07) {
-    const { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", areas: [{ x: x0 - 12, y: y0 + from * (y1 - y0), w: x1 - x0 + 24, h: 0.23 * (y1 - y0) }], term: "" } });
+    const { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [{ x: x0 - 12, y: y0 + from * (y1 - y0), w: x1 - x0 + 24, h: 0.23 * (y1 - y0) }], term: "" } });
     openPdf(saved).loadPage(0).toStructuredText("").walk({ onChar(letter, [x, y]) { if (letter.trim()) expect(letters.some(([other, left, top]) => other === letter && Math.hypot(left - x, top - y) < 0.3), `${letter} at ${x} ${y}`).toBe(true); } });
   }
 });
@@ -526,7 +544,7 @@ test.each(FIXTURES)("%s: each word under a zone is removed elsewhere, or announc
   const names = split(document.getMetaData("info:Author") ?? "").map((word) => word.replace(/\W/g, "")), wrong: string[] = [];
   const isIn = (text: string, word: string) => split(text).map((other) => other.replace(/^\P{L}+|\P{L}+$/gu, "")).includes(word);
   for (const { text, box } of lines.filter((one, index) => names.some((part) => part && one.text.includes(part)) || index % Math.ceil(lines.length / 6) === 0)) {
-    const { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", areas: [box], term: "" } }), after = openPdf(saved), told = warnings.join("\n");
+    const { bytes: saved, warnings } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [box], term: "" } }), after = openPdf(saved), told = warnings.join("\n");
     for (const word of split(text).map((part) => part.replace(/^\P{L}+|\P{L}+$/gu, "")).filter((part) => /^\p{Lu}\p{L}{2,}$/u.test(part) && !COMMON.has(part.toLowerCase()))) {
       for (const key of ["Title", "Author", "Subject", "Keywords"]) if (isIn(after.getMetaData(`info:${key}`) ?? "", word) && !/of the document|other places/.test(told)) wrong.push(`${word} in ${key}`);
       for (const { place, text: other } of others) if (isIn(other, word) && !place.test(told)) wrong.push(`${word} on ${place.source}`);
@@ -537,7 +555,7 @@ test.each(FIXTURES)("%s: each word under a zone is removed elsewhere, or announc
 
 test.each(["chrome", "latex", "libreoffice"])("%s: what is left of a line does not move", async (name) => {
   const pdf = new EditDocument(sample(name)), { width, height } = pdf.sizes[0]!, zone = { x: Math.round(0.3 * width), y: Math.round(0.2 * height), w: 150, h: 60 };
-  const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", areas: [zone], term: "" } });
+  const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [zone], term: "" } });
   const places = (file: Uint8Array): Set<string> => { const found = new Set<string>(); openPdf(file).loadPage(0).toStructuredText("").walk({ onChar: (letter, [x, y]) => { if (letter.trim()) found.add(`${letter} ${x.toFixed(0)} ${y.toFixed(0)}`); } }); return found; };
   const before = places(sample(name)), after = places(bytes);
   expect(before.size - after.size).toBeGreaterThan(10);
@@ -547,13 +565,13 @@ test.each(["chrome", "latex", "libreoffice"])("%s: what is left of a line does n
 test("a page that shares its fonts and drawings with another one leaves it whole", async () => {
   const shared = "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources 6 0 R/Contents 4 0 R>>", form: Part = [`/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources 6 0 R`, line("Secret one")];
   const bytes = written("/X1 Do ", { 2: "<</Type/Pages/Kids[3 0 R 7 0 R]/Count 2>>", 3: shared, 6: "<</Font<</F1 5 0 R>>/XObject<</X1 8 0 R>>/ExtGState<</G<</Font[5 0 R 12]>>>>>>", 7: shared, 8: form });
-  const { after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term: "" } });
+  const { after } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
   expect([0, 1].map((page) => texts(after, page).map(([, block]) => textOf(block)).sort())).toEqual([["NEIGHBOR"], ["NEIGHBOR", "Secret one"]]);
 });
 
 test("says when a drawing stays whole under the black", async () => {
   const curve = `50 700 m ${Array.from({ length: 20 }, (_, index) => `${60 + 20 * index} ${700 + 10 * (index % 2)} l`).join(" ")} S `;
-  const { notes, warnings } = await save(new EditDocument(written(curve)), { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term: "" } });
+  const { notes, warnings } = await save(new EditDocument(written(curve)), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
   expect(warnings.join(" ")).toContain("A drawing crosses the edge of a zone");
   expect(notes.join(" ")).toContain("nothing else was searched");
 });
@@ -561,7 +579,7 @@ test("says when a drawing stays whole under the black", async () => {
 test("says on which other pages a picture under a zone stays whole", async () => {
   const drawn = "q 600 0 0 800 0 0 cm /X1 Do Q ", next = (number: number) => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</XObject<</X1 6 0 R>>>>/Contents ${number} 0 R>>`;
   const bytes = written(drawn, { 2: "<</Type/Pages/Kids[3 0 R 7 0 R 9 0 R]/Count 3>>", 6: ["/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8", "w"], 7: next(8), 8: ["", drawn], 9: next(10), 10: ["", "0 0 5 5 re f"] }, { resources: "/XObject<</X1 6 0 R>>" });
-  const { notes } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", areas: [ZONE], term: "" } });
+  const { notes } = await save(new EditDocument(bytes), { zone: { kind: "redact", texts: [], under: "", pictures: [], areas: [ZONE], term: "" } });
   expect(notes.join(" ")).toContain("A picture under a zone is also on page 2, where it stays whole.");
 });
 
@@ -670,7 +688,7 @@ test.each<[string, Scan, "find" | "box"]>([
   expect(gone.map(({ letter }) => letter).join("")).toBe(plain(ACCOUNT));
   const slope = Math.abs(b[1] - a[1]), middle = { x: a[0] - 2, y: Math.min(a[1], b[1]) + 6, w: b[2] - a[0] + 4, h: slope + 8 }; // a box through the middle of the letters
   const areas = way === "box" ? [middle] : pdf.find(0, "", ["iban"]).found.flatMap((hit) => hit.areas);
-  const { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", areas, term: "" } }), after = inkIn(saved);
+  const { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], areas, term: "" } }), after = inkIn(saved);
   for (const { letter, box } of gone) { expect(before(box), letter).toBeGreaterThan(20); expect(after(box), letter).toBe(0); }
   const others = letters.filter(({ line }) => line !== 1), sum = (ink: (box: Rect) => number) => others.reduce((total, { box }) => total + ink(box), 0);
   expect(sum(after)).toBeGreaterThan(0.75 * sum(before));
@@ -683,7 +701,7 @@ test.each([[0, 0], [2, 0], [2, 1], [-2, 1]])("a drag that starts and ends inside
   const { bytes, letters } = await scanned(["Dear customer, thank you", "Call Margaret on Monday", "We remain at your service"], { tilt }), pdf = new EditDocument(bytes), before = inkIn(bytes), gone = letters.filter(({ line }) => line === 1).slice(0, 12);
   const middle = ([x0, y0, x1, y1]: Rect): [number, number] => [(x0 + x1) / 2, (y0 + y1) / 2], { zones, text } = selectText(pdf.page(0).hidden, middle(gone[late]!.box), middle(gone.at(-1 - late)!.box), true);
   expect(text).toBe("Call Margaret");
-  const { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...zones, term: text } }), after = inkIn(saved);
+  const { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...zones, term: text } }), after = inkIn(saved);
   for (const { letter, box } of gone) { expect(before(box), letter).toBeGreaterThan(20); expect(after(box), letter).toBe(0); }
 });
 
@@ -691,7 +709,7 @@ test.each<[string, number, boolean]>([["over a picture", 22, true], ["over a pic
   const all = ["Lettres et les gypsy group", `Harriet ${PHONE} lives at`, "hydrogen and project jpqy"], content = all.map((text, index) => line(text, 700 - leading * index)).join("");
   const bytes = hasPicture ? written(`q 600 0 0 800 0 0 cm /X1 Do Q ${content}`, { 6: ["/Type/XObject/Subtype/Image/Width 1/Height 1/ColorSpace/DeviceGray/BitsPerComponent 8", "w"] }, { resources: "/XObject<</X1 6 0 R>>" }) : written(content);
   for (const [words, kinds] of [["", ["phone"]], [PHONE, []]] as [string, "phone"[]][]) {
-    const pdf = new EditDocument(bytes), { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...overAll(pdf.find(0, words, kinds).found), term: PHONE } });
+    const pdf = new EditDocument(bytes), { bytes: saved } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...overAll(pdf.find(0, words, kinds).found), term: PHONE } });
     expect(plain(openPdf(saved).loadPage(0).toStructuredText("").asText())).toBe(plain(`${all.join("").replace(PHONE, "")}NEIGHBOR`));
     const shown = openPdf(saved).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false);
     const row = (y: number) => shown.getPixels().slice(Math.round(y) * shown.getStride(), Math.round(y + 1) * shown.getStride());
@@ -716,7 +734,7 @@ test.each(Object.keys(WAYS).flatMap((way) => [0, 7, 45, 90, 270].flatMap((angle)
   const [one, other] = await Promise.all(["Mttttnm", "Mnnnm"].map(async (name) => {
     const pdf = new EditDocument(written(WAYS[way]!(`Mr ${name} vive`, matrix), {}, { page: `/Rotate ${turn}` })), { found } = pdf.find(0, name);
     expect([found.length, found[0]!.bars.length]).toEqual([1, 1]);
-    const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...overAll(found), term: name } }), page = openPdf(bytes).loadPage(0), text = page.toStructuredText("").asText().replace(/\s/g, "");
+    const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...overAll(found), term: name } }), page = openPdf(bytes).loadPage(0), text = page.toStructuredText("").asText().replace(/\s/g, "");
     expect(text).toContain("Mr");
     expect(text).toContain("vive");
     expect(text).not.toMatch(/[mnt]{2}/);
@@ -760,7 +778,7 @@ const FORGOTTEN: [name: string, words: string[]][] = [
 ];
 test.each(FORGOTTEN)("the fonts of %s forget the letters that nothing writes any more", async (name, words) => {
   const bytes = sample(name), pdf = new EditDocument(bytes), before = new Set(fontsOf(bytes).map((font) => font.name));
-  const zones = words.flatMap((term) => pdf.find(0, term).found.map((found) => ({ kind: "redact" as const, texts: [], under: "", areas: found.areas, bars: found.bars, term })));
+  const zones = words.flatMap((term) => pdf.find(0, term).found.map((found) => ({ kind: "redact" as const, texts: [], under: "", pictures: [], areas: found.areas, bars: found.bars, term })));
   expect(zones.length).toBeGreaterThan(0);
   const saved = await save(pdf, Object.fromEntries(zones.map((zone, index) => [`zone${index}`, zone])));
   expect(saved.warnings.filter((warning) => warning.includes("may still let"))).toEqual([]);
@@ -793,7 +811,7 @@ test.each([
     3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R>>",
     6: `<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding/ToUnicode 7 0 R${damaged}>>`, 7: ["", MEANINGS], 8: ["/Subtype/Type1C", "no font"],
   }));
-  const { found } = pdf.find(0, "Margaret"), { bytes, warnings } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...overAll(found), term: "Margaret" } });
+  const { found } = pdf.find(0, "Margaret"), { bytes, warnings } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...overAll(found), term: "Margaret" } });
   expect(found).toHaveLength(1);
   expect(warnings.filter((warning) => warning.includes("may still let"))).toHaveLength(warned);
   const document = openPdf(bytes), fonts = document.loadPage(0).getObject().getInheritable("Resources").get("Font", "F2");
@@ -805,7 +823,7 @@ test("a drawing or a mark for each letter goes away with its letter", async () =
   const letters = [..."Margaret"], parts = Object.fromEntries(letters.map((letter, index): [number, Part] => [20 + index, [`/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<</Font<</F1 5 0 R>>>>`, `BT /F1 14 Tf ${60 + 12 * index} 700 Td (${letter}) Tj ET`]]));
   const pdf = new EditDocument(written(letters.map((_, index) => `/Span <</MCID ${index}>> BDC q /L${index} Do Q EMC `).join(""), parts, { resources: `/XObject<<${letters.map((_, index) => `/L${index} ${20 + index} 0 R`).join("")}>>` })), { found } = pdf.find(0, "Margaret");
   expect(found).toHaveLength(1);
-  const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...overAll(found), term: "Margaret" } });
+  const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...overAll(found), term: "Margaret" } });
   expect(everything(bytes)).not.toMatch(/\/L\d Do|MCID|\bL\d\b/);
   expect(openPdf(bytes).loadPage(0).toStructuredText("").asText()).toContain("NEIGHBOR");
 });
@@ -848,7 +866,7 @@ test.each(Object.keys(NUMBERED))("two files that differ only by the removed name
       ...parts, 10: ["/Type/XObject/Subtype/Form/BBox[0 0 600 800]/Resources<</Font<</F2 6 0 R>>>>", `BT /F2 14 Tf 60 600 Td (${Buffer.from([..."Milo"].map(code).join(""), "hex").toString("latin1").replace(/[\\()\r]/g, (sign) => `\\${sign.charCodeAt(0).toString(8).padStart(3, "0")}`)}) Tj ET`],
     }), pdf = new EditDocument(bytes), { found } = pdf.find(0, name);
     expect(found).toHaveLength(1);
-    const saved = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...overAll(found), term: name } }), read = openPdf(saved.bytes).loadPage(0).toStructuredText("").asText();
+    const saved = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...overAll(found), term: name } }), read = openPdf(saved.bytes).loadPage(0).toStructuredText("").asText();
     expect(saved.warnings).toEqual([]);
     for (const words of [rest.slice(1, 24), rest.slice(26), "Milo"]) expect(read).toContain(words);
     const [before, after] = [bytes, saved.bytes].map((file) => openPdf(file).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels().slice()) as [Uint8ClampedArray, Uint8ClampedArray];
@@ -863,7 +881,7 @@ test.each([["", "/F2 14 Tf /X1 Do"], ["/F2 14 Tf ", "/X1 Do"], ["", "q /F2 14 Tf
     3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>/XObject<</X1 7 0 R>>>>/Contents 4 0 R>>",
     6: "<</Type/Font/Subtype/Type1/BaseFont/Courier/Encoding/WinAnsiEncoding>>", 7: ["/Type/XObject/Subtype/Form/BBox[0 0 600 800]", `BT ${own}60 600 Td (Quick zebra) Tj ET`],
   }), pdf = new EditDocument(before), { found } = pdf.find(0, "Margaret");
-  const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...overAll(found), term: "Margaret" } }), text = plain(openPdf(bytes).loadPage(0).toStructuredText("").asText());
+  const { bytes } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...overAll(found), term: "Margaret" } }), text = plain(openPdf(bytes).loadPage(0).toStructuredText("").asText());
   expect(text).toContain("Quickzebra");
   expect(text).not.toContain("Margaret");
   const look = (file: Uint8Array) => openPdf(file).loadPage(0).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray, false).getPixels().slice(150 * 600);
@@ -880,12 +898,12 @@ test.each<[string, number]>([
     3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<</Font<</F1 5 0 R/F2 6 0 R>>>>/Contents 4 0 R/Annots[7 0 R]>>", 6: `<</Type/Font/Subtype/Type1/BaseFont/Courier/FirstChar 32/LastChar 122/Widths[${Array.from({ length: 91 }, () => 600).join(" ")}]${encoding}>>`,
     7: "<</Type/Annot/Subtype/Widget/FT/Tx/T(a)/DA(/F2 10 Tf 0 g)/Rect[20 20 200 40]/P 3 0 R>>",
   }, { root: "/AcroForm<</Fields[7 0 R]/DR<</Font<</F2 6 0 R>>>>/DA(/F2 10 Tf)>>" })), { found } = pdf.find(0, "Margaret");
-  const { warnings } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", ...overAll(found), term: "Margaret" } });
+  const { warnings } = await save(pdf, { zone: { kind: "redact", texts: [], under: "", pictures: [], ...overAll(found), term: "Margaret" } });
   expect(warnings.filter((warning) => warning.includes("could not be cleaned"))).toHaveLength(warned);
 });
 
 test.each([["the same words", "Margaret", true], ["other words", "NEIGHBOR", false]])("saving after the question looks again on the pages only when something changed: %s", async (_, word, isKept) => {
-  const bytes = written("BT /F1 14 Tf 60 700 Td (Dear Margaret, hello Margaret) Tj ET "), changesOf = (pdf: EditDocument, words: string) => ({ pages: { 0: { zone: { kind: "redact" as const, texts: [], under: "", ...overAll(pdf.find(0, words).found.slice(0, 1)), term: words } } }, values: {} });
+  const bytes = written("BT /F1 14 Tf 60 700 Td (Dear Margaret, hello Margaret) Tj ET "), changesOf = (pdf: EditDocument, words: string) => ({ pages: { 0: { zone: { kind: "redact" as const, texts: [], under: "", pictures: [], ...overAll(pdf.find(0, words).found.slice(0, 1)), term: words } } }, values: {} });
   const fresh = new EditDocument(bytes), asked = new EditDocument(bytes), changes = changesOf(asked, word), reads = vi.spyOn(mupdf.PDFPage.prototype, "toStructuredText");
   const traces = (await fresh.traces(changes, {})).map(({ id }) => id), alone = await new EditDocument(bytes).save(changes, {}, traces);
   await asked.traces(changesOf(asked, "Margaret"), {});
