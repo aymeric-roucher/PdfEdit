@@ -9,6 +9,7 @@ import { shrink } from "../src/engine/edit-shrink";
 import { linesUnder } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { pagesOf, countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type InkObject, type Found, type Fragment, type PageChanges, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
+import { leftIn, touchedOn } from "../src/engine/edit-proof";
 import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold, selectText } from "../src/screens/editor/objects";
@@ -744,6 +745,48 @@ test.each<[string, PageChanges]>([["a picture is deleted", { "picture:0": null }
   const bytes = listing({ 7: FORM("/Resources<</Font<</F1 5 0 R>>>>", PLACED), 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>`, 12: ["", "/X2 Do"] }), look = (file: Uint8Array) => Buffer.from(openPdf(file).loadPage(1).toPixmap(mupdf.Matrix.identity, mupdf.ColorSpace.DeviceGray).getPixels());
   expect(look((await save(new EditDocument(bytes), changes)).bytes).equals(look(bytes))).toBe(true);
   expect(new Set(look(bytes)).size).toBeGreaterThan(5);
+});
+
+const STAMPED = (look: Part, more: Record<number, Part> = {}, kind = "/Subtype/Stamp") => listing({ 11: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<<>>/Contents 12 0 R/Annots[15 0 R]>>", 14: look, 15: `<</Type/Annot${kind}/Rect[300 300 400 400]/AP<</N 14 0 R>>>>`, ...more });
+const INLINE = `q 120 0 0 100 50 600 cm BI /W 12 /H 10 /CS /G /BPC 8 /F /AHx ID ${Buffer.from(PIXELS.repeat(10)).toString("hex")}> EI Q `, SECOND = (keys: string) => `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Resources<<${keys}>>/Contents 12 0 R>>`, WITH = "/XObject<</X1 6 0 R>>", GRAY = (keys: string): Part => [`${IMAGE[0]}${keys}`, "w".repeat(120)];
+const savedUnder = (bytes: Uint8Array) => save(new EditDocument(bytes), { zone: BOXED });
+test.each<[where: string, bytes: Uint8Array]>([
+  ["in a stamp or comment on page 2", STAMPED(FORM(OWN, PLACED))], ["in a stamp or comment on page 2", STAMPED(FORM("/Resources<</XObject<</X1 16 0 R>>>>", PLACED), { 16: IMAGE })], ["in a stamp or comment on page 2", STAMPED(FORM(OWN, PLACED), {}, "/Subtype/Stamp/F 2")],
+  ["in a form field on page 2", STAMPED(FORM(OWN, PLACED), {}, "/Subtype/Widget/FT/Btn/Ff 65536/T(photo)")], ["in a form field on page 2", STAMPED(FORM("", "0 0 5 5 re f"), { 16: FORM(OWN, PLACED) }, "/Subtype/Widget/FT/Btn/Ff 65536/T(photo)/MK<</I 16 0 R>>")],
+  ["in a pattern on page 2", listing({ 11: SECOND("/Pattern<</Y 14 0 R>>"), 12: ["", "/Pattern cs /Y scn 0 0 600 800 re f"], 14: [`/Type/Pattern/PatternType 1/PaintType 1/TilingType 1/BBox[0 0 600 800]/XStep 600/YStep 800${OWN}`, PLACED] })],
+  ["on page 2", listing({ 11: SECOND(""), 12: ["", INLINE] })], ["on page 2", listing({ 11: SECOND(WITH), 12: ["", PLACED] }, INLINE)],
+  ["as the mask of a picture on page 2", listing({ 11: SECOND("/XObject<</X1 14 0 R>>"), 12: ["", PLACED], 14: GRAY("/SMask 6 0 R") })],
+  ["as another version of a picture on page 2", listing({ 11: SECOND("/XObject<</X1 14 0 R>>"), 12: ["", PLACED], 14: GRAY("/Alternates[<</Image 6 0 R>>]") })],
+  ["in a soft mask on page 2", masked({ 11: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]${LISTED}/Contents 12 0 R>>`, 12: ["", MASKED] })],
+  ["on page 2", listing({ 6: GRAY("/SMask 14 0 R"), 11: SECOND("/XObject<</X1 14 0 R>>"), 12: ["", PLACED], 14: IMAGE })],
+])("a covered picture that is still %s is told", async (where, bytes) => {
+  const { notes, warnings } = await savedUnder(bytes);
+  expect(warnings.join()).toContain(`The picture under the black on page 1 is still in the file with what you covered: ${where}.`);
+  expect(notes.join(" ")).not.toContain("Removed for good");
+});
+
+test.each<[string, Uint8Array]>([
+  ["a key of the catalog", listing({ 1: "<</Type/Catalog/Pages 2 0 R/Unusual<</Here[6 0 R]>>>>" })], ["the same bytes under a key of the catalog", listing({ 1: "<</Type/Catalog/Pages 2 0 R/Unusual 16 0 R>>", 16: IMAGE })],
+  ["the private data of another page", listing({ 11: SECOND("").replace(">>/C", ">>/PieceInfo<</X<</Private 6 0 R>>>>/C") })], ["the thumbnail of another page", listing({ 11: SECOND("").replace(">>/C", ">>/Thumb 16 0 R/C"), 16: IMAGE })],
+  ["a model page", listing({ 1: "<</Type/Catalog/Pages 2 0 R/Names<</Templates<</Names[(t) 16 0 R]>>>>>>", 16: `<</Type/Template/MediaBox[0 0 600 800]/Resources<<${WITH}>>/Contents 17 0 R>>`, 17: ["", PLACED] })],
+  ["a model page, written in it", listing({ 1: "<</Type/Catalog/Pages 2 0 R/Names<</Templates<</Names[(t) 16 0 R]>>>>>>", 16: "<</Type/Template/MediaBox[0 0 600 800]/Contents 17 0 R>>", 17: ["", INLINE] })],
+  ["its other version", listing({ 6: [`${IMAGE[0]}/Alternates[<</Image 16 0 R>>]`, IMAGE[1]!], 16: IMAGE, 1: "<</Type/Catalog/Pages 2 0 R/Unusual 16 0 R>>" })],
+])("a covered picture leaves the file when nothing draws it and it is in %s", async (_, bytes) => {
+  const { bytes: saved, notes, warnings } = await savedUnder(bytes);
+  expect(everything(saved)).not.toContain(PIXELS);
+  expect(everything(saved)).not.toContain(Buffer.from(PIXELS).toString("hex"));
+  expect([warnings, notes[0]]).toEqual([[], expect.stringContaining("Removed for good")]);
+});
+
+test("a covered picture that cannot be read is never said to be gone", async () => {
+  const { notes, warnings } = await savedUnder(listing({ 6: [`${IMAGE[0]}/Filter/JPXDecode`, "broken"] }));
+  expect(warnings.join()).toContain("could not be read, so we could not check that it is gone");
+  expect(notes.join(" ")).not.toContain("Removed for good");
+});
+
+test("a picture that saving made is still found with only some of what was covered", () => {
+  const wide = Array.from({ length: 120 }, (_, index) => String.fromCharCode(33 + ((index * 37) % 90))).join(""), of = (data: string) => openPdf(listing({ 6: [IMAGE[0]!, data] })), touched = touchedOn(of(wide), 0, 0, [BOXED]), blank = (from: number, to: number) => [...wide].map((letter, index) => (index % 12 < 6 && index >= from && index < to ? "~" : letter)).join("");
+  expect([wide, blank(0, 96), blank(0, 120), "~".repeat(120)].map((data) => leftIn(of(data), touched, new Set()).length)).toEqual([1, 1, 0, 0]);
 });
 
 test("a flat drawing that was under a box and moved is told as one that is seen", async () => {

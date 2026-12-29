@@ -6,6 +6,7 @@ import { bandsOf, boxOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
 import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, hasWords, ordinaryIn, redraw, removeFiles, search, wordsOf, zonesOn, type Search, type Trace, type Words } from "./edit-traces";
+import { dropLeft, knownIn, leftIn, placesIn, touchedOn, type Touched } from "./edit-proof";
 import { drawnBy, type Uncovered } from "./edit-shown";
 import { dropUnlisted } from "./leftovers";
 import { prune, remember } from "./structure";
@@ -30,6 +31,9 @@ export interface Redaction {
   fonts: Set<number>; // of what changed
   bars: Bars; // the black that is drawn at the end
   slipped: Slipped[];
+  touched: Touched[]; // the pictures under the zones, as they were
+  known: Set<string>; // the pictures of the file before
+  told: Map<RedactObject, Set<number>>; // the pages where one was already told to be
   ink: Zones; // around the letters under the zones that are seen in a picture or a drawing
 }
 
@@ -146,7 +150,7 @@ function hasContent(pattern: mupdf.PDFObject): boolean {
 }
 
 /** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */
-function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: string[]; isDoubtful: boolean; ink: Zones; fonts: number[] } {
+function removeZones(document: Pdf, zones: Zones, note: (index: number, page: number) => void): { lines: string[]; notes: string[]; isDoubtful: boolean; ink: Zones; fonts: number[] } {
   const dead = new Set<number>(), cut = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>(), ink: Zones = [], fonts: number[] = [];
   const pages = zones.map(({ page }) => document.findPage(page)), memory = remember(pages);
   let isDoubtful = false;
@@ -197,7 +201,7 @@ function removeZones(document: Pdf, zones: Zones): { lines: string[]; notes: str
     page.update();
     page.destroy();
   }
-  for (const { page: number, areas } of zones) for (const removed of cutMasks(document, number, areas)) cut.add(removed);
+  for (const { page: number, areas } of zones) for (const removed of cutMasks(document, number, areas, (index) => note(index, number))) cut.add(removed);
   for (const page of pages) for (const key of ["Thumb", "PieceInfo"]) page.delete(key);
   for (const { page: number } of zones) keepUsed(document, number, dead);
   dropUnlisted(document, new Set([...cut, ...dead].filter(Boolean)));
@@ -258,7 +262,7 @@ function removeAnnotations(document: Pdf, covered: mupdf.PDFObject[], notes: Set
 
 /** Forget the drawings, patterns and marks that a page no longer uses: they could still be read. A pattern that was removed can still be named without being drawn: an empty one takes its place. */
 /** MuPDF leaves alone what the soft masks of a page draw under some areas. Each mask is laid on a page of its own, where the areas are removed, and comes back. Gives the numbers of what they drew. */
-function cutMasks(document: Pdf, number: number, areas: Rect[], outer: number[] = []): number[] {
+function cutMasks(document: Pdf, number: number, areas: Rect[], note: (index: number) => void, outer: number[] = []): number[] {
   const page = document.loadPage(number), object = page.getObject(), transform = page.getTransform(), found: number[] = [];
   const isUnder = ({ form, matrix }: Mask) => { const own = form.get("Matrix"); return !outer.includes(numberOf(form)) && areas.some((area) => overlap(area, transformRect(own.isArray() ? multiply(numbers(own) as Matrix, matrix) : matrix, numbers(form.get("BBox")) as Rect))); };
   const masks = readContent(document, page).masks.filter(isUnder);
@@ -270,10 +274,11 @@ function cutMasks(document: Pdf, number: number, areas: Rect[], outer: number[] 
     document.insertPage(-1, document.addObject(own));
     const laid = document.loadPage(last), drawn = readContent(document, laid);
     found.push(numberOf(form), ...drawn.pictures.flatMap(drawnBy), ...drawn.streams.flatMap((one) => (one.form ? [numberOf(one.form)] : [])));
+    note(last);
     for (const area of areas) laid.createAnnotation("Redact").setRect(area);
     laid.applyRedactions(false, mupdf.PDFPage.REDACT_IMAGE_PIXELS, mupdf.PDFPage.REDACT_LINE_ART_REMOVE_IF_COVERED, mupdf.PDFPage.REDACT_TEXT_REMOVE);
     laid.update();
-    found.push(...cutMasks(document, last, areas, [...outer, numberOf(form)]));
+    found.push(...cutMasks(document, last, areas, note, [...outer, numberOf(form)]));
     const left = readContent(document, laid).streams.find((one) => one.form && one.parent!.stream.form === null), holder = stream.form ?? object;
     laid.destroy();
     document.deletePage(last);
@@ -329,18 +334,22 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   for (const { page, areas } of cut) first.find((zone) => zone.page === page)!.areas.push(...areas);
   const drawn = zones.flatMap(({ page, object }) => barsOf(document, page, object).map((corners) => ({ page, corners })));
   drawn.push(...cut.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners }))));
-  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first), words = known?.words ?? wordsOf([...lines, ...slipped.flatMap(({ words: left }) => left || [])], zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
+  const touched: Touched[] = [], before = knownIn(document), note = (index: number, page: number) => { touched.push(...touchedOn(document, index, page, zones.filter((zone) => zone.page === page).map(({ object }) => object))); };
+  for (const { page } of first) note(page, page);
+  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first, note), words = known?.words ?? wordsOf([...lines, ...slipped.flatMap(({ words: left }) => left || [])], zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
   const { traces, more, matches } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual), false, known?.matches);
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
-  if (second.length) { const more = removeZones(document, second); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
+  if (second.length) { const more = removeZones(document, second, () => {}); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
   const whole = new Set(zones.flatMap(({ showing }) => showing.filter(({ isGround }) => isGround).flatMap(({ pages, cropped }) => [...pages, ...cropped])));
   if (whole.size) notes.push(`A picture under a zone is also on ${pagesOf([...whole].sort((a, b) => a - b).map((index) => index + 1))}, where it stays whole. ${ONLY_IDENTICAL}`);
   const bars = [...drawn, ...more.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners })))];
   cover(document, bars);
-  return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, ink, fonts: new Set(fonts) };
+  dropLeft(document, touched, before);
+  const told = new Map(zones.map(({ object, showing }) => [object, new Set(showing.flatMap(({ pages, cropped }) => [...pages, ...cropped]))]));
+  return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, touched, known: before, told, ink, fonts: new Set(fonts) };
 }
 
-const ONLY_IDENTICAL = "Only identical pictures were looked for."; // not the ones that look the same, nor the ones in a stamp or a pattern
+const ONLY_IDENTICAL = "Only identical pictures were looked for."; // not the ones that only look the same
 
 /** The black of an object. The areas of words that were found follow their letters, whose number and widths would tell them: they never show. */
 function barsOf(document: Pdf, number: number, { areas, bars, term }: RedactObject): Corners[] {
@@ -374,7 +383,7 @@ function removed(objects: RedactObject[]): string {
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
-export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[], listed: string[]): Told {
+export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched, known, told, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[], listed: string[]): Told {
   const count = objects.length, document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
@@ -394,8 +403,9 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
     page.destroy();
   }
   const { traces, unread, common, crowded, blind } = search(document, words, () => false, true), looked = [...words.sure, ...words.maybe].map((word) => `“${word}”`);
+  const left = leftIn(document, touched, known).map((one) => ({ ...one, places: one.places.filter(({ role, page }) => role !== "on" || !told.get(one.touched.zone)!.has(page)), isTold: one.places.length > 0 })).filter(({ places, isTold }) => places.length || !isTold), broken = touched.filter(({ pieces }) => !pieces);
   document.destroy();
-  const kept = objects.filter((object) => !slipped.some((other) => other.object === object)), isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
+  const kept = objects.filter((object) => !slipped.some((other) => other.object === object) && !left.some(({ touched: { zone } }) => zone === object) && !broken.some(({ zone }) => zone === object)), isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;
   return {
     warnings: [
       ...new Set(slipped.flatMap(({ page, words: left, picture }) => {
@@ -403,6 +413,8 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, ink, not
         return picture ? [...(picture.pages.length ? [`${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${pagesOf(picture.pages.map((index) => index + 1))}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${pagesOf(picture.pages.map((index) => index + 1))} before you share this file: what you still see there was not removed.`] : []), ...(picture.cropped.length ? [`The same ${picture.name} as under the black on page ${page + 1} is also cropped on ${pagesOf(picture.cropped.map((index) => index + 1))}. You do not see there what you covered, but it is still in the file, where other programs can find it. Delete that ${picture.name} there before you share this file.`] : [])]
           : `${quoted(left)} ${isMany ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${isMany ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`;
       })),
+      ...[...Map.groupBy(left, ({ touched: { page } }) => page)].map(([page, group]) => `The picture under the black on page ${page + 1} is still in the file with what you covered: ${placesIn(group)}. You may not see it, but other programs can find it. Remove it there before you share this file.`),
+      ...[...new Set(broken.map(({ page }) => page + 1))].map((page) => `A picture under the black on page ${page} could not be read, so we could not check that it is gone. Do not share this file if it must stay secret.`),
       ...(slipped.some(({ picture }) => picture?.name === "picture") ? [ONLY_IDENTICAL] : []),
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
       ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be cleaned, so the file may still let the removed words be guessed: a font lists the letters that were used, often in the order of the text.`] : []),
