@@ -6,7 +6,7 @@ import { bandsOf, boxOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
 import { barsOver, doubtsOn, gut, inOrder, JOINED, lettersOf, UNKNOWN, hasWords, ordinaryIn, redraw, removeFiles, search, wordsOf, zonesOn, type Search, type Trace, type Words } from "./edit-traces";
-import { dropLeft, knownIn, leftIn, placesIn, touchedOn, type Touched } from "./edit-proof";
+import { dropLeft, knownIn, leftIn, toldOf, touchedOn, type Touched } from "./edit-proof";
 import { drawnBy, type Uncovered } from "./edit-shown";
 import { dropUnlisted } from "./leftovers";
 import { prune, remember } from "./structure";
@@ -413,7 +413,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched,
         return picture ? [...(picture.pages.length ? [`${picture.isCopy ? `The same ${picture.name} as under the black on page ${page + 1} is also on ${pagesOf(picture.pages.map((index) => index + 1))}.` : `The ${picture.name} under the black on page ${page + 1} changed after you covered it.`} Look at ${pagesOf(picture.pages.map((index) => index + 1))} before you share this file: what you still see there was not removed.`] : []), ...(picture.cropped.length ? [`The same ${picture.name} as under the black on page ${page + 1} is also cropped on ${pagesOf(picture.cropped.map((index) => index + 1))}. You do not see there what you covered, but it is still in the file, where other programs can find it. Delete that ${picture.name} there before you share this file.`] : [])]
           : `${quoted(left)} ${isMany ? "are" : "is"} no longer all under the black on page ${page + 1}, because the text changed after you covered ${isMany ? "them" : "it"}. Look at page ${page + 1} before you share this file: what you still see there was not removed.`;
       })),
-      ...[...Map.groupBy(left, ({ touched: { page } }) => page)].map(([page, group]) => `The picture under the black on page ${page + 1} is still in the file with what you covered: ${placesIn(group)}. You may not see it, but other programs can find it. Remove it there before you share this file.`),
+      ...[...Map.groupBy(left, ({ touched: { page } }) => page)].flatMap(([page, group]) => toldOf(page, group)),
       ...[...new Set(broken.map(({ page }) => page + 1))].map((page) => `A picture under the black on page ${page} could not be read, so we could not check that it is gone. Do not share this file if it must stay secret.`),
       ...(isDoubtful ? [`The words under the ${count === 1 ? "zone" : "zones"} could not be read for certain, so copies of them elsewhere may have been missed. Search for them with “Find words”, look at the title and the other pages, and use “Remove metadata”.`] : []),
       ...(listed.length ? [`The font${listed.length > 1 ? "s" : ""} ${list(listed.map((name) => `“${name}”`), 4)} could not be cleaned, so the file may still let the removed words be guessed: a font lists the letters that were used, often in the order of the text.`] : []),

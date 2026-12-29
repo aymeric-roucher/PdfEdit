@@ -762,7 +762,7 @@ test.each<[where: string, bytes: Uint8Array]>([
   ["on page 2", listing({ 6: GRAY("/SMask 14 0 R"), 11: SECOND("/XObject<</X1 14 0 R>>"), 12: ["", PLACED], 14: IMAGE })],
 ])("a covered picture that is still %s is told", async (where, bytes) => {
   const { notes, warnings } = await savedUnder(bytes);
-  expect(warnings.join()).toContain(`The picture under the black on page 1 is still in the file with what you covered: ${where}.`);
+  expect(warnings).toEqual([where === "on page 2" ? "The same picture as under the black on page 1 is also on page 2. Look at page 2 before you share this file: what you still see there was not removed." : expect.stringContaining(`The picture under the black on page 1 is still in the file with what you covered: ${where}. You may not see it`)]);
   expect(notes.join(" ")).not.toContain("Removed for good");
 });
 

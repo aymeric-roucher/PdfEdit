@@ -247,8 +247,14 @@ export function leftIn(document: Pdf, touched: Touched[], known: Set<string>): L
   ];
 }
 
-/** Where some pictures are, in words. */
-export function placesIn(left: Left[]): string {
-  const byRole = Map.groupBy(left.flatMap(({ places }) => places), ({ role }) => role);
-  return byRole.size ? [...byRole].map(([role, places]) => `${role} ${pagesOf([...new Set(places.map(({ page }) => page + 1))].sort((a, b) => a - b))}`).join(", ") : "in a place that no page draws";
+/** Where the pictures under the black of a page still are, in words: the pages where one can see them, then the places where one may not. */
+export function toldOf(page: number, left: Left[]): string[] {
+  const byRole = Map.groupBy(left.flatMap(({ places }) => places), ({ role }) => role), pagesWith = (places: Place[]) => pagesOf([...new Set(places.map((place) => place.page + 1))].sort((a, b) => a - b));
+  const seen = byRole.has("on") ? pagesWith(byRole.get("on")!) : "";
+  byRole.delete("on");
+  const hidden = [...[...byRole].map(([role, places]) => `${role} ${pagesWith(places)}`), ...(left.some(({ places }) => !places.length) ? ["in a place that no page draws"] : [])];
+  return [
+    ...(seen ? [`The same picture as under the black on page ${page + 1} is also on ${seen}. Look at ${seen} before you share this file: what you still see there was not removed.`] : []),
+    ...(hidden.length ? [`The picture under the black on page ${page + 1} is still in the file with what you covered: ${hidden.join(", ")}. You may not see it, but other programs can find it. Remove it there before you share this file.`] : []),
+  ];
 }
