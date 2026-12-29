@@ -249,11 +249,23 @@ test("a file with a password opens where it is chosen, among the options too", a
   await expect(page.locator(".result h2")).toBeVisible();
 });
 
-test("a screen that could not be loaded is loaded again by itself, and keeps the files that were brought", async ({ page }) => {
+test("a screen that could not be loaded is loaded again by itself, and keeps the files that were chosen or brought", async ({ page }) => {
   const screen = /\/(src\/screens\/Organize\.tsx|assets\/Organize-[^/]+\.js)/; // while developing, or once built
+  // A file chosen while the screen comes would be lost with the page: it stays, and the file with it.
+  const cut = Promise.withResolvers<void>();
+  await page.route(screen, async (route) => { await cut.promise; await route.abort(); });
+  await page.goto("/organize-pdf");
+  await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");
+  await expect(page.getByText("Opening chrome.pdf")).toBeVisible();
+  cut.resolve();
+  await expect(page.locator(".problem")).toContainText("could not be downloaded");
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.locator(".tile")).toHaveCount(1);
+  // Nothing would be lost: it is loaded again.
   await page.route(screen, (route) => route.abort(), { times: 1 });
   await page.goto("/organize-pdf");
-  await expect(page.getByRole("button", { name: "Choose files" })).toBeVisible();
+  await expect(page.locator(".organize-screen")).toBeVisible(); // the box alone is there before
   // The page was loaded again a moment ago, or files would be lost: it says so instead.
   await page.goto("/");
   await page.getByTestId("file-input").setInputFiles("tests/fixtures/chrome.pdf");

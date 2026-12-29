@@ -167,7 +167,7 @@ test("compare: the words that changed, on both sides", async ({ page, isMobile }
   await pages.focus();
   expect(await pages.evaluate((element) => [getComputedStyle(element).outlineStyle, getComputedStyle(element).outlineOffset])).toEqual(["solid", "-2px"]);
   await press(page, "Overlay");
-  await expect(page.getByText("No visible change.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("main").getByText("No visible change.", { exact: true })).toBeVisible();
   await press(page, "Next page with changes");
   await expect(page.getByLabel("Page", { exact: false }).locator("input")).toHaveValue("2");
 });

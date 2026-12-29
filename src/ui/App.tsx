@@ -18,7 +18,7 @@ import { HOME_TITLE, pageTitle } from "./head";
 import { HeroPicture } from "./HeroPicture";
 import { Badge, Links, tint } from "./Links";
 import { focusOn, keepFocus, say } from "./live";
-import { go, PageContext, useHeld, usePages, useShown } from "./router";
+import { go, PageContext, useChosen, useHeld, usePages, useShown } from "./router";
 import { PdfImage } from "./Thumbnail";
 import { ToolSearch } from "./ToolSearch";
 
@@ -125,7 +125,7 @@ function ToolPage({ tool, entry }: { tool: Tool; entry: Entry }) {
   const [ready, setReady] = useState(false); // tools need a browser, so the page prepared in advance only has their text
   useEffect(() => setReady(true), []);
   const [tries, setTries] = useState(0); // a screen loaded again is a new one
-  const [early] = useState<Early>({ files: [], take: null }), [, keepMore] = useState(0), coming = [...useContext(PageContext).carried, ...early.files];
+  const { carried } = useContext(PageContext), chosen = useChosen(), [early] = useState<Early>({ files: chosen, take: null }), [, keepMore] = useState(0), coming = [...carried, ...chosen];
   const keep = (files: File[]) => {
     if (early.take) return early.take(files);
     keepMore(early.files.push(...files));

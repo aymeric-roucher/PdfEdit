@@ -145,8 +145,16 @@ export function useHeld(files: Held[], isKept = false): void {
 /** Whether loading the site again would lose what other pages hold. */
 export const hasOthers = (): boolean => pages.length > 1;
 
-/** Whether files wait for the page they were brought to. */
-export const isCarrying = (): boolean => present()[0]!.carried.length > 0;
+/** The files that a page got before the code of its tool, by the number of the page: it is the same in the page written in advance. */
+const chosen = new Map<number, File[]>();
+function chosenIn(id: number): File[] {
+  if (!chosen.has(id)) chosen.set(id, []);
+  return chosen.get(id)!;
+}
+export const useChosen = (): File[] => chosenIn(useContext(PageContext).id);
+
+/** Whether files wait for the page they were brought to, or chosen in. */
+export const isCarrying = (): boolean => present()[0]!.carried.length + chosenIn(present()[0]!.id).length > 0;
 
 /** What is open in a page gets a step of its own, so that back leads to the page as it was before, empty, and forward returns to what was open. What was brought from a page needs none. `close` drops what would take the place of changes that the person keeps. */
 export function useOwnStep(close: () => void): void {
