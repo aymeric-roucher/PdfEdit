@@ -277,15 +277,15 @@ function arabic(): Uint8Array {
   });
 }
 
-/** Any letters at their places, with the font of each text. The codes from FF00 on are signs that the font does not identify. */
+/** Any letters at their places, with the font of each text. F800 is a sign that the font does not identify, and control characters are said of a letter as InDesign does. */
 function anyLetters(texts: [x: number, y: number, size: number, text: string, font?: string][], title = "Title"): Uint8Array {
   const code = (text: string): string => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at).toString(16).padStart(4, "0")).join("");
   const fonts = [...new Set(texts.map(([, , , , font = "Plain"]) => font))];
   return writePdf({
     1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>",
     3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<<${fonts.map((_, index) => `/F${index} ${10 + 3 * index} 0 R`).join("")}>>>>/Contents 4 0 R>>`,
-    4: ["", texts.map(([x, y, size, text, font = "Plain"]) => `BT /F${fonts.indexOf(font)} ${size} Tf ${x} ${842 - y} Td <${code(text)}> Tj ET`).join("\n")],
-    5: ["", "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /A def /CMapType 2 def 1 begincodespacerange <0000> <ffff> endcodespacerange 2 beginbfrange <0000> <feff> <0000> <ff00> <ff00> <fffd> endbfrange endcmap end end"],
+    4: ["", texts.map(([x, y, size, text, font = "Plain"]) => `BT /F${fonts.indexOf(font)} ${size} Tf ${x} ${842 - y} Td ${text.split(/([\u0000-\u0008])/).map((part) => (/^[\u0000-\u0008]$/.test(part) ? `/Span<</ActualText<feff${code(part)}>>>BDC <0041> Tj EMC` : `<${code(part)}> Tj`)).join(" ")} ET`).join("\n")],
+    5: ["", "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /A def /CMapType 2 def 1 begincodespacerange <0000> <ffff> endcodespacerange 3 beginbfrange <0000> <f7ff> <0000> <f900> <ffff> <f900> <f800> <f800> <fffd> endbfrange endcmap end end"],
     6: `<</Title<feff${code(title)}>>>`,
     ...Object.fromEntries(fonts.flatMap((font, index) => [
       [10 + 3 * index, `<</Type/Font/Subtype/Type0/BaseFont/${font}/Encoding/Identity-H/DescendantFonts[${11 + 3 * index} 0 R]/ToUnicode 5 0 R>>`],
@@ -299,13 +299,13 @@ test.each<[what: string, texts: Parameters<typeof anyLetters>[0], paragraphs: st
   ["control characters", [[60, 100, 10, "Speed\u0008 and\u0007 size"]], ["Speed and size"]],
   ["Chinese with larger Latin letters", [
     [60, 100, 9, "设置好分辨率后，点击"], [150, 100, 10, "Start"], [175, 100, 9, "（开始）按钮即可开始测速。软件开始运行"],
-    [60, 113, 9, "时，您会看到测速盘上的指针开始移动，衡量出每秒解码的视频帧数顺序"], [60, 126, 9, "是处理器，然后是显卡。"],
-  ], ["设置好分辨率后，点击Start（开始）按钮即可开始测速。软件开始运行时，您会看到测速盘上的指针开始移动，衡量出每秒解码的视频帧数顺序是处理器，然后是显卡。"]],
+    [60, 113, 9, "时，您会看到测速盘上的指针开始移动，衡量出每秒解码的视频帧数顺序"], [60, 126, 9, "是处理器，然后是显卡。"], [60, 148, 9, "完成后，软件会以所有其他分辨率和压缩比率执行进一步的测试，并将结果"], [60, 161, 9, "显示在表格中。"],
+  ], ["设置好分辨率后，点击Start（开始）按钮即可开始测速。软件开始运行时，您会看到测速盘上的指针开始移动，衡量出每秒解码的视频帧数顺序是处理器，然后是显卡。", "完成后，软件会以所有其他分辨率和压缩比率执行进一步的测试，并将结果显示在表格中。"]],
   ["marks of a list in a font of signs", [
-    [60, 100, 9, "\uff00", "Wingdings2"], [69, 100, 9, "2160p25"], [101, 100, 9, "两个同时运行的视频流"], [60, 113, 9, "\uff00", "Wingdings2"], [69, 113, 9, "2160p60"], [101, 113, 9, "一个视频流"],
+    [60, 100, 9, "\uf800", "Wingdings2"], [69, 100, 9, "2160p25"], [101, 100, 9, "两个同时运行的视频流"], [60, 113, 9, "\uf800", "Wingdings2"], [69, 113, 9, "2160p60"], [101, 113, 9, "一个视频流"],
   ], ["• 2160p25两个同时运行的视频流", "• 2160p60一个视频流"]],
   ["two letters that the font keeps for itself", [[60, 100, 10, "The speci\uf0deed \uf0dfag"]], ["The specified flag"]],
-  ["letters that are not identified", [[60, 100, 10, "earn \uff00\uff00\uff00 obtain money"]], ["earn \ufffd\ufffd\ufffd obtain money"], "letters.pdf: 3 letters on page 1 are not identified by the PDF, and show as “\ufffd”. Compare with the PDF."],
+  ["letters that are not identified", [[60, 100, 10, "earn \uf800\uf800\uf800 obtain money"]], ["earn \ufffd\ufffd\ufffd obtain money"], "letters.pdf: 3 letters on page 1 are not identified by the PDF, and show as “\ufffd”. Compare with the PDF."],
 ])("reads %s", async (_, texts, paragraphs, note) => {
   const bytes = anyLetters(texts, "A\u0008 title");
   const { files, notes } = await convert("pdf-to-text", "letters", bytes);

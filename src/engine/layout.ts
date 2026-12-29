@@ -161,7 +161,14 @@ type Item = { box: Box; piece: Piece; block?: undefined } | { box: Box; block: B
 const BULLET = /^[•◦▪▫‣·○●■□➢➤✓✔–\-*]$/;
 const NUMBERED = /^(\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]|\d{1,2}°|\d{1,2}(\.\d{1,2}){0,3}\.?)$/;
 const SYMBOLS: Record<string, string> = { "\uf0b7": "•", "\uf0a7": "▪", "\uf06f": "○", "\uf0fc": "✓", "\uf0d8": "➢", "\uf0a8": "□", "\uf02d": "–", "\uf0e0": "→" };
-const CJK = /[\u3040-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+/** The letters and the signs of Chinese and Japanese, which are written without spaces. */
+const CJK = /[\u3001-\u30ff\u3400-\u9fff\uff00-\uffef]/;
+/** The sign between two parts of a sentence that were on two lines. */
+export const joint = (before: string, after: string): "" | " " => (CJK.test(before.at(-1)!) || CJK.test(after[0]!) ? "" : " ");
+/** A text without the characters that show nothing and that files made of XML may not hold. */
+export const cleaned = (text: string): string => text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\ufffe\uffff]/g, "");
+/** Letters that the font keeps for itself, or does not identify. */
+export const UNKNOWN = /[\ue000-\uf8ff\ufffd]/g;
 
 const textOf = (piece: Piece): string => (piece.read ? piece.glyphs : inOrder(piece.glyphs, isRtl(piece.glyphs) === true)).map((glyph) => glyph.text).join("");
 export const plain = (paragraph: { runs: Run[] }): string => paragraph.runs.map((run) => run.text).join("");
@@ -210,6 +217,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
   let letters = 0;
   let line: { glyphs: Glyph[]; heights: number[]; angle: number; box: Box } | undefined;
   const drafts: { glyphs: Glyph[]; baseline: number; size: number }[] = [];
+  const signs = new Set<Glyph>(); // of fonts without letters, that the file does not identify
   const fonts = new Map<number, { name: string; bold: boolean; italic: boolean; mono: boolean; serif: boolean }>();
 
   page.toStructuredText("preserve-whitespace").walk({
@@ -217,6 +225,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       line = { glyphs: [], heights: [], angle: Math.round((Math.atan2(direction[1], direction[0]) * 180) / Math.PI), box: box as Box };
     },
     onChar(character, origin, font, size, quad, color) {
+      if (!cleaned(character) && !/\s/.test(character)) return;
       let face = fonts.get(font.pointer);
       if (!face) {
         const name = font.getName();
@@ -236,6 +245,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       }
       const text = SYMBOLS[character] ?? beyond.get(`${Math.round(origin[0])} ${Math.round(origin[1])}`) ?? (character === "\u00a0" || character === "\u202f" || character === "\u2009" ? character : character.replace(/\s/, " "));
       line!.glyphs.push({ text, left, right, style });
+      if (text === "\ufffd" && /wingdings|webdings|dingbats/i.test(font.getName())) signs.add(line!.glyphs.at(-1)!);
       line!.heights.push(origin[1]);
     },
     endLine() {
@@ -246,6 +256,13 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
         return;
       }
       letters += visible.length;
+      // Many fonts for the Mac have "fi" and "fl" at these places.
+      for (const [index, glyph] of visible.entries()) if (/[\uf0de\uf0df]/.test(glyph.text) && [visible[index - 1], visible[index + 1]].some((other) => other && /\p{L}/u.test(other.text))) glyph.text = glyph.text === "\uf0de" ? "fi" : "fl";
+      const [first, second] = glyphs.slice(glyphs.indexOf(visible[0]!));
+      if (second && signs.has(first!)) {
+        first!.text = "•";
+        if (second.text.trim()) glyphs.splice(glyphs.indexOf(second), 0, { text: " ", left: first!.right, right: second.left, style: first!.style });
+      }
       const main = visible.reduce((best, glyph) => (glyph.style.size > best.style.size ? glyph : best));
       const size = main.style.size;
       if (angle) {
@@ -271,7 +288,12 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], beyond: Map<string, str
       const text = textIn(glyphs);
       const double = drafts.findIndex((draft) => near(draft.baseline, baseline, 0.15 * size) && near(draft.size, size, 0.1 * size) && near(draft.glyphs[0]!.left, glyphs[0]!.left, 0.15 * size) && textIn(draft.glyphs) === text);
       if (double >= 0) drafts.splice(double, 1);
-      drafts.push({ glyphs, baseline, size });
+      // MuPDF ends a line where a Chinese or Japanese sign takes less than its usual width.
+      const last = drafts.at(-1), seam = last && glyphs[0]!.left - last.glyphs.at(-1)!.right;
+      if (last && near(last.baseline, baseline, 0.1 * size) && seam! > -size && seam! < 0.3 * size && !joint(textIn(last.glyphs), text)) {
+        last.glyphs.push(...glyphs);
+        last.size = Math.max(last.size, size);
+      } else drafts.push({ glyphs, baseline, size });
     },
   });
   // MuPDF gives each word of an Arabic or Hebrew line on its own, with the spaces apart.
@@ -1067,7 +1089,7 @@ function continues(group: Piece[], line: Piece, below: Piece | undefined): boole
   const text = textOf(line);
   const widest = group.length > 1 || /^\p{Ll}/u.test(text) ? 2.5 : 1.9;
   if (line.tabs.length || (last.tabs.length && !markerOf(last) && afterNumber(last) === undefined) || markerOf(line)) return false;
-  if (gap < 0.5 * line.size || gap > widest * line.size || !near(line.size, last.size, 0.1 * line.size)) return false;
+  if (gap < 0.5 * line.size || gap > widest * line.size || !near(line.size, last.size, (CJK.test(text) || CJK.test(textOf(last)) ? 0.2 : 0.1) * line.size)) return false;
   const center = (piece: Piece): number => middle(piece.box)[0];
   const beside = near(line.box[2], last.box[2], slack) || near(center(line), center(last), slack);
   const marker = markerOf(group[0]!), number = afterNumber(group[0]!);
@@ -1093,6 +1115,13 @@ function flushLeft(group: Piece[]): boolean {
 const isRaised = (piece: Piece): boolean => piece.glyphs.some((glyph) => glyph.style.rise);
 const startOf = (group: Piece[]): number => Math.min(...(group.length > 1 ? group.slice(1) : group).map((line) => line.box[0]));
 
+/** How wide the first part of a line is that cannot be cut: a word, or two signs of Chinese or Japanese. */
+function widthOfFirst(line: Piece): number {
+  const [{ box, glyphs }] = words(line) as [Piece];
+  const at = glyphs.findIndex((glyph) => CJK.test(glyph.text));
+  return (at < 0 ? box[2] : glyphs[Math.min(Math.max(at, 1), glyphs.length - 1)]!.right) - line.box[0];
+}
+
 /** The paragraphs of a group, and whether their lines break where they are full. */
 function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][] {
   if (group.length === 1) return [[group, false]];
@@ -1101,7 +1130,7 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
   const longest = Math.max(...lengths);
   const titled = group[0]!.size > 1.13 * context.bodySize;
   // A line is full when the first word of the next one would not have fitted.
-  const full = group.slice(1).map((line, index) => lengths[index]! + 0.25 * line.size + words(line)[0]!.box[2] - line.box[0] > longest);
+  const full = group.slice(1).map((line, index) => lengths[index]! + 0.25 * line.size + widthOfFirst(line) > longest);
   const proven = full.some((soft, index) => {
     const above = textOf(group[index]!), text = textOf(group[index + 1]!);
     if (!soft || (!flush && above.split(" ").length < 4)) return false;
@@ -1157,13 +1186,13 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     if (!wraps) add("\n" + (style.mono ? " ".repeat(Math.max(0, Math.round((following.box[0] - group[0]!.box[0]) / (0.6 * line.size)))) : ""));
     else if (/[-\u00ad\u2010]$/.test(line.glyphs.at(-1)!.text)) {
       if (isCut(textOf(line), textOf(following), context.words)) glyphs.pop();
-    } else if (!(CJK.test(line.glyphs.at(-1)!.text) && CJK.test(following.glyphs[0]!.text))) add(" ");
+    } else add(joint(line.glyphs.at(-1)!.text, following.glyphs[0]!.text));
   }
   const box = union(group.map((line) => line.box));
   if (first.tabs.length && group.length === 1 && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { at: box[2], align: "right" }];
   const left = marker ? first.glyphs[0]!.left : startOf(group);
   // The lines end somewhere between the longest one and the place where one more word would have fitted.
-  const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + words(line)[0]!.box[2] - line.box[0])) : box[2];
+  const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + widthOfFirst(line))) : box[2];
   const paragraph: Paragraph = {
     kind: "paragraph", align, wraps, box, right: Math.max(box[2], (box[2] + needed) / 2), angle: 0, level: 0,
     runs: runsOf(glyphs),
@@ -1578,8 +1607,8 @@ export function readDocument(document: Pdf, { pages, pictures = true, progress }
     return layout;
   });
   return {
-    title: document.getMetaData("info:Title") ?? "",
-    author: document.getMetaData("info:Author") ?? "",
+    title: cleaned(document.getMetaData("info:Title") ?? ""),
+    author: cleaned(document.getMetaData("info:Author") ?? ""),
     language: guessLanguage(sketches) ?? document.getLanguage() ?? "",
     hyphenated: context.words.has("\u00ad"),
     bodyFont: [...fonts].reduce((best, entry) => (entry[1] > best[1] ? entry : best), ["Arial", 0])[0],

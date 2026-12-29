@@ -1,4 +1,4 @@
-import { paragraphsOf, plain, readDocument, tablesOf, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
+import { cleaned, joint, paragraphsOf, plain, readDocument, tablesOf, type Block, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table, UNKNOWN } from "../../engine/layout";
 import { openPdf, rename } from "../../engine/pdf";
 import { UserError, type InputFile, type Op, type Options } from "../../types";
 
@@ -37,6 +37,11 @@ export function sayMissing({ pages }: DocumentLayout, { name }: InputFile, notes
   if (edges.size) notes.push(`${name}: the lines that come back at the top or at the bottom of the pages are left out: ${quoted([...edges.values()])}.`);
   const drawn = words ? pages.flatMap((page) => [...page.backdrop, ...picturesOf(page.blocks)]).flatMap((picture) => picture.words ?? []) : [];
   if (turned) drawn.push(...pages.flatMap((page) => page.turned.map(({ paragraph }) => plain(paragraph))));
+  const unknown = pages.map((page) => ({ page: page.number, count: paragraphsOf([...page.header, ...page.blocks, ...page.footer]).map(plain).join("").match(UNKNOWN)?.length ?? 0 })).filter(({ count }) => count);
+  if (unknown.length) {
+    const count = unknown.reduce((sum, own) => sum + own.count, 0);
+    notes.push(`${name}: ${count === 1 ? "one letter" : `${count} letters`} on ${unknown.length === 1 ? `page ${unknown[0]!.page}` : `pages ${unknown.map(({ page }) => page).join(", ")}`} ${count === 1 ? "is not identified by the PDF, and shows" : "are not identified by the PDF, and show"} as “\ufffd”. Compare with the PDF.`);
+  }
   for (const kind of ["columns", "rows"] as const) {
     const unsure = pages.filter((page) => tablesOf(page.blocks).some((table) => table.unsure === kind)).map((page) => page.number);
     if (unsure.length) notes.push(`${name}: ${unsure.length === 1 ? `a table on page ${unsure[0]} has` : `tables on pages ${unsure.join(", ")} have`} no lines to show the ${kind}, and some texts could be in the wrong ${kind === "rows" ? "row" : "column"}. Compare with the PDF.`);
@@ -78,7 +83,7 @@ export function base64(bytes: Uint8Array): string {
   return btoa(text);
 }
 export const encode = (text: string): Uint8Array => new TextEncoder().encode(text);
-export const escapeXml = (text: string): string => text.replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]!).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, "");
+export const escapeXml = (text: string): string => cleaned(text).replace(/[&<>"]/g, (sign) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]!);
 
 /** The size of a text in its line: that of a superscript is written as if it was not one. */
 export const sizeOf = (paragraph: Paragraph, run: Paragraph["runs"][number]): number => (run.style.rise ? Math.round(2 * paragraph.lines[0]!.size) / 2 : run.style.size);
@@ -102,14 +107,14 @@ export function withPageNumber(text: string, page: number, pages: number): Part[
 export function goesOn(above: Block | undefined, below: Block | undefined): boolean {
   if (above?.kind !== "paragraph" || below?.kind !== "paragraph" || above.level || below.level || below.list || !above.wraps) return false;
   const [end, start] = [above.runs.at(-1)!, below.runs[0]!];
-  return !/[.:!?;»”"]\s*$/.test(plain(above)) && Math.abs(end.style.size - start.style.size) <= 0.5 && end.style.font === start.style.font && !/^\s*[•\d(]/.test(plain(below)) && (/^\p{Ll}/u.test(plain(below)) || below.wraps);
+  return !/[.:!?;»”"。：！？；」』]\s*$/.test(plain(above)) && Math.abs(end.style.size - start.style.size) <= 0.5 && end.style.font === start.style.font && !/^\s*[•\d(]/.test(plain(below)) && (/^\p{Ll}/u.test(plain(below)) || below.wraps);
 }
 
 export function joinParagraphs(above: Paragraph, below: Paragraph): Paragraph {
   const runs = above.runs.map((run) => ({ ...run }));
   const last = runs.at(-1)!;
   const cut = /\p{Ll}[-\u00ad]$/u.test(last.text) && /^\p{Ll}/u.test(plain(below));
-  last.text = cut ? last.text.slice(0, -1) : `${last.text} `;
+  last.text = cut ? last.text.slice(0, -1) : last.text + joint(last.text, plain(below));
   return { ...above, runs: [...runs, ...below.runs], lines: [...above.lines, ...below.lines] };
 }
 
