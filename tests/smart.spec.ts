@@ -130,7 +130,11 @@ test("corrects the spelling on the page", async ({ page }) => {
   await page.goto("/spellcheck-pdf");
   await page.getByTestId("file-input").setInputFiles({ name: "note.pdf", mimeType: "application/pdf", buffer });
   await expect(page.getByText("3 words to check")).toBeVisible({ timeout: 20_000 });
-  for (const good of ["discuté", "calendrier", "équipe"]) await page.getByRole("button", { name: good, exact: true }).click();
+  const correction = (good: string) => page.getByRole("button", { name: good, exact: true });
+  // A second press during a correction would read the paragraph before it is written, and undo it.
+  const isHeld = await correction("discuté").evaluate(async (button: HTMLButtonElement, other) => { button.click(); await Promise.resolve(); return (other as HTMLButtonElement).disabled; }, await correction("calendrier").elementHandle());
+  expect(isHeld).toBe(true);
+  for (const good of ["calendrier", "équipe"]) await correction(good).click();
   await expect(page.getByText("No spelling mistake found")).toBeVisible();
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save PDF" }).click();

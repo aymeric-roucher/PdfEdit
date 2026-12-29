@@ -37,18 +37,17 @@ function wordsOf(editor: Editor, dictionary: Hunspell, language: string): { word
 }
 
 /** A word to look at, with what it could be. */
-function Row({ editor, dictionary, item: { word, places }, onSee, onIgnore, onReplaced }: { editor: Editor; dictionary: Hunspell; item: Word; onSee: (place: Found) => void; onIgnore: () => void; onReplaced: () => void }) {
+function Row({ dictionary, item: { word, places }, isFixing, onSee, onIgnore, onReplace }: { dictionary: Hunspell; item: Word; isFixing: boolean; onSee: (place: Found) => void; onIgnore: () => void; onReplace: (by: string) => void }) {
   const [own, setOwn] = useState("");
   const [at, setAt] = useState(0);
   const suggestions = useMemo(() => dictionary.getSpellingSuggestions(word.replaceAll("’", "'")).slice(0, 4), [word]);
   const place = places[at % places.length]!;
-  const replace = (by: string) => { onReplaced(); void replaceMatches(editor, places, by); };
   return (
     <li className="mistake">
       <button type="button" className="excerpt" onClick={() => { onSee(place); setAt(at + 1); }}><span>{place.context[0]}<mark>{word}</mark>{place.context[1]}</span><small>Page {place.page + 1}{places.length > 1 && `, ${places.length} times`}</small></button>
       <div className="row">
-        {suggestions.map((one) => <button key={one} type="button" className="button" onClick={() => replace(one)}>{one}</button>)}
-        <form className="own" onSubmit={(event) => { event.preventDefault(); if (own.trim()) replace(own.trim()); }}><input type="text" aria-label={`Write ${word} otherwise`} placeholder="Other" value={own} onChange={(event) => setOwn(event.target.value)} />{own.trim() && <button className="icon" aria-label="Replace"><Check /></button>}</form>
+        {suggestions.map((one) => <button key={one} type="button" className="button" disabled={isFixing} onClick={() => onReplace(one)}>{one}</button>)}
+        <form className="own" onSubmit={(event) => { event.preventDefault(); if (own.trim() && !isFixing) onReplace(own.trim()); }}><input type="text" aria-label={`Write ${word} otherwise`} placeholder="Other" value={own} onChange={(event) => setOwn(event.target.value)} />{own.trim() && <button className="icon" aria-label="Replace" disabled={isFixing}><Check /></button>}</form>
         <button type="button" className="button quiet" aria-label={`Ignore ${word}`} onClick={onIgnore}><EyeOff aria-hidden /> Ignore</button>
       </div>
     </li>
@@ -67,7 +66,7 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [place, setPlace] = useState<Found | null>(null);
   const [page, setPage] = useState<number | null>(null);
-  const [saving, setSaving] = useState(false), [result, setResult] = useResult();
+  const [saving, setSaving] = useState(false), [isFixing, setFixing] = useState(false), [result, setResult] = useResult();
   const dictionary = loaded?.language === language ? loaded.dictionary : null;
   useEffect(() => {
     let alive = true;
@@ -80,19 +79,25 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   const left = words.filter(({ word }) => !ignored.has(word)), sure = left.filter(({ name }) => !name), names = left.filter(({ name }) => name);
   const marks = useMemo(() => { const block = place && editor.object(place); return block?.kind === "text" && place!.page === (page ?? 0) ? areasOf(block as TextBlock, place!.start, place!.end) : []; }, [place, page, version]);
 
+  /** One correction at a time: each one reads the paragraph that the one before has written. */
+  async function replace(places: Found[], by: string): Promise<void> {
+    setPlace(null);
+    setFixing(true);
+    await replaceMatches(editor, places, by).finally(() => setFixing(false));
+  }
   async function download(): Promise<void> {
     if (!mayGoOn()) return;
     setSaving(true);
     const { bytes } = await editor.save().finally(() => setSaving(false));
     setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, "-corrected.pdf"), bytes, type: "application/pdf" }], page: editor.changedPage });
   }
-  const list = (items: Word[]) => <ul className="mistakes">{items.slice(0, SHOWN).map((item) => <Row key={item.word} editor={editor} dictionary={dictionary!} item={item} onSee={(seen) => { setPlace(seen); setPage(seen.page); }} onIgnore={() => setIgnored(new Set([...ignored, item.word]))} onReplaced={() => setPlace(null)} />)}</ul>;
+  const list = (items: Word[]) => <ul className="mistakes">{items.slice(0, SHOWN).map((item) => <Row key={item.word} dictionary={dictionary!} item={item} isFixing={isFixing} onSee={(seen) => { setPlace(seen); setPage(seen.page); }} onIgnore={() => setIgnored(new Set([...ignored, item.word]))} onReplace={(by) => void replace(item.places, by)} />)}</ul>;
   if (result) return <ResultView result={result} onAgain={startAgain} />;
   return (
     <div className="beside">
       <div className="ask">
         <div className="row"><label className="wanted">Language <select value={language} onChange={(event) => { setPlace(null); setLanguage(event.target.value); }}>{DICTIONARIES.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
-          {editor.canUndo && <><button type="button" className="button" onClick={() => editor.undo()}><Undo2 aria-hidden /> Undo</button><button type="button" className="button primary" disabled={saving} onClick={() => void download()}><Download aria-hidden /> {saving ? "Saving" : "Save PDF"}</button></>}</div>
+          {editor.canUndo && <><button type="button" className="button" disabled={isFixing} onClick={() => editor.undo()}><Undo2 aria-hidden /> Undo</button><button type="button" className="button primary" disabled={saving || isFixing} onClick={() => void download()}><Download aria-hidden /> {saving ? "Saving" : "Save PDF"}</button></>}</div>
         {!dictionary ? <p role="status" className="muted">Loading the dictionary</p> : <p role="status"><b>{sure.length ? `${sure.length} word${sure.length > 1 ? "s" : ""} to check` : "No spelling mistake found"}</b></p>}
         {dictionary && list(sure)}
         {sure.length > SHOWN && <p className="muted">The first {SHOWN} are shown. The others follow as you go.</p>}
