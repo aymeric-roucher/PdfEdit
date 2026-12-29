@@ -13,11 +13,14 @@ export interface Layout {
   columns: { from: number; to: number; count: number; step: number }[];
 }
 
+/** The place of the text on a page: how far it starts below the margin, and how high it is. */
+export interface Room { above: number; height: number }
+
 const RULE = 8; // above the footnotes
 
-/** Put the document on pages as high as `sheet`, cutting at the lowest place that cuts nothing. */
-export function paginate({ end, whole, lines, forced, heads, notes, columns }: Layout, sheet: number): Part[][] {
-  whole = whole.filter(([top, bottom]) => bottom - top < 0.6 * sheet);
+/** Put the document on pages, each with its own room, cutting at the lowest place that cuts nothing. */
+export function paginate({ end, whole, lines, forced, heads, notes, columns }: Layout, roomOf: (page: number) => Room): Part[][] {
+  let { above, height: sheet } = roomOf(0);
   const pages: Part[][] = [];
   let page: Part[] = [];
   let used = 0;
@@ -25,13 +28,14 @@ export function paginate({ end, whole, lines, forced, heads, notes, columns }: L
   const height = (list: Note[]): number => list.reduce((sum, { from, to }) => sum + to - from, 0);
   const room = (): number => sheet - used - (below.length ? height(below) + RULE : 0);
   const close = (): void => {
-    let at = sheet - height(below);
+    let at = above + sheet - height(below);
     for (const { from, to } of below) {
       page.push({ from, to, at, left: 0 });
       at += to - from;
     }
     pages.push(page);
     [page, used, below] = [[], 0, []];
+    ({ above, height: sheet } = roomOf(pages.length));
   };
   const clear = (top: number, bottom: number, spans: [number, number][]): number => {
     let at = bottom;
@@ -50,7 +54,7 @@ export function paginate({ end, whole, lines, forced, heads, notes, columns }: L
       if (bottom >= stop) return stop;
       const near = ([start, last]: [number, number]) => last > top && start < bottom;
       const nearLines = lines.filter(near);
-      const best = clear(top, bottom, [...whole.filter(near), ...nearLines]);
+      const best = clear(top, bottom, [...whole.filter((one) => near(one) && one[1] - one[0] < 0.6 * sheet), ...nearLines]);
       if (best > top + 1) return best;
       if (!empty) return top;
       const cut = clear(top, bottom, nearLines);
@@ -84,7 +88,7 @@ export function paginate({ end, whole, lines, forced, heads, notes, columns }: L
       if (!used) {
         const head = heads.find((one) => top >= one.to - 1 && top < one.end - 1);
         if (head && head.to - head.from < sheet / 3) {
-          page.push({ from: head.from, to: head.to, at: 0, left: 0 });
+          page.push({ from: head.from, to: head.to, at: above, left: 0 });
           used = head.to - head.from;
         }
       }
@@ -92,7 +96,7 @@ export function paginate({ end, whole, lines, forced, heads, notes, columns }: L
       if (count === 1) {
         const cut = cutAt(top, stop, room(), empty);
         if (cut > top) {
-          page.push({ from: top, to: cut, at: used, left: 0 });
+          page.push({ from: top, to: cut, at: above + used, left: 0 });
           call(top, cut);
           used += cut - top;
           top = cut;
@@ -115,7 +119,7 @@ export function paginate({ end, whole, lines, forced, heads, notes, columns }: L
         const level = fill(less);
         if (level.at(-1)! >= stop - 0.5) { cuts = level; break; }
       }
-      cuts.slice(1).forEach((cut, index) => page.push({ from: cuts[index]!, to: cut, at: used, left: index * step }));
+      cuts.slice(1).forEach((cut, index) => page.push({ from: cuts[index]!, to: cut, at: above + used, left: index * step }));
       call(top, cuts.at(-1)!);
       used += Math.max(0, ...cuts.slice(1).map((cut, index) => cut - cuts[index]!));
       top = cuts.at(-1)!;

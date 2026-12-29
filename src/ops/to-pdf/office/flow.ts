@@ -1,4 +1,4 @@
-import { checkPaper, FAMILIES, familyOf, layOut, marginsOf, type Paper, type Scene } from "../../../engine/html";
+import { checkPaper, FAMILIES, familyOf, layOut, layOutBetween, marginsOf, type Paper, type Scene } from "../../../engine/html";
 
 /** What is written at the top or bottom of the pages, by kind of page. What is `loose` is placed on the sheet. */
 export type Running = Partial<Record<"first" | "even" | "default", { html: string; loose: string }>>;
@@ -132,34 +132,41 @@ export function inColumns(html: string, asked: number, gap: number, inner: numbe
 
 /** Lay out the body, then the headers and footers, that need to know how many pages there are. */
 export async function flowScenes({ sections, evenAndOdd, title }: Flow): Promise<Scene[]> {
-  type Sides = { html: string; loose: string }[]; // top and bottom
-  const none = { html: "", loose: "" };
-  const running = (section: Section, index: number, number: number): Sides => {
-    const kind = section.titlePage && index === 0 ? "first" : evenAndOdd && number % 2 === 0 ? "even" : "default";
-    return [section.header[kind] ?? none, section.footer[kind] ?? none];
-  };
+  type Side = { html: string; loose: string };
+  type Sides = [top: Side, bottom: Side];
+  const none: Side = { html: "", loose: "" };
+  const kindOf = (section: Section, index: number, number: number): keyof Running => (section.titlePage && index === 0 ? "first" : evenAndOdd && number % 2 === 0 ? "even" : "default");
+  const running = (section: Section, kind: keyof Running): Sides => [section.header[kind] ?? none, section.footer[kind] ?? none];
   const sheets = (section: Section, contents: Sides[]): Promise<Scene> => {
     const { width, height } = section.paper;
     const [, right, , left] = marginsOf(section.paper);
     const place = `position:absolute;left:${left}pt;width:${width - left - right}pt`;
     return layOut(pageOf(contents.map(([top, bottom], index) => `<div style="position:relative;height:${height}pt;overflow:hidden;${index ? "break-before:page" : ""}">
-      ${top!.loose}${bottom!.loose}<div data-mark="top${index}" style="${place};top:${section.headerAt}pt">${top!.html}</div><div data-mark="bottom${index}" style="${place};bottom:${section.footerAt}pt">${bottom!.html}</div></div>`).join("")), { width, height, margin: 0, exact: true });
+      ${top.loose}${bottom.loose}<div data-mark="top${index}" style="${place};top:${section.headerAt}pt">${top.html}</div><div data-mark="bottom${index}" style="${place};bottom:${section.footerAt}pt">${bottom.html}</div></div>`).join("")), { width, height, margin: 0, exact: true });
   };
   const scenes: Scene[] = [];
+  let before = 0; // the number of the last page
   for (const section of sections) {
     checkPaper(section.paper);
-    // A header higher than the margin pushes the text down, and a footer pushes it up. Both leave some room for the text.
-    const kinds = [...new Set([section.titlePage ? "first" : "default", "default", ...(evenAndOdd ? ["even"] : [])])] as (keyof Running)[];
-    const contents = kinds.map((kind): Sides => [section.header[kind] ?? none, section.footer[kind] ?? none]);
+    // A header higher than the margin pushes the text down, and a footer pushes it up, on the pages that show them. Both leave some room for the text.
+    if (section.firstPage !== undefined) before = section.firstPage - 1;
+    const start = before + 1;
+    const kinds = ["first", "even", "default"] as const;
+    const contents = kinds.map((kind) => running(section, kind));
+    const taken: Record<keyof Running, [above: number, below: number]> = { first: [0, 0], even: [0, 0], default: [0, 0] };
     const used = contents.flat().some(({ html, loose }) => html || loose);
     if (used) {
       const { marks } = await sheets(section, contents);
-      const [top, right, bottom, left] = marginsOf(section.paper);
+      const [top, , bottom] = marginsOf(section.paper);
       const most = (section.paper.height - Math.max(top, bottom)) / 2;
-      const height = (name: string): number => Math.max(...kinds.map((_, index) => marks[`${name}${index}`]!.height * 0.75));
-      section.paper = { ...section.paper, margins: [Math.max(top, Math.min(most, section.headerAt + height("top"))), right, Math.max(bottom, Math.min(most, section.footerAt + height("bottom"))), left] };
+      const beyond = (html: string, name: string, edge: number, margin: number): number => (html ? Math.max(0, Math.min(most, edge + marks[name]!.height * 0.75) - margin) : 0);
+      for (const [index, kind] of kinds.entries()) {
+        const [header, footer] = contents[index]!;
+        taken[kind] = [beyond(header.html, `top${index}`, section.headerAt, top), beyond(footer.html, `bottom${index}`, section.footerAt, bottom)];
+      }
     }
-    const scene = await layOut(pageOf(section.body, title), section.paper);
+    const scene = await layOutBetween(pageOf(section.body, title), section.paper, (index) => taken[kindOf(section, index, start + index)]);
+    before += scene.pages.length;
     if (section.heading) scene.headings = [{ title: section.heading, level: 1, y: 0 }];
     scenes.push(scene);
   }
@@ -171,7 +178,9 @@ export async function flowScenes({ sections, evenAndOdd, title }: Flow): Promise
     const contents = scene.pages.map((_, index): Sides => {
       number++;
       const fill = (text: string): string => text.replaceAll(PAGE, numbered(number, section.numbers)).replaceAll(PAGES, String(total));
-      return running(section, index, number).map(({ html, loose }) => ({ html: fill(html), loose: fill(loose) }));
+      const filled = ({ html, loose }: Side): Side => ({ html: fill(html), loose: fill(loose) });
+      const [top, bottom] = running(section, kindOf(section, index, number));
+      return [filled(top), filled(bottom)];
     });
     if (contents.flat().some(({ html, loose }) => html || loose)) scene.under = await sheets(section, contents);
   }

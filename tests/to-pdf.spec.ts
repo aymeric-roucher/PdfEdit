@@ -94,6 +94,14 @@ function titled(): Uint8Array {
     <w:tr><w:trPr><w:tblHeader/></w:trPr>${cell("Service", '<w:vMerge w:val="restart"/>')}${cell("Price", '<w:gridSpan w:val="2"/>')}</w:tr>
     <w:tr>${cell("", "<w:vMerge/>")}${cell("2026", '<w:shd w:val="clear" w:fill="FF0000"/>')}${cell("2027")}</w:tr><w:tr>${cell("Fuel")}${cell("1")}${cell("2")}</w:tr></w:tbl>`);
 }
+/** Lines on small pages, where only the third one has a footer: neither the first page nor the even ones. */
+function footed(): Uint8Array {
+  const line = (text: string): string => `<w:p><w:pPr><w:spacing w:line="400" w:lineRule="exact"/></w:pPr><w:r><w:t>${text}</w:t></w:r></w:p>`;
+  return word(`${Array.from({ length: 20 }, (_, index) => line(`L${index + 1}`)).join("")}<w:sectPr><w:footerReference w:type="default" w:id="f"/><w:titlePg/><w:pgSz w:w="6000" w:h="4000"/><w:pgMar w:top="400" w:bottom="400" w:left="400" w:right="400" w:header="400" w:footer="800"/></w:sectPr>`, {
+    "word/_rels/document.xml.rels": strToU8('<Relationships><Relationship Id="f" Type="x/footer" Target="footer.xml"/><Relationship Id="s" Type="x/settings" Target="settings.xml"/></Relationships>'),
+    "word/footer.xml": strToU8(`<w:ftr xmlns:w="w">${line("Foot").repeat(3)}</w:ftr>`), "word/settings.xml": strToU8('<w:settings xmlns:w="w"><w:evenAndOddHeaders/></w:settings>'),
+  });
+}
 async function spoken(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
   const slide = deck.addSlide();
@@ -206,6 +214,7 @@ const cases: Case[] = [
   { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
   { tool: "word-to-pdf", name: "parts.docx", content: word('<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:spacing w:before="480"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>'), pages: [/^One$/, /^Two$/] },
   { tool: "word-to-pdf", name: "titles.docx", content: titled(), pages: [/^Service Price 2026 2027 Fuel 1 2$/], colors: [[[220, 95], "f00"]] },
+  { tool: "word-to-pdf", name: "footed.docx", content: footed(), pages: [/^L1 .*L8$/, /^L9 .*L16$/, /^(Foot ){3}L17 .*L20$|^L17 .*L20( Foot){3}$/] },
   { tool: "html-to-pdf", name: "thick.html", content: '<body style="margin:0"><p style="margin:0;font:bold 100px/120px Arial">一粗', pages: [/^一粗$/], colors: [[[85, 89], "000"]] },
   { tool: "csv-to-pdf", name: "japanese.csv", content: Uint8Array.from([0x95, 0x69, 0x96, 0xbc, 0x2c, 0x90, 0x94, 0x97, 0xca]), pages: [/^品名 数量$/], note: /read as Japanese/ },
   { tool: "excel-to-pdf", name: "pounds.xlsx", content: priced(), pages: [/^£1,234\.50 1234\.5$/], note: /The number format # ##0,00 is not known here/ },

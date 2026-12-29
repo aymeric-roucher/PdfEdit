@@ -1,5 +1,5 @@
 import { fontsFor } from "./fonts";
-import { paginate, type Layout, type Part } from "./paginate";
+import { paginate, type Layout, type Part, type Room } from "./paginate";
 import { setTabs } from "./tabs";
 import { UserError } from "../types";
 
@@ -80,7 +80,10 @@ export function checkPaper(paper: Paper): void {
 }
 
 /** Lay out a web page on sheets of paper. */
-export async function layOut(html: string, paper: Paper): Promise<Scene> {
+export const layOut = (html: string, paper: Paper): Promise<Scene> => layOutBetween(html, paper, () => [0, 0]);
+
+/** The same, where headers and footers take some points above and below the text inside the margins, that differ from page to page. */
+export async function layOutBetween(html: string, paper: Paper, taken: (page: number) => [above: number, below: number]): Promise<Scene> {
   checkPaper(paper);
   const frame = document.createElement("iframe");
   frame.setAttribute("sandbox", "allow-same-origin");
@@ -111,7 +114,10 @@ export async function layOut(html: string, paper: Paper): Promise<Scene> {
     frame.remove();
     throw new UserError(`This file would make about ${count.toLocaleString("en")} pages, and ${MOST_PAGES.toLocaleString("en")} is the most that can be made at once. If it is that long, cut it in several files. If it is not, a size or a space inside it is far too large.`);
   }
-  const scene = await read(page, sheet);
+  const scene = await read(page, (index) => {
+    const [above, below] = taken(index);
+    return { above: above / scale, height: sheet - (above + below) / scale };
+  });
   frame.remove();
   return { ...scene, paper, scale, replaced };
 }
@@ -222,7 +228,7 @@ const matrixOf = ({ a, b, c, d, e, f }: DOMMatrix): Matrix => [a, b, c, d, e, f]
 type Unscaled = Omit<Scene, "paper" | "scale" | "under" | "replaced">;
 
 /** Read where the browser has put everything. */
-async function read(page: Document, sheet: number): Promise<Unscaled> {
+async function read(page: Document, roomOf: (page: number) => Room): Promise<Unscaled> {
   const view = page.defaultView!;
   const items: Item[] = [];
   const links: Scene["links"] = [];
@@ -615,7 +621,7 @@ async function read(page: Document, sheet: number): Promise<Unscaled> {
   const start = Math.min(Infinity, ...notes.map(({ from }) => from));
   layout.end = Math.max(1, ...items.filter((item) => item.y < start && (item.kind !== "text" || item.text.trim())).map(({ y, height }) => y + height), ...forced.filter((place) => place < start));
   if (notes.length) layout.end = Math.min(layout.end, start);
-  const pages = paginate(layout, sheet);
+  const pages = paginate(layout, roomOf);
   // The lowest is drawn first. Those behind the text are put before all the rest, so they come from the highest to the lowest.
   loose.sort((one, other) => one.order - other.order);
   for (const { items: own, down, top, anchor, behind } of [...loose.filter(({ behind }) => behind).reverse(), ...loose.filter(({ behind }) => !behind)]) {
