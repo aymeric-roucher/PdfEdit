@@ -1,5 +1,5 @@
 import {
-  BadgeCheck, BookOpen, Bookmark, Camera, ClipboardList, Combine, Crop, Eraser, EyeOff, FileInput, FileOutput, FilePlus, GitCompare, Glasses, Hash, Headphones, Image, Info, Languages, LayoutGrid, Lock, MessageCircle, Palette, PenLine, QrCode, RotateCw, ScanText, Scissors, Shrink, Signature, Stamp, Workflow, Wrench, type LucideIcon,
+  BadgeCheck, BookOpen, Bookmark, Camera, ClipboardList, Combine, Crop, Eraser, EyeOff, FileInput, FileOutput, FilePlus, GitCompare, Glasses, Hash, Headphones, Image, Info, Languages, LayoutGrid, Lock, MessageCircle, Palette, PenLine, QrCode, RotateCw, ScanText, Scissors, Shrink, Signature, SpellCheck, Stamp, Workflow, Wrench, type LucideIcon,
 } from "lucide-react";
 import { toolById, TOOLS } from "./tools";
 import type { Tool } from "./types";
@@ -59,7 +59,8 @@ export const CATALOG: Entry[] = [
   entry("Understand", Headphones, "Read PDF aloud", "Listen to a PDF, at your own speed.", ["pdf-to-speech"]),
   entry("Understand", GitCompare, "Compare", "See what changed between two versions.", ["compare-pdf"]),
   entry("Understand", MessageCircle, "Ask a PDF", "Ask questions, get a summary, a quiz or a mind map.", ["chat-pdf", "summarize-pdf", "quiz-pdf", "mind-map"]),
-  entry("Understand", Languages, "Translate and transcribe", "Translate a PDF, find its spelling mistakes, or turn a recording into text.", ["translate-pdf", "spellcheck-pdf", "speech-to-text"], "What to do"),
+  entry("Understand", Languages, "Translate PDF", "Translate a PDF and keep its layout.", ["translate-pdf"]),
+  entry("Understand", SpellCheck, "Spelling and transcription", "Find the spelling mistakes of a PDF, or turn a recording into text.", ["spellcheck-pdf", "speech-to-text"], "What to do"),
 
   entry("More", FilePlus, "Write a document", "Start from a blank page or an invoice.", ["create-pdf", "create-invoice"], "What to write"),
   entry("More", Image, "Convert pictures", "Change the format or the weight of pictures, or make a collage.", ["compress-images", "photo-collage", "png-to-jpg", "jpg-to-png", "png-to-webp", "webp-to-jpg", "webp-to-png", "heic-to-jpg", "heic-to-png", "svg-to-jpg", "svg-to-png"], "What to do"),

@@ -8,7 +8,7 @@ import { WORDS } from "../src/words";
 test("every tool belongs to one entry, and there are few entries", () => {
   const ids = CATALOG.flatMap((entry) => entry.tools.map((tool) => tool.id));
   expect(ids.toSorted()).toEqual(TOOLS.map((tool) => tool.id).toSorted());
-  expect(CATALOG.length).toBeLessThanOrEqual(33);
+  expect(CATALOG.length).toBeLessThanOrEqual(34);
 });
 
 /** What people type, and the tool they want: "phrase > tool" when it must be the first, "phrase ~ tool" when it must be among the first three. */
