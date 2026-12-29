@@ -63,7 +63,7 @@ export function readText(file: InputFile, pictures: boolean, progress: (fraction
   const scanned = layout.pages.filter((page) => page.scanned).map((page) => page.number);
   if (scanned.length < layout.pages.length && pictures && !hasText) layout = readDocument(document, { progress });
   document.destroy();
-  if (scanned.length === layout.pages.length) throw new UserError(`${file.name} is a scan: its pages are pictures, without text. Use "OCR PDF" first, then convert the result.`);
+  if (scanned.length === layout.pages.length) throw new UserError(`${file.name} is a scan: its pages are pictures, without text. Recognize its text first, then convert the result.`);
   if (scanned.length) notes.push(`${file.name}: ${scanned.length === 1 ? `page ${scanned[0]} is a picture` : `pages ${scanned.join(", ")} are pictures`}, without text. Use "OCR PDF" first to get their text too.`);
   return layout;
 }

@@ -1,4 +1,4 @@
-import { Plus, TriangleAlert } from "lucide-react";
+import { Plus, ScanText, TriangleAlert } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { runTool } from "../engine/client";
 import { maxFiles } from "../tools";
@@ -11,7 +11,7 @@ import { canPreview, LivePreview } from "./LivePreview";
 import { accepts, arePictures, shorten } from "./files";
 import { say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
-import { mayGoOn, startAgain, useResult, useShown } from "./router";
+import { go, mayGoOn, startAgain, useResult, useShown } from "./router";
 import { useFiles } from "./useFiles";
 import { Working } from "./Working";
 
@@ -42,6 +42,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
   const max = maxFiles(tool);
   const isAboutFile = files.some(({ name }) => problem.includes(name)) || /^(This|These) (PDF|file)/.test(problem); // the others are about what was written or chosen
   useEffect(() => { if (problem && !isAboutFile) document.querySelector(".fields")?.scrollIntoView({ block: "nearest" }); }, [problem]);
+  const scan = / is a scan: /.test(problem) ? files.find(({ name }) => problem.startsWith(name)) : undefined;
   const missing = max === 0 ? 0 : Math.max(0, (tool.min ?? 1) - files.length);
   // Pictures go together into one PDF, unless one says otherwise. Documents stay apart.
   const pictures = arePictures(files), given = options.together === null ? { ...options, together: pictures && files.length > 1 } : options;
@@ -90,6 +91,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
         <div className={max > 0 ? "action-bar" : ""}>
           {problem && (
             <div role="group" aria-label="Problem" className="problem"><TriangleAlert aria-hidden /><p>{problem}</p>
+              {scan && <div className="row ways"><button type="button" className="button primary" onClick={() => go("/ocr-pdf", [{ name: scan.name, bytes: scan.bytes }])}><ScanText aria-hidden /> Recognize its text</button></div>}
               {isAboutFile && <button type="button" className="link" onClick={() => { setProblem(""); for (const file of files) remove(file.key); setFiles([]); }}>Choose another file</button>}
             </div>
           )}
@@ -101,7 +103,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
           ) : locked ? (
             <p className="row center muted">Write the password of {shorten(locked.name)} to go on</p>
           ) : (
-            <div className="row"><button className="button primary large" disabled={waiting}>{tool.action}</button></div>
+            <div className="row"><button className={`button large ${scan ? "" : "primary"}`} disabled={waiting}>{tool.action}</button></div>
           )}
         </div>
       </form>

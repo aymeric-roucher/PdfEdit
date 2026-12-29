@@ -7,6 +7,7 @@ import { inSentences, say, useSaid } from "./live";
 import { go, useHadPassword } from "./router";
 import { PdfImage } from "./Thumbnail";
 
+// At most six are shown: two or three in a row leave none alone.
 const NEXT = ["compress-pdf", "merge-pdf", "edit-pdf", "sign-pdf", "protect-pdf", "organize-pdf", "pdf-to-word"];
 
 const shows = (file: OutputFile): boolean => file.type.startsWith("image/") && file.type !== "image/tiff";
@@ -91,7 +92,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
       </div>
       {pdfs.length > 0 && (
         <nav className="next" aria-label="Continue with this file"><h3>Continue with {pdfs.length > 1 ? "these files" : "this file"}</h3>
-          <div className="row center">{NEXT.map((id) => TOOLS.find((tool) => tool.id === id)!).filter((tool) => location.pathname !== `/${tool.id}`).map((tool) => <button key={tool.id} type="button" className="button" onClick={() => go(`/${tool.id}`, pdfs)}>{tool.name}</button>)}</div>
+          <div className="choices-next">{NEXT.toSorted((a, b) => (location.pathname === "/ocr-pdf" ? Number(b === "pdf-to-word") - Number(a === "pdf-to-word") : 0)).map((id) => TOOLS.find((tool) => tool.id === id)!).filter((tool) => location.pathname !== `/${tool.id}`).slice(0, 6).map((tool) => <button key={tool.id} type="button" className="button" onClick={() => go(`/${tool.id}`, pdfs)}>{tool.name}</button>)}</div>
         </nav>
       )}
     </section>
