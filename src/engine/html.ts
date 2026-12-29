@@ -20,7 +20,7 @@ export interface Scene {
 export type Color = [red: number, green: number, blue: number, opacity: number];
 export interface TextStyle { family: Family; bold: boolean; italic: boolean; size: number; color: Color }
 export type Item = { x: number; y: number; width: number; height: number; clip?: Round; turn?: Matrix } & (
-  | { kind: "box"; fill: Color; radius?: Radius; border?: number } // with a border, only its line is drawn
+  | { kind: "box"; fill: Color; radius?: Radius; border?: number; isBetween?: boolean } // with a border, only its line is drawn. A line between two cells is whole on both pages when they part there
   | { kind: "text"; text: string; baseline: number; style: TextStyle }
   | { kind: "image"; bytes: Uint8Array; svg: boolean }
 );
@@ -270,6 +270,7 @@ type Unscaled = Omit<Scene, "paper" | "scale" | "under" | "replaced">;
 async function read(page: Document, roomOf: (page: number) => Room): Promise<Unscaled> {
   const view = page.defaultView!;
   const items: Item[] = [];
+  let between = new Map<string, Item>(); // the lines between the cells of a table, that come over all their backgrounds
   const links: Scene["links"] = [];
   const headings: Scene["headings"] = [];
   const layout: Layout = { end: 1, whole: [], lines: [], forced: [], heads: [], notes: [], columns: [] };
@@ -417,6 +418,21 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
     return { ...met, ...(radius && { radius }) };
   }
 
+  /** The parts of a line that is double, or made of dashes or dots. */
+  function piecesOf(line: Box, style: string, isAcross: boolean): Box[] {
+    const [thick, start, long] = isAcross ? [line.height, line.x, line.width] : [line.width, line.y, line.height];
+    if (style === "double") return [0, 2].map((at) => (isAcross ? { ...line, y: line.y + (at * thick) / 3, height: thick / 3 } : { ...line, x: line.x + (at * thick) / 3, width: thick / 3 }));
+    if (style !== "dashed" && style !== "dotted") return [line];
+    const [dash, step] = style === "dotted" ? [thick, 2 * thick] : [3 * thick, 5 * thick];
+    const pieces: Box[] = [];
+    // They stand at the same places from a cell to the next.
+    for (let at = Math.floor(start / step) * step; at < start + long; at += step) {
+      const [from, to] = [Math.max(start, at), Math.min(start + long, at + dash)];
+      if (to > from) pieces.push(isAcross ? { ...line, x: from, width: to - from } : { ...line, y: from, height: to - from });
+    }
+    return pieces;
+  }
+
   function readBox(element: Element, css: CSSStyleDeclaration, state: State): void {
     const rects = css.display === "inline" ? [...element.getClientRects()] : [element.getBoundingClientRect()];
     const gradient = /^(linear|radial)-gradient\(/.test(css.backgroundImage) ? css.backgroundImage : undefined;
@@ -438,10 +454,21 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
         add(box, ink("Top"), { radius, border: top });
         continue;
       }
-      add({ ...box, height: top }, ink("Top"));
-      add({ ...box, y: box.y + box.height - bottom, height: bottom }, ink("Bottom"));
-      if (index === 0) add({ ...box, width: left }, ink("Left"));
-      if (index === rects.length - 1) add({ ...box, x: box.x + box.width - right, width: right }, ink("Right"));
+      if (css.borderCollapse === "collapse" && /^(TD|TH|TR|THEAD|TBODY|TFOOT)$/.test(element.tagName)) {
+        // Two cells share their line, in the middle of which they meet.
+        const wide = { x: box.x - left / 2, width: box.width + (left + right) / 2 };
+        const high = { y: box.y - top / 2, height: box.height + (top + bottom) / 2 };
+        for (const [name, part] of [["Top", { ...wide, y: box.y - top / 2, height: top }], ["Bottom", { ...wide, y: box.y + box.height - bottom / 2, height: bottom }], ["Left", { ...high, x: box.x - left / 2, width: left }], ["Right", { ...high, x: box.x + box.width - right / 2, width: right }]] as const) {
+          const fill = ink(name);
+          if (fill[3] && part.width && part.height) for (const piece of piecesOf(part, css[`border${name}Style`], name === "Top" || name === "Bottom")) between.set(Object.values(piece).map((one) => one.toFixed(1)).join(" "), { kind: "box", ...piece, fill, isBetween: true, ...(state.clip && { clip: state.clip }) });
+        }
+        continue;
+      }
+      const line = (part: Box, name: "Top" | "Right" | "Bottom" | "Left"): void => { if (part.width > 0 && part.height > 0) for (const piece of piecesOf(part, css[`border${name}Style`], name === "Top" || name === "Bottom")) add(piece, ink(name)); };
+      line({ ...box, height: top }, "Top");
+      line({ ...box, y: box.y + box.height - bottom, height: bottom }, "Bottom");
+      if (index === 0) line({ ...box, width: left }, "Left");
+      if (index === rects.length - 1) line({ ...box, x: box.x + box.width - right, width: right }, "Right");
     }
   }
 
@@ -679,16 +706,22 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
     }
     if (css.textDecorationLine !== "none") state.lines = [...state.lines, ...css.textDecorationLine.split(" ").map((line) => ({ line, style: css.textDecorationStyle, color: fade(color(css.textDecorationColor), state.opacity) }))];
     if (element.matches(".pdf-tab:empty, [data-pptx-tab-stop]") && css.writingMode === "horizontal-tb") drawLines(box, box.y + box.height, Number.parseFloat(css.fontSize), state); // a line to write on
+    const outer = between;
+    if (element.tagName === "TABLE") between = new Map();
     for (const child of element.childNodes) {
       if (child instanceof view.Text) readText(child, state);
       else if (child instanceof view.Element) visit(child, state);
+    }
+    if (element.tagName === "TABLE") {
+      for (const line of between.values()) items.push(line);
+      between = outer;
     }
   }
   visit(page.body, { opacity: 1, lines: [] });
   await Promise.all(pictures);
 
   const start = Math.min(Infinity, ...notes.map(({ from }) => from));
-  layout.end = Math.max(1, ...items.filter((item) => item.y < start && (item.kind !== "text" || item.text.trim())).map(({ y, height }) => y + height), ...forced.filter((place) => place < start));
+  layout.end = Math.max(1, ...items.filter((item) => item.y < start && (item.kind !== "text" || item.text.trim())).map((item) => item.y + (item.kind === "box" && item.isBetween ? item.height / 2 : item.height)), ...forced.filter((place) => place < start));
   if (notes.length) layout.end = Math.min(layout.end, start);
   const pages = paginate(layout, roomOf);
   // The lowest is drawn first. Those behind the text are put before all the rest, so they come from the highest to the lowest.

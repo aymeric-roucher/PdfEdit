@@ -158,12 +158,10 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
     const [topMargin, rightMargin, , leftMargin] = marginsOf(paper);
     for (const part of pages[index] ?? []) {
       const { from: top, to: bottom } = part;
+      const area = new mupdf.Path();
+      area.rect(-leftMargin / scale, top, (paper.width - leftMargin + rightMargin) / scale, bottom);
       const shift: mupdf.Matrix = [scale, 0, 0, scale, leftMargin + part.left * scale, topMargin + (part.at - top) * scale];
-      if (!part.items) {
-        const area = new mupdf.Path();
-        area.rect(-leftMargin / scale, top, (paper.width - leftMargin + rightMargin) / scale, bottom);
-        device.clipPath(area, false, shift);
-      }
+      if (!part.items) device.clipPath(area, false, shift);
       let line: { text: mupdf.Text; color: Color; key: string; place: mupdf.Matrix; thick: number } | undefined;
       const flush = () => {
         if (line) {
@@ -212,6 +210,8 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
           continue;
         }
         flush();
+        const isAtCut = !part.items && item.kind === "box" && Boolean(item.isBetween) && item.height < 12 && (item.y < top || item.y + item.height > bottom);
+        if (isAtCut) device.popClip();
         if (item.clip) {
           device.clipPath(roundedBox(item.clip), false, place);
         }
@@ -227,6 +227,7 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
           if (image) device.fillImage(image, mupdf.Matrix.concat([item.width, 0, 0, item.height, item.x, item.y], place), 1); // a drawing that cannot be read leaves its place empty
         }
         if (item.clip) device.popClip();
+        if (isAtCut) device.clipPath(area, false, shift);
       }
       flush();
       if (!part.items) device.popClip();
