@@ -13,12 +13,22 @@ const LARGEST = 300_000_000; // the side of a shape, about 8 meters in the units
 const EMPTY = 200; // the bytes of an old drawing that holds nothing
 
 /** What the library does not read in a paragraph. It goes with its text under a mark of invisible signs, and is asked again once it is laid out. */
-interface Asked { justified: boolean; right: number }
+interface Asked { justified: boolean; right: number; columns?: { count: number; gap: number } }
 /** A mark drawn by lot, so that no text of the file can hold it. */
 const newMark = (): string => Array.from({ length: 48 }, () => (Math.random() < 0.5 ? "\u2061" : "\u2062")).join("");
 const INVISIBLE = /\u2060([\u2061\u2062]+)\u2060/;
-/** The library only sets the tabs of paragraphs that start at the left and say where the tabs stop: the others are written so, and justified afterwards. A hanging indent is a stop too. */
-const askedOf = (xml: string, asked: Map<string, Asked>): string => xml.replace(/<a:p>(?:(?!<\/?a:p>)[^])*<\/a:p>/g, (paragraph) => {
+/** The library only sets the tabs of paragraphs that start at the left and say where the tabs stop: the others are written so, and justified afterwards. A hanging indent is a stop too. The first paragraph with a text asks for the columns of its box. */
+const askedOf = (xml: string, asked: Map<string, Asked>): string => xml.replace(/<(p:txBody|a:txBody)>[^]*?<\/\1>/g, (body) => {
+  const frame = /<a:bodyPr\b[^>]*>/.exec(body)?.[0] ?? "";
+  const count = Number(/\bnumCol="(\d+)"/.exec(frame)?.[1] ?? 1);
+  let columns = count > 1 ? { count, gap: Number(/\bspcCol="(\d+)"/.exec(frame)?.[1] ?? 0) / 9525 } : undefined;
+  return body.replace(/<a:p>(?:(?!<\/?a:p>)[^])*<\/a:p>/g, (paragraph) => {
+    const made = askedOfParagraph(paragraph, asked, columns);
+    if (/<a:t>[^<]/.test(paragraph)) columns = undefined;
+    return made;
+  });
+});
+function askedOfParagraph(paragraph: string, asked: Map<string, Asked>, columns: Asked["columns"]): string {
   const own = /<a:pPr[^>]*>/.exec(paragraph)?.[0] ?? "";
   const hasTabs = paragraph.includes("\t");
   const hanging = hasTabs && /\bindent="-/.test(own) && !paragraph.includes("<a:tabLst>") && /\bmarL="(\d+)"/.exec(own)?.[1];
@@ -27,11 +37,13 @@ const askedOf = (xml: string, asked: Map<string, Asked>): string => xml.replace(
   let made = paragraph;
   if (hanging) made = made.replace(own, `${own.replace(/\/?>$/, ">")}<a:tabLst><a:tab pos="${hanging}" algn="l"/></a:tabLst>${own.endsWith("/>") ? "</a:pPr>" : ""}`);
   if (justified) made = made.replace(/\balgn="just"/, 'algn="l"');
-  if (!justified && !right) return made;
+  // The library leaves out a line that only holds an underlined tab: the mark makes it a text.
+  const isLine = /<a:rPr\b[^>]*\bu="(?!none)/.test(paragraph) && !/<a:t>[^<]*[^\s<]/.test(paragraph);
+  if (!justified && !right && !columns && !(hasTabs && isLine)) return made;
   const mark = newMark();
-  asked.set(mark, { justified, right });
+  asked.set(mark, { justified, right, columns });
   return made.replace(/<a:t>(?=[^<])/, `<a:t>\u2060${mark}\u2060`);
-});
+}
 
 /** The numbers of a list go on from a paragraph to the next, even when each says again where the list starts: the library would start again. */
 const counted = (xml: string): string => xml.replace(/<(p:txBody|a:txBody)>[^]*?<\/\1>/g, (body) => {
@@ -122,12 +134,23 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
     const number = INVISIBLE.exec(text.data);
     const own = number && asked.get(number[1]!);
     if (!own) continue; // signs of the file itself
-    const { justified, right } = own;
+    const { justified, right, columns } = own;
     text.data = text.data.replace(number[0], "");
     let paragraph = text.parentElement!;
     while (paragraph.style.overflowWrap !== "anywhere") paragraph = paragraph.parentElement!;
     if (justified) paragraph.style.textAlign = "justify";
     if (right) paragraph.style.paddingRight = `${right}px`;
+    if (columns) {
+      const box = paragraph.parentElement!;
+      Object.assign(box.style, { display: "block", columnCount: String(columns.count), columnGap: `${columns.gap}px`, columnFill: "auto" });
+      // A text that fills its columns to the end is shared between them, so that none of it goes in one more column beside the box.
+      const words = document.createRange();
+      words.selectNodeContents(box);
+      const { height } = box.style;
+      box.style.height = "90%";
+      const isFull = words.getBoundingClientRect().right > box.getBoundingClientRect().right + 1;
+      Object.assign(box.style, isFull ? { height: "auto", columnFill: "balance" } : { height });
+    }
   }
   for (const text of slide.querySelectorAll<HTMLElement>("span")) {
     if (text.style.whiteSpace === "pre" && !text.style.width) text.style.whiteSpace = "pre-wrap"; // with tabs, the library keeps it on one line
@@ -136,11 +159,18 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
     if (/^(symbol|wingdings|webdings)/i.test(font)) for (const node of text.childNodes) if (node.nodeType === Node.TEXT_NODE) node.textContent = signs(node.textContent!, font);
   }
   for (const paragraph of slide.querySelectorAll<HTMLElement>('div[style*="overflow-wrap"]')) {
-    const { textIndent, paddingLeft, textAlign } = paragraph.style;
+    const { paddingLeft, textAlign } = paragraph.style;
     // Each line is as high as its own letters, not as those of the first line.
     const sizes = [...paragraph.querySelectorAll<HTMLElement>("span")].filter(({ textContent, style }) => textContent!.trim() && style.fontSize).map(({ style }) => Number.parseFloat(style.fontSize));
     if (sizes.length) paragraph.style.fontSize = `${Math.min(...sizes)}pt`;
     for (const line of paragraph.children) if (line instanceof HTMLDivElement) Object.assign(line.style, { minHeight: line.style.height, height: "auto" }); // it may go over several lines
+    // A number stands on the line of its text, and pushes it when it is wider than the indent.
+    const [bullet] = paragraph.children;
+    if (bullet instanceof HTMLSpanElement && bullet.style.position === "absolute" && paragraph.style.direction !== "rtl") {
+      const { left, width } = bullet.style;
+      Object.assign(bullet.style, { position: "static", display: "inline-block", width: "auto", minWidth: width, textIndent: "0px" });
+      paragraph.style.textIndent = `${Number.parseFloat(left) - Number.parseFloat(paddingLeft)}px`;
+    }
     // A tab where the line ends takes no place.
     const tabs = [...paragraph.querySelectorAll<HTMLElement>("[data-pptx-tab-stop]")].map((tab) => ({ tab, width: tab.style.width }));
     for (const { tab } of tabs) tab.style.width = "0px";
@@ -148,7 +178,7 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
       const beside = besideTab(paragraph, tab);
       if (!beside || beside[1].top < beside[0].bottom - 2) tab.style.width = width;
     }
-    if (Number.parseFloat(textIndent) < -(Number.parseFloat(paddingLeft) || 0)) paragraph.style.textIndent = `-${paddingLeft || "0px"}`; // no line starts before its box
+    if (Number.parseFloat(paragraph.style.textIndent) < -(Number.parseFloat(paddingLeft) || 0)) paragraph.style.textIndent = `-${paddingLeft || "0px"}`; // no line starts before its box
     // A text on one line that is wider than its box goes out of it on both sides, or on the left.
     if (paragraph.parentElement!.style.whiteSpace === "nowrap" && /center|right/.test(textAlign)) Object.assign(paragraph.style, { width: "max-content", maxWidth: "none", alignSelf: textAlign === "center" ? "center" : "flex-end" });
   }
