@@ -54,8 +54,10 @@ function itemsOf(blocks: Block[]): Item[] {
   };
   for (const block of blocks) {
     if (block.kind === "paragraph") {
-      if (open.length && !together(open.at(-1)!, block)) close();
-      open.push(block);
+      const parts = formOf(block);
+      if (parts.length || (open.length && !together(open.at(-1)!, block))) close();
+      if (parts.length) items.push(...parts);
+      else open.push(block);
       continue;
     }
     close();
@@ -79,6 +81,23 @@ function itemsOf(blocks: Block[]): Item[] {
   }
   close();
   return items;
+}
+
+/** The lines to write on, that are tabs with a line under them, are drawn at their place, and so are the texts between them. */
+function formOf(paragraph: Paragraph): Item[] {
+  const { tabs, box: [left, top, right, bottom], lines: [first], runs } = paragraph;
+  if (!runs.some(({ text, style }) => style.underline && text.includes("\t"))) return [];
+  const edges = [left, ...tabs.map((tab) => tab.at), right], at = first!.baseline + 0.2 * first!.size;
+  const parts = edges.slice(1).map((edge, index) => ({ from: edges[index]!, to: edge, runs: [] as Paragraph["runs"], lined: false }));
+  let count = 0;
+  for (const { text, style } of runs) for (const piece of text.split(/(\t)/).filter(Boolean)) {
+    if (piece !== "\t") parts[count]!.runs.push({ text: piece, style: { ...style, underline: false } });
+    else parts[count++]!.lined = style.underline;
+  }
+  return parts.flatMap(({ from, to, runs: own, lined }): Item[] => [
+    ...(lined ? [{ kind: "shape" as const, box: [from, at, to, at + 0.6] as Box, fill: runs[0]!.style.color, radius: 0 }] : []),
+    ...(own.length ? [{ kind: "text" as const, box: [from, top, to, bottom] as Box, angle: 0, paragraphs: [{ ...paragraph, box: [from, top, to, bottom] as Box, right: to, indent: 0, tabs: [], runs: own }] }] : []),
+  ]);
 }
 
 /** Whether two paragraphs belong in one text box: a list, or a text of one kind. */

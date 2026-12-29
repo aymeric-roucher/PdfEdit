@@ -737,8 +737,15 @@ const INDEX = ["excluded_phases, 245", "flags, 245", "instantiate, 244", "name, 
 test.each<[what: string, drawn: string[], paragraphs: string[]]>([
   ["lines of code keep their ends", ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)", "L2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"].map((text, row) => `0 g BT /C 8 Tf 90 ${600 - 10 * row} Td (${text.replace(/[()]/g, "\\$&")}) Tj ET`), ["L2 L#6 (1024KB) + L1 L#6 (64KB) + Core L#6 + PU L#6 (P#6)\nL2 L#7 (1024KB) + L1 L#7 (64KB) + Core L#7 + PU L#7 (P#7)"]],
   ["a stretched space after a sentence is a space", [write(70, 700, "Each object contains a set of the units that it has."), write(301.3, 700, "These may be"), `91.4 Tz ${write(70, 688, "used for binding, and the library offers an interface in its header for them.")}`], ["Each object contains a set of the units that it has. These may be used for binding, and the library offers an interface in its header for them."]],
+  ["boxes to tick are signs, and lines to write on are tabs", ["0.5 w", write(60, 700, "Name"), "95 698 m 250 698 l S", write(256, 700, "Town"), "290 698 m 500 698 l S", write(292, 700, "Lyon"), "60 670 8 8 re S", write(72, 671, "Car"), "100 670 8 8 re S", write(101.5, 671, "x"), write(112, 671, "Van")], ["Name\t\t\tTown\tLyon\t", "☐ Car\t☒ Van"]],
   ["entries of an index are apart", INDEX.map((text, row) => write(86, 700 - 12 * row, text)), INDEX],
 ])("%s", (_, drawn, paragraphs) => expect(texts(readDocument(openPdf(drawnPages(drawn))))).toEqual(paragraphs));
+
+test("empty boxes that share their edges are the cells of a table, and an empty box alone is kept", () => {
+  const drawn = ["0.5 w", write(60, 700, "Date of birth"), ...[0, 1, 2, 3].map((index) => `${140 + 12 * index} 696 12 14 re S`), write(60, 640, "Signature"), "60 560 200 60 re S"];
+  expect(tablesOf(readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks).map((table) => table.cells.length)).toEqual([4]);
+  expect(readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks.filter((block) => block.kind === "table" && block.frame)).toHaveLength(1);
+});
 
 test("an index in two columns is columns, even when a long name goes over the second one", () => {
   const names = (start: string): string[] => Array.from({ length: 12 }, (_, row) => (row % 2 ? `Helpers for the ${start}, ${180 + row}` : `${start}_get_${"long_name_".repeat(row === 6 && start === "device" ? 4 : 1)}${row}`));
@@ -775,7 +782,7 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
   ["the first line of a paragraph starts further, and a tab goes to its place", [
     write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
   ], [/marL="0" indent="254000"/, /<a:tab pos="1270000" algn="l"\/>/]],
-  ["an empty cell is no taller than its row", ["0.5 w", ...[0, 1, 2, 3, 4].map((row) => `60 ${702 - 12 * row} m 480 ${702 - 12 * row} l S`), ...[60, 200, 340, 480].map((x) => `${x} 702 m ${x} 654 l S`), ...[0, 1, 2, 3].flatMap((row) => [write(64, 693 - 12 * row, `Name ${row}`), ...(row ? [] : [write(204, 693, "Paid"), write(344, 693, "Due")])])], [/<a:tc>(?:(?!<\/a:tc>)[^])*?<a:p><a:endParaRPr[^>]* sz="[1-9]\d\d"/, /^(?![^]*<a:endParaRPr(?![^>]* sz="[1-9]\d\d"))/]],
+  ["an empty cell is no taller than its row", ["0.5 w", ...[0, 1, 2, 3, 4].map((row) => `60 ${702 - 12 * row} m 480 ${702 - 12 * row} l S`), ...[60, 200, 340, 480].map((x) => `${x} 702 m ${x} 654 l S`), ...[0, 1, 2, 3].flatMap((row) => [write(64, 693 - 12 * row, `Name ${row}`), ...(row ? [] : [write(204, 693, "Paid"), write(344, 693, "Due")])])], [/<a:tc>(?:(?!<\/a:tc>)[^])*?<a:p><a:pPr>(?:(?!<a:r>)[^])*?<a:endParaRPr[^>]* sz="[1-9]\d\d"/, /^(?![^]*<a:endParaRPr(?![^>]* sz="[1-9]\d\d"))/]],
 ])("in PowerPoint, %s", async (_, drawn, expected) => {
   const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "slide", drawnPages(drawn))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
   for (const pattern of expected) expect(slide).toMatch(pattern);

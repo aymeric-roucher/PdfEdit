@@ -2,7 +2,7 @@ import { paragraphsOf, plain, tablesOf, type Paragraph, type Run, type Table } f
 import { rename } from "../../engine/pdf";
 import { UserError, type Op } from "../../types";
 import { writeCsv } from "../csv";
-import { cellText, documentOp, encode, flowOf, isCode, readText, sayMissing, unboxed } from "./shared";
+import { cellText, documentOp, encode, flowOf, isCode, readText, sayMissing, unboxed, withoutLines } from "./shared";
 
 /** The rows of a table. The places that a merged cell covers are empty. */
 function gridOf(table: Table, write: (cell: Table["cells"][number]) => string): string[][] {
@@ -21,7 +21,7 @@ export const text = documentOp({ extension: "txt", type: "text/plain", pictures:
     inList = isItem;
   };
   for (const block of unboxed(flowOf(layout.pages, file, notes))) {
-    if (block.kind === "paragraph") add(block.list ? `${indent(block)}${block.list.marker} ${plain(block)}` : plain(block), !!block.list);
+    if (block.kind === "paragraph") add(block.list ? `${indent(block)}${block.list.marker} ${withoutLines(block)}` : withoutLines(block), !!block.list);
     if (block.kind === "picture" && block.words) add(block.words);
     if (block.kind === "table") add(gridOf(block, (cell) => cellText(cell).replace(/\s*\n\s*/g, " ")).map((row) => row.join("\t")).join("\n"));
   }

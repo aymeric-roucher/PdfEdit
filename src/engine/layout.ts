@@ -173,6 +173,10 @@ export const cleaned = (text: string): string => text.replace(/[\u0000-\u0008\u0
 /** Letters that the font keeps for itself, or does not identify. */
 export const UNKNOWN = /[\ue000-\uf8ff\ufffd]/g;
 
+/** A line to write on, after its label. It becomes a tab with a line under it. */
+const FIELD = "\ufdd0";
+const hasField = (piece: Piece): boolean => piece.glyphs.some((glyph) => glyph.text === FIELD);
+
 const textOf = (piece: Piece): string => (piece.read ? piece.glyphs : inOrder(piece.glyphs, isRtl(piece.glyphs) === true)).map((glyph) => glyph.text).join("");
 export const plain = (paragraph: { runs: Run[] }): string => paragraph.runs.map((run) => run.text).join("");
 export const width = (box: Box): number => box[2] - box[0];
@@ -351,7 +355,7 @@ function cut(glyphs: Glyph[], baseline: number, size: number, wide: (gap: number
   let last: Glyph | undefined;
   for (const glyph of glyphs) {
     if (glyph.text.trim()) {
-      if (last && wide(glyph.left - last.right, last.right, glyph.left)) groups.push([]);
+      if (last && glyph.text !== FIELD && wide(glyph.left - last.right, last.right, glyph.left)) groups.push([]);
       last = glyph;
     }
     groups.at(-1)!.push(glyph);
@@ -429,8 +433,8 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
   };
 
   // Tables drawn with lines, from the largest: the others may be inside its cells.
-  const grids = gridOf(rules).filter(({ box }) => pieces.some((piece) => holds(box, middle(piece.box))));
-  const frames = panels.filter((panel) => isFrame(panel, panels, pieces)).map((panel) => ({ box: panel.box, panel }));
+  const grids = gridOf(rules).filter(({ box, cells }) => pieces.some((piece) => holds(box, middle(piece.box))) || cells.every(({ borders: { top, right, bottom, left } }) => top && right && bottom && left));
+  const frames = panels.filter((panel) => isFrame(panel, panels, pieces) || isBlank(panel, [...blocks, ...pieces].map(({ box }) => box).concat(context.cards))).map((panel) => ({ box: panel.box, panel }));
   // A table goes before the box that is its outline.
   const sizeOf = (container: { box: Box; grid?: Grid }): number => width(container.box) * height(container.box) * (container.grid ? 1.02 : 1);
   const containers = [...grids.map((grid) => ({ box: grid.box, grid })), ...frames].toSorted((a, b) => sizeOf(b) - sizeOf(a));
@@ -469,7 +473,7 @@ function cutAt(piece: Piece, box: Box): Piece[] {
     const own = (glyph.left + glyph.right) / 2, [left, , right] = places.find((place) => own >= place[0] && own <= place[2]) ?? [own, 0, own];
     return (left + right) / 2 >= box[0] && (left + right) / 2 < box[2];
   }), piece.baseline, piece.size);
-  return part ? [{ ...part, justified: piece.justified }] : [];
+  return !part ? [] : part.glyphs.length === piece.glyphs.length ? [piece] : [{ ...part, justified: piece.justified }];
 }
 
 /** The rows of a table without lines between them: texts that face each other, with amounts, are on a row of their own. */
@@ -516,6 +520,9 @@ function splitRows(grid: Grid, textsIn: (box: Box) => Piece[]): { grid: Grid; un
   });
   return { grid: { ...grid, rows: [grid.rows[0]!, ...bands.flat()], cells: cells.toSorted((a, b) => a.row - b.row || a.column - b.column) }, unsure };
 }
+
+/** Whether an outlined box is empty, to be filled in or for a signature. */
+const isBlank = ({ box, fill, border }: Panel, others: Box[]): boolean => border !== undefined && !fill && width(box) > 20 && height(box) > 10 && !others.some((other) => meet(box, other));
 
 /** Whether a colored or outlined box surrounds a text, and is not the color of a table row. */
 function isFrame(panel: Panel, panels: Panel[], pieces: Piece[]): boolean {
@@ -1141,6 +1148,7 @@ function continues(group: Piece[], line: Piece, below: Piece | undefined): boole
   const gap = line.baseline - last.baseline;
   const text = textOf(line);
   const widest = group.length > 1 || /^\p{Ll}/u.test(text) ? 2.5 : 1.9;
+  if (hasField(line) || hasField(last)) return false;
   if (line.tabs.length || (last.tabs.length && !markerOf(last) && afterNumber(last) === undefined) || markerOf(line)) return false;
   if (ENTRY.test(textOf(last))) return false;
   if (gap < 0.5 * line.size || gap > widest * line.size || !near(line.size, last.size, (CJK.test(text) || CJK.test(textOf(last)) ? 0.2 : 0.1) * line.size)) return false;
@@ -1203,7 +1211,7 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
 function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): Align {
   const slack = 0.2 * group[0]!.size;
   const number = afterNumber(group[0]!);
-  if (ENTRY.test(textOf(group[0]!))) return "left";
+  if (ENTRY.test(textOf(group[0]!)) || hasField(group[0]!)) return "left";
   if (group[0]!.tabs.length && (group.length === 1 || number === undefined)) return "left";
   if (group.length > 1) {
     if (flushLeft(group) || markerOf(group[0]!) || number !== undefined) {
@@ -1227,9 +1235,26 @@ function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): A
   return votes.reduce((best, vote) => (vote[1] > best[1] ? vote : best))[0];
 }
 
+/** The lines to write on as tabs with a line under them, that go from one end of each line to the other. */
+function withTabs(piece: Piece): Piece {
+  const tabs: Piece["tabs"] = [];
+  const glyphs = piece.glyphs.flatMap((glyph, index): Glyph[] => {
+    if (glyph.text === "\t") tabs.push({ at: glyph.right, align: "left" });
+    if (glyph.text !== FIELD) return [glyph];
+    const before = piece.glyphs[index - 1], { left, right, style } = glyph;
+    const isApart = before && before.text !== "\t" && left - before.right > 1.5;
+    if (isApart) tabs.push({ at: left, align: "left" });
+    tabs.push({ at: right, align: "left" });
+    return [...(isApart ? [{ ...glyph, text: "\t", left: before.right, right: left, style: { ...style, underline: false } }] : []), { ...glyph, text: "\t" }];
+  });
+  return { ...piece, glyphs, tabs };
+}
+
 function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, context: Context, isIndex: boolean): Paragraph {
   const align = isIndex && group.length > 1 ? "left" : alignment(group, wraps, lines, area);
   const marker = markerOf(group[0]!);
+  const isForm = hasField(group[0]!);
+  if (isForm) group = [withTabs(group[0]!)];
   const first = marker ? { ...group[0]!, glyphs: group[0]!.glyphs.slice(marker.length), tabs: group[0]!.tabs.slice(/\t/.test(textOf(group[0]!).slice(0, marker.length + 1)) ? 1 : 0) } : group[0]!;
   const glyphs: Glyph[] = [];
   const parts = [first, ...group.slice(1)];
@@ -1245,7 +1270,7 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     } else add(joint(line.glyphs.at(-1)!.text, following.glyphs[0]!.text));
   }
   const box = union(group.map((line) => line.box));
-  if (first.tabs.length && group.length === 1 && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { at: box[2], align: "right" }];
+  if (first.tabs.length && group.length === 1 && !isForm && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { at: box[2], align: "right" }];
   const left = marker ? first.glyphs[0]!.left : startOf(group);
   // The lines end somewhere between the longest one and the place where one more word would have fitted.
   const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + widthOfFirst(line))) : box[2];
@@ -1260,7 +1285,7 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
   if (marker) paragraph.list = { marker: marker.text, ordered: !BULLET.test(marker.text), level: 0 };
   // A title with its page number on the other side of the page is no heading.
   const isSpread = group.length === 1 && /^\d+\t|\t\d+$/.test(textOf(first)) && first.glyphs.some(({ text, left, right }) => text === "\t" && right - left > 10 * first.size);
-  paragraph.level = isSpread ? 0 : headingLevel(paragraph, context);
+  paragraph.level = isSpread || isForm ? 0 : headingLevel(paragraph, context);
   if (paragraph.level && paragraph.list?.ordered) {
     paragraph.runs = runsOf(parts.length === 1 ? group[0]!.glyphs : [...group[0]!.glyphs.slice(0, marker!.length), ...glyphs]);
     delete paragraph.list;
@@ -1460,6 +1485,55 @@ function straighten(document: Pdf, index: number): mupdf.PDFPage {
   return document.loadPage(index);
 }
 
+/** Two boxes side by side, or one over the other, that share an edge. */
+const share = (a: Box, b: Box): boolean => ([[0, 1], [1, 0]] as const).some(([along, across]) => near(a[along], b[along], 1.5) && near(a[along + 2]!, b[along + 2]!, 1.5) && (near(a[across + 2]!, b[across]!, 1.5) || near(b[across + 2]!, a[across]!, 1.5)));
+
+/** The lines to write on after a label, perhaps with a text on them already, go with the label. Gives the lines that it used, and the texts. */
+function joinFields(texts: Piece[], rules: Rule[]): { fields: Rule[]; pieces: Piece[] } {
+  let pieces = texts;
+  const flat = rules.filter((rule) => rule.flat).toSorted((a, b) => a.from - b.from);
+  const touches = (rule: Rule): boolean => rules.some((other) => !other.flat && other.at > rule.from - 3 && other.at < rule.to + 3 && other.from < rule.at + 3 && other.to > rule.at - 3);
+  const fields = flat.filter((rule) => {
+    const { from, to, at } = rule;
+    const row = pieces.filter(({ baseline, size }) => at - baseline > -0.1 * size && at - baseline < 0.6 * size);
+    const over = row.filter(({ box }) => box[2] > from + 1 && box[0] < to), [written] = over;
+    const label = row.filter(({ box, size }) => box[0] < from && from - box[2] < 3 * size && from > box[2] - 1).toSorted((a, b) => b.box[2] - a.box[2])[0]
+      ?? (written && written.box[0] < from - written.size ? written : undefined);
+    if (!label || over.length > 1 || to - from < 3 * label.size || touches(rule) || flat.some((other) => other !== rule && near(other.at, at, 1) && holds([other.from, 0, other.to, 2], [label.box[0] + 1, 1]))) return false;
+    if (written && (to - written.box[2] < 2 * written.size || (written !== label && written.box[0] - from > 1.5 * written.size))) return false;
+    const line = written && written !== label ? joinRow([label, written]) : label, start = Math.max(from, line.box[2]);
+    const glyphs = [...line.glyphs.map((glyph) => (written && glyph.text !== "\t" && glyph.left > from - 1 ? { ...glyph, style: { ...glyph.style, underline: true } } : glyph)), { text: FIELD, left: start, right: to, style: { ...line.glyphs.at(-1)!.style, underline: true, link: "" }, drop: 0 }];
+    pieces = pieces.flatMap((piece) => (piece === label ? [{ ...line, glyphs, box: [line.box[0], line.box[1], to, line.box[3]] }] : piece === written ? [] : [piece]));
+    return true;
+  });
+  return { fields, pieces };
+}
+
+/** The boxes to tick become signs, before the texts that they stand beside. Gives the boxes that it used, and the texts. */
+function readTicks(pieces: Piece[], panels: Panel[], arts: Box[], alone: (box: Box) => boolean): { ticks: Box[]; pieces: Piece[] } {
+  const ticks: Box[] = [];
+  let found = pieces;
+  for (const { box, border, fill } of panels) {
+    if (!border || fill || height(box) < 5 || height(box) > 16 || !near(width(box), height(box), 1.5) || panels.some((other) => other.box !== box && share(other.box, box))) continue;
+    const row = found.filter((piece) => middle(box)[1] > piece.box[1] - 2 && middle(box)[1] < piece.box[3] + 2);
+    const isIn = (glyph: Glyph): boolean => glyph.text.trim() !== "" && holds(box, [(glyph.left + glyph.right) / 2, middle(box)[1]]);
+    const marks = row.flatMap((piece) => piece.glyphs.filter(isIn));
+    if (marks.length > 1 || marks.some(({ text }) => !/[xX✓✔✗✘•■×]/.test(text))) continue;
+    const beside = row.flatMap((piece) => piece.glyphs.filter((glyph) => glyph.text.trim() && glyph.left > box[2] - 1 && glyph.left - box[2] < 1.5 * piece.size).map((glyph) => ({ piece, glyph }))).toSorted((a, b) => a.glyph.left - b.glyph.left)[0];
+    if (!beside && !alone(box)) continue;
+    const text = !marks.length && !arts.some((art) => holds(box, middle(art))) ? "☐" : /[✓✔]/.test(marks[0]?.text ?? "") ? "☑" : "☒";
+    const size = height(box), plainStyle: Style = { font: "Arial", size, bold: false, italic: false, mono: false, serif: false, color: border.color, underline: false, strike: false, rise: 0, link: "" };
+    const sign: Glyph = { text, left: box[0], right: box[2], style: beside ? { ...beside.glyph.style, bold: false, italic: false, link: "", underline: false } : plainStyle, drop: 0 };
+    ticks.push(box);
+    const place = (piece: Piece): Box => [Math.min(piece.box[0], box[0]), piece.box[1], Math.max(piece.box[2], box[2]), piece.box[3]];
+    const holder = marks[0] && row.find((piece) => piece.glyphs.includes(marks[0]!));
+    if (holder) found = found.map((piece) => (piece === holder ? { ...piece, box: place(piece), glyphs: piece.glyphs.map((glyph) => (glyph === marks[0] ? sign : glyph)) } : piece));
+    else if (beside) found = found.map((piece) => (piece === beside.piece ? { ...piece, box: place(piece), glyphs: piece.glyphs.toSpliced(piece.glyphs.indexOf(beside.glyph), 0, sign, { ...sign, text: " ", left: box[2], right: beside.glyph.left }) } : piece));
+    else found = [...found, pieceOf([sign], box[3] - 0.1 * size, size)!];
+  }
+  return { ticks, pieces: found };
+}
+
 const inkOf = (piece: Piece): number => piece.glyphs.filter((glyph) => glyph.text.trim()).length;
 
 function readPage(page: mupdf.PDFPage, number: number, context: Context, margins: Margins, withPictures: boolean): PageLayout {
@@ -1467,16 +1541,17 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const area: Box = [x0, y0, x1, y1];
   const drawings = readDrawings(page, area);
   const raw = readLetters(page, drawings.rules, drawings.beyond);
-  const lines = drawings.rules.filter((rule) => !raw.used.has(rule));
-  // An outlined box with lines from side to side in it is the edge of a table.
-  const outlines = drawings.panels.filter(({ box, border, radius }) => border && !radius && lines.some(({ flat, at, from, to }) => {
+  const loose = drawings.rules.filter((rule) => !raw.used.has(rule)), { fields, pieces: labelled } = joinFields(raw.pieces, loose), lines = loose.filter((rule) => !fields.includes(rule));
+  // An outlined box with lines from side to side in it is the edge of a table, and those that share an edge are its cells.
+  const outlines = drawings.panels.filter(({ box, border, radius }, index) => border && !radius && drawings.panels.some((other, at) => at !== index && other.border && !other.radius && share(other.box, box)) || border && !radius && lines.some(({ flat, at, from, to }) => {
     const [start, end, top, bottom] = flat ? [box[0], box[2], box[1], box[3]] : [box[1], box[3], box[0], box[2]];
     return near(from, start, 2) && near(to, end, 2) && at > top + 3 && at < bottom - 3;
   }));
   const rules = [...lines, ...outlines.flatMap(({ box: [left, top, right, bottom], border }): Rule[] => [
     ...[top, bottom].map((at) => ({ ...border!, flat: true, at, from: left, to: right })), ...[left, right].map((at) => ({ ...border!, flat: false, at, from: top, to: bottom })),
   ])];
-  let { pieces } = raw;
+  const { ticks, pieces: ticked } = readTicks(labelled, drawings.panels, drawings.arts.map((art) => art.box), (box) => gridOf(lines).some((grid) => holds(grid.box, middle(box))));
+  let pieces = ticked;
   const wholePage = (box: Box): boolean => width(box) * height(box) > 0.85 * width(area) * height(area);
   const background = drawings.panels.findLast((panel) => panel.fill && wholePage(panel.box))?.fill ?? "";
   const panels = joinStrips(drawings.panels.filter((panel) => !wholePage(panel.box) && !highlights(panel)), drawings.order);
@@ -1524,7 +1599,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   });
 
   // Bullets that are drawn.
-  const bullets = new Set<Box>();
+  const bullets = new Set<Box>([...ticks, ...drawings.arts.map((art) => art.box).filter((art) => ticks.some((box) => holds(box, middle(art))))]);
   // The squares of a color key become signs of their color, before their names.
   const keys = panels.flatMap((panel) => {
     const { box, fill } = panel;
@@ -1612,7 +1687,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const textArea = pieces.length ? union(pieces.map((piece) => piece.box)) : area;
   const right = Math.max(textArea[2], ...pictures.map((picture) => picture.box[2]));
   const body: Box = [textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
-  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !gauges.includes(panel)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
+  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !gauges.includes(panel) && !ticks.includes(panel.box)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
   // A line above the first text or below the last one is only drawn: no text stands beside it.
   for (const rule of rules) {
     const place: [number, number] = [(rule.from + rule.to) / 2, rule.at];

@@ -1,6 +1,6 @@
-import { paragraphsOf, plain, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
+import { paragraphsOf, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout } from "../../engine/layout";
 import type { InputFile, Options } from "../../types";
-import { cellText, flowOf, isRtl, linesIn, sameTable } from "./shared";
+import { cellText, flowOf, isRtl, linesIn, sameTable, withoutLines } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
 
 export interface SheetCell {
@@ -61,7 +61,7 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
       for (const block of all) {
         if (block.kind === "paragraph") {
           const marker = block.list ? `${block.list.marker} ` : "";
-          for (const line of (marker + plain(block)).split("\n")) rows.push({ height: block.lines[0]!.size * 1.35, cells: line.split("\t").map((part, column) => text(block, { column, fill }, part.trim())) });
+          for (const line of (marker + withoutLines(block)).split("\n")) rows.push({ height: block.lines[0]!.size * 1.35, cells: line.split("\t").map((part, column) => text(block, { column, fill }, part.trim())) });
         } else if (block.kind === "columns") {
           for (const column of block.columns) add(column.blocks, fill);
         } else if (block.kind === "table" && block.frame) {

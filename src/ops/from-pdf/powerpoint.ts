@@ -29,7 +29,7 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
       } else if (item.kind === "picture") {
         target.addImage({ ...place, data: `${item.picture.type};base64,${base64(item.picture.bytes)}`, altText: item.picture.words });
       } else if (item.kind === "table") {
-        target.addTable(tableRows(item.table, slide.scale), { x: place.x, y: place.y, w: place.w, colW: steps(item.table.columns, slide.scale), rowH: steps(item.table.rows, slide.scale) });
+        target.addTable(tableRows(item.table, slide.scale), { ...place, colW: steps(item.table.columns, slide.scale), rowH: steps(item.table.rows, slide.scale) });
       } else if (item.angle) {
         // A turned text box is placed as if it was not turned, around the same middle.
         const upright = Math.abs(item.angle) === 90;
@@ -75,7 +75,8 @@ function describedOnce(paragraph: string): string {
 function ended(row: string, tall: number): string {
   const sizes = Array.from(row.matchAll(/<a:rPr[^>]* sz="(\d+)"/g), ([, size]) => Number(size));
   const size = Math.max(100, Math.floor(Math.min(tall / 1.25, ...(sizes.length ? [Math.max(...sizes)] : [1200]))));
-  return row.replace(/<a:endParaRPr\b[^>]*\/>/g, `<a:endParaRPr lang="en-US" sz="${size}" dirty="0"/>`);
+  const end = `<a:endParaRPr lang="en-US" sz="${size}" dirty="0"/>`;
+  return row.replace(/<a:endParaRPr\b[^>]*\/>/g, end).replaceAll(`<a:p>${end}`, `<a:p><a:pPr><a:lnSpc><a:spcPts val="${Math.round(1.2 * size)}"/></a:lnSpc></a:pPr>${end}`);
 }
 
 /** The library knows no first line that starts further than the others, or before them. */

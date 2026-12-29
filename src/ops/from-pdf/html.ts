@@ -18,8 +18,8 @@ export class HtmlWriter {
   private inline(paragraph: Paragraph, heading = false, fill = ""): string {
     const { color } = this.body;
     return paragraph.runs.map(({ text, style }) => {
-      let content = escapeXml(text).replaceAll("\n", "<br/>").replaceAll("\t", " &#8195;");
-      if (!text.trim()) return content;
+      let content = escapeXml(text).replaceAll("\n", "<br/>").replaceAll("\t", " &#8195;".repeat(style.underline ? 8 : 1));
+      if (!text.trim() && !style.underline) return content;
       if (style.mono && !isCode(paragraph)) content = `<code>${content}</code>`;
       if (style.rise) content = style.rise > 0 ? `<sup>${content}</sup>` : `<sub>${content}</sub>`;
       if (style.italic) content = `<em>${content}</em>`;

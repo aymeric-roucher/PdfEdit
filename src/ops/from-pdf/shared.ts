@@ -232,6 +232,9 @@ export const unboxed = (blocks: Block[]): Exclude<Block, Columns>[] => blocks.fl
   return block.kind === "table" && block.frame ? block.cells.flatMap((cell) => unboxed(cell.blocks)) : [block];
 });
 
+/** The text of a paragraph without the lines to write on, that are tabs with a line under them. */
+export const withoutLines = ({ runs }: Paragraph): string => plain({ runs: runs.map((run) => (run.style.underline ? { ...run, text: run.text.replaceAll("\t", "") } : run)) });
+
 export const isCode = (paragraph: Paragraph): boolean => paragraph.runs.every((run) => run.style.mono || !run.text.trim());
 
 /** The width and height of a PNG or JPEG in pixels. */
