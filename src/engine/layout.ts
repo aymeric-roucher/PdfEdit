@@ -2065,6 +2065,16 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const gauges = thin.filter(({ box }) => {
     const column = thin.filter((other) => near(other.box[0], box[0], 1) && near(height(other.box), height(box), 0.5));
     // Grounds of cells are all as wide as their column.
+    // A badge is wider than its word: a space at each side keeps its color, and another one stands before the text.
+    const glyphs = line!.glyphs, [first, last] = [marked.find((glyph) => glyph.text.trim())!, marked.at(-1)!], enough = 0.25 * line!.size;
+    if (first.left - box[0] > enough && box[2] - last.right > enough) {
+      const end = glyphs.indexOf(last) + 1, next = glyphs.findIndex((glyph, index) => index >= end && glyph.text.trim());
+      const space = (left: number, right: number, style: Style): Glyph => ({ text: " ", left, right, style, drop: 0 });
+      glyphs.splice(end, Math.max(0, next - end), space(last.right, box[2], last.style), ...(next < 0 ? [] : [space(box[2], glyphs[next]!.left, glyphs[next]!.style)]));
+      const start = glyphs.indexOf(first), before = glyphs.slice(0, start).findLastIndex((glyph) => glyph.text.trim());
+      glyphs.splice(before + 1, start - before - 1, ...(before < 0 ? [] : [space(glyphs[before]!.right, box[0], glyphs[before]!.style)]), space(box[0], first.left, first.style));
+      line!.box = [Math.min(line!.box[0], box[0]), line!.box[1], Math.max(line!.box[2], next < 0 ? box[2] : 0), line!.box[3]];
+    }
     return column.some((other) => other.box[1] > box[3] || other.box[3] < box[1]) && spread(column.map((other) => width(other.box))) > 1 && column.some((other) => width(other.box) > 4 * height(box));
   });
 

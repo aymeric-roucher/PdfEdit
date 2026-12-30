@@ -791,14 +791,14 @@ test("lines at both sides of a title are only drawn, at their place", () => {
   expect([page!.blocks.map((block) => block.kind), page!.backdrop.map(({ box }) => Math.round(box[0]))]).toEqual([["paragraph", "paragraph"], [200, 349]]);
 });
 
-test("three lines that end at one place stay at the right, a bar beside a text is drawn, and a badge does not go on under the space after it", () => {
+test("three lines that end at one place stay at the right, a bar beside a text is drawn, and a badge keeps room at both sides of its word, apart from the text after it", () => {
   const right = (y: number, text: string, wide: number): string => write(539 - wide, y, text);
   const [page] = readDocument(openPdf(drawnPages([write(56, 780, "Halden"), right(780, "OFFER 7", 43.9), right(766, "12 January 2027", 74.5), right(752, "Valid for a month", 77.3), "0.7 0.2 0.2 rg 55 680 3 42 re f", write(65, 710, "To: Ekvik 12"), write(65, 697, "For the attention of the board"),
     "0.1 0.2 0.3 rg 56 596 34 14 re f 1 g BT /F 10 Tf 60 600 Td (NEW ) Tj ET", write(90, 600, "A corner to sew in")]))).pages;
   const paragraphs = paragraphsOf(page!.blocks);
   expect(paragraphs.find((paragraph) => plain(paragraph).startsWith("OFFER"))!.align).toBe("right");
   expect(page!.backdrop.map(({ box }) => box.map(Math.round))).toEqual([[55, 120, 58, 162]]);
-  expect(paragraphs.at(-1)!.runs.map(({ text, style }) => [text, style.highlight])).toEqual([["NEW", "#1a334d"], [" ", undefined], ["A corner to sew in", undefined]]);
+  expect(paragraphs.at(-1)!.runs.map(({ text, style }) => [text, style.highlight])).toEqual([[" NEW ", "#1a334d"], [" A corner to sew in", undefined]]);
 });
 
 test("a small square of the color of the text before it is the mark of a list", () => {

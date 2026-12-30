@@ -116,6 +116,11 @@ export function readText(file: InputFile, pictures: boolean, progress: (fraction
   if (scanned.length < layout.pages.length && pictures && !hasText) layout = readDocument(document, { progress });
   document.destroy();
   if (scanned.length === layout.pages.length) throw new UserError(`${file.name} is a scan: its pages are pictures, without text. Recognize its text first, then convert the result.`);
+  // Without its color, a badge needs no spaces around its word.
+  if (!pictures) for (const { runs } of layout.pages.flatMap((page) => paragraphsOf(page.blocks))) for (const [index, run] of runs.entries()) if (run.style.highlight) {
+    if (/\s$/.test(runs[index - 1]?.text ?? " ")) run.text = run.text.trimStart();
+    if (/^\s/.test(runs[index + 1]?.text ?? " ")) run.text = run.text.trimEnd();
+  }
   if (scanned.length) notes.push(`${file.name}: ${scanned.length === 1 ? `page ${scanned[0]} is a picture` : `pages ${scanned.join(", ")} are pictures`}, without text. Use "OCR PDF" first to get their text too.`);
   return layout;
 }
