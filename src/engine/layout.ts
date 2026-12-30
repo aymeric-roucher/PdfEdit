@@ -273,7 +273,7 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], { beyond, faded }: Draw
       if (!face) {
         const name = font.getName();
         const mono = font.isMono() || family(name) === "Courier New" || /mono|courier|menlo|consol|cmtt/i.test(name);
-        face = { name: family(name), bold: font.isBold() || /bold|black|heavy|semibold|-medi$/i.test(name), italic: font.isItalic() || /italic|oblique|ital$/i.test(name), mono, serif: font.isSerif() };
+        face = { name: family(name), bold: font.isBold() || /bold|bld|black|heavy|-medi$|-W[6-9]$/i.test(name), italic: font.isItalic() || /italic|oblique|ital$/i.test(name), mono, serif: font.isSerif() };
         fonts.set(font.pointer, face);
       }
       const left = Math.min(quad[0], quad[2], quad[4], quad[6]), right = Math.max(quad[0], quad[2], quad[4], quad[6]);
@@ -396,7 +396,7 @@ function runsOf(glyphs: Glyph[]): Run[] {
   const runs: Run[] = [];
   for (const { text, style } of glyphs) {
     const last = runs.at(-1);
-    const joins = text.trim() ? last && sameStyle(last.style, style) : last && last.style.link === style.link && last.style.underline === style.underline;
+    const joins = text.trim() ? last && sameStyle(last.style, style) : last && last.style.link === style.link && last.style.underline === style.underline && last.style.highlight === style.highlight;
     if (last && joins) last.text += text;
     else runs.push({ text, style });
   }
@@ -1042,7 +1042,9 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       if (rows[next]!.length <= Math.max(...rows.slice(start, next).map((row) => row.length))) continue;
       const other = grown(next);
       if (other.gutters.length <= gutters.length || other.group.length < Math.max(3, 0.6 * (group.length - next + start))) continue;
-      const above = rows.slice(start, next), table = tableOf(above, between(above.reduce((a, b) => (b.length > a.length ? b : a))), context, around);
+      const above = rows.slice(start, next);
+      while (above.at(-1)!.length < 2 && above.length > 1) above.pop();
+      const table = tableOf(above, between(above.reduce((a, b) => (b.length > a.length ? b : a))), context, around);
       if (table && above.every((row) => row.length > 1)) keep(above, table);
       index = next;
       ({ group, gutters } = other);
@@ -1132,10 +1134,10 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       const all = gaps([...covered, ...boxes(row)], Math.min(2.2, 0.2 * Math.max(...row.map((item) => item.piece!.size))));
       const own = between(row);
       if (group.length > 2 && isTotal(row, gutters)) break;
-      // Smaller letters below a line, further than the rows from each other, are a note.
-      const least = Math.min(...group.flat().map((item) => item.piece!.size)), above = baseline(rows[next - 1]!);
       // Nor is a sentence, whose words happen to end where the columns do.
       if (group.length > 2 && row.length === 1 && words(row[0]!.piece!).length > 6 && gutters.filter(([from, to]) => row[0]!.box[0] < from && row[0]!.box[2] > to).length > 1 && gaps(boxes(row), 0).every(([from, to]) => to - from < 0.5 * row[0]!.piece!.size)) break;
+      // Smaller letters below a line, further than the rows from each other, are a note.
+      const least = Math.min(...group.flat().map((item) => item.piece!.size)), above = baseline(rows[next - 1]!);
       if (group.length > 2 && row.every((item) => item.piece!.size < 0.9 * least) && baseline(row) - above > 1.3 * median(pitches) && context.rules.some(({ from, to, at }) => at > above && at < baseline(row) && from < covered[0]![0] + 3 && to > gutters.at(-1)![1])) break;
       // A title of the page, larger than the rows above it, ends a table when it goes over the columns, has a line under it, or is below the last line of the table.
       const [title] = row;
@@ -1506,10 +1508,10 @@ function continues(group: Piece[], line: Piece, below: Piece | undefined, above:
     if (isBold(last) !== isBold(line) && last.box[2] < line.box[2] - 2 * line.size) return false;
     const closerBelow = below && !isRaised(line) && !isRaised(below) && near(below.size, line.size, 0.1 * line.size) && 1.15 * (below.baseline - line.baseline) < gap;
     if (number !== undefined) return !closerBelow && near(line.box[0], start, 0.6 * line.size);
-    if (marker) return !closerBelow && (near(line.box[0], start, 0.6 * line.size) || near(line.box[0], last.box[0], slack));
-    return !closerBelow && (beside || near(line.box[0], last.box[0], 3 * line.size));
     // The items of a list are not closer to each other than the lines of one.
     if (marker && above && markerOf(above) && gap > 1.25 * (last.baseline - above.baseline)) return false;
+    if (marker) return !closerBelow && (near(line.box[0], start, 0.6 * line.size) || near(line.box[0], last.box[0], slack));
+    return !closerBelow && (beside || near(line.box[0], last.box[0], 3 * line.size));
   }
   if (!near(gap, last.baseline - group.at(-2)!.baseline, (isRaised(line) || isRaised(last) || isRaised(group.at(-2)!) ? 0.35 : 0.15) * gap)) return false;
   return near(line.box[0], group[1]!.box[0], slack) || (beside && !flushLeft(group));
@@ -1567,6 +1569,7 @@ function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): A
   if (ENTRY.test(textOf(group[0]!)) || hasField(group[0]!)) return "left";
   if (group[0]!.tabs.length && (group.length === 1 || number === undefined)) return "left";
   if (group.length > 1) {
+    if (!wraps && spread(group.map((line) => line.box[0])) > group[0]!.size && spread(group.map((line) => line.box[2])) < slack) return "right";
     if (flushLeft(group) || markerOf(group[0]!) || number !== undefined) {
       const rights = group.slice(0, -1).map((line) => line.box[2]);
       const even = group.length > 2 ? spread(rights) < (group.length > 3 ? slack * 1.5 : 0.5) : near(rights[0]!, group[1]!.box[2], 0.5);
@@ -2014,7 +2017,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (!fill || border) return false;
     const line = pieces.find((piece) => piece.baseline - 0.3 * piece.size > box[1] && piece.baseline - 0.3 * piece.size < box[3] && height(box) < 1.9 * piece.size && piece.box[0] < box[2] && piece.box[2] > box[0]);
     const behind = (glyph: Glyph): boolean => (glyph.left + glyph.right) / 2 > box[0] && (glyph.left + glyph.right) / 2 < box[2];
-    const marked = line?.glyphs.filter(behind) ?? [];
+    const under = line?.glyphs.filter(behind) ?? [], marked = under.slice(0, under.findLastIndex((glyph) => glyph.text.trim()) + 1); // not the space after them
     // Colors side by side that meet in a wide space of the line are cells of a table.
     const spaces = line ? gaps(words(line).map((word) => word.box), 0.4 * line.size) : [];
     const level = drawings.panels.filter((other) => other.fill && near(other.box[1], box[1], 1) && near(other.box[3], box[3], 1));
@@ -2192,6 +2195,10 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const isMirrored = 2 * pieces.filter((piece) => isRtl(piece.glyphs)).length > pieces.length;
   const body: Box = [isMirrored ? Math.max(x0, Math.min(textArea[0], x0 + x1 - textArea[2])) : textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
   const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !bands.includes(panel) && !gauges.includes(panel) && !ticks.includes(panel.box) && !pictures.some((picture) => picture.words !== undefined && holds(picture.box, middle(panel.box)) && width(panel.box) < width(picture.box) + 4 && height(panel.box) < height(picture.box) + 4)), rules: rules.filter((rule) => !drawnOver(rule) && !besideTitles.includes(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
+  // A thick line beside a text, with no color next to it, is only drawn.
+  for (const panel of plainPanels.filter((own) => isBar(own) && width(own.box) <= 4 && !panels.some((other) => other !== own && meet(grow(own.box, 2), other.box)) && !pictures.some((picture) => holds(grow(picture.box, 1), middle(own.box))))) {
+    backdrop.push({ ...pictureOf(panel.box, false), shape: { fill: panel.fill!, radius: panel.radius }, order: drawings.order.get(panel.box) });
+  }
   // An upright line goes with the columns that it stands between, or is only drawn.
   const beside = columnsIn(blocks);
   for (const { at, from, to, width: thick, color, dotted } of rules.filter((rule) => !rule.flat && rule.to - rule.from > 60 && !drawnOver(rule))) {

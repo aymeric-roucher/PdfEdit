@@ -60,7 +60,7 @@ export const markdown = documentOp({ extension: "md", type: "text/markdown", pic
   for (const block of unboxed(flowOf(layout.pages, file, notes))) {
     const before = last;
     last = block.kind === "paragraph" ? block : undefined;
-    if (block.kind === "separator") parts.push("\n---\n");
+    if (block.kind === "separator" && parts.at(-1) !== "\n---\n") parts.push("\n---\n"); // two side by side are one
     if (block.kind === "picture" && block.words) parts.push(`\n${escapeMarkdown(block.words)}\n`);
     if (block.kind === "table") {
       const rows = gridOf(block, (cell) => [...[wordsOf(cell)].filter(Boolean).map(escapeMarkdown), ...paragraphsOf(cell.blocks).map((paragraph) => (paragraph.list ? `${escapeMarkdown(paragraph.list.marker)} ` : "") + inline(paragraph.runs, { bold: cell.row > 0 }))].join("<br>").replace(/\s*\n\s*/g, "<br>"));

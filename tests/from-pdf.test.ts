@@ -339,10 +339,12 @@ function shown(tool: string, { bytes }: { bytes: Uint8Array }): string {
   return Object.values(Sheets).flatMap((sheet) => Object.values(sheet).map((cell: XLSX.CellObject) => cell.w ?? "")).join("\n");
 }
 
-test("the fonts have their whole names", () => {
-  const names = { "ABCDEF+DejaVuSans-Bold": "DejaVu Sans", "DejaVu-Sans": "DejaVu Sans", "Gill-Sans-Light": "Gill Sans", "TimesNewRomanPS-BoldMT": "Times New Roman", "HiraKakuProN-W3": "Hiragino Kaku Gothic ProN", "PingFangSC-Regular": "PingFang SC", "NotoSansDevanagari-Regula": "Noto Sans Devanagari", "SofiaPro-SemiBold": "Sofia Pro", "Lato-Black": "Lato" };
+test("the fonts have their whole names, and are bold when these say so", () => {
+  const names = { "ABCDEF+DejaVuSans-Bold": "DejaVu Sans", "DejaVu-Sans": "DejaVu Sans", "Gill-Sans-Light": "Gill Sans", "TimesNewRomanPS-BoldMT": "Times New Roman", "HiraKakuProN-W3": "Hiragino Kaku Gothic ProN", "PingFangSC-Regular": "PingFang SC", "NotoSansDevanagari-Regula": "Noto Sans Devanagari", "SofiaPro-SemiBold": "Sofia Pro", "Lato-Black": "Lato", "ProximaNova-Extrabld": "Proxima Nova", "HiraginoSans-W6": "Hiragino Sans" };
   const [page] = readDocument(openPdf(anyLetters(Object.keys(names).map((name, row) => [60, 100 + 40 * row, 10, "Some words", name])))).pages;
-  expect(paragraphsOf(page!.blocks).flatMap(({ runs }) => runs.map((run) => run.style.font))).toEqual(Object.values(names));
+  const styles = paragraphsOf(page!.blocks).flatMap(({ runs }) => runs.map((run) => run.style));
+  expect(styles.map((style) => style.font)).toEqual(Object.values(names));
+  expect(styles.flatMap((style, index) => (style.bold ? [Object.keys(names)[index]] : []))).toEqual(["ABCDEF+DejaVuSans-Bold", "TimesNewRomanPS-BoldMT", "SofiaPro-SemiBold", "Lato-Black", "ProximaNova-Extrabld", "HiraginoSans-W6"]);
 });
 
 test("the turned titles of a table are in their cells, and turned in Excel", async () => {
@@ -552,8 +554,6 @@ test("Arabic is read from right to left, with its numbers, its brackets and its 
   expect(document.replace(/<\/w:p>.*/s, "").replace(/<[^>]*>/g, "")).toContain(line);
 });
 
-/** "Hello", which the file says to read as "Bonjour". */
-const spoken = (): Uint8Array => writePdf({
 test("a text read from the right starts at the right in Word, a title is in the middle, a line far below a list is not in it, and the items start at one place in PowerPoint", async () => {
   const at = (right: number, y: number, size: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * size, y, size, [...text].reverse().join("")];
   const items = ["הכניסה חופשית", "נא להביא כרטיס", "יש חניה ליד הבית"].map((text, row) => at(535, 200 + 16 * row, 11, `• ${text}`));
@@ -566,6 +566,8 @@ test("a text read from the right starts at the right in Word, a title is in the 
   ]);
 });
 
+/** "Hello", which the file says to read as "Bonjour". */
+const spoken = (): Uint8Array => writePdf({
   1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>",
   4: ["", "/Span <</ActualText(Bonjour)>> BDC BT /F 20 Tf 20 500 Td (Hello) Tj ET EMC"], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
 });
@@ -577,6 +579,12 @@ test.each([["slides", false], ["macos", false], ["a text to be read in another w
   if (changed) expect(read(files[0]!.bytes)).toContain("Hello");
   else expect(read(files[0]!.bytes).split(/\s+/)).toEqual(read(bytes).split(/\s+/));
   expect(notes!.some((note) => note.includes("page 1 look the same, but searching"))).toBe(changed);
+});
+
+test("in Markdown, the bars beside a table leave no empty column, and two lines side by side are one", async () => {
+  const drawn = [...[["Metal", "Found"], ["Zinc", "11.8"], ["Copper", "0.9"], ["Sodium", "141"]].flatMap(([name, found], row) => [write(60, 700 - 18 * row, name!), write(160, 700 - 18 * row, found!), ...(row ? [`0.8 0.9 0.8 rg 250 ${700 - 18 * row} 110 8 re f 0.8 0.2 0.2 rg ${270 + 20 * row} ${701 - 18 * row} 6 6 re f`] : [])]), "0.5 w 60 560 m 260 560 l S 320 560 m 520 560 l S", write(60, 546, "For the mine")];
+  const text = inside((await convert("pdf-to-markdown", "metals", drawnPages(drawn))).files[0]!);
+  expect(text).toMatch(/^\| Metal \| Found \|\n[^]*\| Sodium \| 141 \|\n\n---\n\nFor the mine/);
 });
 
 test("the answer of round buttons is the text of the choice, to a list and back", async () => {
@@ -679,6 +687,7 @@ test.each<[kind: string, drawn: string[], words: string]>([
   }), "Nursery 72 20 8 First year 61 27 12 Fourth year 40 33 27"],
   ["bars beside their names, over an axis of powers", ["0.6 w 150 520 250 100 re S", ...[["All of them", 230], ["Forest", 140], ["Linear", 20]].map(([name, long], row) => `${write(143 - 5 * String(name).length, 597 - 30 * row, String(name))} 0.3 0.4 0.7 rg 150 ${590 - 30 * row} ${long} 20 re f`), ...[0, 1, 2].map((power) => `${write(170 + 90 * power, 506, "10")} BT /F 6 Tf ${181 + 90 * power} 510 Td (${power}) Tj ET`), write(230, 492, "Time to train")], "All of them Forest Linear 100 101 102 Time to train"],
   ["the fractions of a formula", ["0.5 w", write(200, 500, "s ="), write(224, 507, "n + 1"), "222 503 m 252 503 l S", write(234, 493, "2"), write(256, 500, ", t ="), write(284, 507, "1"), "282 503 m 292 503 l S", write(284, 493, "3")], "s = n + 1 2 , t = 1 3"],
+  ["a fraction under a line and a sum after it", ["0.5 w", write(200, 500, "x ="), write(226, 507, "1"), "224 503 m 234 503 l S", write(226, 493, "n S"), write(250, 500, "y"), write(500, 500, "\\(1\\)")], "x = 1 n S y"],
   ["shapes on squared paper", ["0.8 G 0.4 w", ...Array.from({ length: 21 }, (_, at) => `100 ${400 + 10 * at} m 400 ${400 + 10 * at} l S`), ...Array.from({ length: 31 }, (_, at) => `${100 + 10 * at} 400 m ${100 + 10 * at} 600 l S`), "0 G 1 w 120 440 80 60 re S 240 440 m 290 560 l 340 440 l h S", write(155, 466, "A"), write(286, 466, "B")], "A B"],
   ["a picture of colors between two axes", [`q 280 0 0 180 100 420 cm BI /W 2 /H 2 /BPC 8 /CS /RGB /F /AHx ID ff0000 00ff00 0000ff ffff00> EI Q`, ...["Mon", "Tue", "Wed"].map((day, row) => write(74, 567 - 60 * row, day)), ...[0, 6, 12, 18].map((hour, index) => write(130 + 70 * index, 405, hour))], "Mon Tue Wed 0 6 12 18"],
   ["parts of a circle and a legend", [`0 0 1 rg 200 500 m 300 500 l 300 600 200 600 200 600 c h f 1 0 0 rg 200 500 m 200 600 l 100 600 100 500 100 500 c h f 0 0 1 rg 340 550 7 7 re f ${write(351, 550, "Site")} 1 0 0 rg 340 530 7 7 re f ${write(351, 530, "Shop")}`], "Site Shop"],
@@ -687,7 +696,6 @@ test.each<[kind: string, drawn: string[], words: string]>([
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, `${drawn.join(" ")} BT /F 10 Tf 80 300 Td (The visits of each month of the last quarter of the year.) Tj ET`));
   const [page] = readDocument(pdf).pages;
   expect(tablesOf(page!.blocks)).toEqual([]);
-  ["a fraction under a line and a sum after it", ["0.5 w", write(200, 500, "x ="), write(226, 507, "1"), "224 503 m 234 503 l S", write(226, 493, "n S"), write(250, 500, "y"), write(500, 500, "\\(1\\)")], "x = 1 n S y"],
   expect(picturesOf(page!.blocks).map((picture) => picture.words)).toEqual([words]);
 });
 
@@ -783,6 +791,16 @@ test("lines at both sides of a title are only drawn, at their place", () => {
   expect([page!.blocks.map((block) => block.kind), page!.backdrop.map(({ box }) => Math.round(box[0]))]).toEqual([["paragraph", "paragraph"], [200, 349]]);
 });
 
+test("three lines that end at one place stay at the right, a bar beside a text is drawn, and a badge does not go on under the space after it", () => {
+  const right = (y: number, text: string, wide: number): string => write(539 - wide, y, text);
+  const [page] = readDocument(openPdf(drawnPages([write(56, 780, "Halden"), right(780, "OFFER 7", 43.9), right(766, "12 January 2027", 74.5), right(752, "Valid for a month", 77.3), "0.7 0.2 0.2 rg 55 680 3 42 re f", write(65, 710, "To: Ekvik 12"), write(65, 697, "For the attention of the board"),
+    "0.1 0.2 0.3 rg 56 596 34 14 re f 1 g BT /F 10 Tf 60 600 Td (NEW ) Tj ET", write(90, 600, "A corner to sew in")]))).pages;
+  const paragraphs = paragraphsOf(page!.blocks);
+  expect(paragraphs.find((paragraph) => plain(paragraph).startsWith("OFFER"))!.align).toBe("right");
+  expect(page!.backdrop.map(({ box }) => box.map(Math.round))).toEqual([[55, 120, 58, 162]]);
+  expect(paragraphs.at(-1)!.runs.map(({ text, style }) => [text, style.highlight])).toEqual([["NEW", "#1a334d"], [" ", undefined], ["A corner to sew in", undefined]]);
+});
+
 test("a small square of the color of the text before it is the mark of a list", () => {
   const pdf = new mupdf.PDFDocument();
   const items = ["two trips in January", "one trip in March"].map((text, row) => `0 g 60 ${702 - 16 * row} 4 4 re f ${write(74, 700 - 16 * row, text)}`);
@@ -862,12 +880,16 @@ test.each<[what: string, drawn: string[], tables: [frame: boolean, cells: number
     `60 ${660 - 40 * row} 46 30 re S 0.2 0.6 0.4 rg 64 ${670 - 40 * row} m 70 ${682 - 40 * row} l 76 ${670 - 40 * row} l h f 0 g BT /F 8 Tf 79 ${672 - 40 * row} Td (SHOP) Tj ET`, write(124, 680 - 40 * row, name), write(480, 680 - 40 * row, ["89.90", "17.40", "4.50"][row]!), `56 ${655 - 40 * row} m 118 ${655 - 40 * row} l S 118 ${655 - 40 * row} m 520 ${655 - 40 * row} l S`])], [[false, 9]], 3],
   ["a table in a frame has the rows and the columns that are drawn", ["0.6 w 60 560 440 160 re S", write(70, 700, "How do you find them?"), ...[680, 655, 630, 605].map((y) => `70 ${y} m 490 ${y} l S`), ...[70, 290, 340, 400, 490].map((x) => `${x} 605 m ${x} 680 l S`),
     ...["Good", "Fair", "Not at all"].map((title, column) => write([302, 360, 422][column]!, 663, title)), ...["Buses", "Parks"].map((name, row) => write(74, 638 - 25 * row, name))], [[true, 1], [false, 12]], 0],
+  ["a small table with a title above and under it is a table", ["0.5 w", write(56, 700, "In short"), ...[["At the start", "2,310.55"], ["Added", "5,550.00"], ["Taken", "2,204.18"], ["Fees", "0.00"]].flatMap(([name, value], row) => [write(62, 682 - 18 * row, name!), write(255, 682 - 18 * row, value!), `56 ${677 - 18 * row} m 306 ${677 - 18 * row} l S`]), write(56, 593, "In detail"), ...["Tea", "Milk", "Bread"].flatMap((name, row) => [write(56, 576 - 18 * row, `0${row + 1}/02`), write(116, 576 - 18 * row, name), write(420, 576 - 18 * row, `${row + 3}.50`), write(523, 576 - 18 * row, `${90 - row}.10`)])], [[false, 8], [false, 12]], 0],
   ["a title with a line under it that goes further than the table above ends this table", ["0.5 w", ...["Work", "Studies"].flatMap((title, part) => [write(60, 700 - 100 * part, title), `60 ${695 - 100 * part} m 520 ${695 - 100 * part} l S`,
     ...["Baker", "Cook", "Driver"].flatMap((name, row) => [write(60, 680 - 100 * part - 20 * row, 2020 - 4 * part - row), write(160, 680 - 100 * part - 20 * row, `${name} in Bergen`)])])], [[false, 6], [false, 6]], 0],
   ["words in round outlines side by side are a box each", ["0.6 G 0.75 w", ...["Timber", "Drawing", "First aid"].flatMap((name, index) => {
     const [x, wide] = [60 + 64 * index, 60];
     return [`${x + 6} 600 m ${x + wide - 6} 600 l ${x + wide} 600 ${x + wide} 606 ${x + wide} 606 c ${x + wide} 608 l ${x + wide} 614 ${x + wide - 6} 614 ${x + wide - 6} 614 c ${x + 6} 614 l ${x} 614 ${x} 608 ${x} 608 c ${x} 606 l ${x} 600 ${x + 6} 600 ${x + 6} 600 c h S`, write(x + 8, 604, name)];
   })], [[true, 1], [true, 1], [true, 1]], 0],
+  ["bars beside the rows of a table are its last column, and a sentence under it is no row", [...[["Iron", "14.2", "mg", "12 to 16"], ["Zinc", "11.8", "mg", "8 to 11"], ["Copper", "0.9", "mg", "1 to 2"], ["Sodium", "141", "mg", "135 to 145"]].flatMap((row, index) => [
+    ...row.map((text, column) => write([60, 160, 220, 280][column]!, 700 - 18 * index, text)), `0.8 0.9 0.8 rg 370 ${700 - 18 * index} 110 8 re f 0.8 0.2 0.2 rg ${390 + 20 * index} ${701 - 18 * index} 6 6 re f`]),
+    write(54, 622, "Remark. A number beside its red mark is higher than what is usual here. Speak with those who took it first.")], [[false, 20]], 4],
   ["a text on a round badge stays a text", ["0.7 0.5 0.2 rg 100 600 m 100 640 160 640 160 600 c 160 560 100 560 100 600 c f", write(118, 597, "2026"), write(60, 500, "The guild gives this paper to those who finish the course.")], [], 0],
 ])("%s", (_, drawn, tables, pictures) => {
   const [page] = readDocument(openPdf(drawnPages(drawn))).pages;
@@ -900,9 +922,6 @@ test.each<[what: string, drawn: string, panels: object[], rules: [at: number, fr
   expect(found.panels.map(({ box, ...panel }) => ({ box: box.map(Math.round), ...panel }))).toEqual(panels.map((panel) => expect.objectContaining("border" in panel ? { ...panel, border: expect.objectContaining(panel.border) } : panel)));
   expect(found.rules.map(({ at, from, to, dotted }) => [...[at, from, to].map((value) => Math.round(10 * value) / 10), ...(dotted ? [1] : [])])).toEqual(rules);
 });
-  ["bars beside the rows of a table are its last column, and a sentence under it is no row", [...[["Iron", "14.2", "mg", "12 to 16"], ["Zinc", "11.8", "mg", "8 to 11"], ["Copper", "0.9", "mg", "1 to 2"], ["Sodium", "141", "mg", "135 to 145"]].flatMap((row, index) => [
-    ...row.map((text, column) => write([60, 160, 220, 280][column]!, 700 - 18 * index, text)), `0.8 0.9 0.8 rg 370 ${700 - 18 * index} 110 8 re f 0.8 0.2 0.2 rg ${390 + 20 * index} ${701 - 18 * index} 6 6 re f`]),
-    write(54, 622, "Remark. A number beside its red mark is higher than what is usual here. Speak with those who took it first.")], [[false, 20]], 4],
 
 const NUMBERS = [["Hall", 1], ["Garden", 2], ["Tower", 3], ["Library", 4]] as const;
 test.each<[what: string, pages: string[][], grounds: [fill: string, text: string][]]>([
@@ -993,6 +1012,7 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
     write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
   ], [/marL="0" indent="254000"/, /<a:tab pos="1270000" algn="l"\/>/]],
   ["the items under an item of a list start further, with their letters", [["1. A ball falls from a tower.", 60], ["a\\) How long does it take?", 74], ["b\\) What is its speed?", 74], ["2. Complete the table.", 60]].map(([text, x], row) => write(Number(x), 700 - 15 * row, text!)), [/<a:buFontTx\/><a:buAutoNum type="arabicPeriod" startAt="1"\/>/, /marL="(2[5-9]|3\d)\d{4}"[^>]*>(?:(?!<a:t>)[^])*<a:buAutoNum type="alphaLcParenR" startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>How long[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>What is[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>Complete/]],
+  ["the numbers of a list are Roman or letters as their neighbors say", ["\\(i\\) one report", "\\(ii\\) one plan", "\\(iii\\) one key", "h\\) one lamp", "i\\) one bench", "j\\) one gate"].map((text, row) => write(74, 700 - 15 * row - (row > 2 ? 40 : 0), text)), [...Array<string>(3).fill("romanLcParenBoth").flatMap((kind, row) => [new RegExp(`type="${kind}" startAt="1"/>(?:(?!<a:t>)[^])*<a:t>${["one report", "one plan", "one key"][row]}<`)]), /type="alphaLcParenR" startAt="8"\/>(?:(?!<a:t>)[^])*<a:t>one bench</]],
   ["a bar over its ground is two shapes", ["0.3 0.4 0.5 rg 60 600 200 6 re f 0.9 0.5 0.2 rg 60 600 120 6 re f", write(60, 620, "Spreadsheets")], [/cx="2540000"[^]*4D6680[^]*cx="1524000"[^]*E58033/]],
   ["letters far apart are as far from each other", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`], [/spc="200"[^>]*>(?:(?!<a:t>)[^])*<a:t>DATA ANALYST</]],
   ["an empty cell is no taller than its row", ["0.5 w", ...[0, 1, 2, 3, 4].map((row) => `60 ${702 - 12 * row} m 480 ${702 - 12 * row} l S`), ...[60, 200, 340, 480].map((x) => `${x} 702 m ${x} 654 l S`), ...[0, 1, 2, 3].flatMap((row) => [write(64, 693 - 12 * row, `Name ${row}`), ...(row ? [] : [write(204, 693, "Paid"), write(344, 693, "Due")])])], [/<a:tc>(?:(?!<\/a:tc>)[^])*?<a:p><a:pPr>(?:(?!<a:r>)[^])*?<a:endParaRPr[^>]* sz="[1-9]\d\d"/, /^(?![^]*<a:endParaRPr(?![^>]* sz="[1-9]\d\d"))/]],
@@ -1012,7 +1032,6 @@ test.each<[what: string, drawn: string[], expected: [cell: string, value: string
     write(230, 688, "Age of the gardener"), ...["Under 30", "30 to 39", "40 to 49"].map((title, column) => write(160 + 100 * column, 674, title)),
     ...["Too much work", "Moved away", "Health", "Other"].flatMap((name, row) => [write(44, 656 - 14 * row, name), ...[0, 1, 2].map((column) => write(180 + 100 * column, 656 - 14 * row, `${row + 1}${column}.5`))]),
   ], [["C1", "Age of the gardener"], ["B2", "Under 30"], ["C2", "30 to 39"], ["D2", "40 to 49"], ["A3", "Too much work"], ["D3", 12.5]]],
-  ["the numbers of a list are Roman or letters as their neighbors say", ["\\(i\\) one report", "\\(ii\\) one plan", "\\(iii\\) one key", "h\\) one lamp", "i\\) one bench", "j\\) one gate"].map((text, row) => write(74, 700 - 15 * row - (row > 2 ? 40 : 0), text)), [...Array<string>(3).fill("romanLcParenBoth").flatMap((kind, row) => [new RegExp(`type="${kind}" startAt="1"/>(?:(?!<a:t>)[^])*<a:t>${["one report", "one plan", "one key"][row]}<`)]), /type="alphaLcParenR" startAt="8"\/>(?:(?!<a:t>)[^])*<a:t>one bench</]],
 ])("in Excel, %s", async (_, drawn, expected) => {
   const book = new ExcelJS.Workbook();
   await book.xlsx.load((await convert("pdf-to-excel", "goods", drawnPages(drawn))).files[0]!.bytes as never);

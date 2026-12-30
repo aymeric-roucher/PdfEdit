@@ -171,12 +171,12 @@ export function withoutEdges(layout: DocumentLayout): DocumentLayout {
       behind.push(color(block.box, cell.fill));
       return cell.blocks;
     };
-      if (isFooter && block === last) return [];
     const end = Math.max(...page.blocks.filter((block) => block.kind !== "picture").map((block) => block.box[3]), 0.85 * page.height);
     // A text on a color at the bottom of the page is its footer: after the others it would not stand on its color.
     const last = page.blocks.at(-1), isFooter = !page.footer.length && last?.kind === "table" && last.frame && last.box[3] > page.height - 2 && width(last.box) > page.width - 4 && height(last.box) < 0.1 * page.height;
     const footer = isFooter ? [last] : page.footer;
     const blocks = page.blocks.flatMap((block): Block[] => {
+      if (isFooter && block === last) return [];
       const [left, top, right, bottom] = block.box, fill = block.kind === "table" && block.frame && !block.cells[0]!.borders.top ? block.cells[0]!.fill : undefined;
       if (block.kind === "picture" && (top > end || (page.footer.length && top > Math.max(...page.footer.map((side) => side.box[3]))))) {
         behind.push(block);
