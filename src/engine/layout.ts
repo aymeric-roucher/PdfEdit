@@ -1636,7 +1636,10 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
     const above = textOf(group[index]!), text = textOf(group[index + 1]!);
     if (!soft || (!flush && above.split(" ").length < 4)) return false;
     if (/^\S*[@/]|^www\./.test(text) && above.split(" ").length < 8) return false;
-    return /^\p{Ll}/u.test(text) || CJK.test(text[0]!) || CJK.test(above) || RTL.test(text[0]!) || (!isCode && (flush || titled) && !/[.:!?;]$/.test(above) && above.split(" ").length > 5 && lengths[index]! > 0.6 * width(area));
+    const isLong = lengths[index]! > 0.6 * width(area);
+    // Without capital letters, only the room left after a sentence tells that the next one starts anew.
+    if (RTL.test(text[0]!)) return isLong || !/[.:!?]$/.test(above);
+    return /^\p{Ll}/u.test(text) || CJK.test(text[0]!) || CJK.test(above) || (!isCode && /\p{L}/u.test(above) && (flush || titled) && !/[.:!?;]$/.test(above) && above.split(" ").length > 5 && isLong);
   });
   if (!proven) return [[group, false]];
   const parts: Piece[][] = [[group[0]!]];

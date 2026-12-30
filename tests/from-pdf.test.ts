@@ -614,6 +614,15 @@ test("on a page of Hebrew, years are read from the right, and the bullets at the
   expect(paragraphsOf(readDocument(openPdf(mixed)).pages[0]!.blocks).slice(1).map((paragraph) => [paragraph.list?.marker, Math.round(paragraph.indent)])).toEqual([["•", -15], ["•", -15]]);
 });
 
+test("on a page of Hebrew, a line under one without letters, or under the end of a short sentence, does not go on with it, and one under a full line does", async () => {
+  const drawn = (y: number, text: string, shown = [...text].reverse().join("")): Parameters<typeof anyLetters>[0][number] => [535 - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * 10, y, 10, shown];
+  const long = "מחר נפתח את הספרייה בשעה תשע בבוקר ונסגור אותה.", bytes = anyLetters([
+    drawn(60, long), drawn(76, "גם בערב."), drawn(120, "0".repeat(26), "0170 555 03 / 0170 555 054"), drawn(136, "45.00-", "45.00-"), drawn(152, "12", "12"),
+    drawn(200, "התשובה של כולם היא כן."), drawn(216, "השאלה היא מתי."), drawn(232, "מחר."),
+  ]);
+  expect(inside((await convert("pdf-to-text", "lines", bytes)).files[0]!).trim().split(/\n+/)).toEqual([`${long} גם בערב.`, "054 555 0170 / 03 555 0170", "-45.00", "12", "התשובה של כולם היא כן.", "השאלה היא מתי.", "מחר."]);
+});
+
 test.each<[what: string, shown: string[][], expected: string[][]]>([
   ["the hours of a night, in a table drawn from the left", [["9:00 - 17:00"], ["22:00 - 6:00"], ["14:00 - 22:00"]], [["9:00 - 17:00"], ["22:00 - 6:00"], ["14:00 - 22:00"]]],
   ["a night in a column of its own", [["9:00 - 17:00", "22:00 - 6:00"], ["8:00 - 16:00", "21:00 - 5:00"], ["12", "7"]], [["9:00 - 17:00", "22:00 - 6:00"], ["8:00 - 16:00", "21:00 - 5:00"], ["12", "7"]]],
