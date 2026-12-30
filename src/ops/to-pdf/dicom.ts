@@ -1,5 +1,5 @@
 import type { DataSet } from "dicom-parser";
-import { mupdf, savePdf } from "../../engine/pdf";
+import { finishPdf, mupdf } from "../../engine/pdf";
 import { UserError, type InputFile } from "../../types";
 
 const JPEG = ["1.2.840.10008.1.2.4.50", "1.2.840.10008.1.2.4.51"];
@@ -27,7 +27,7 @@ export async function dicom(file: InputFile): Promise<Uint8Array> {
     const scale = Math.min(1, 800 / Math.max(width, height));
     document.insertPage(-1, document.addPage([0, 0, width * scale, height * scale], 0, { XObject: { Picture: document.addImage(picture) } }, `q ${width * scale} 0 0 ${height * scale} 0 0 cm /Picture Do Q`));
   }
-  return savePdf(document);
+  return finishPdf(document);
 }
 
 function gray(data: DataSet, start: number, frame: number, bigEndian: boolean): mupdf.Pixmap {

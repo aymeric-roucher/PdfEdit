@@ -1,5 +1,5 @@
 import { boundsOf, cornersOfBox, pagesOf, textOf, type Corners, type Objects, type PageChanges, type RedactObject, type Told } from "./edit-types";
-import { mupdf, openPdf, type Pdf } from "./pdf";
+import { bytesOf, mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, multiply, Name, numbers, parse, readContent, transformRect, type Mask, type Matrix, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { wordsUnder } from "./edit-follow";
@@ -171,7 +171,7 @@ function shownFor(options: mupdf.PDFObject, choice: string): string[] {
 
 /** Whether a pattern draws words or pictures: they would be under the zone again and again. */
 function hasContent(pattern: mupdf.PDFObject): boolean {
-  return pattern.isStream() && parse(pattern.readStream().asUint8Array().slice()).some(({ name }) => /^(Tj|TJ|'|"|Do|BI)$/.test(name));
+  return pattern.isStream() && parse(bytesOf(pattern.readStream())).some(({ name }) => /^(Tj|TJ|'|"|Do|BI)$/.test(name));
 }
 
 /** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */

@@ -1,5 +1,5 @@
 import { forgetUnknown, kindOf } from "./known";
-import { mupdf, type Pdf } from "./pdf";
+import { bytesOf, mupdf, type Pdf } from "./pdf";
 import { latinBytes, pageContent, parseContent } from "../ops/content";
 import { entries, items, rootOf, type Obj } from "../ops/objects";
 
@@ -92,7 +92,7 @@ function contentsOf(page: Obj): { holder: Obj; content: Uint8Array; resources: O
   const resources = page.getInheritable("Resources");
   return [
     { holder: page, content: pageContent(page), resources },
-    ...[...drawingsOf(resources).values()].map((holder) => ({ holder, content: holder.readStream().asUint8Array().slice(), resources: holder.get("Resources").isNull() ? resources : holder.get("Resources") })),
+    ...[...drawingsOf(resources).values()].map((holder) => ({ holder, content: bytesOf(holder.readStream()), resources: holder.get("Resources").isNull() ? resources : holder.get("Resources") })),
   ];
 }
 

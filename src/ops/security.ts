@@ -1,4 +1,4 @@
-import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { bytesOf, openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import { forgetUnknown, isKnownMark, kindOf } from "../engine/known";
 import { prune } from "../engine/structure";
 import { UserError, type Op } from "../types";
@@ -120,7 +120,7 @@ function cleanDrawing(pdf: Pdf, bytes: Uint8Array): { bytes: Uint8Array; comment
     const filters = (pairs.get("/F") ?? pairs.get("/Filter") ?? "").match(/\/\w+/g) ?? [];
     if (!isEmbedded(filters.at(-1) ?? "")) continue;
     let raw = bytes.slice(data, end - 3);
-    if (filters.length > 1) raw = pdf.addRawStream(raw, { Filter: filters.slice(0, -1).map((filter) => pdf.newName(LONG[filter.slice(1)] ?? filter.slice(1))) }).readStream().asUint8Array().slice();
+    if (filters.length > 1) raw = bytesOf(pdf.addRawStream(raw, { Filter: filters.slice(0, -1).map((filter) => pdf.newName(LONG[filter.slice(1)] ?? filter.slice(1))) }).readStream());
     const cleaned = cleanJpeg(raw);
     if (!cleaned) continue;
     for (const key of ["/F", "/Filter", "/DP", "/DecodeParms", "/L", "/Length"]) pairs.delete(key);
@@ -145,11 +145,11 @@ function cleanPicture(pdf: Pdf, picture: Obj): boolean {
   const kind = filters.at(-1)?.toString();
   const clean = kind === "/DCTDecode" || kind === "/DCT" ? cleanJpeg : kind === "/JPXDecode" ? cleanJpeg2000 : null;
   if (!clean) return false;
-  let raw = picture.readRawStream().asUint8Array().slice();
+  let raw = bytesOf(picture.readRawStream());
   const settings = picture.get("DecodeParms");
   if (filters.length > 1) {
     const outer = pdf.addRawStream(raw, { Filter: filters.slice(0, -1), ...(settings.isArray() ? { DecodeParms: items(settings).slice(0, -1).map((each) => (each.isDictionary() ? each : {})) } : {}) });
-    raw = outer.readStream().asUint8Array().slice();
+    raw = bytesOf(outer.readStream());
   }
   const cleaned = clean(raw);
   if (!cleaned) return false;
@@ -279,7 +279,7 @@ export const removeMetadata = eachPdf("-clean", (pdf, options) => {
     }
     const drawings = object.isStream() && (object.get("Subtype").toString() === "/Form" || object.get("PatternType").isNumber()) ? [object] : object.get("Subtype").toString() === "/Type3" ? entries(object.get("CharProcs")).map(([, letter]) => letter) : [];
     for (const drawing of drawings) {
-      const clean = drawing.isStream() ? cleanDrawing(pdf, drawing.readStream().asUint8Array().slice()) : null;
+      const clean = drawing.isStream() ? cleanDrawing(pdf, bytesOf(drawing.readStream())) : null;
       if (!clean) continue;
       drawing.writeStream(clean.bytes);
       count.comments += clean.comments;

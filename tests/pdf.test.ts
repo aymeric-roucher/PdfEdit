@@ -810,6 +810,12 @@ describe("security", () => {
     await expect(full()).rejects.toThrow(said);
   });
 
+  test.each(["extract-images", "compress-pdf", "merge-pdf", "pdf-to-jpg"])("the memory of %s is given back after each file", async (tool) => {
+    const side = 2000, given = file(writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R]/Count 1>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<</XObject<</X 5 0 R>>>>/Contents 4 0 R>>", 4: ["", "q 100 0 0 100 0 0 cm /X Do Q"], 5: [`/Type/XObject/Subtype/Image/Width ${side}/Height ${side}/ColorSpace/DeviceGray/BitsPerComponent 8`, new Uint8Array(side * side).map((_, index) => (index * 7) % 251)] }));
+    const used = async (times: number) => { for (let index = 0; index < times; index++) await run(tool, tool === "merge-pdf" ? [given, given] : [given]); return new mupdf.Buffer("").asUint8Array().buffer.byteLength; };
+    const first = await used(2);
+    expect(await used(20)).toBeLessThan(first + 20 * side * side); // the engine takes memory in large steps
+  });
   test.each<[string, Options]>([["compress-pdf", {}], ["compress-pdf", { level: "target", megabytes: 0.05 }], ["split-pdf", { by: "size", megabytes: 0.06 }], ["merge-pdf", {}], ["pdf-to-word", {}], ["pdf-to-tiff", {}]])("the bar of %s never goes back: %o", async (tool, options) => {
     const seen: number[] = [];
     const defaults = Object.fromEntries((toolById.get(tool)!.fields ?? []).map((field) => [field.id, field.default]));

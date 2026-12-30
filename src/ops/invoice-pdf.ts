@@ -1,4 +1,4 @@
-import { mupdf, savePdf } from "../engine/pdf";
+import { finishPdf, mupdf } from "../engine/pdf";
 import { UserError } from "../types";
 
 /** An invoice ready to be printed: everything is already in words. */
@@ -172,5 +172,5 @@ export function printInvoice(invoice: PrintedInvoice): Uint8Array {
   for (const page of pages) document.insertPage(-1, document.addPage([0, 0, width, height], 0, { Font: fonts, XObject: pictures }, page.join("\n")));
   document.subsetFonts();
   document.setMetaData("info:Title", `${invoice.title} ${invoice.facts[0]?.[1] ?? ""}`.trim());
-  return savePdf(document);
+  return finishPdf(document);
 }

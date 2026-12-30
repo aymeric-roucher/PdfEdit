@@ -29,7 +29,7 @@ function ownInherited(document: Pdf, page: PDFObject): void {
   }
 }
 
-/** Put all the pages of a PDF at the end of another, with their links, form fields and bookmarks. The source cannot be used afterwards. */
+/** Put all the pages of a PDF at the end of another, with their links, form fields and bookmarks. The source is closed. */
 export function appendPages(target: Pdf, source: Pdf): void {
   const offset = target.countPages();
   const count = source.countPages();
@@ -87,6 +87,8 @@ export function appendPages(target: Pdf, source: Pdf): void {
   const iterator = target.outlineIterator();
   while (iterator.item()) iterator.next();
   insertBookmarks(iterator, outline);
+  graft.destroy();
+  source.destroy();
 }
 
 function mergeFonts(into: PDFObject, from: PDFObject): void {

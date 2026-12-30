@@ -63,10 +63,20 @@ export function openPdf(bytes: Uint8Array, asWritten = false): Pdf {
   }
 }
 
-/** The bytes of a PDF, without what it no longer uses. They are copied, since MuPDF reuses its memory. */
-export function savePdf(document: Pdf, options = "garbage=2,compress=yes"): Uint8Array {
-  const buffer = document.saveToBuffer(options), bytes = buffer.asUint8Array().slice();
+/** A copy of the bytes that MuPDF made, whose memory it gets back. */
+export function bytesOf(buffer: mupdf.Buffer): Uint8Array<ArrayBuffer> {
+  const bytes = buffer.asUint8Array().slice();
   buffer.destroy();
+  return bytes;
+}
+
+/** The bytes of a PDF, without what it no longer uses. */
+export const savePdf = (document: Pdf, options = "garbage=2,compress=yes"): Uint8Array => bytesOf(document.saveToBuffer(options));
+
+/** The bytes of a PDF that nobody needs any more once it is saved. */
+export function finishPdf(document: Pdf, options?: string): Uint8Array {
+  const bytes = savePdf(document, options);
+  document.destroy();
   return bytes;
 }
 

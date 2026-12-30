@@ -1,6 +1,6 @@
 import { appendPages, duplicatePage, keepPages, wholeNote } from "../engine/append";
 import { sharedStreams } from "../engine/leftovers";
-import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
+import { finishPdf, openPdf, pdfFile, rename } from "../engine/pdf";
 import { plainLabels, readLabels, type Label } from "../engine/labels";
 import { UserError, type Op, type OutputFile } from "../types";
 import { COMPACT } from "./objects";
@@ -50,17 +50,16 @@ export const organize: Op = async (files, options, { progress }) => {
   const notes = whole ? [whole] : [];
   if (!options.each) {
     keepPages(document, order, labeled ? labels : null, shared);
-    return { files: [pdfFile(rename(files[0]!.name, options.suffix as string), savePdf(document, COMPACT))], notes };
+    return { files: [pdfFile(rename(files[0]!.name, options.suffix as string), finishPdf(document, COMPACT))], notes };
   }
-  const all = savePdf(document, "");
+  const all = finishPdf(document, "");
   const outputs: OutputFile[] = [];
   const pages = plan.flatMap((planned) => ("page" in planned ? [planned.page + 1] : [])), isPlain = files.length === 1 && new Set(pages).size === plan.length; // each file is named after its page
   const numbers = isPlain ? pages : plan.map((_, position) => position + 1), digits = String(Math.max(...numbers)).length;
   for (const [position, index] of order.entries()) {
     const single = openPdf(all);
     keepPages(single, [index], labeled ? labels : null, shared);
-    outputs.push(pdfFile(rename(files[0]!.name, `${isPlain ? "-page" : ""}-${String(numbers[position]).padStart(digits, "0")}`), savePdf(single, COMPACT)));
-    single.destroy();
+    outputs.push(pdfFile(rename(files[0]!.name, `${isPlain ? "-page" : ""}-${String(numbers[position]).padStart(digits, "0")}`), finishPdf(single, COMPACT)));
     progress((position + 1) / plan.length);
   }
   return { files: outputs, notes };

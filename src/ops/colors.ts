@@ -1,4 +1,4 @@
-import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { bytesOf, mupdf, openPdf, parsePages, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import { prune } from "../engine/structure";
 import { pageContent, parseContent, wrapContent } from "./content";
 import { concat, eachPdf, formFields, invert, items, megabytes, numbers, plural, sizeOf, transformPage, uprightMatrix, visibleBox, type Obj } from "./objects";
@@ -188,7 +188,7 @@ function useBlackInk(pdf: Pdf): void {
   }
   for (let number = 1; number < pdf.countObjects(); number++) {
     const object = pdf.newIndirect(number);
-    if (object.isStream() && object.get("Subtype").toString() === "/Form") object.writeStream(rewriteContent(object.readStream().asUint8Array().slice()));
+    if (object.isStream() && object.get("Subtype").toString() === "/Form") object.writeStream(rewriteContent(bytesOf(object.readStream())));
   }
 }
 

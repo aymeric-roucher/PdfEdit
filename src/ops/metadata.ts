@@ -1,4 +1,4 @@
-import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
+import { finishPdf, openPdf, pdfFile, rename } from "../engine/pdf";
 import { PROPERTIES } from "../engine/views";
 import type { Op } from "../types";
 
@@ -17,5 +17,5 @@ export const editMetadata: Op = async ([file], options) => {
   if (options.language) root.put("Lang", document.newString(options.language as string));
   else root.delete("Lang");
   root.put("Metadata", document.addRawStream(options.xmp as string, { Type: document.newName("Metadata"), Subtype: document.newName("XML") }));
-  return { files: [pdfFile(rename(file!.name, "-metadata"), savePdf(document))] };
+  return { files: [pdfFile(rename(file!.name, "-metadata"), finishPdf(document))] };
 };

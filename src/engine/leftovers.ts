@@ -1,6 +1,6 @@
 import { pageContent, parseContent, type Operation } from "../ops/content";
 import { concat, entries, items, transformRect, type Matrix, type Obj } from "../ops/objects";
-import { mupdf, unshared, type Pdf } from "./pdf";
+import { bytesOf, mupdf, unshared, type Pdf } from "./pdf";
 import type { Box } from "./views";
 
 /** What a page holds without showing it: drawings, patterns and fonts that it only names, and what lies outside its edges. */
@@ -51,7 +51,7 @@ function dropUnusedBy(pdf: Pdf, drawing: Obj, own: Obj, drawn: Uint8Array): void
     const follow = (part: Obj, streams: Obj[]) => {
       if (seen.has(numberOf(part)) && numberOf(part)) { lend(missing.get(numberOf(part)) ?? []); return; }
       seen.add(numberOf(part));
-      const read = streams.filter((stream) => stream.isStream()).map((stream) => stream.readStream().asUint8Array().slice());
+      const read = streams.filter((stream) => stream.isStream()).map((stream) => bytesOf(stream.readStream()));
       if (part.get("Resources").isDictionary()) { const lacking = settle(part, part.get("Resources"), read); missing.set(numberOf(part), lacking); lend(lacking); }
       else waiting.push(...read);
     };
@@ -124,7 +124,7 @@ export function dropUnlisted(pdf: Pdf, gone: Set<number>): void {
     for (const node of above) node.delete("Resources");
   }
   for (const page of held) dropUnused(pdf, page);
-  for (const page of pages) for (const annotation of items(page.get("Annots"))) for (const look of looks(annotation.get("AP"))) if (reaches(look.get("Resources"))) dropUnusedBy(pdf, look, look.get("Resources"), look.readStream().asUint8Array().slice());
+  for (const page of pages) for (const annotation of items(page.get("Annots"))) for (const look of looks(annotation.get("AP"))) if (reaches(look.get("Resources"))) dropUnusedBy(pdf, look, look.get("Resources"), bytesOf(look.readStream()));
 }
 
 /** The streams that draw a page: its own, and all the drawings and pictures that its resources give. */
@@ -212,7 +212,7 @@ export function cutShared(pdf: Pdf, pages: number[], shared: Set<number>, before
 function hasContent(part: Obj, seen = new Set<number>()): boolean {
   if (!part.isStream() || seen.has(numberOf(part))) return false;
   seen.add(numberOf(part));
-  return parseContent(part.readStream().asUint8Array().slice()).some(({ name, operands }) => {
+  return parseContent(bytesOf(part.readStream())).some(({ name, operands }) => {
     if (name !== "Do") return /^(Tj|TJ|'|"|BI|l|c|v|y)$/.test(name);
     const drawing = part.get("Resources", "XObject", written(operands[0]!));
     return !isKind(drawing, "Subtype", "Form") || hasContent(drawing, seen);
@@ -228,7 +228,7 @@ export function crossing(pdf: Pdf, index: number, frame: Box): { drawings: numbe
     // An empty pattern stands for one that is no longer painted.
     for (const [, pattern] of entries(resources.get("Pattern"))) if (pattern.isStream() && !seen.has(numberOf(pattern))) {
       seen.add(numberOf(pattern));
-      if (parseContent(pattern.readStream().asUint8Array().slice()).length) found.patterns++;
+      if (parseContent(bytesOf(pattern.readStream())).length) found.patterns++;
     }
     for (const [, state] of entries(resources.get("ExtGState"))) {
       const mask = state.get("SMask", "G");

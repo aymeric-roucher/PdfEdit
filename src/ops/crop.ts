@@ -1,5 +1,5 @@
 import { crossing, cutOutside, dropUnused } from "../engine/leftovers";
-import { mupdf, openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { finishPdf, mupdf, openPdf, pdfFile, rename, type Pdf } from "../engine/pdf";
 import { prune, remember } from "../engine/structure";
 import type { Box } from "../engine/views";
 import type { Op } from "../types";
@@ -73,5 +73,5 @@ export const crop: Op = async ([file], options, { progress }) => {
   const notes = whole.length ? [`Still whole in the file, since only a part of it may show: ${whole.join(", ")}. The part outside is hidden, but someone could bring it back. To remove it too, turn the pages into pictures with Rasterize PDF.`] : [];
   if (!options.remove) notes.push("What is outside the frame is only hidden. It is still in the file, and another program can show it again. To delete it, crop again with “Really delete what is outside”.");
   if (cut) notes.push(`${plural(cut, "bookmark")} ${cut === 1 ? "leads" : "lead"} to a part that was cut off, and ${cut === 1 ? "its title is" : "their titles are"} still in the file. Edit bookmarks can remove ${cut === 1 ? "it" : "them"}.`);
-  return { files: [pdfFile(rename(file!.name, "-cropped"), savePdf(document))], notes };
+  return { files: [pdfFile(rename(file!.name, "-cropped"), finishPdf(document))], notes };
 };

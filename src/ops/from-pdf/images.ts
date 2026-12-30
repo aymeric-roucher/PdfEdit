@@ -263,7 +263,9 @@ export function pageSvg(document: Pdf, page: number): string {
   writer.endPage();
   writer.close();
   loaded.destroy();
-  return buffer.asString();
+  const drawing = buffer.asString();
+  buffer.destroy();
+  return drawing;
 }
 
 export const svg: Op = async (files, options, { progress }) => {

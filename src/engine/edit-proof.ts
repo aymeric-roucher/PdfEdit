@@ -1,4 +1,4 @@
-import { loadPicture, mupdf, type Pdf } from "./pdf";
+import { bytesOf, loadPicture, mupdf, type Pdf } from "./pdf";
 import { Name, parse, readContent, type Arg, type Op, type Picture, type Rect } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { looksOf } from "./edit-letters";
@@ -134,7 +134,7 @@ function follow(survey: Survey, seen: Set<string>, streams: Obj[], resources: Ob
     if (known.length) { for (const one of known) one.places.push(place); continue; }
     if (seen.has(`read ${numberOf(stream)}`)) continue;
     seen.add(`read ${numberOf(stream)}`);
-    const bytes = stream.readStream().asUint8Array().slice();
+    const bytes = bytesOf(stream.readStream());
     if (/(^|\s)BI[\s/]/.test(new TextDecoder("latin1").decode(bytes))) for (const op of parse(bytes)) if (op.name === "BI") survey.inline.push({ bytes, op, resources, places: [place], holder: numberOf(stream) });
   }
   const draw = (object: Obj, role: string) => {

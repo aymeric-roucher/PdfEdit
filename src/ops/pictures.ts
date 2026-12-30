@@ -1,5 +1,5 @@
 import { zlibSync } from "fflate";
-import { mupdf, type Pdf } from "../engine/pdf";
+import { bytesOf, mupdf, type Pdf } from "../engine/pdf";
 import { pageContent, parseContent } from "./content";
 import { concat, entries, rootOf, sizeOf, toNumbers, type Matrix, type Obj, type Size } from "./objects";
 
@@ -162,7 +162,7 @@ export function shownSizes(pdf: Pdf): Map<number, Size> {
           const [width, height] = shown.get(number) ?? [0, 0];
           shown.set(number, [Math.max(width, Math.hypot(matrix[0], matrix[1])), Math.max(height, Math.hypot(matrix[2], matrix[3]))]);
         } else if (depth < 12) {
-          if (!parsed.has(number)) parsed.set(number, parseContent(drawing.readStream().asUint8Array().slice()));
+          if (!parsed.has(number)) parsed.set(number, parseContent(bytesOf(drawing.readStream())));
           const own = drawing.get("Matrix");
           draw(parsed.get(number)!, drawing.get("Resources").isNull() ? resources : drawing.get("Resources"), own.isArray() ? concat(toNumbers(own) as Matrix, matrix) : matrix, depth + 1);
         }

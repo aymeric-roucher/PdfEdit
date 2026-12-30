@@ -1,4 +1,4 @@
-import { mupdf, unshared, type Pdf } from "./pdf";
+import { bytesOf, mupdf, unshared, type Pdf } from "./pdf";
 
 /** What a page draws, read from its content streams, so that a letter or a picture is removed exactly, and nothing else. */
 
@@ -512,7 +512,7 @@ export function readContent(document: Pdf, page: mupdf.PDFPage): Content {
           if (kind === "Image") picture(index);
           if (kind === "Form" && depth < 12) {
             const own = object.get("Matrix"), matrix = own.isArray() ? multiply(numbers(own) as Matrix, state.matrix) : state.matrix;
-            const box = object.get("BBox"), bytes = object.readStream().asUint8Array().slice(), inside = object.get("Resources");
+            const box = object.get("BBox"), bytes = bytesOf(object.readStream()), inside = object.get("Resources");
             const clip = box.isArray() ? intersect(transformRect(matrix, numbers(box) as Rect), state.clip) : state.clip;
             run({ bytes, ops: parse(bytes), resources: inside.isDictionary() ? inside : resources, form: object, parent: { stream, op: index }, lines: new Map() }, { ...state, matrix, clip }, depth + 1);
           }

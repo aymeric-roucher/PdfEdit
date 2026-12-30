@@ -1,4 +1,4 @@
-import { mupdf, pdfFile, savePdf } from "../engine/pdf";
+import { finishPdf, mupdf, pdfFile } from "../engine/pdf";
 import type { Op } from "../types";
 
 const PAPERS: Record<string, [number, number]> = { a4: [595.28, 841.89], letter: [612, 792] };
@@ -18,5 +18,5 @@ export const scan: Op = async (files, options, { progress }) => {
     image.destroy();
     progress((index + 1) / files.length);
   }
-  return { files: [pdfFile("scan.pdf", savePdf(document))] };
+  return { files: [pdfFile("scan.pdf", finishPdf(document))] };
 };

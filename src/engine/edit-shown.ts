@@ -1,4 +1,4 @@
-import { mupdf } from "./pdf";
+import { bytesOf, mupdf } from "./pdf";
 import { multiply, Name, type Matrix, type Picture } from "./edit-content";
 import { toBox } from "./edit-draw";
 import type { Box, Covered, EditorObject, Objects } from "./edit-types";
@@ -40,7 +40,7 @@ export interface Shown {
 
 const named = (id: string): Source => ({ id, length: 0, bytes: () => new Uint8Array() });
 /** A picture of the file. */
-export const sourceOf = (object: mupdf.PDFObject): Source => ({ id: `file ${object.asIndirect()}`, length: object.get("Length").asNumber(), bytes: () => object.readRawStream().asUint8Array().slice() });
+export const sourceOf = (object: mupdf.PDFObject): Source => ({ id: `file ${object.asIndirect()}`, length: object.get("Length").asNumber(), bytes: () => bytesOf(object.readRawStream()) });
 
 /** The number of the object that a picture is drawn from, or nothing when it is written in the page itself. */
 export function drawnBy({ stream, op }: Picture): number[] {

@@ -7,7 +7,7 @@ import type { Drawn } from "../ops/draw";
 import type { Computed } from "../ops/to-pdf/office/formulas";
 import type { WorkBook } from "xlsx";
 import type { Scene } from "./html";
-import { explainDamage, mupdf, openPdf, savePdf } from "./pdf";
+import { explainDamage, finishPdf, mupdf, openPdf } from "./pdf";
 import { viewsApi } from "./views";
 
 export interface PdfSummary {
@@ -25,6 +25,14 @@ function isPicture(page: mupdf.PDFPage): boolean {
   const count = (text: mupdf.Text) => text.walk({ showGlyph: () => { letters++; } }), cover = (_image: mupdf.Image, [a, b, c, d]: mupdf.Matrix) => { covered += Math.abs(a * d - b * c); };
   page.run(new mupdf.Device({ fillText: count, ignoreText: count, fillImage: cover, fillImageMask: (image, matrix) => cover(image, matrix) }), mupdf.Matrix.identity);
   return letters < FEW && covered > 0.7 * (right - left) * (bottom - top);
+}
+
+/** The text of a page. A page that is not given back keeps its whole file in memory. */
+function textOf(document: mupdf.PDFDocument, index: number): string {
+  const page = document.loadPage(index), read = page.toStructuredText("preserve-whitespace"), text = read.asText();
+  read.destroy();
+  page.destroy();
+  return text;
 }
 
 const opened = new Map<string, mupdf.PDFDocument>();
@@ -47,7 +55,8 @@ const api = {
     if (document.needsPassword()) return { pages: [], locked: true, chapters: 0, isForm: false };
     try {
       const pages = Array.from({ length: document.countPages() }, (_, index) => {
-        const [left, top, right, bottom] = document.loadPage(index).getBounds();
+        const page = document.loadPage(index), [left, top, right, bottom] = page.getBounds();
+        page.destroy();
         return { width: right - left, height: bottom - top };
       });
       return { pages, locked: false, chapters: (document.loadOutline() ?? []).filter(({ page }) => page !== undefined && page >= 0).length, isForm: (document.getTrailer().get("Root", "AcroForm", "Fields").length ?? 0) > 0 };
@@ -65,10 +74,11 @@ const api = {
   unlock(bytes: Uint8Array, password: string): Uint8Array | null {
     const document = openPdf(bytes);
     if (document.needsPassword() && !document.authenticatePassword(password)) return null;
-    return savePdf(document, "decrypt=yes");
+    return finishPdf(document, "decrypt=yes");
   },
   render(key: string, page: number, scale: number): ImageBitmap {
-    const pixmap = get(key).loadPage(page).toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, true);
+    const loaded = get(key).loadPage(page), pixmap = loaded.toPixmap(mupdf.Matrix.scale(scale, scale), mupdf.ColorSpace.DeviceRGB, true);
+    loaded.destroy();
     const image = new ImageData(new Uint8ClampedArray(pixmap.getPixels()), pixmap.getWidth(), pixmap.getHeight());
     // Pages are transparent: they are put on white paper.
     const canvas = new OffscreenCanvas(image.width, image.height);
@@ -82,12 +92,12 @@ const api = {
     return Comlink.transfer(bitmap, [bitmap]);
   },
   text(key: string, page: number): string {
-    return get(key).loadPage(page).toStructuredText("preserve-whitespace").asText();
+    return textOf(get(key), page);
   },
   /** The text of a whole PDF. */
   allText(bytes: Uint8Array): string {
     const document = openPdf(bytes);
-    const text = Array.from({ length: document.countPages() }, (_, index) => document.loadPage(index).toStructuredText("preserve-whitespace").asText()).join("\n");
+    const text = Array.from({ length: document.countPages() }, (_, index) => textOf(document, index)).join("\n");
     document.destroy();
     return text;
   },

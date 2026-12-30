@@ -1,7 +1,7 @@
 import { keepPages, wholeNote } from "../engine/append";
 import { sharedStreams } from "../engine/leftovers";
 import { plainLabels, readLabels, writeLabels, type Label } from "../engine/labels";
-import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, unshared, type Pdf } from "../engine/pdf";
+import { finishPdf, mupdf, openPdf, parsePages, pdfFile, rename, unshared, type Pdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type Options, type OutputFile } from "../types";
 import { wrapContent } from "./content";
 import { COMPACT, concat, copier, destinations, eachPdf, entries, formFields, invert, items, nameDrawing, numbers, PAPERS, pageDrawing, plural, rootOf, sizeOf, transformAnnotation, transformPage, transformRect, uprightMatrix, visibleBox, type Matrix, type Obj, type Size } from "./objects";
@@ -137,7 +137,7 @@ function mergeOutlines(merged: Pdf, parts: { name: string; count: number; outlin
 export const merge: Op = async (files, options, { progress }) => {
   const { merged, parts, notes } = await mergeFiles(files, progress);
   mergeOutlines(merged, parts, options.outline as boolean);
-  return { files: [pdfFile("merged.pdf", savePdf(merged, COMPACT))], notes };
+  return { files: [pdfFile("merged.pdf", finishPdf(merged, COMPACT))], notes };
 };
 
 export const mix: Op = async (files, options, { progress }) => {
@@ -151,7 +151,7 @@ export const mix: Op = async (files, options, { progress }) => {
   const order: number[] = [];
   while (piles.some((pile) => pile.length)) for (const pile of piles) order.push(...pile.splice(0, options.every as number));
   keepPages(merged, order);
-  return { files: [pdfFile("mixed.pdf", savePdf(merged, COMPACT))], notes };
+  return { files: [pdfFile("mixed.pdf", finishPdf(merged, COMPACT))], notes };
 };
 
 // Split
@@ -159,9 +159,7 @@ export const mix: Op = async (files, options, { progress }) => {
 function takePages(bytes: Uint8Array, pages: number[], shared: Set<number>): Uint8Array {
   const pdf = openPdf(bytes);
   keepPages(pdf, pages, undefined, shared);
-  const saved = savePdf(pdf, "garbage=3,compress=yes,objstms=yes");
-  pdf.destroy();
-  return saved;
+  return finishPdf(pdf, "garbage=3,compress=yes,objstms=yes");
 }
 
 const range = (from: number, to: number): number[] => Array.from({ length: to - from }, (_, index) => from + index);

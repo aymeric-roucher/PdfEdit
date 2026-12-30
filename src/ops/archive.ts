@@ -1,5 +1,5 @@
 import { pagesOf } from "../engine/edit-types";
-import { openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { bytesOf, openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
 import type { Op, Result } from "../types";
 import { carryOver, isTagged, shortenTitles, TAGS_LOST } from "./carry";
 import { KEEP } from "./colors";
@@ -42,7 +42,7 @@ const FORBIDDEN_ANNOTATIONS = ["Movie", "Sound", "Screen", "3D", "RichMedia", "F
 
 /** Whether a color profile really is one, from its first 128 bytes, which say what it is for. */
 function profileProblem(stream: Obj, part: number): string | undefined {
-  const bytes = stream.readStream().asUint8Array().slice();
+  const bytes = bytesOf(stream.readStream());
   const word = (at: number) => String.fromCharCode(...bytes.subarray(at, at + 4));
   if (bytes.length < 132 || word(36) !== "acsp" || new DataView(bytes.buffer).getUint32(0) !== bytes.length) return "What is given as a color profile is not one";
   const colors = { "GRAY": 1, "RGB ": 3, "CMYK": 4 }[word(16)];

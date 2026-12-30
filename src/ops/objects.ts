@@ -1,4 +1,4 @@
-import { mupdf, openPdf, pdfFile, rename, savePdf, unshared, type Pdf } from "../engine/pdf";
+import { finishPdf, mupdf, openPdf, pdfFile, rename, unshared, type Pdf } from "../engine/pdf";
 import type { InputFile, Op, Options, OutputFile } from "../types";
 import { pageContent, wrapContent } from "./content";
 
@@ -21,8 +21,7 @@ export const eachPdf = (suffix: string, work: Work): Op => async (files, options
     const pdf = openPdf(file.bytes);
     const note = await work(pdf, options, file, (fraction) => progress((index + fraction) / files.length));
     if (note) notes.push(files.length > 1 ? `${file.name}: ${note}` : note);
-    made.push(pdfFile(rename(file.name, suffix), savePdf(pdf, COMPACT)));
-    pdf.destroy();
+    made.push(pdfFile(rename(file.name, suffix), finishPdf(pdf, COMPACT)));
     progress((index + 1) / files.length);
   }
   return { files: made, notes: [...new Set(notes)] };
@@ -98,7 +97,10 @@ export function copier(target: Pdf): (value: Obj) => Obj {
     for (let next = waiting.pop(); next; next = waiting.pop()) {
       const [from, to] = next;
       to.writeObject(copy(from.resolve()));
-      if (from.isStream()) to.writeRawStream(from.readRawStream());
+      if (!from.isStream()) continue;
+      const bytes = from.readRawStream();
+      to.writeRawStream(bytes);
+      bytes.destroy();
     }
     return made;
   };

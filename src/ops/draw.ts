@@ -4,7 +4,7 @@ import { faceFile, marginsOf, mirrored, type Color, type Item, type Round, type 
 import { locate } from "../engine/paginate";
 import { appendPages } from "../engine/append";
 import { subsetFonts } from "../engine/subset";
-import { mupdf, openPdf, savePdf } from "../engine/pdf";
+import { finishPdf, loadPicture, mupdf, openPdf } from "../engine/pdf";
 import { pageContent } from "./content";
 import { copier } from "./objects";
 
@@ -28,7 +28,7 @@ export async function drawScenes([first, ...others]: Scene[]): Promise<Drawn> {
   if (!others.length) return { bytes: pdf, missing: [...lost.letters], unread: lost.drawings };
   const document = openPdf(pdf);
   for (const scene of others) appendPages(document, openPdf(await drawScene(scene, lost)));
-  return { bytes: savePdf(document, "garbage=4,compress=yes"), missing: [...lost.letters], unread: lost.drawings };
+  return { bytes: finishPdf(document, "garbage=4,compress=yes"), missing: [...lost.letters], unread: lost.drawings };
 }
 
 /** What the pages leave out, to be told. */
@@ -47,7 +47,8 @@ export function placeOf(number: number): mupdf.Image {
 /** The number of the place that a picture of a PDF keeps, or nothing when it is a real picture. */
 export function numberOf(document: mupdf.PDFDocument, picture: mupdf.PDFObject): number | undefined {
   if (picture.get("Width").asNumber() !== PLACE_WIDTH || picture.get("Height").asNumber() !== 1) return undefined;
-  const points = document.loadImage(picture).toPixmap();
+  const image = loadPicture(document, picture), points = image.toPixmap();
+  image.destroy();
   const each = points.getNumberOfComponents();
   const number = Number(Array.from({ length: 8 }, (_, at) => Math.round((points.getPixels()[at * each]! - 20) / 20)).join(""));
   points.destroy();
@@ -275,6 +276,7 @@ function roundedBox({ x, y, width, height, radius: [rx, ry] = [0, 0] }: Round): 
 /** Add the links, the bookmarks and what each glyph means, and keep only the letters used of each font. */
 async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawings: Map<number, mupdf.PDFDocument>, words: string[]): Promise<Uint8Array> {
   const document = mupdf.Document.openDocument(buffer, "application/pdf") as mupdf.PDFDocument;
+  buffer.destroy();
   const hex = (value: number) => value.toString(16).padStart(4, "0");
   const coded = (text: string) => Array.from({ length: text.length }, (_, index) => hex(text.charCodeAt(index))).join("");
   for (let page = 0; page < document.countPages(); page++) {
@@ -341,5 +343,5 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
     const blocks = Array.from({ length: Math.ceil(lines.length / 100) }, (_, index) => lines.slice(index * 100, index * 100 + 100)).map((block) => `${block.length} beginbfchar\n${block.join("\n")}\nendbfchar`);
     font.put("ToUnicode", document.addStream(`/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /Letters def\n/CMapType 2 def\n1 begincodespacerange\n<0000> <ffff>\nendcodespacerange\n${blocks.join("\n")}\nendcmap\nend\nend`, {}));
   }
-  return savePdf(document, "garbage=3,compress=yes");
+  return finishPdf(document, "garbage=3,compress=yes");
 }

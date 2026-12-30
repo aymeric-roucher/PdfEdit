@@ -1,4 +1,4 @@
-import { mupdf, openPdf, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { finishPdf, loadPicture, mupdf, openPdf, pdfFile, rename, type Pdf } from "../engine/pdf";
 import { UserError, type Op } from "../types";
 import { encodeFax } from "./fax";
 import { megabytes, rootOf, type Obj, type Size } from "./objects";
@@ -42,7 +42,8 @@ function target(width: number, height: number, shown: Size | undefined, dpi: num
 
 function shrinkPicture(pdf: Pdf, object: Obj, shown: Size | undefined, level: Level): void {
   const [width, height] = [object.get("Width").asNumber(), object.get("Height").asNumber()];
-  const before = object.readRawStream().getLength();
+  const raw = object.readRawStream(), before = raw.getLength();
+  raw.destroy();
   const filters = object.get("Filter").toString();
   const mask = object.get("Mask");
   // A list of transparent colors, or a color mixed with the mask, does not survive any change of the pixels.
@@ -55,7 +56,7 @@ function shrinkPicture(pdf: Pdf, object: Obj, shown: Size | undefined, level: Le
   const size = target(width, height, shown, isFax ? level.faxDpi : level.dpi);
   if (isFax && !size && /CCITTFax|JBIG2/.test(filters)) return;
 
-  const image = pdf.loadImage(object);
+  const image = loadPicture(pdf, object);
   const pixmap = image.toPixmap();
   let pixels = readPixels(pixmap);
   pixmap.destroy();
@@ -110,8 +111,7 @@ async function squeeze(bytes: Uint8Array, level: Level | null, progress: (fracti
   for (let index = 0; index < pdf.countPages(); index++) for (const key of ["Thumb", "PieceInfo"]) pdf.findPage(index).delete(key);
   rootOf(pdf).delete("PieceInfo");
   pdf.subsetFonts();
-  const saved = savePdf(pdf, "garbage=4,compress=yes");
-  pdf.destroy();
+  const saved = finishPdf(pdf, "garbage=4,compress=yes");
   mupdf.emptyStore();
   return qpdf(saved, ["--object-streams=generate", "--recompress-flate", "--compression-level=9"]);
 }

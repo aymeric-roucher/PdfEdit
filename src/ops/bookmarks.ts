@@ -1,5 +1,5 @@
 import { insertBookmarks } from "../engine/append";
-import { openPdf, pdfFile, rename, savePdf } from "../engine/pdf";
+import { finishPdf, openPdf, pdfFile, rename } from "../engine/pdf";
 import type { Bookmark } from "../engine/views";
 import type { Op } from "../types";
 
@@ -16,5 +16,5 @@ export const editBookmarks: Op = async ([file], options) => {
   root.delete("Outlines");
   insertBookmarks(document.outlineIterator(), tree);
   if (tree.length) root.put("PageMode", document.newName("UseOutlines"));
-  return { files: [pdfFile(rename(file!.name, "-bookmarks"), savePdf(document))] };
+  return { files: [pdfFile(rename(file!.name, "-bookmarks"), finishPdf(document))] };
 };

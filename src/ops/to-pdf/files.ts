@@ -1,7 +1,7 @@
 import { fontsFor, loadFont } from "../../engine/fonts";
 import { kindOf } from "../../engine/kind";
 import { addTextLayer, invisibleFont } from "../../engine/text-layer";
-import { mupdf, openPdf, savePdf } from "../../engine/pdf";
+import { finishPdf, mupdf, openPdf } from "../../engine/pdf";
 import { UserError, type InputFile, type Options } from "../../types";
 import { appendPages } from "../../engine/append";
 import { placePages, printDocument, type Place } from "../documents";
@@ -31,7 +31,7 @@ const image: Convert = async (file, options, notes) => {
 function placed(bytes: Uint8Array, place: Place): Uint8Array {
   const pdf = openPdf(bytes);
   placePages(pdf, place);
-  return savePdf(pdf);
+  return finishPdf(pdf);
 }
 
 /** In the middle of a sheet, or with a margin around when there is no sheet. */
@@ -48,7 +48,7 @@ const pdf: Convert = (file, _options, notes) => {
   if (document.needsPassword()) throw new UserError(`${file.name} is protected with a password. Unlock it first with Unlock PDF.`);
   if (!document.wasRepaired()) return file.bytes;
   notes.push(`${file.name} was damaged. It has been repaired: check that nothing is missing.`);
-  return savePdf(document);
+  return finishPdf(document);
 };
 
 const book: Convert = async (file, options) => {
@@ -65,7 +65,7 @@ const book: Convert = async (file, options) => {
   source.layout(width, height, Number(options.size ?? 11));
   const document = openPdf(printDocument(source));
   document.subsetFonts();
-  return savePdf(document);
+  return finishPdf(document);
 };
 
 const comic: Convert = async (file) => {
@@ -74,13 +74,13 @@ const comic: Convert = async (file) => {
   if (!pictures.length) throw new UserError(`${file.name} has no picture inside.`);
   const document = new mupdf.PDFDocument();
   for (const picture of pictures) appendPages(document, openPdf(await imageToPdf(picture)));
-  return savePdf(document);
+  return finishPdf(document);
 };
 
 /** Ghostscript keeps the text and the shapes. Files made by Illustrator are most often PDFs already. */
 const postScript: Convert = async (file) => {
   const start = new TextDecoder("latin1").decode(file.bytes.subarray(0, 1024));
-  if (start.includes("%PDF-")) return savePdf(openPdf(file.bytes));
+  if (start.includes("%PDF-")) return finishPdf(openPdf(file.bytes));
   // Some EPS files start with 30 bytes that say where the drawing is, since they also hold a preview.
   const view = new DataView(file.bytes.buffer, file.bytes.byteOffset);
   const preview = view.getUint32(0) === 0xc5d0d3c6;
@@ -113,7 +113,7 @@ const scanned: Convert = async (file) => {
     const words = page.getNormalizedTextZones() ?? [];
     addTextLayer(document, document.loadPage(number - 1), words.filter(({ text }) => text.trim()).map(({ text, x, y, width: wide, height: high }) => ({ text: text.trim(), x: x * scale, y: (y + 0.8 * high) * scale, angle: 0, width: wide * scale, size: high * scale })), font);
   }
-  return savePdf(document);
+  return finishPdf(document);
 };
 interface DjVu {
   isBundled(): boolean;

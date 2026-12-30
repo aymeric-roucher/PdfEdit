@@ -1,4 +1,4 @@
-import { mupdf } from "../../engine/pdf";
+import { finishPdf, mupdf } from "../../engine/pdf";
 import { UserError, type InputFile } from "../../types";
 import { all, one, parseXml, type Xml } from "../xml";
 import { unzip } from "./unzip";
@@ -117,8 +117,9 @@ export function xps(file: InputFile): Uint8Array {
   }
   writer.close();
   const document = mupdf.Document.openDocument(buffer, "application/pdf") as mupdf.PDFDocument;
+  buffer.destroy();
   document.subsetFonts();
-  return document.saveToBuffer("garbage=2,compress=yes").asUint8Array().slice();
+  return finishPdf(document);
 }
 
 function glyphs({ attributes }: Xml, font: mupdf.Font): mupdf.Text {

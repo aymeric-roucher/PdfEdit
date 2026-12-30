@@ -1,6 +1,6 @@
 import { zlibSync } from "fflate";
 import { appendPages } from "../engine/append";
-import { mupdf, openPdf, pdfFile, savePdf } from "../engine/pdf";
+import { finishPdf, mupdf, openPdf, pdfFile } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type OutputFile } from "../types";
 import { kindOf } from "../engine/kind";
 import { decode, imageToPdf } from "./images";
@@ -151,5 +151,5 @@ export const collage: Op = async (files, options, { progress }) => {
     pdf.insertPage(-1, pdf.addPage([0, 0, width, height], 0, { XObject: drawings }, content));
   }
   for (let index = 0; index < count; index++) pdf.deletePage(0);
-  return { files: [pdfFile("collage.pdf", savePdf(pdf))] };
+  return { files: [pdfFile("collage.pdf", finishPdf(pdf))] };
 };

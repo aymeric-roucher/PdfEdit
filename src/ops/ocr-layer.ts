@@ -1,4 +1,4 @@
-import { openPdf, pdfFile, savePdf } from "../engine/pdf";
+import { finishPdf, openPdf, pdfFile } from "../engine/pdf";
 import { addTextLayer, invisibleFont, wordsOf, type PlacedWord } from "../engine/text-layer";
 import type { Op } from "../types";
 
@@ -22,5 +22,5 @@ export const ocrLayer: Op = async ([pdf, found]) => {
     const isNew = ({ x, y, width, size }: PlacedWord) => !real.some((word) => Math.abs(word.y - y) < 0.6 * size && word.x < x + 0.7 * width && x + 0.3 * width < word.x + word.width);
     addTextLayer(document, page, words.filter(isNew), font);
   }
-  return { files: [pdfFile(pdf!.name, savePdf(document))] };
+  return { files: [pdfFile(pdf!.name, finishPdf(document))] };
 };

@@ -1,7 +1,7 @@
 import { codesIn, compositeMetrics, contentsOf, copyDictionary, Name, numbers, parse, simpleMetrics, writeArg, type Arg } from "./edit-content";
 import { characterOf, readFont, readMeanings, type FontFile } from "./edit-outlines";
 import { isNameOfLetter, shrink } from "./edit-shrink";
-import { mupdf, type Pdf } from "./pdf";
+import { bytesOf, mupdf, type Pdf } from "./pdf";
 
 /** The fonts of a PDF list the letters that its text uses. After a redaction, they forget the ones that are no longer used anywhere: with the length of a black bar, they would tell a name. */
 
@@ -68,7 +68,7 @@ function readUses(document: Pdf, isFollowed: (font: number) => boolean): { uses:
     streams.set(stream, written);
     const fonts = new Map(namesIn(resources).map(([name, font]) => [name, numberOf(font)])), objects = resources.get("XObject"), patterns = resources.get("Pattern"), saved: [number, boolean][] = [];
     let font = inherited, isSpaced = isWide;
-    const ops = parse(isPage ? contentsOf(object) : object.readStream().asUint8Array().slice());
+    const ops = parse(isPage ? contentsOf(object) : bytesOf(object.readStream()));
     for (const [index, { name, args }] of ops.entries()) {
       const texts = name === "TJ" ? (args[0] as unknown[]) : name === "Tj" || name === "'" || name === '"' ? [args.at(-1)] : [];
       if (name === "q") saved.push([font, isSpaced]);
@@ -243,9 +243,9 @@ const hasOrder = (font: Obj): boolean => /^(Japan1|GB1|CNS1|Korea1|KR)$/.test(in
 /** The letters that a font writes, with what they mean when it is known for certain. */
 function lettersIn(number: number, font: Obj, codes: number[], file: FontFile | null): Omit<Letter, "key">[] {
   const listed = font.get("ToUnicode"), composite = isComposite(font);
-  const meanings = isStream(listed) ? readMeanings(listed.readStream().asUint8Array().slice()) : null;
+  const meanings = isStream(listed) ? readMeanings(bytesOf(listed.readStream())) : null;
   if (composite) {
-    const { cid } = compositeMetrics(font), map = innerOf(font).get("CIDToGIDMap"), places = isStream(map) ? map.readStream().asUint8Array().slice() : null;
+    const { cid } = compositeMetrics(font), map = innerOf(font).get("CIDToGIDMap"), places = isStream(map) ? bytesOf(map.readStream()) : null;
     const said = !meanings && (hasOrder(font) || listed.isName()) && !font.get("Encoding").isStream() ? tryFont(font, codes, 2).glyphs : null;
     return codes.map((code, index) => ({ font: number, code, glyph: places ? (places[2 * cid(code)] ?? 0) * 256 + (places[2 * cid(code) + 1] ?? 0) : file ? file.cid(cid(code)) : cid(code), meaning: meanings ? meanings.get(code) : said?.[index]!.text || undefined }));
   }
@@ -259,7 +259,7 @@ function lettersIn(number: number, font: Obj, codes: number[], file: FontFile | 
 /** The same fonts with the letters that are written and no other, in an order that says nothing. */
 function renew(document: Pdf, fonts: number[], uses: Map<number, Use>, copies: Map<number, Obj[]>): { made: Made[]; isCertain: boolean } {
   const objects = new Map(fonts.map((font) => [font, document.newIndirect(font)])), first = objects.get(fonts[0]!)!, found = fileOf(first), isDrawn = first.get("Subtype").toString() === "/Type3";
-  const bytes = found?.[1].readStream().asUint8Array().slice(), file = bytes ? readFont(bytes) : null;
+  const bytes = found && bytesOf(found[1].readStream()), file = bytes ? readFont(bytes) : null;
   const shapeOf = (letter: Omit<Letter, "key">): string => { if (file) return letter.glyph < 0 ? "" : JSON.stringify([file.outline(letter.glyph), file.width(letter.glyph)]); const drawing = isDrawn ? drawingOf(objects.get(letter.font)!, letter.code) : null; return drawing ? drawing.readStream().asString() : ""; };
   const letters = fonts.flatMap((font) => lettersIn(font, objects.get(font)!, [...uses.get(font)!.codes].sort((a, b) => a - b), file)).map((letter): Letter => ({ ...letter, key: `${letter.meaning ?? "\uffff"}\0${shapeOf(letter)}` }));
   const isByName = !!found && !isComposite(first) && found[0] !== "FontFile2";
@@ -347,7 +347,7 @@ function rewrite(document: Pdf, streams: Map<string, Written>, made: Map<number,
     // Pages can share what they write.
     const shared = isPage ? `${object.get("Contents").toString()} ${[...fonts].join(" ")}` : "", known = object.get("Contents").isIndirect() || object.get("Contents").isArray() ? pages.get(shared) : undefined;
     if (isPage && known) { object.put("Contents", known); continue; }
-    const bytes = isPage ? contentsOf(object) : object.readStream().asUint8Array().slice(), buffer = new mupdf.Buffer();
+    const bytes = isPage ? contentsOf(object) : bytesOf(object.readStream()), buffer = new mupdf.Buffer();
     let at = 0;
     for (const [index, { name, args, start, end }] of parse(bytes).entries()) {
       const font = fonts.get(index), codes = font === undefined ? undefined : made.get(font)?.codes;
@@ -423,7 +423,7 @@ function redrawLetters(document: Pdf, old: Obj, font: Obj, letters: Placed[], is
     list.push(document.newName(name));
     if (done.has(name)) continue;
     done.add(name);
-    const bytes = drawing.readStream().asUint8Array().slice(), dictionary = copyDictionary(document, drawing);
+    const bytes = bytesOf(drawing.readStream()), dictionary = copyDictionary(document, drawing);
     for (const { args } of parse(bytes)) for (const arg of args) if (arg instanceof Name) called.add(arg.value);
     for (const key of ["Length", "Filter", "DecodeParms"]) dictionary.delete(key);
     const own = document.addStream(bytes, dictionary);

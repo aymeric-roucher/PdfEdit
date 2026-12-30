@@ -1,5 +1,5 @@
 import { insertBookmarks } from "../engine/append";
-import { mupdf, openPdf, savePdf, type Pdf } from "../engine/pdf";
+import { bytesOf, finishPdf, mupdf, openPdf, type Pdf } from "../engine/pdf";
 import type { Bookmark } from "../engine/views";
 import { numbers, pageDrawing } from "./objects";
 
@@ -27,12 +27,12 @@ export function printDocument(source: mupdf.Document, place: Place = scaled(1)):
   }
   writer.close();
   const outline = source.loadOutline();
-  if (!links.length && !outline) return buffer.asUint8Array().slice();
-  const document = openPdf(buffer.asUint8Array().slice());
+  if (!links.length && !outline) return bytesOf(buffer);
+  const document = openPdf(bytesOf(buffer));
   for (const { page, box, uri } of links) document.loadPage(page).createLink(box, uri);
   const bookmarks = (items: NonNullable<typeof outline>): Bookmark[] => items.map(({ title, uri, down }) => ({ title: title ?? "", uri: uri ? target(uri) : "", page: -1, children: bookmarks(down ?? []) }));
   insertBookmarks(document.outlineIterator()!, bookmarks(outline ?? []));
-  return savePdf(document);
+  return finishPdf(document);
 }
 
 /** Put each page of a PDF on a new sheet, as it is, with its transparency. */

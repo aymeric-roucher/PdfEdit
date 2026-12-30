@@ -1,4 +1,4 @@
-import { mupdf, type Pdf } from "./pdf";
+import { bytesOf, mupdf, type Pdf } from "./pdf";
 import { barOver, rotate, type Corners, type Spot } from "./edit-types";
 import { bandsOf, boxOf, EVEN, inkOn, wholeWords } from "./edit-ink";
 import { kindsIn, type Kind } from "./edit-kinds";
@@ -541,7 +541,7 @@ export function search(document: Pdf, { sure, maybe }: Words, chosen: (trace: Tr
 
   function stream(object: Obj, number: number): void {
     if (isPicture(object) || isFont(object)) return;
-    const bytes = object.readStream().asUint8Array().slice(), type = nameOf(object.get("Type")), xml = type === "Metadata" || forms.has(number);
+    const bytes = bytesOf(object.readStream()), type = nameOf(object.get("Type")), xml = type === "Metadata" || forms.has(number);
     if (drawn.has(number) || CONTENT.test(nameOf(object.get("Subtype"))) || object.get("PatternType").isNumber()) { content(object, bytes); return; }
     const isFile = type === "EmbeddedFile" || files.has(number), where = isFile ? FILE : scripts.has(number) ? SCRIPT : COPY;
     if (!xml && !isFile && !scripts.has(number) && !deep) return;

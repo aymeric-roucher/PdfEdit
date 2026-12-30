@@ -1,4 +1,4 @@
-import { mupdf, openPdf, parsePages, pdfFile, rename, savePdf, type Pdf } from "../engine/pdf";
+import { finishPdf, mupdf, openPdf, parsePages, pdfFile, rename, type Pdf } from "../engine/pdf";
 import { UserError, type InputFile, type Op, type Options } from "../types";
 import { wrapContent } from "./content";
 import { COMPACT, concat, copier, eachPdf, nameDrawing, numbers, pageDrawing, sizeOf, transformRect, uprightMatrix, type Matrix, type Obj, type Size } from "./objects";
@@ -137,7 +137,7 @@ export const bates: Op = async (files, options, { progress }) => {
     notes.push(`${file.name}: ${label(next)} to ${label(next + count - 1)}`);
     next += count;
     progress((index + 1) / files.length);
-    return pdfFile(rename(file.name, "-bates"), savePdf(pdf, COMPACT));
+    return pdfFile(rename(file.name, "-bates"), finishPdf(pdf, COMPACT));
   });
   return { files: made, notes };
 };

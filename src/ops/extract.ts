@@ -1,4 +1,4 @@
-import { mupdf, openPdf, type Pdf } from "../engine/pdf";
+import { bytesOf, loadPicture, mupdf, openPdf, type Pdf } from "../engine/pdf";
 import { UserError, type Op, type OutputFile } from "../types";
 import { entries, items, plural, type Obj } from "./objects";
 import { readPixels, resample, type Pixels } from "./pictures";
@@ -19,11 +19,19 @@ function picturesIn(resources: Obj, seen: Set<number>): Obj[] {
   return found;
 }
 
+/** The picture is given back once it is read. */
 function toPixels(image: mupdf.Image): Pixels {
-  const pixmap = image.toPixmap();
+  let pixmap = image.toPixmap();
+  image.destroy();
   const space = pixmap.getColorSpace();
-  if (!space || space.isGray() || space.isRGB()) return readPixels(pixmap);
-  return readPixels(pixmap.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, false));
+  if (space && !space.isGray() && !space.isRGB()) {
+    const other = pixmap;
+    pixmap = other.convertToColorSpace(mupdf.ColorSpace.DeviceRGB, false);
+    other.destroy();
+  }
+  const pixels = readPixels(pixmap);
+  pixmap.destroy();
+  return pixels;
 }
 
 /** A PNG with the see-through parts of the picture. */
@@ -54,12 +62,12 @@ function save(pdf: Pdf, object: Obj, name: string): OutputFile {
   const mask = soft.isStream() ? soft : hard.isStream() ? hard : null;
   if (!mask && object.get("Decode").isNull()) {
     // As it was before it went into the PDF.
-    if (filter.toString() === "/DCTDecode") return { name: `${name}.jpg`, type: "image/jpeg", bytes: object.readRawStream().asUint8Array().slice() };
-    if (filter.toString() === "/JPXDecode") return { name: `${name}.jp2`, type: "image/jp2", bytes: object.readRawStream().asUint8Array().slice() };
+    if (filter.toString() === "/DCTDecode") return { name: `${name}.jpg`, type: "image/jpeg", bytes: bytesOf(object.readRawStream()) };
+    if (filter.toString() === "/JPXDecode") return { name: `${name}.jp2`, type: "image/jp2", bytes: bytesOf(object.readRawStream()) };
   }
-  const maskPixels = mask && toPixels(pdf.loadImage(mask));
+  const maskPixels = mask && toPixels(loadPicture(pdf, mask));
   // A hard mask hides where it is painted, the other way round from a soft one.
-  return { name: `${name}.png`, type: "image/png", bytes: toPng(toPixels(pdf.loadImage(object)), maskPixels) };
+  return { name: `${name}.png`, type: "image/png", bytes: toPng(toPixels(loadPicture(pdf, object)), maskPixels) };
 }
 
 export const extractImages: Op = async (files, options, { progress }) => {
@@ -96,7 +104,7 @@ export const extractAttachments: Op = async (files) => {
     for (const one of attached) {
       const { filename, mimetype } = pdf.getFilespecParams(one);
       const contents = pdf.getEmbeddedFileContents(one);
-      if (contents) made.push({ name: safeName(filename), type: mimetype || "application/octet-stream", bytes: contents.asUint8Array().slice() });
+      if (contents) made.push({ name: safeName(filename), type: mimetype || "application/octet-stream", bytes: bytesOf(contents) });
     }
     pdf.destroy();
   }
