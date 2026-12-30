@@ -57,7 +57,7 @@ const FAMILIES: [string, (color: string) => Style, string][] = [
     wholeTbl: { ink: "dk1", fill: `${color} tint 20000`, lines: everywhere(`12700 ${color}`) }, ...bands({ fill: `${color} tint 40000` }), ...sides({}),
     firstRow: { bold: true, fill: `${color} tint 20000` }, lastRow: { bold: true, fill: `${color} tint 20000`, lines: { top: `25400 ${color}` } },
   } }), "D7AC3CCA-C797-4891-BE02-D94E43425B78 69CF1AB2-1976-4502-BF36-3FF5EA218861 8A107856-5554-42FB-B03E-39F5DBC370BA 0505E3EF-67EA-436B-97B2-0124C06EBD24 C4B1156A-380E-4F78-BDF5-A606A8083BF9 22838BEF-8BB2-4498-84A7-C5851F593DF1 16D9F66E-5EB9-4882-86FB-DCBF35E3C3E4"],
-  ["dk1", (color) => { // Dark Style 1
+  ["dk1", (color) => { // Dark Style 1. Its plain look is white on light gray, which can hardly be read, and PowerPoint 16 does draw it so.
     const [whole, band, last] = color === "dk1" ? ["dk1 tint 20000", "dk1 tint 40000", "dk1 tint 60000"] : [color, `${color} shade 60000`, `${color} shade 40000`];
     const side = color === "dk1" ? last : band;
     return { parts: {
