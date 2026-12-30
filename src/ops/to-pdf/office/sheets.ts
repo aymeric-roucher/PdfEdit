@@ -33,6 +33,7 @@ export interface Looks {
   rules: Rule[];
   gridlines: boolean;
   right: boolean;
+  centred: boolean; // between the sides of the page
   breaks: Set<number>; // a page starts at these rows
   header?: Running;
   footer?: Running;
@@ -218,7 +219,7 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
       ...(attr(setup, "orientation") && { landscape: attr(setup, "orientation") === "landscape" }), ...(SIZES[attr(setup, "paperSize") ?? ""] && { paper: SIZES[attr(setup, "paperSize")!]! }),
       ...(attr(setup, "scale") && !fits && { scale: number(attr(setup, "scale")) / 100 }),
       ...(fits && { fit: [number(attr(setup, "fitToWidth") ?? "1"), number(attr(setup, "fitToHeight") ?? "1")] }),
-      rules, gridlines: /^(1|true)$/.test(attr(kid(root, "printOptions"), "gridLines") ?? ""), right: /^(1|true)$/.test(attr(view, "rightToLeft") ?? ""),
+      rules, gridlines: /^(1|true)$/.test(attr(kid(root, "printOptions"), "gridLines") ?? ""), right: /^(1|true)$/.test(attr(view, "rightToLeft") ?? ""), centred: /^(1|true)$/.test(attr(kid(root, "printOptions"), "horizontalCentered") ?? ""),
       breaks: new Set(kids(kid(root, "rowBreaks"), "brk").map((one) => number(attr(one, "id")) + 1)),
     });
   }
@@ -321,7 +322,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
     if (book.Workbook?.Sheets?.[index]?.Hidden) { notes.add("Hidden sheets are left out."); continue; }
     if (!sheet["!ref"] && !looks.get(name)?.drawings.length) continue;
     const own: Looks = looks.get(name) ?? {
-      cell: (row, column) => { const color = (sheet[utils.encode_cell({ r: row - 1, c: column - 1 })]?.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined); return color?.patternType === "solid" && color.fgColor?.rgb ? { ...PLAIN, css: `background:#${color.fgColor.rgb.slice(-6)};color:${contrast(`#${color.fgColor.rgb.slice(-6)}`)}` } : undefined; }, drawings: [], rules: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
+      cell: (row, column) => { const color = (sheet[utils.encode_cell({ r: row - 1, c: column - 1 })]?.s as { patternType?: string; fgColor?: { rgb?: string } } | undefined); return color?.patternType === "solid" && color.fgColor?.rgb ? { ...PLAIN, css: `background:#${color.fgColor.rgb.slice(-6)};color:${contrast(`#${color.fgColor.rgb.slice(-6)}`)}` } : undefined; }, drawings: [], rules: [], gridlines: true, right: book.Workbook?.Views?.[index]?.RTL ?? false, centred: false, breaks: new Set(), usualWidth: 48, usualHeight: 15, heights: new Map(),
       widths: new Map((sheet["!cols"] ?? []).flatMap((column, at) => (column?.wpx ? [[at + 1, column.wpx * 0.75] as [number, number]] : []))),
       hiddenColumns: new Set((sheet["!cols"] ?? []).flatMap((column, at) => (column?.hidden ? [at + 1] : []))), hiddenRows: new Set((sheet["!rows"] ?? []).flatMap((row, at) => (row?.hidden ? [at + 1] : []))),
     };
@@ -409,6 +410,10 @@ export async function sheets(file: InputFile): Promise<Flow> {
     const size = (points: number): string => `${Number((points * scale).toFixed(2))}pt`;
     const tables = groups.map((group, groupAt) => {
       const leftOf = (column: number): number => group.filter((one) => one < column).reduce((sum, one) => sum + widthOf(one), 0);
+      // What the columns leave of the page is after the last one, or on both sides of a centred sheet.
+      const whole = group.reduce((sum, one) => sum + widthOf(one), 0);
+      const spare = Math.max(0, room / scale - whole);
+      const [atLeft, atRight] = own.centred ? [spare / 2, spare / 2] : own.right ? [spare, 0] : [0, spare];
       const place = (row: number, column: number): { x: number; y: number } => ({ x: leftOf(column), y: rows.filter((one) => one < row).reduce((sum, one) => sum + heightOf(one), 0) });
       const line = (row: number): string => {
         let html = "";
@@ -445,18 +450,23 @@ export async function sheets(file: InputFile): Promise<Flow> {
                 let free = 0;
                 let next = step === 1 ? at + across : at - 1;
                 for (; !joined && free < needed * 1.25 && group[next] !== undefined && textOf(row, group[next]!) === "" && !merged.has(`${row} ${group[next]!}`); next += step) free += widthOf(group[next]!);
-                // After the last column of the sheet, the text goes on to the edge of the page. A sheet read from the right already ends there.
-                return !joined && !own.right && next === group.length && group === groups.at(-1) ? Math.max(free, room / scale - leftOf(column) - width) : free;
+                // Beyond the columns of the page, the text goes on to its edge, unless the column of the page beside it is filled.
+                const beyond = columns[columns.indexOf(column) + next - at];
+                return !joined && (next < 0 || next === group.length) && (beyond === undefined || textOf(row, beyond) === "") ? free + ((step === 1) === own.right ? atLeft : atRight) : free;
               };
               const side = align === "center" || align === "left" || align === "right" ? align : (align === "end") === own.right ? "left" : "right";
-              const left = side === "left" ? 0 : roomOn(own.right ? 1 : -1);
-              const right = side === "right" ? 0 : roomOn(own.right ? -1 : 1);
+              let left = side === "left" ? 0 : roomOn(own.right ? 1 : -1);
+              let right = side === "right" ? 0 : roomOn(own.right ? -1 : 1);
+              // A text read against its sheet also goes over the empty cells of its other side, when its own side is too short.
+              const more = side !== "center" && own.right !== (reads === "rtl") ? Math.max(0, Math.min(needed * 1.08 - width - left - right, roomOn((side === "left") === own.right ? 1 : -1))) : 0;
+              if (side === "left") left = more;
+              if (side === "right") right = more;
               const [before, after] = ["left", "right"].map((name) => Number([...look.css.matchAll(new RegExp(`padding(?:-${name})?:([\\d.]+)pt`, "g"))].at(-1)?.[1] ?? 2)) as [number, number];
               // A text too long for its room shows its beginning, or the side where it was put by hand.
-              const within = align === "start"
+              const within = align === "start" || more
                 ? `<div style="direction:${reads};padding:0 ${size(after)} 0 ${size(before)}">${inner}</div>`
                 : `<div style="display:flex;justify-content:${{ left: "flex-start", center: "center", right: "flex-end" }[side]};margin-left:${size(left + before)};width:${size(width - before - after)}"><div style="direction:${reads}">${inner}</div></div>`;
-              inner = `<div style="direction:ltr;text-align:${side}"><div style="overflow:hidden;margin-left:${size(-left - before)};width:${size(left + width + right)}">${within}</div></div>`;
+              inner = `<div style="direction:ltr;text-align:${more ? (side === "left" ? "right" : "left") : side}"><div style="overflow:hidden;margin-left:${size(-left - before)};width:${size(left + width + right)}">${within}</div></div>`;
             }
           }
           if (look.turn && text) inner = `<div style="position:relative;height:${size(Math.min(150, text.length * look.size * 0.55 + 4))};width:${size(look.size * 1.3)};margin:auto"><div style="position:absolute;bottom:0;left:${size(look.size * 1.2)};white-space:pre;line-height:1;transform-origin:0 100%;transform:rotate(${-look.turn}deg)">${inner}</div></div>`;
@@ -471,17 +481,17 @@ export async function sheets(file: InputFile): Promise<Flow> {
       const before = rows.filter((row) => row < titleFrom);
       const [first, rest] = head.length && before.length ? [before, rows.filter((row) => row > titleTo)] : [[], rows.filter((row) => !head.includes(row))];
       const widths = `<colgroup>${group.map((column) => `<col style="width:${size(widthOf(column))}">`).join("")}</colgroup>`;
-      const table = (body: number[], heading: number[] = []): string => `<table style="table-layout:fixed;width:${size(group.reduce((sum, column) => sum + widthOf(column), 0))};${own.right ? "direction:rtl" : ""}">${widths}${heading.length ? `<thead>${heading.map(line).join("")}</thead>` : ""}<tbody>${body.map(line).join("")}</tbody></table>`;
+      const table = (body: number[], heading: number[] = []): string => `<table style="table-layout:fixed;width:${size(whole)};${own.right ? "direction:rtl" : ""}">${widths}${heading.length ? `<thead>${heading.map(line).join("")}</thead>` : ""}<tbody>${body.map(line).join("")}</tbody></table>`;
       const drawings = own.drawings.filter((one) => one.html && group.includes(one.column - 1)).map((one) => {
         const at = place(one.row - 1, one.column - 1);
         const [x, y] = [at.x + one.x, at.y + one.y];
         const end = place(-one.height - 1, -one.width - 1);
         const [width, height] = [one.width < 0 ? end.x - x : one.width, one.height < 0 ? end.y - y : one.height];
         const inner = one.html.startsWith("<svg") ? one.html.replace(/width="[^"]*" height="[^"]*"/, `width="${size(width)}" height="${size(height)}" preserveAspectRatio="none"`) : one.html;
-        return `<div style="position:absolute;left:${size(x)};top:${size(y)};width:${size(width)};height:${size(height)}">${inner}</div>`;
+        return `<div style="position:absolute;${own.right ? "right" : "left"}:${size(x)};top:${size(y)};width:${size(width)};height:${size(height)}">${inner}</div>`;
       }).join("");
       const deep = Math.max(0, ...own.drawings.map((one) => (one.height < 0 ? place(-one.height - 1, 0).y : place(one.row - 1, 0).y + one.y + one.height)));
-      return `<div style="position:relative;${groupAt ? "break-before:page;" : ""}min-height:${size(deep)}">${first.length ? table(first) : ""}${table(rest, head)}${drawings}</div>`;
+      return `<div style="position:relative;width:${size(whole)};margin-left:${size(atLeft)};${groupAt ? "break-before:page;" : ""}min-height:${size(deep)}">${first.length ? table(first) : ""}${table(rest, head)}${drawings}</div>`;
     });
     if (groups.length > 1) notes.add(`The sheet "${name}" is wider than a page: its columns go on over several pages.`);
     sections.push({ body: `<style>td{padding:0 ${size(2)};line-height:1.15}</style>${tables.join("")}`, paper, header: own.header ?? {}, footer: own.footer ?? {}, headerAt: own.headerAt ?? 0, footerAt: own.footerAt ?? 0, background: "transparent", titlePage: own.titlePage ?? false, ...(own.firstPage !== undefined && { firstPage: own.firstPage }), heading: name });
