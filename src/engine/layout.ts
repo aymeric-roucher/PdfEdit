@@ -1890,28 +1890,31 @@ function joinLeaders(piece: Piece): Piece {
   return { ...piece, tabs: [], glyphs: [...before, { ...first, text: FIELD, right: next.left, style: { ...first.style, underline: "dotted" } }, ...piece.glyphs.slice(piece.glyphs.indexOf(next))] };
 }
 
-/** The formulas with fractions: a short line with a text over it and one under its middle. No line of text can hold them. */
+/** The formulas with fractions, a short line with a text over it and one under its middle, and those with a matrix, a large bracket with several lines in it. No line of text can hold them. */
 function formulasOf(pieces: Piece[], rules: Rule[]): { box: Box; texts: { piece: Piece }[] }[] {
   const found: { box: Box; texts: { piece: Piece }[] }[] = [];
   for (const { flat, at, from, to } of rules) {
     if (!flat || to - from > 150 || found.some(({ box }) => holds(box, [(from + to) / 2, at]))) continue;
-    const isShort = (piece: Piece): boolean => words(piece).length < 9;
     // What is under it may be read with the sign after it.
     const below = pieces.filter(({ size, baseline, glyphs }) => {
       const own = glyphs.filter((glyph) => glyph.text.trim() && glyph.left > from - 1 && glyph.right < to + 1);
       return own.length > 0 && own[0] === glyphs.find((glyph) => glyph.text.trim()) && baseline > at + 0.4 * size && baseline < at + 1.6 * size && near((own[0]!.left + own.at(-1)!.right) / 2, (from + to) / 2, 2);
     });
     const above = pieces.filter(({ box, size, baseline, glyphs }) => box[1] < at - 0.5 * size && baseline > at - 0.8 * size && baseline < at + 0.5 * size && glyphs.some((glyph) => glyph.left > from - 1 && glyph.right < to + 1));
-    if (!below.length || !above.length) continue;
-    const own = [...above, ...below];
+    if (below.length && above.length) take([...above, ...below]);
+  }
+  for (const piece of pieces) if (/[([|{]/.test(textOf(piece)) && !found.some(({ box }) => holds(box, middle(piece.box))) && piece.glyphs.some((glyph) => glyph.text.trim() && Math.abs(glyph.drop) > 0.4 * piece.size)) take([piece]);
+
+  /** Everything that touches them is in the formula. */
+  function take(own: Piece[]): void {
     let box = union(own.map((piece) => piece.box));
     for (;;) {
-      const next = pieces.find((piece) => !own.includes(piece) && meet(piece.box, grow(box, 1.5 * above[0]!.size, 0.3 * above[0]!.size)));
+      const next = pieces.find((piece) => !own.includes(piece) && meet(piece.box, grow(box, 1.5 * own[0]!.size, 0.3 * own[0]!.size)));
       if (!next) break;
       own.push(next);
       box = union([box, next.box]);
     }
-    if (own.every(isShort) && own.some((piece) => /[=≤≥≈]/.test(textOf(piece)))) found.push({ box: grow(union([box, ...own.map(({ box: [left, top, right, bottom], glyphs }): Box => { const drops = [0, ...glyphs.map((glyph) => glyph.drop)]; return [left, top + Math.min(...drops), right, bottom + Math.max(...drops)]; })]), 1), texts: pieces.filter((piece) => own.includes(piece)).map((piece) => ({ piece })) });
+    if (own.every((piece) => words(piece).length < 9) && own.some((piece) => /[=≤≥≈]/.test(textOf(piece)))) found.push({ box: grow(union([box, ...own.map(({ box: [left, top, right, bottom], glyphs }): Box => { const drops = [0, ...glyphs.map((glyph) => glyph.drop)]; return [left, top + Math.min(...drops), right, bottom + Math.max(...drops)]; })]), 1), texts: pieces.filter((piece) => own.includes(piece)).map((piece) => ({ piece })) });
   }
   return found;
 }

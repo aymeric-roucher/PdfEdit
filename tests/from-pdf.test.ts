@@ -729,6 +729,7 @@ test("a large word across a page is apart from the texts over it, and alone in i
 });
 
 test.each<[kind: string, drawn: string[], texts: string[]]>([
+  ["a matrix, with its lines between large brackets", [write(200, 500, "M = \\("), write(224, 507, "2     1"), write(224, 494, "1     3"), write(248, 500, "\\)"), write(262, 500, "det M = 5")], "M = (2 1 1 3) det M = 5"],
   ["a table with colors", ["Lyon", "Nantes", "Lille", "Paris"].flatMap((name, row) => [write(70, 560 - 20 * row, name), ...[5, 4, 3].map((value, column) => `0.${7 + (row + column) % 3} 1 0.8 rg ${200 + 80 * column} ${554 - 20 * row} 80 20 re f ${write(230 + 80 * column, 560 - 20 * row, 10 * (value - row))}`)]), ["Nantes", "40", "30", "20"]],
   ["a table with colors in one column", ["Baker", "Mill", "Orchard", "Vale"].flatMap((name, row) => [
     ...(row % 2 ? [] : [`1 0.8 0.5 rg 200 ${554 - 20 * row} 80 20 re f`]), write(70, 560 - 20 * row, name), write(150, 560 - 20 * row, 340 + row), write(255, 560 - 20 * row, 12 + row),
