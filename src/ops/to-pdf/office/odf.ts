@@ -219,7 +219,7 @@ class Reader {
     css.push(`margin:${margin("top")}pt ${margin("right")}pt ${margin("bottom")}pt ${list ? 0 : margin("left")}pt`);
     if (own["text-indent"] && !list) css.push(`text-indent:${length(own["text-indent"])}pt`);
     if (own["text-align"]) css.push(`text-align:${own["text-align"]}`);
-    if (right) css.push("direction:rtl");
+    css.push(`direction:${right ? "rtl" : own["writing-mode"]?.startsWith("lr") ? "ltr" : "inherit"}`); // one that says nothing, or "page", follows what it is in
     css.push(this.backCss(own["background-color"]), this.textCss(text).replace(/(vertical-align|line-height|text-decoration|background):[^;]*;?/g, ""));
     const high = own["line-height"];
     if (high?.endsWith("%")) css.push(`line-height:${lineHeight(number(high) / 100, this.font(text))}`); else if (high && high !== "normal") css.push(`line-height:${length(high)}pt`);

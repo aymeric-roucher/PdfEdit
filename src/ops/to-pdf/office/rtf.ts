@@ -8,7 +8,7 @@ type Settings = Record<string, number>;
 /** What a group changes, and gives back when it ends. */
 interface State { text: Settings; paragraph: Settings; stops: string[]; into: string; link?: string; skipLetters: number; depth: number }
 interface Cell { css: string[]; right: number; merge?: "start" | "go"; down?: "start" | "go" }
-interface Row { cells: Cell[]; html: string[]; left: number; height: number; heading: boolean; gap: number }
+interface Row { cells: Cell[]; html: string[]; left: number; height: number; heading: boolean; gap: number; right: boolean }
 /** A table being read, inside the cell of the one before it. */
 interface Level { text: string; row: Row; cell: Cell; rows: Row[] }
 
@@ -145,12 +145,12 @@ export function rtf(file: InputFile): Flow {
     });
     const rest = lines.findIndex(({ heading }) => !heading);
     const [head, body] = rest < 0 ? [[], lines] : [lines.slice(0, rest), lines.slice(rest)];
-    return `<table style="table-layout:fixed;width:${twips(edges.at(-1)! - edges[0]!)}pt;margin-left:${twips(edges[0])}pt"><colgroup>${edges.slice(1).map((edge, index) => `<col style="width:${twips(edge - edges[index]!)}pt">`).join("")}</colgroup>${head.length ? `<thead>${head.map(({ html }) => html).join("")}</thead>` : ""}<tbody>${body.map(({ html }) => html).join("")}</tbody></table>`;
+    return `<table style="table-layout:fixed;width:${twips(edges.at(-1)! - edges[0]!)}pt;${rows[0]!.right ? "direction:rtl;margin-right" : "margin-left"}:${twips(edges[0])}pt"><colgroup>${edges.slice(1).map((edge, index) => `<col style="width:${twips(edge - edges[index]!)}pt">`).join("")}</colgroup>${head.length ? `<thead>${head.map(({ html }) => html).join("")}</thead>` : ""}<tbody>${body.map(({ html }) => html).join("")}</tbody></table>`;
   }
 
   const levels: Level[] = [];
   const levelAt = (depth: number): Level => {
-    while (levels.length < depth) levels.push({ text: "", row: { cells: [], html: [], left: 0, height: 0, heading: false, gap: 108 }, cell: { css: [], right: 0 }, rows: [] });
+    while (levels.length < depth) levels.push({ text: "", row: { cells: [], html: [], left: 0, height: 0, heading: false, gap: 108, right: false }, cell: { css: [], right: 0 }, rows: [] });
     return levels[depth - 1]!;
   };
   /** The cell where the text goes. The tables inside it that are over are put in it. */
@@ -205,10 +205,11 @@ export function rtf(file: InputFile): Flow {
       }
       case "cell": case "nestcell": { const own = inCell(); own.row.html.push(own.text + endParagraph()); own.text = ""; break; }
       case "row": case "nestrow": (name === "row" ? current().rows : level.rows).push(row); level.row = { ...row, html: [] }; break;
-      case "trowd": level.row = { cells: [], html: row.html, left: 0, height: 0, heading: false, gap: 108 }; level.cell = { css: [], right: 0 }; border = undefined; break;
+      case "trowd": level.row = { cells: [], html: row.html, left: 0, height: 0, heading: false, gap: 108, right: false }; level.cell = { css: [], right: 0 }; border = undefined; break;
       case "trleft": row.left = on; break;
       case "trgaph": row.gap = on; break;
       case "trrh": row.height = on; break;
+      case "rtlrow": row.right = true; break;
       case "trhdr": row.heading = true; break;
       case "clmgf": cell.merge = "start"; break;
       case "clmrg": cell.merge = "go"; break;

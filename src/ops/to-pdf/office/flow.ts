@@ -23,7 +23,8 @@ export const escape = (text: string): string => text.replace(/[&<>"]/g, (sign) =
 
 const STYLE = `
   body { font: 10pt "Times New Roman"; color: #000; overflow-wrap: break-word; }
-  .p { white-space: pre-wrap; } h1, h2, h3, h4, h5, h6 { margin: 0; font-size: inherit; font-weight: inherit; white-space: pre-wrap; }
+  .p { white-space: pre-wrap; direction: ltr; } /* a paragraph says itself that it is read from the right: its table only places the columns */
+  h1, h2, h3, h4, h5, h6 { margin: 0; font-size: inherit; font-weight: inherit; white-space: pre-wrap; }
   table { border-collapse: collapse; border-spacing: 0; } td { padding: 0; vertical-align: top; text-align: start; font-weight: normal; }
   a { color: inherit; text-decoration: none; } img, svg { max-width: none; } sup, sub { line-height: 0; }
   .exact > * { line-height: 0; } .exact .p { line-height: normal; } /* lines of a given height take it whatever they hold */

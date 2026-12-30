@@ -1,4 +1,4 @@
-import { buildPresentation, parseZip, RECOMMENDED_ZIP_LIMITS, renderSlide } from "@aiden0z/pptx-renderer";
+import { buildPresentation, parseZip, RECOMMENDED_ZIP_LIMITS, renderSlide, type TableNodeData } from "@aiden0z/pptx-renderer";
 import * as echarts from "echarts/core";
 import { SVGRenderer } from "echarts/renderers";
 import { strFromU8 } from "fflate";
@@ -319,6 +319,14 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       if (picture.type === "image/svg+xml") image.src = `data:image/svg+xml,${encodeURIComponent(await picture.text())}`;
     }
     settleTexts(handle.element, asked, notes);
+    // A table read from the right is drawn as in a mirror, with its lines, and its paragraphs still say themselves how they are read.
+    const tables = slide.nodes.filter((node): node is TableNodeData => node.nodeType === "table");
+    const shownTables = [...handle.element.querySelectorAll("table")].slice(handle.element.querySelectorAll("table").length - tables.length);
+    for (const [index, table] of shownTables.entries()) if (/^(1|true)$/.test(tables[index]!.properties?.attr("rtl") ?? "")) {
+      table.style.direction = "rtl";
+      for (const cell of table.querySelectorAll<HTMLElement>("td")) [cell.style.borderLeft, cell.style.borderRight] = [cell.style.borderRight, cell.style.borderLeft];
+      for (const paragraph of table.querySelectorAll<HTMLElement>("td > div")) paragraph.style.direction ||= "ltr";
+    }
     for (const cell of handle.element.querySelectorAll<HTMLElement>("td")) for (const side of ["borderTop", "borderBottom", "borderLeft", "borderRight"] as const) cell.style[side] = cell.style[side].replace(DOUBLE, "$1 double");
     for (const cell of handle.element.querySelectorAll<HTMLElement>("td")) if (cell.style.borderTopStyle === "double") for (const above of cell.parentElement!.previousElementSibling?.querySelectorAll("td") ?? []) above.style.borderBottom = "none"; // it would show between the two lines
     // The library frames what it does not find, with words of its own.

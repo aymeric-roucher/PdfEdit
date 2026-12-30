@@ -122,6 +122,14 @@ async function exact(): Promise<Uint8Array> {
   slide.addText(EXACT.flatMap((line) => line.map((text, at) => ({ ...run(text), options: { ...run(text).options, breakLine: at === line.length - 1 } }))), { x: 1, y: 1, w: 4, h: 2, margin: 0, valign: "top", lineSpacing: 17 });
   return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
 }
+/** A table read from the right, whose texts are read from the left. */
+async function mirrored(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  deck.addSlide().addTable([[{ text: "2026 - 2020" }, { text: "abc (x)" }]], { x: 1, y: 1, w: 6, h: 0.5, border: { type: "none" } });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  const name = "ppt/slides/slide1.xml";
+  return zipSync({ ...parts, [name]: strToU8(strFromU8(parts[name]!).replace("<a:tblPr", '<a:tblPr rtl="1"')) });
+}
 /** Rules one point thick, across and down, as those under the titles of slides. */
 async function thin(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
@@ -288,6 +296,13 @@ function openRuled(isOld: boolean): string {
     + (isOld ? rows(["A", "B", "C"]) : `${rows(rules.map(() => "Plain"))}<calcext:conditional-formats>${rules.map((rule, at) => { const column = utils.encode_col(at); return `<calcext:conditional-format calcext:target-range-address="Rules.${column}1:Rules.${column}1048576">${rule.replaceAll("A1", `${column}1`)}</calcext:conditional-format>`; }).join("")}</calcext:conditional-formats>`)
     + `</table:table></office:spreadsheet></office:body></office:document>`;
 }
+/** A sheet read from the right, whose texts are read from the left. */
+function mirroredSheet(): Uint8Array {
+  const book = utils.book_new();
+  utils.book_append_sheet(book, utils.aoa_to_sheet([["2026 - 2020", "abc (x)"]]), "A");
+  book.Workbook = { Views: [{ RTL: true }] };
+  return new Uint8Array(write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer);
+}
 /** A table in a style of Excel, in a sheet that tells neither its widths nor its theme. */
 function styled(style: string): Uint8Array {
   const book = utils.book_new();
@@ -435,7 +450,7 @@ function colorOf(pdf: mupdf.PDFDocument, at: string | [x: number, y: number]): s
   pdf.loadPage(0).toStructuredText("").walk({ onChar: (letter, _origin, _font, _size, _quad, color) => { text += letter; colors.push(hex(color.map((part) => part * 255))); } });
   return colors[text.indexOf(at)]!;
 }
-interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number]; colors?: [at: string | [x: number, y: number], color: string][]; lefts?: Record<string, number>; within?: number; apart?: number }
+interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number]; colors?: [at: string | [x: number, y: number], color: string][]; lefts?: Record<string, number>; within?: number; apart?: number; across?: string }
 
 const cases: Case[] = [
   {
@@ -519,6 +534,11 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "gridded.pptx", content: await gridded(), pages: [/^Head x Body x Foot x Head x Body x Foot x$/], colors: [[[200, 85], "fff"], [[300, 200], "e73"], [[300, 230], "eee"], [[200, 230], "e73"], [[200, 270], "fff"]] },
   { tool: "powerpoint-to-pdf", name: "lettered.pptx", content: await lettered(), pages: [/^aa\. x bb\. x \(a\) x \(b\) x \(A\) x \(B\) x \(i\) x \(ii\) x i\) x ii\) x \(I\) x \(II\) x I\) x II\) x ① x ② x \(1\) x \(2\) x$/] },
   { tool: "powerpoint-to-pdf", name: "exact.pptx", content: await exact(), pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
+  { tool: "powerpoint-to-pdf", name: "mirrored.pptx", content: await mirrored(), pages: [/^(2026 - 2020 abc \(x\)|abc \(x\) 2026 - 2020)$/], across: "abc(x)2026-2020" },
+  { tool: "word-to-pdf", name: "mirrored.docx", content: word(`<w:tbl><w:tblPr><w:bidiVisual/></w:tblPr><w:tblGrid><w:gridCol w:w="4000"/><w:gridCol w:w="4000"/></w:tblGrid><w:tr>${["2026 - 2020", "abc (x)"].map((text) => `<w:tc><w:p><w:r><w:t>${text}</w:t></w:r></w:p></w:tc>`).join("")}</w:tr></w:tbl><w:p/>`), pages: [/^(2026 - 2020 abc \(x\)|abc \(x\) 2026 - 2020)$/], across: "abc(x)2026-2020" },
+  { tool: "rtf-to-pdf", name: "mirrored.rtf", content: "{\\rtf1\\trowd\\rtlrow\\cellx4000\\cellx8000\\intbl 2026 - 2020\\cell abc (x)\\cell\\row\\pard}", pages: [/^(2026 - 2020 abc \(x\)|abc \(x\) 2026 - 2020)$/], across: "abc(x)2026-2020" },
+  { tool: "odt-to-pdf", name: "mirrored.fodt", content: openText('<table:table table:style-name="right"><table:table-column table:number-columns-repeated="2"/><table:table-row><table:table-cell><text:p text:style-name="left">2026 - 2020</text:p></table:table-cell><table:table-cell><text:p text:style-name="left">abc (x)</text:p></table:table-cell></table:table-row></table:table>', '<style:style style:name="right" style:family="table"><style:table-properties style:writing-mode="rl-tb"/></style:style><style:style style:name="left" style:family="paragraph"><style:paragraph-properties style:writing-mode="lr-tb"/></style:style>'), pages: [/^(2026 - 2020 abc \(x\)|abc \(x\) 2026 - 2020)$/], across: "abc(x)2026-2020" },
+  { tool: "excel-to-pdf", name: "mirrored.xlsx", content: mirroredSheet(), pages: [/^(2026 - 2020 abc \(x\)|abc \(x\) 2026 - 2020)$/], across: "abc(x)2026-2020" },
   { tool: "word-to-pdf", name: "exact.docx", content: word(EXACT.map((line) => `<w:p><w:pPr><w:spacing w:line="340" w:lineRule="exact"/></w:pPr>${line.map((text) => { const font = text.startsWith("*") ? "Cambria" : "Arial"; return `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}"/><w:sz w:val="${text.startsWith("_") ? 48 : 30}"/>${text.startsWith("^") ? '<w:vertAlign w:val="superscript"/>' : ""}</w:rPr><w:t>${text.replace(/^[\^*_]/, "")}</w:t></w:r>`; }).join("")}</w:p>`).join("")), pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
   { tool: "odt-to-pdf", name: "exact.fodt", content: openText(EXACT.map((line) => `<text:p text:style-name="exact">${line.map((text) => `<text:span text:style-name="${{ "^": "up", _: "big", "*": "other" }[text[0]!] ?? ""}">${text.replace(/^[\^*_]/, "")}</text:span>`).join("")}</text:p>`).join(""), `<style:style style:name="exact" style:family="paragraph"><style:paragraph-properties fo:line-height="17pt"/><style:text-properties fo:font-family="Arial" fo:font-size="15pt"/></style:style>${[["up", 'style:text-position="super 58%"'], ["big", 'fo:font-size="24pt"'], ["other", 'fo:font-family="Cambria"']].map(([name, look]) => `<style:style style:name="${name}" style:family="text"><style:text-properties ${look}/></style:style>`).join("")}`), pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
   { tool: "rtf-to-pdf", name: "exact.rtf", content: `{\\rtf1{\\fonttbl{\\f0 Arial;}{\\f1 Cambria;}}\\sl-340\\slmult0\\f0\\fs30 One\\par Two{\\super 2} up\\par Three {\\f1\\u937 ?\\u8804 ?} x\\par Four {\\fs48 big}\\par Five\\par}`, pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
@@ -562,7 +582,7 @@ const cases: Case[] = [
 
 test("every kind of file becomes a PDF with its text", async ({ page }) => {
   test.slow(); // one page for each format
-  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size, colors = [], lefts = {}, within = Infinity, apart } of cases) await test.step(`${tool} ${name}`, async () => {
+  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size, colors = [], lefts = {}, within = Infinity, apart, across } of cases) await test.step(`${tool} ${name}`, async () => {
     await page.goto(`/${tool}`);
     await page.getByTestId("file-input").setInputFiles(Object.entries({ [name]: content, ...others }).map(([name, bytes]) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(bytes) })));
     await page.getByRole("button", { name: "Convert to PDF" }).click();
@@ -575,6 +595,11 @@ test("every kind of file becomes a PDF with its text", async ({ page }) => {
     expect(colors.map(([at]) => [at, colorOf(pdf, at)])).toEqual(colors);
     for (const [index, words] of pages.entries()) expect(textOf(pdf, index).trim()).toMatch(words);
     const lines = pages.flatMap((_, index) => (JSON.parse(pdf.loadPage(index).toStructuredText("").asJSON()) as { blocks: { lines: { text: string; y: number; bbox: { x: number; w: number } }[] }[] }).blocks.flatMap(({ lines }) => lines));
+    if (across) {
+      const letters: [string, number][] = [];
+      pdf.loadPage(0).toStructuredText("").walk({ onChar: (letter, [x]) => { if (letter.trim()) letters.push([letter, x]); } });
+      expect(letters.sort(([, one], [, other]) => one - other).map(([letter]) => letter).join("")).toBe(across); // as the eye reads them
+    }
     if (apart) {
       for (const [index, { text, y }] of lines.entries()) expect(Math.abs(y - lines[0]!.y - index * apart), text).toBeLessThanOrEqual(1);
       let power = 0;

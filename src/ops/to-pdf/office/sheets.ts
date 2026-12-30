@@ -423,7 +423,8 @@ export async function sheets(file: InputFile): Promise<Flow> {
           const across = Math.min(joined?.across ?? 1, group.length - at);
           const css = [look.css.replace(/([\d.]+)pt/g, (_, points: string) => size(Number(points)))];
           const align = look.align ?? (cell?.t === "n" ? "right" : cell?.t === "b" || cell?.t === "e" ? "center" : "start");
-          css.push(`text-align:${align}`, `font-family:'${look.font.replace(/['";<>]/g, "")}'`, `font-size:${size(look.size)}`);
+          if (own.right) css.push(`direction:${/^\P{L}*[\u0590-\u08ff\ufb1d-\ufefc]/u.test(text) ? "rtl" : "ltr"}`); // each text is read as its first letter is
+          css.push(`text-align:${align === "start" && own.right ? "right" : align}`, `font-family:'${look.font.replace(/['";<>]/g, "")}'`, `font-size:${size(look.size)}`);
           const ink = cell?.t === "n" && inkOf(String(cell.z ?? "General"), cell.v as number);
           if (ink) css.push(`color:${ink}`);
           if (own.gridlines && !/border/.test(look.css)) css.push("border:0.5pt solid #d4d4d4");
