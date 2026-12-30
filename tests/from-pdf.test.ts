@@ -802,6 +802,17 @@ test.each<[kind: string, drawn: string[], words: string]>([
   expect(picturesOf(page!.blocks).map((picture) => picture.words)).toEqual([words]);
 });
 
+test.each([true, false])("the short lines around the cells of a table are not those of fractions, with lines between its columns: %s", (isBoxed) => {
+  const rows = [["No. AA", "5 - 3"], ["No. BB", "1900 - 1800 = 100"], ["No. CC", "1,500 - 900"], ["No. DD", "12"], ["No. EE", "7"]], edges = [60, 110, 250];
+  const drawn = rows.flatMap((texts, row) => texts.flatMap((text, column) => {
+    const [left, right] = edges.slice(column), top = 700 - 19 * row;
+    const sides = isBoxed ? [left, right].map((x) => `${x} ${top} m ${x} ${top - 19} l S`) : [];
+    return [write(left! + (column ? 3 : 9), top - 13, text), ...[top, top - 19].map((y) => `${left} ${y} m ${right} ${y} l S`), ...sides];
+  }));
+  const [page] = readDocument(openPdf(drawnPages(["0.5 w", ...drawn, write(60, 500, "The numbers of each month of the last quarter of the year.")]))).pages;
+  expect(tablesOf(page!.blocks).map(({ cells }) => cells.map(({ blocks }) => blocks.map((block) => (block.kind === "paragraph" ? plain(block) : block.kind)).join()))).toEqual([rows.flat()]);
+});
+
 test("a large word behind the texts of a slide is no wider than its place when its font is replaced by a wider one", () => {
   const layout = readDocument(openPdf(drawnPages(...[1, 2, 3].map((page) => ["0.9 g BT /T 120 Tf 60 400 Td (DRAFT) Tj ET", write(60, 700, `What was decided on day ${page}`)]))));
   const [word] = slidesOf(layout).slides[0]!.items.flatMap((item) => (item.kind === "text" && plain(item.paragraphs[0]!) === "DRAFT" ? item.paragraphs : []));

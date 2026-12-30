@@ -1960,8 +1960,11 @@ function joinLeaders(piece: Piece): Piece {
 /** The formulas with fractions, a short line with a text over it and one under its middle, and those with a matrix, a large bracket with several lines in it. No line of text can hold them. */
 function formulasOf(pieces: Piece[], rules: Rule[]): { box: Box; texts: { piece: Piece }[] }[] {
   const found: { box: Box; texts: { piece: Piece }[] }[] = [];
-  for (const { flat, at, from, to } of rules) {
-    if (!flat || to - from > 150 || found.some(({ box }) => holds(box, [(from + to) / 2, at]))) continue;
+  // The side of a cell goes on in the side of the next one, or meets the line between two columns. The line of a fraction stands alone.
+  const isSide = (rule: Rule): boolean => rules.some((other) => other.flat === rule.flat ? near(other.at, rule.at, 1) && (near(other.from, rule.to, 1) || near(other.to, rule.from, 1)) : (near(other.at, rule.from, 1.5) || near(other.at, rule.to, 1.5)) && other.from < rule.at + 1.5 && other.to > rule.at - 1.5);
+  for (const rule of rules) {
+    const { flat, at, from, to } = rule;
+    if (!flat || to - from > 150 || isSide(rule) || found.some(({ box }) => holds(box, [(from + to) / 2, at]))) continue;
     // What is under it may be read with the sign after it.
     const below = pieces.filter(({ size, baseline, glyphs }) => {
       const own = glyphs.filter((glyph) => glyph.text.trim() && glyph.left > from - 1 && glyph.right < to + 1);
