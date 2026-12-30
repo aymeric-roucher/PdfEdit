@@ -345,12 +345,13 @@ async function read(page: Document, roomOf: (page: number) => Room): Promise<Uns
       if (isDown) return putDown(text, rect);
       const box = boxOf(rect);
       if (box.width === 0 || (state.clip && (meet(box, state.clip).width === 0 || meet(box, state.clip).height < box.height / 3))) return;
-      if (state.clip) box.width = Math.max(box.width, 0);
+      const sides = state.clip && { x: state.clip.x, y: box.y - box.height, width: state.clip.width, height: 3 * box.height }; // a line of text is only cut at its sides
+      const seen = sides ? meet(box, sides) : box;
       const baseline = box.y + ascent;
       const space = !text.trim();
       if (!space && style.color[3] > 0) lines.push([box.y + 0.12 * box.height, box.y + 0.88 * box.height]);
-      items.push({ kind: "text", ...box, text: space ? " " : change(text), baseline, style });
-      drawLines(box, baseline, style.size, state);
+      items.push({ kind: "text", ...box, text: space ? " " : change(text), baseline, style, ...(!space && seen.width < box.width - 0.5 && { clip: sides }) });
+      drawLines(seen, baseline, style.size, state);
     };
     const putDown = (text: string, line: DOMRect): void => {
       const box = boxOf(new DOMRect(-line.bottom, line.left, line.height, line.width));

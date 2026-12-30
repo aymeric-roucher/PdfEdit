@@ -437,14 +437,26 @@ export async function sheets(file: InputFile): Promise<Flow> {
             context.font = `${/font-weight:700/.test(look.css) ? "bold " : ""}${look.size}px '${look.font}', Carlito, Arial, sans-serif`;
             const needed = Math.max(...text.split(/\r?\n/).map((one) => context.measureText(one).width)) + 4;
             // Numbers never stick out. When they do not fit, their letters get smaller instead of the ##### of Excel.
-            if (needed > width && cell?.t === "n") inner = `<span style="font-size:${size((look.size * (width - 4)) / needed)}">${inner}</span>`;
-            else if (needed > width) {
-              // Text goes over the empty cells beside it, and stops at the next one that is filled.
-              let free = width;
-              for (let next = at + across; next < group.length && free < needed && !joined && textOf(row, group[next]!) === "" && !merged.has(`${row} ${group[next]!}`); next++) free += widthOf(group[next]!);
-              // At the last column of the sheet, the text goes on to the edge of the page.
-              if (free < needed && !joined && group === groups.at(-1) && group.slice(at + across).every((one) => textOf(row, one) === "")) free = Math.min(needed, room / scale - leftOf(column));
-              inner = `<div style="width:${size(width - 4)};overflow:visible;white-space:pre"><div style="overflow:${free < needed ? "hidden" : "visible"};width:${size(Math.min(needed, free) - 3)};${align === "right" ? `margin-left:${size(width - Math.min(needed, free))}` : ""}">${inner}</div></div>`;
+            if (cell?.t === "n") {
+              if (needed > width) inner = `<span style="font-size:${size((look.size * (width - 4)) / needed)}">${inner}</span>`;
+            } else if (needed * 1.25 > width) { // the letters of another writing can be wider than measured
+              // Text goes over the empty cells beside it, on the sides that its alignment leaves open, and is cut at the edge of the next one that is filled.
+              const roomOn = (step: 1 | -1): number => {
+                let free = 0;
+                let next = step === 1 ? at + across : at - 1;
+                for (; !joined && free < needed * 1.25 && group[next] !== undefined && textOf(row, group[next]!) === "" && !merged.has(`${row} ${group[next]!}`); next += step) free += widthOf(group[next]!);
+                // After the last column of the sheet, the text goes on to the edge of the page. A sheet read from the right already ends there.
+                return !joined && !own.right && next === group.length && group === groups.at(-1) ? Math.max(free, room / scale - leftOf(column) - width) : free;
+              };
+              const side = align === "center" || align === "left" || align === "right" ? align : (align === "end") === own.right ? "left" : "right";
+              const left = side === "left" ? 0 : roomOn(own.right ? 1 : -1);
+              const right = side === "right" ? 0 : roomOn(own.right ? -1 : 1);
+              const [before, after] = ["left", "right"].map((name) => Number([...look.css.matchAll(new RegExp(`padding(?:-${name})?:([\\d.]+)pt`, "g"))].at(-1)?.[1] ?? 2)) as [number, number];
+              // A text too long for its room shows its beginning, or the side where it was put by hand.
+              const within = align === "start"
+                ? `<div style="direction:${reads};padding:0 ${size(after)} 0 ${size(before)}">${inner}</div>`
+                : `<div style="display:flex;justify-content:${{ left: "flex-start", center: "center", right: "flex-end" }[side]};margin-left:${size(left + before)};width:${size(width - before - after)}"><div style="direction:${reads}">${inner}</div></div>`;
+              inner = `<div style="direction:ltr;text-align:${side}"><div style="overflow:hidden;margin-left:${size(-left - before)};width:${size(left + width + right)}">${within}</div></div>`;
             }
           }
           if (look.turn && text) inner = `<div style="position:relative;height:${size(Math.min(150, text.length * look.size * 0.55 + 4))};width:${size(look.size * 1.3)};margin:auto"><div style="position:absolute;bottom:0;left:${size(look.size * 1.2)};white-space:pre;line-height:1;transform-origin:0 100%;transform:rotate(${-look.turn}deg)">${inner}</div></div>`;

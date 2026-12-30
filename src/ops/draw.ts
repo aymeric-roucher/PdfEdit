@@ -184,7 +184,9 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
           if (!part.items && (middle < top || middle >= bottom)) continue;
           const glyphs = shape(item.text, item.style);
           const key = `${item.baseline} ${item.style.color} ${item.turn}`;
-          if (line?.key !== key) flush();
+          const { clip } = item;
+          if (line?.key !== key || clip) flush();
+          if (clip) device.clipPath(roundedBox(clip), false, place);
           let said: string | undefined;
           const say = (next: string | undefined): void => {
             if (next === said) return;
@@ -200,6 +202,10 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
           for (const glyph of glyphs) {
             const { size } = item.style;
             if (glyph.advance > 0 && !isRight) [x, gap] = [x + gap, spread];
+            if (clip && (x >= clip.x + clip.width || x + glyph.advance <= clip.x)) { // not seen at all: it is not in the file either
+              x += glyph.advance + (glyph.advance > 0 && isRight ? spread : 0);
+              continue;
+            }
             say(glyph.said);
             // The fonts of the other writings have no bold letters: their lines are drawn thicker, as browsers do.
             const thick = glyph.bold ? size / 30 : 0;
@@ -209,6 +215,10 @@ async function drawScene(scene: Scene, left: Lost): Promise<Uint8Array> {
             x += glyph.advance + (glyph.advance > 0 && isRight ? spread : 0);
           }
           say(undefined);
+          if (clip) {
+            flush();
+            device.popClip();
+          }
           continue;
         }
         flush();
