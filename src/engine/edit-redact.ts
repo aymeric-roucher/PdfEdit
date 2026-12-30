@@ -1,7 +1,8 @@
-import { boundsOf, cornersOfBox, pagesOf, type Corners, type RedactObject, type Told } from "./edit-types";
+import { boundsOf, cornersOfBox, pagesOf, textOf, type Corners, type Objects, type PageChanges, type RedactObject, type Told } from "./edit-types";
 import { mupdf, openPdf, type Pdf } from "./pdf";
 import { copyDictionary, erase, groupsAround, multiply, Name, numbers, parse, readContent, transformRect, type Mask, type Matrix, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
+import { wordsUnder } from "./edit-follow";
 import { bandsOf, boxOf, inkOf, inkOn, MARGIN } from "./edit-ink";
 import { fontsUnder, looksOf } from "./edit-letters";
 import { named, removeField } from "./edit-fields";
@@ -17,6 +18,7 @@ export interface Zone {
   page: number;
   object: RedactObject;
   isShifted: boolean; // whether a text or a field of its page changed: its words may be elsewhere
+  isLeft: boolean; // whether a text that it was drawn over took its words away
   showing: Uncovered[]; // what it hides of a picture and that shows elsewhere
 }
 
@@ -105,18 +107,29 @@ function linesOf(letters: Letter[], inside: boolean[]): string[] {
 }
 const linesIn = (letters: Letter[], areas: Rect[]): string[] => areas.flatMap((area) => linesOf(letters, areIn(letters, area)));
 
+/** Whether a text that was under a zone drawn by hand now has its words beside it. The same words of another text can be there instead. */
+export function hasLeft({ areas, texts, under }: RedactObject, before: Objects, now: PageChanges): boolean {
+  return !texts.length && Object.entries(before).some(([id, text]) => {
+    const after = now[id];
+    if (text.kind !== "text" || after?.kind !== "text") return false;
+    const words = wordsUnder(areas, { [id]: text }), plain = (all: string) => all.replace(/\s/g, "");
+    return words !== "" && hasWords(under, words) && !hasWords(wordsUnder(areas, { [id]: after }), words) && plain(textOf(after)).includes(plain(words));
+  });
+}
+
 /** The zones that a text left when it changed, after they were laid. The words that they now cut go away whole: a few letters would tell the others. */
 function slippedFrom(document: Pdf, zones: Zone[]): { slipped: Slipped[]; cut: { page: number; areas: Rect[]; bars: Corners[] }[] } {
   const slipped: Slipped[] = [], cut: { page: number; areas: Rect[]; bars: Corners[] }[] = [];
-  for (const { page: number, object, isShifted, showing } of zones) {
+  for (const { page: number, object, isShifted, isLeft, showing } of zones) {
     slipped.push(...showing.filter(({ isGround }) => !isGround).map((picture) => ({ page: number, object, words: "", picture })));
     const words = object.under || object.term;
     if (!isShifted || !words || !object.areas.length) continue;
     const page = document.loadPage(number), drawn = lettersOf(page), letters = inOrder(drawn), areas = object.areas.map(toRect), gone = new Set(lettersUnder(letters, areas));
     const values = page.getWidgets().filter((widget) => areas.some((area) => overlap(area, widget.getBounds()))).map((widget) => widget.getValue());
     // Words that went over others are read letter by letter with them: they are still whole in the order they are drawn in. A turned word has a zone for each letter.
-    if (![[...gone].map(({ text }) => text).join(""), linesOf(drawn, areUnder(drawn, areas)).join(" ")].some((under) => hasWords([under, ...values].join(" "), words))) {
-      slipped.push({ page: number, object, words, picture: null });
+    const isThere = [[...gone].map(({ text }) => text).join(""), linesOf(drawn, areUnder(drawn, areas)).join(" ")].some((under) => hasWords([under, ...values].join(" "), words));
+    if (!isThere || isLeft) slipped.push({ page: number, object, words, picture: null });
+    if (!isThere) {
       const whole = [...Map.groupBy(letters, startOf()).values()].filter((word) => word.some((letter) => gone.has(letter) || (!object.term && areas.some((area) => overlap(area, boxOf(letter)))))).flat().filter(({ text }) => text.trim());
       if (whole.length) cut.push({ page: number, areas: zonesOn(page, letters)(whole), bars: barsOver(whole) });
     }

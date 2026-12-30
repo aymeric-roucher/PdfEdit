@@ -375,6 +375,12 @@ test.each([[0, 0], [3, 0], [40, 0], [0, 30], [3, 45], [0, 90], [3, 180]])("a tex
   expect(notes[0]).toBe("Removed for good: “Louis”.");
 });
 
+test.each([[60, "Mr Louis B", true], [0, "Mr Louis B", false], [60, "Mr Peter B", true]])("a bar that stays tells that its word went %i points away, even when “%s” comes under it", async (away, other, isTold) => {
+  const pdf = new EditDocument(written(line("Ask Louis about it", 700, 57) + line(other, 560, 300))), [id, block] = find(pdf, "Ask Louis"), [comes, second] = find(pdf, "Mr"), zone: RedactObject = { kind: "redact", areas: overAll(pdf.find(0, "Louis").found.slice(0, 1)).areas, term: "", texts: [], under: "Louis", pictures: [] };
+  const over = away ? { ...further(second, block.fragments[0]!.xs[4]! - second.fragments[0]!.xs[3]!), baseline: block.baseline } : further(second, 5), { warnings } = await save(pdf, { zone, [id]: { ...block, baseline: block.baseline + away, background: "#ffffff" }, [comes]: over });
+  expect(warnings.join(" ").includes("“Louis” is no longer all under the black on page 1")).toBe(isTold);
+});
+
 test("a word with a raised number is still under its bar when another text moves", async () => {
   const pdf = new EditDocument(new Uint8Array(readFileSync("tests/fixtures/latex.pdf"))), { found } = pdf.find(0, "Razzhigaev1,"), [id, block] = find(pdf, "Psychometrics, the science");
   const { warnings } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Razzhigaev1,", texts: [], under: "", pictures: [] }, [id]: further(block, 3) });

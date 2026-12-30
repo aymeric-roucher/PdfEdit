@@ -70,7 +70,7 @@ export function laidOver(zone: RedactObject, texts: RedactObject["texts"], objec
 }
 
 /** The words that a zone drawn by hand has under it. */
-function wordsUnder(areas: Box[], objects: Objects): string {
+export function wordsUnder(areas: Box[], objects: Objects): string {
   return Object.entries(objects).flatMap(([id, object]) => (object.kind === "text" ? coveredIn(id, object, areas).map(({ start, end }) => wordsAt(object, start, end)) : [])).join(" ");
 }
 

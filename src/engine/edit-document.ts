@@ -4,7 +4,7 @@ import { changeField, createField, fillFields, readField, removeField } from "./
 import { Fonts } from "./edit-fonts";
 import { forgetLetters } from "./edit-letters";
 import { comparing, coveredBy, drawnBy, originOf, shownAs, shownIn, sourceOf, uncovered, type Shown, type Uncovered } from "./edit-shown";
-import { check, redact, type Redaction } from "./edit-redact";
+import { check, hasLeft, redact, type Redaction } from "./edit-redact";
 import type { Kind } from "./edit-kinds";
 import { boxOf as inkRect } from "./edit-ink";
 import { findOnPage, hiddenOn, lettersOf, plainOf, type Letter, type Trace } from "./edit-traces";
@@ -190,7 +190,7 @@ export class EditDocument {
     const showing = this.uncovered(changes.pages, images);
     const zones = pages.flatMap(({ number, objects }) => {
       const isShifted = Object.entries(objects).some(([id, object]) => [object, models.get(number)!.objects[id]].some((one) => one?.kind === "text" || one?.kind === "field"));
-      return Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object, isShifted, showing: showing.get(object) ?? [] }] : []));
+      return Object.values(objects).flatMap((object) => (object?.kind === "redact" ? [{ page: number, object, isShifted, isLeft: hasLeft(object, models.get(number)!.objects, objects), showing: showing.get(object) ?? [] }] : []));
     });
     const same = JSON.stringify(changes), redaction = redact(document, zones, chosen, (this.looked?.changes === same && this.looked.redaction) || undefined);
     this.looked = { changes: same, redaction };
