@@ -103,7 +103,7 @@ const FORMATS: Record<string, (number: number) => string> = {
   aiueo: signOf(KANA), aiueoFullWidth: signOf(KANA), iroha: signOf(IROHA), irohaFullWidth: signOf(IROHA),
   ideographTraditional: signOf(STEMS), ideographZodiac: signOf(BRANCHES),
   ideographZodiacTraditional: (number) => (number > 0 ? STEMS[(number - 1) % 10]! + BRANCHES[(number - 1) % 12]! : ""),
-  ideographEnclosedCircle: upTo("㊀", 10), decimalEnclosedCircle: upTo("①", 20), decimalEnclosedCircleChinese: upTo("①", 20), decimalEnclosedFullstop: upTo("⒈", 20), decimalEnclosedParen: upTo("⑴", 20),
+  ideographEnclosedCircle: upTo("㊀", 10), decimalEnclosedCircle: upTo("①", 20), decimalEnclosedCircleBlack: upTo("❶", 10), decimalEnclosedCircleChinese: upTo("①", 20), decimalEnclosedFullstop: upTo("⒈", 20), decimalEnclosedParen: upTo("⑴", 20),
   decimalFullWidth: digitsOf("０１２３４５６７８９"), decimalFullWidth2: digitsOf("０１２３４５６７８９"), numberInDash: (number) => `- ${number} -`,
   russianLower: signOf(CYRILLIC), russianUpper: signOf(CYRILLIC.toUpperCase()), hebrew2: signOf("אבגדהוזחטיכלמנסעפצקרשת"),
   arabicAlpha: signOf("أبتثجحخدذرزسشصضطظعغفقكلمنهوي"), arabicAbjad: signOf("أبجدهوزحطيكلمنسعفصقرشتثخذضظغ"),

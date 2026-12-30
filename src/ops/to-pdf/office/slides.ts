@@ -7,7 +7,7 @@ import { UserError, type InputFile } from "../../../types";
 import { inside, kids, Package, parse } from "./dom";
 import { mathEquation } from "./equations";
 import { emfToSvg } from "./emf";
-import { pageOf, signs } from "./flow";
+import { numbered, pageOf, signs } from "./flow";
 import { settle, type Option } from "./slide-charts";
 
 const LARGEST = 300_000_000; // the side of a shape, about 8 meters in the units of PowerPoint: it makes none over 4 meters
@@ -60,6 +60,25 @@ const counted = (xml: string): string => xml.replace(/<(p:txBody|a:txBody)>[^]*?
     return paragraph.replace(list[0], list[0].replace(/startAt="\d+"/, `startAt="${Number(list[1]) + count}"`));
   });
 });
+
+/** The library only writes some kinds of numbers, and the others as 1, 2, 3. Each list says its kind in the name of the font of its numbers, and they are written anew once they are laid out. */
+const NUMBERS = "numbers-";
+const withKind = (xml: string): string => xml.replace(/(?:<a:buFont\b[^>]*?(?:\/>|>\s*<\/a:buFont>)\s*)?<a:buAutoNum\b[^>]*?\btype="(?!arabic(?:Plain|Period|Paren))(\w+)"/g, (list, kind: string) => {
+  const font = /<a:buFont\b[^>]*\btypeface="([^"+]*)"/.exec(list)?.[1] ?? "";
+  return `<a:buFont typeface="${NUMBERS}${kind}-${font}"/>${list.slice(list.indexOf("<a:buAutoNum")).replace(`"${kind}"`, `"${NUMBERS}${kind}"`)}`; // under a name that the library does not know, it counts and writes 1. 2. 3.
+});
+/** The formats of numbers of PowerPoint, by the names that Word gives them. */
+const FORMATS: [RegExp, string][] = [
+  [/^alphaLc/, "lowerLetter"], [/^alphaUc/, "upperLetter"], [/^romanLc/, "lowerRoman"], [/^romanUc/, "upperRoman"], [/^circleNumWdBlack/, "decimalEnclosedCircleBlack"], [/^circleNum/, "decimalEnclosedCircle"],
+  [/^arabicDb/, "decimalFullWidth"], [/^ea1JpnKor/, "japaneseCounting"], [/^ea1/, "chineseCounting"], [/^thaiAlpha/, "thaiLetters"], [/^thaiNum/, "thaiNumbers"], [/^hindiNum/, "hindiNumbers"], [/^hebrew/, "hebrew2"], [/^arabic1/, "arabicAlpha"], [/^arabic2/, "arabicAbjad"],
+];
+/** A number as PowerPoint names its kind, such as alphaLcParenBoth for (a), or nothing for the kinds not known here. */
+function numberIn(kind: string, number: number): string | undefined {
+  const format = FORMATS.find(([name]) => name.test(kind))?.[1];
+  if (!format) return undefined;
+  const sign = numbered(number, format);
+  return kind.endsWith("ParenBoth") ? `(${sign})` : kind.endsWith("ParenR") ? `${sign})` : kind.endsWith("Period") ? `${sign}.` : kind.endsWith("Minus") ? `${sign}-` : sign;
+}
 
 /** PowerPoint only makes a text smaller when the file says by how much. The library also does it for boxes that grow with their text, and for those that say nothing. */
 const asLarge = (xml: string): string => xml.replace(/<a:spAutoFit\s*(\/>|>\s*<\/a:spAutoFit>)/g, "<a:noAutofit/>")
@@ -129,7 +148,16 @@ function besideTab(paragraph: HTMLElement, tab: HTMLElement): [before: DOMRect, 
 }
 
 /** Correct how the library set the texts of a slide. */
-function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
+function settleTexts(slide: HTMLElement, asked: Map<string, Asked>, notes: Set<string>): void {
+  for (const bullet of slide.querySelectorAll<HTMLElement>(`span[style*="${NUMBERS}"]`)) {
+    const [, kind, font] = new RegExp(`${NUMBERS}(\\w+)-([^"',]*)`).exec(bullet.style.fontFamily)!;
+    bullet.style.fontFamily = font ? `"${font}"` : "";
+    const number = /^(\d+)\. $/.exec(bullet.textContent!)?.[1] ?? "";
+    if (!number) continue; // a sign that takes the font of the list above
+    const sign = numberIn(kind!, Number(number));
+    if (sign) bullet.textContent = `${sign} `;
+    else notes.add("The numbers of a list are of a kind that is not known here, and are shown as 1, 2, 3.");
+  }
   const walker = document.createTreeWalker(slide, NodeFilter.SHOW_TEXT);
   for (let text = walker.nextNode() as Text | null; text; text = walker.nextNode() as Text | null) {
     const number = INVISIBLE.exec(text.data);
@@ -175,7 +203,8 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>): void {
     if (sizes.length) paragraph.style.fontSize = `${Math.min(...sizes)}pt`;
     for (const line of paragraph.children) if (line instanceof HTMLDivElement) Object.assign(line.style, { minHeight: line.style.height, height: "auto" }); // it may go over several lines
     // A number stands on the line of its text, and pushes it when it is wider than the indent.
-    const [bullet] = paragraph.children;
+    const [bullet, words] = paragraph.children;
+    if (bullet instanceof HTMLSpanElement && words instanceof HTMLElement) bullet.style.fontFamily ||= words.style.fontFamily; // the font of its text, when it says none
     if (bullet instanceof HTMLSpanElement && bullet.style.position === "absolute" && paragraph.style.direction !== "rtl") {
       const { left, width } = bullet.style;
       Object.assign(bullet.style, { position: "static", display: "inline-block", width: "auto", minWidth: width, textIndent: "0px" });
@@ -201,8 +230,8 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   gather(pack, parts, "ppt/presentation.xml", new Set());
   parts.presentation = withSize(parts.presentation);
   const asked = new Map<string, Asked>();
-  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(asThick(counted(xml)))), asked));
-  for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(xml)));
+  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(asThick(withKind(counted(xml))))), asked));
+  for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(withKind(xml))));
   for (const [name, xml] of parts.charts) parts.charts.set(name, withNames(xml).replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
   // Drawings of Windows become drawings that the browser knows.
   let isOld = false;
@@ -275,7 +304,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       const picture = await (await fetch(image.src)).blob();
       if (picture.type === "image/svg+xml") image.src = `data:image/svg+xml,${encodeURIComponent(await picture.text())}`;
     }
-    settleTexts(handle.element, asked);
+    settleTexts(handle.element, asked, notes);
     // The library frames what it does not find, with words of its own.
     for (const box of handle.element.querySelectorAll<HTMLElement>("div")) if (/^1px dashed rgb\((204, 204, 204|221, 221, 221)\)/.test(box.style.border) || (!box.children.length && box.textContent === "Chart render error")) {
       box.textContent = "";
