@@ -14,7 +14,7 @@ import type { Computed } from "./formulas";
 import { isWaiting, MOST_CELLS, readBook, tooMany } from "../../xls-to-xlsx";
 import { inWorker } from "../../../engine/client";
 
-export interface Look { css: string; font: string; size: number; wrap: boolean; align?: string; turn: number }
+export interface Look { css: string; font: string; size: number; wrap: boolean; align?: string; turn: number; reads?: string }
 interface Drawn { html: string; row: number; column: number; x: number; y: number; width: number; height: number }
 /** What the values do not tell: how cells look, and how the sheet is printed. */
 export interface Looks {
@@ -147,7 +147,8 @@ function readLooks(pack: Package, file: InputFile, notes: Set<string>, values: V
     css.push(`vertical-align:${{ top: "top", center: "middle", justify: "top" }[attr(place, "vertical") ?? ""] ?? "bottom"}`);
     if (number(attr(place, "indent"))) css.push(`padding-${align === "right" ? "right" : "left"}:${2 + number(attr(place, "indent")) * 7}pt`);
     const wrap = /^(1|true)$/.test(attr(place, "wrapText") ?? "") || align === "justify";
-    return { css: css.join(";"), font: attr(kid(font, "name"), "val") ?? "Calibri", size: number(attr(kid(font, "sz"), "val")) || 11, wrap, turn: turn > 90 && turn !== 255 ? 90 - turn : turn === 255 ? 0 : turn, ...(align && align !== "general" && { align: { centerContinuous: "center", distributed: "center", fill: "left" }[align] ?? align }) };
+    const reads = { 1: "ltr", 2: "rtl" }[attr(place, "readingOrder") ?? ""];
+    return { css: css.join(";"), font: attr(kid(font, "name"), "val") ?? "Calibri", size: number(attr(kid(font, "sz"), "val")) || 11, wrap, turn: turn > 90 && turn !== 255 ? 90 - turn : turn === 255 ? 0 : turn, ...(align && align !== "general" && { align: { centerContinuous: "center", distributed: "center", fill: "left" }[align] ?? align }), ...(reads && { reads }) };
   });
   const changes = kids(kid(styles, "dxfs"));
   const changeCss = (change: Element | undefined): string => [...fontCss(kid(change, "font")), ...fillCss(kid(change, "fill")), ...borderCss(kid(change, "border"))].join(";");
@@ -423,12 +424,14 @@ export async function sheets(file: InputFile): Promise<Flow> {
           const across = Math.min(joined?.across ?? 1, group.length - at);
           const css = [look.css.replace(/([\d.]+)pt/g, (_, points: string) => size(Number(points)))];
           const align = look.align ?? (cell?.t === "n" ? "right" : cell?.t === "b" || cell?.t === "e" ? "center" : "start");
-          if (own.right) css.push(`direction:${/^\P{L}*[\u0590-\u08ff\ufb1d-\ufefc]/u.test(text) ? "rtl" : "ltr"}`); // each text is read as its first letter is
           css.push(`text-align:${align === "start" && own.right ? "right" : align}`, `font-family:'${look.font.replace(/['";<>]/g, "")}'`, `font-size:${size(look.size)}`);
           const ink = cell?.t === "n" && inkOf(String(cell.z ?? "General"), cell.v as number);
           if (ink) css.push(`color:${ink}`);
           if (own.gridlines && !/border/.test(look.css)) css.push("border:0.5pt solid #d4d4d4");
           let inner = escape(text).replace(/\r?\n/g, "<br>");
+          // Each text is read as the cell asks, or as its first letter is. It stays on the side where the sheet puts it.
+          const reads = look.reads ?? (/^\P{L}*(?=\p{L})[\u0590-\u08ff\ufb1d-\ufefc]/u.test(text) ? "rtl" : "ltr");
+          if (text && reads !== (own.right ? "rtl" : "ltr")) inner = `<span style="unicode-bidi:isolate;direction:${reads}">${inner}</span>`;
           const width = group.slice(at, at + across).reduce((sum, one) => sum + widthOf(one), 0);
           if (text && !look.wrap && !look.turn) {
             context.font = `${/font-weight:700/.test(look.css) ? "bold " : ""}${look.size}px '${look.font}', Carlito, Arial, sans-serif`;
@@ -441,7 +444,7 @@ export async function sheets(file: InputFile): Promise<Flow> {
               for (let next = at + across; next < group.length && free < needed && !joined && textOf(row, group[next]!) === "" && !merged.has(`${row} ${group[next]!}`); next++) free += widthOf(group[next]!);
               // At the last column of the sheet, the text goes on to the edge of the page.
               if (free < needed && !joined && group === groups.at(-1) && group.slice(at + across).every((one) => textOf(row, one) === "")) free = Math.min(needed, room / scale - leftOf(column));
-              inner = `<div style="width:${size(width - 4)};overflow:visible;white-space:pre"><div style="overflow:hidden;width:${size(Math.min(needed, free) - 3)};${align === "right" ? `margin-left:${size(width - Math.min(needed, free))}` : ""}">${inner}</div></div>`;
+              inner = `<div style="width:${size(width - 4)};overflow:visible;white-space:pre"><div style="overflow:${free < needed ? "hidden" : "visible"};width:${size(Math.min(needed, free) - 3)};${align === "right" ? `margin-left:${size(width - Math.min(needed, free))}` : ""}">${inner}</div></div>`;
             }
           }
           if (look.turn && text) inner = `<div style="position:relative;height:${size(Math.min(150, text.length * look.size * 0.55 + 4))};width:${size(look.size * 1.3)};margin:auto"><div style="position:absolute;bottom:0;left:${size(look.size * 1.2)};white-space:pre;line-height:1;transform-origin:0 100%;transform:rotate(${-look.turn}deg)">${inner}</div></div>`;

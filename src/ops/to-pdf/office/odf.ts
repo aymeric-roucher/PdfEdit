@@ -525,7 +525,7 @@ export function readOds(file: InputFile, notes: Set<string>): [string, Looks][] 
       const align = cell["text-align-source"] === "value-type" ? undefined : paragraph["text-align"];
       const css = [cssOf(look), `vertical-align:${cell["vertical-align"]?.replace("automatic", "bottom") || "bottom"}`];
       if (align === "start" && length(paragraph["margin-left"])) css.push(`padding-left:${2 + length(paragraph["margin-left"])}pt`);
-      looks.set(name, { css: css.filter(Boolean).join(";"), font: reader.font({ "font-name": "Liberation Sans", ...text }), size: length(text["font-size"] ?? "10pt"), wrap: cell["wrap-option"] === "wrap", turn: ((number(cell["rotation-angle"]) + 180) % 360) - 180, ...(align && { align }) });
+      looks.set(name, { css: css.filter(Boolean).join(";"), font: reader.font({ "font-name": "Liberation Sans", ...text }), size: length(text["font-size"] ?? "10pt"), wrap: cell["wrap-option"] === "wrap", turn: ((number(cell["rotation-angle"]) + 180) % 360) - 180, ...(align && { align }), ...(/^(lr|rl)/.test(cell["writing-mode"] ?? "") && { reads: cell["writing-mode"]!.startsWith("rl") ? "rtl" : "ltr" }) });
     }
     return looks.get(name)!;
   };
