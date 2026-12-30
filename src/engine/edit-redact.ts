@@ -24,6 +24,7 @@ export interface Zone {
 
 export interface Redaction {
   words: Words;
+  listed: Set<string>; // the ones to tell the person
   traces: Trace[]; // the same words, in other places
   matches: Search["matches"]; // the ones on the pages
   notes: string[];
@@ -86,6 +87,16 @@ const lettersUnder = (letters: Letter[], areas: Rect[]): Letter[] => { const ins
 export function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
   const letters = lettersOf(page), read = linesIn(inOrder(letters), areas), flat = (line: string) => ` ${line.replace(/\s+/g, " ").trim()} `, isKnown = (line: string) => read.some((other) => flat(other).includes(flat(line)));
   return [...read, ...linesIn(letters, areas).filter((line) => !RIGHT_TO_LEFT.test(line) && !isKnown(line))];
+}
+
+/** The lines where two texts lie one over the other, read letter by letter: they are looked for too, but nobody wrote them. `drawn` are the ones that somebody wrote. */
+function mixedUnder(page: mupdf.PDFPage, areas: Rect[]): { read: string[]; drawn: string[] } {
+  const all = lettersOf(page), letters = inOrder(all), middle = ({ quad }: Letter) => [(quad[0] + quad[6]) / 2, (quad[1] + quad[7]) / 2] as const, width = ({ quad }: Letter) => Math.hypot(quad[2] - quad[0], quad[3] - quad[1]);
+  const over = areas.filter((area) => {
+    const inside = areIn(letters, area), under = letters.filter(({ text }, index) => inside[index] && /[^\s\p{M}]/u.test(text));
+    return under.some((letter, index) => { const before = under[index - 1]; if (!before) return false; const [x, y] = middle(letter), [left, top] = middle(before); return Math.hypot(x - left, y - top) < 0.25 * (width(letter) + width(before)); });
+  });
+  return { read: linesIn(letters, over), drawn: linesIn(all, over) };
 }
 
 const RIGHT_TO_LEFT = /[\u0590-\u08ff\ufb1d-\ufdff\ufe70-\ufefc]/;
@@ -164,8 +175,8 @@ function hasContent(pattern: mupdf.PDFObject): boolean {
 }
 
 /** Remove what is under the zones. Gives the lines of text that were there, and what the person should know. */
-function removeZones(document: Pdf, zones: Zones, note: (index: number, page: number) => void): { lines: string[]; notes: string[]; isDoubtful: boolean; ink: Zones; fonts: number[] } {
-  const dead = new Set<number>(), cut = new Set<number>(), lines: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>(), ink: Zones = [], fonts: number[] = [];
+function removeZones(document: Pdf, zones: Zones, note: (index: number, page: number) => void): { lines: string[]; plain: string[]; notes: string[]; isDoubtful: boolean; ink: Zones; fonts: number[] } {
+  const dead = new Set<number>(), cut = new Set<number>(), lines: string[] = [], mixed = new Set<string>(), plain: string[] = [], notes = new Set<string>(), covered: mupdf.PDFObject[] = [], touched = new Map<number, Set<number>>(), ink: Zones = [], fonts: number[] = [];
   const pages = zones.map(({ page }) => document.findPage(page)), memory = remember(pages);
   let isDoubtful = false;
   for (const { page: number, areas } of zones) {
@@ -173,6 +184,9 @@ function removeZones(document: Pdf, zones: Zones, note: (index: number, page: nu
     const seen = gone.filter(inkOn(page).has);
     if (seen.length) ink.push({ page: number, areas: bandsOf(inOrder(letters), seen, inkOf).map((band) => alongside(band, areas)) });
     lines.push(...linesUnder(page, areas));
+    const { read, drawn } = mixedUnder(page, areas);
+    for (const line of read) mixed.add(line);
+    plain.push(...drawn);
     isDoubtful ||= isDoubtfulUnder(page, areas);
     const shown = [...page.getAnnotations(), ...page.getWidgets()], taken = takeCovered(document, object, areas, transform);
     covered.push(...taken);
@@ -221,7 +235,7 @@ function removeZones(document: Pdf, zones: Zones, note: (index: number, page: nu
   dropUnlisted(document, new Set([...cut, ...dead].filter(Boolean)));
   prune(document, undefined, memory);
   removeAnnotations(document, covered, notes);
-  return { lines, notes: [...notes], isDoubtful, ink, fonts };
+  return { lines, plain: [...lines.filter((line) => !mixed.has(line)), ...plain], notes: [...notes], isDoubtful, ink, fonts };
 }
 
 /** Take the comments, links and fields that a zone touches out of the page, with the ones that answer them. */
@@ -350,7 +364,8 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   drawn.push(...cut.flatMap(({ page, bars: own }) => own.map((corners) => ({ page, corners }))));
   const touched: Touched[] = [], before = knownIn(document), note = (index: number, page: number) => { touched.push(...touchedOn(document, index, page, zones.filter((zone) => zone.page === page).map(({ object }) => object))); };
   for (const { page } of first) note(page, page);
-  const { lines, notes, isDoubtful, ink, fonts } = removeZones(document, first, note), words = known?.words ?? wordsOf([...lines, ...slipped.flatMap(({ words: left }) => left || [])], zones.flatMap(({ object }) => (object.term ? [object.term] : [])), ordinaryIn(document));
+  const { lines, plain, notes, isDoubtful, ink, fonts } = removeZones(document, first, note), wordsIn = (all: string[], isOrdinary: (word: string) => boolean) => wordsOf([...all, ...slipped.flatMap(({ words: left }) => left || [])], zones.flatMap(({ object }) => (object.term ? [object.term] : [])), isOrdinary);
+  const words = known?.words ?? wordsIn(lines, ordinaryIn(document)), { sure, maybe } = wordsIn(plain, () => false);
   const { traces, more, matches } = search(document, words, ({ id, usual }) => (chosen ? chosen.includes(id) : usual), false, known?.matches);
   const second = [...Map.groupBy(more, ({ page }) => page)].map(([page, group]) => ({ page, areas: group.flatMap(({ areas }) => areas) }));
   if (second.length) { const more = removeZones(document, second, () => {}); notes.push(...more.notes); ink.push(...more.ink); fonts.push(...more.fonts); }
@@ -360,7 +375,7 @@ export function redact(document: Pdf, zones: Zone[], chosen?: string[], known?: 
   cover(document, bars);
   dropLeft(document, touched, before);
   const told = new Map(zones.map(({ object, showing }) => [object, new Set(showing.flatMap(({ pages, cropped }) => [...pages, ...cropped]))]));
-  return { words, traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, touched, known: before, told, ink, fonts: new Set(fonts) };
+  return { words, listed: new Set([...sure, ...maybe]), traces, matches, notes, hadText: lines.length > 0, isDoubtful, zones: [...first, ...second], bars, slipped, touched, known: before, told, ink, fonts: new Set(fonts) };
 }
 
 /** What was not looked for, in one sentence for the pictures and the words together. */
@@ -400,7 +415,7 @@ function removed(objects: RedactObject[]): string {
 const list = (all: string[], most: number): string => (all.length > most ? `${all.slice(0, most).join(", ")} and ${all.length - most} more` : all.join(", "));
 
 /** Read the saved file again: what stays in it, then what was done and what was looked at. Nothing is said to be gone from a place that was not read. */
-export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched, known, told, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[], listed: string[]): Told {
+export function check(bytes: Uint8Array, { words, listed: said, zones, bars, slipped, touched, known, told, ink, notes, hadText, isDoubtful }: Redaction, objects: RedactObject[], listed: string[]): Told {
   const count = objects.length, document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
@@ -419,7 +434,7 @@ export function check(bytes: Uint8Array, { words, zones, bars, slipped, touched,
     }
     page.destroy();
   }
-  const { traces, unread, common, crowded, blind } = search(document, words, () => false, true), looked = [...words.sure, ...words.maybe].map((word) => `“${word}”`);
+  const { traces, unread, common, crowded, blind } = search(document, words, () => false, true), looked = [...words.sure, ...words.maybe].filter((word) => said.has(word)).map((word) => `“${word}”`);
   const left = leftIn(document, touched, known).map((one) => ({ ...one, places: one.places.filter(({ role, page }) => role !== "on" || !told.get(one.touched.zone)!.has(page)), isTold: one.places.length > 0 })).filter(({ places, isTold }) => places.length || !isTold), broken = touched.filter(({ pieces }) => !pieces);
   document.destroy();
   const kept = objects.filter((object) => !slipped.some((other) => other.object === object) && !left.some(({ touched: { zone } }) => zone === object) && !broken.some(({ zone }) => zone === object)), isOne = drawings.size === 1, isLeft = traces.length + common.size + crowded.size > 0;

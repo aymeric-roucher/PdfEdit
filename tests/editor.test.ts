@@ -371,6 +371,8 @@ test.each([[0, 0], [3, 0], [40, 0], [0, 30], [3, 45], [0, 90], [3, 180]])("a tex
   const left: string[] = [];
   openPdf(bytes).loadPage(0).toStructuredText("").walk({ onChar: (letter) => { left.push(letter); } });
   expect(left.join("").replaceAll(" ", "")).toContain("Askaboutit");
+  const searched = [...notes.find((note) => note.startsWith("We searched"))!.matchAll(/“(.+?)”/g)].map(([, words]) => words!);
+  expect(searched.filter((words) => !"Louis wide old words that were here before".includes(words))).toEqual([]);
   expect(warnings.join(" ")).not.toContain("no longer");
   expect(notes[0]).toBe("Removed for good: “Louis”.");
 });
