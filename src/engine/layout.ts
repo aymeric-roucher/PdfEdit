@@ -183,16 +183,17 @@ export const UNKNOWN = /[\ue000-\uf8ff\ufffd]/g;
 const FIELD = "\ufdd0";
 const hasField = (piece: Piece): boolean => piece.glyphs.some((glyph) => glyph.text === FIELD);
 
-/** Whether two years, two full dates or two hours are drawn with the later one first, as from right to left. Any other two numbers, like a score, stay as they are drawn, and another text gives undefined. */
-function isTurnedRange(text: string): boolean | undefined {
-  const ends = /^([\d.,:/]+)(?:\s+[-\u2212]\s+|\s*[\u2013\u2014]\s*)([\d.,:/]+)$/.exec(text)?.slice(1);
-  if (!ends) return undefined;
+/** Whether a text without letters can only have been drawn from right to left: two years, two full dates or two hours with the later one first, or a telephone number that ends with its plus sign. Other numbers do not tell, like a score. */
+function isTurned(text: string): boolean {
+  if (/^\d[\d\s.-]*\+$/.test(text)) return text.match(/\d/g)!.length > 6;
+  const ends = /^([\d.:/]+)(?:\s+[-\u2212]\s+|\s*[\u2013\u2014]\s*)([\d.:/]+)$/.exec(text)?.slice(1);
   const kinds = [/^(1[5-9]|2[01])\d\d$/, /^\d{1,2}([./])\d{1,2}\1\d{4}$/, /^([01]?\d|2[0-3]):[0-5]\d$/];
+  if (!ends || !kinds.some((kind) => ends.every((end) => kind.test(end)))) return false;
   const [first, second] = ends.map((end) => {
     const parts = end.split(/[.:/]/).map((part) => part.padStart(4, "0"));
     return (parts.length === 3 ? parts.reverse() : parts).join();
   }) as [string, string];
-  return kinds.some((kind) => ends.every((end) => kind.test(end))) && first > second;
+  return first > second;
 }
 
 /** The place of the space before the bullet that ends a line as it is drawn, or -1. */
@@ -214,7 +215,7 @@ function read(glyphs: Glyph[], rtl: boolean): Glyph[] {
 function isRtl(glyphs: Glyph[]): boolean | undefined {
   const isMostly = isMostlyRtl(glyphs);
   if (isMostly || !glyphs.some((glyph) => glyph.fromRight)) return isMostly;
-  if (isMostly === undefined) return isTurnedRange(glyphs.map((glyph) => glyph.text).join("").trim());
+  if (isMostly === undefined) return isTurned(glyphs.map((glyph) => glyph.text).join("").trim()) || undefined;
   return bulletAtRight(glyphs) > 0 || RTL.test(glyphs.findLast((glyph) => /\p{L}/u.test(glyph.text))!.text);
 }
 

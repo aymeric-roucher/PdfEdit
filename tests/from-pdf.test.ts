@@ -603,13 +603,48 @@ test("on a page of Hebrew, years are read from the right, and the bullets at the
   const at = (right: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * 10, y, 10, text];
   const items = [turned("עברית"), "English (C1)", "Français"], y = (row: number): number => 842 - 297 - 14 * row;
   const dots = items.map((_, row) => ` 520 ${y(row)} m 520 ${y(row) + 2.7} 525 ${y(row) + 2.7} 525 ${y(row)} c 525 ${y(row) - 2.7} 520 ${y(row) - 2.7} 520 ${y(row)} c f`).join("");
-  const bytes = anyLetters([at(535, 100, turned("מתרגמת ועורכת מאז שנת אלפיים וחמש עשרה")), at(535, 140, "2026 - 2020"), at(535, 180, "2015 - 2020"), at(535, 200, "5 - 3"), at(535, 220, "17:30 - 9:00"), at(535, 240, "120.50 - 80.00"), ...items.map((text, row) => at(510, 300 + 14 * row, text))], "Title", dots);
+  const bytes = anyLetters([at(535, 100, turned("מתרגמת ועורכת מאז שנת אלפיים וחמש עשרה")), at(535, 140, "2026 - 2020"), ...items.map((text, row) => at(510, 300 + 14 * row, text))], "Title", dots);
   const paragraphs = paragraphsOf(readDocument(openPdf(bytes)).pages[0]!.blocks);
   expect(paragraphs.slice(1).map((paragraph) => [paragraph.rtl, paragraph.list?.marker, plain(paragraph)])).toEqual([
-    [true, undefined, "2020 - 2026"], [undefined, undefined, "2015 - 2020"], [undefined, undefined, "5 - 3"], [true, undefined, "9:00 - 17:30"], [undefined, undefined, "120.50 - 80.00"], [true, "•", "עברית"], [true, "•", "English (C1)\u200e"], [true, "•", "Français"],
+    [true, undefined, "2020 - 2026"], [true, "•", "עברית"], [true, "•", "English (C1)\u200e"], [true, "•", "Français"],
   ]);
   const mixed = anyLetters([[60, 60, 10, "Words that go from one language to another"], ...[`${turned("ספר")}: a book`, "table"].map((text, row): Parameters<typeof anyLetters>[0][number] => [60, 100 + 14 * row, 10, `• ${text}`])]);
   expect(paragraphsOf(readDocument(openPdf(mixed)).pages[0]!.blocks).slice(1).map((paragraph) => [paragraph.list?.marker, Math.round(paragraph.indent)])).toEqual([["•", -15], ["•", -15]]);
+});
+
+/** What a page of Hebrew shows from left to right, what it says on a line of its own, after a text in Hebrew, and in a cell, where the direction is known only from the numbers. */
+const SHOWN: [what: string, shown: string, line: string, cell: string][] = [
+  ["telephone", "0170 555 3 972+", "+972 3 555 0170", "+972 3 555 0170"], ["telephone of the country", "03-555-0170", "03-555-0170", "03-555-0170"],
+  ["negative", "45.00-", "-45.00", "45.00-"], ["amount after its sign", "218.00 ₪", "₪ 218.00", "218.00 ₪"], ["amount before its sign", "₪ 218.00", "218.00 ₪", "₪ 218.00"],
+  ["score", "3 - 5", "5 - 3", "3 - 5"], ["subtraction", "30 - 100", "100 - 30", "30 - 100"], ["amounts", "900 - 1,500", "1,500 - 900", "900 - 1,500"], ["percentage", "15%", "15%", "15%"],
+  ["article", "12-345-6", "12-345-6", "12-345-6"], ["date", "14/01/2027", "14/01/2027", "14/01/2027"], ["dates", "14/01/2027 - 01/02/2026", "01/02/2026 - 14/01/2027", "01/02/2026 - 14/01/2027"],
+  ["hour", "9:30", "9:30", "9:30"], ["hours", "17:00 - 9:00", "9:00 - 17:00", "9:00 - 17:00"], ["years", "2026 - 2020", "2020 - 2026", "2020 - 2026"],
+];
+test("numbers alone on a line and in the cells of a page of Hebrew are stored in the order of reading, whatever stands above them", async () => {
+  const wide = (text: string): number => [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * 10;
+  const drawn = (right: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - wide(text), y, 10, /[\u0590-\u05ff]/.test(text) ? [...text].reverse().join("") : text];
+  const intro = drawn(535, 60, "מספרים שונים אחרי שורה של טקסט רגיל בעברית");
+  const alone = anyLetters([intro, ...SHOWN.map(([, shown], row) => drawn(535, 100 + 40 * row, shown))]);
+  const names = SHOWN.map((_, row) => `שורה ${"אבגדהוזחטיכלמנס"[row]}`), y = (row: number): number => 842 - 186 - 30 * row;
+  const grid = [...Array.from({ length: SHOWN.length + 1 }, (_, row) => `200 ${y(row)} m 540 ${y(row)} l S`), ...[200, 440, 540].map((x) => `${x} ${y(0)} m ${x} ${y(SHOWN.length)} l S`)].join(" ");
+  const table = anyLetters([intro, ...SHOWN.flatMap(([, shown], row) => [drawn(530, 205 + 30 * row, names[row]!), drawn(430, 205 + 30 * row, shown)])], "Title", ` 0.5 w ${grid}`);
+  const wordOf = async (bytes: Uint8Array): Promise<string[]> => Array.from(strFromU8(unzipSync((await convert("pdf-to-word", "numbers", bytes)).files[0]!.bytes)["word/document.xml"]!).matchAll(/<w:p>.*?<\/w:p>/gs), ([paragraph]) => Array.from(paragraph.matchAll(/<w:t[^>]*>([^<]*)/g), ([, text]) => text).join("")).filter(Boolean).slice(1);
+  const { default: ExcelJS } = await import("exceljs");
+  const cellsOf = async (bytes: Uint8Array): Promise<unknown[][]> => {
+    const book = new ExcelJS.Workbook(), rows: unknown[][] = [];
+    await book.xlsx.load((await convert("pdf-to-excel", "numbers", bytes)).files[0]!.bytes as never);
+    book.worksheets[0]!.eachRow((row) => rows.push((row.values as unknown[]).slice(1)));
+    return rows.slice(1);
+  };
+  const lines = async (tool: string, bytes: Uint8Array): Promise<string[]> => inside((await convert(tool, "numbers", bytes)).files[0]!).replace("\ufeff", "").split(/\r?\n/).filter(Boolean);
+  expect(await cellsOf(alone)).toEqual(SHOWN.map(([, , line]) => [line]));
+  const stored = new Map<string, unknown>([["15%", 0.15], ["14/01/2027", new Date("2027-01-14")]]);
+  expect(await cellsOf(table)).toEqual(SHOWN.map(([, , , cell], row) => [names[row], stored.get(cell) ?? cell]));
+  expect((await lines("pdf-to-text", alone)).slice(1)).toEqual(SHOWN.map(([, , line]) => line));
+  expect(await wordOf(alone)).toEqual(SHOWN.map(([, , line]) => line));
+  expect((await lines("pdf-to-text", table)).slice(1)).toEqual(SHOWN.map(([, , , cell], row) => `${names[row]}\t${cell}`));
+  expect(await lines("pdf-to-csv", table)).toEqual(SHOWN.map(([, , , cell], row) => `${names[row]},${cell.includes(",") ? `"${cell}"` : cell}`));
+  expect(await wordOf(table)).toEqual(SHOWN.flatMap(([, , , cell], row) => [names[row], cell]));
 });
 
 test("dots of several colors one under the other keep them, bars beside cards and texts are kept, and a strip along the page is only drawn", async () => {
