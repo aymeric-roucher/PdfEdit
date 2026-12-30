@@ -603,10 +603,10 @@ test("on a page of Hebrew, years are read from the right, and the bullets at the
   const at = (right: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * 10, y, 10, text];
   const items = [turned("עברית"), "English (C1)", "Français"], y = (row: number): number => 842 - 297 - 14 * row;
   const dots = items.map((_, row) => ` 520 ${y(row)} m 520 ${y(row) + 2.7} 525 ${y(row) + 2.7} 525 ${y(row)} c 525 ${y(row) - 2.7} 520 ${y(row) - 2.7} 520 ${y(row)} c f`).join("");
-  const bytes = anyLetters([at(535, 100, turned("מתרגמת ועורכת מאז שנת אלפיים וחמש עשרה")), at(535, 140, "2026 - 2020"), at(535, 180, "2015 - 2020"), ...items.map((text, row) => at(510, 300 + 14 * row, text))], "Title", dots);
+  const bytes = anyLetters([at(535, 100, turned("מתרגמת ועורכת מאז שנת אלפיים וחמש עשרה")), at(535, 140, "2026 - 2020"), at(535, 180, "2015 - 2020"), at(535, 200, "5 - 3"), at(535, 220, "17:30 - 9:00"), at(535, 240, "120.50 - 80.00"), ...items.map((text, row) => at(510, 300 + 14 * row, text))], "Title", dots);
   const paragraphs = paragraphsOf(readDocument(openPdf(bytes)).pages[0]!.blocks);
   expect(paragraphs.slice(1).map((paragraph) => [paragraph.rtl, paragraph.list?.marker, plain(paragraph)])).toEqual([
-    [true, undefined, "2020 - 2026"], [undefined, undefined, "2015 - 2020"], [true, "•", "עברית"], [true, "•", "English (C1)\u200e"], [true, "•", "Français"],
+    [true, undefined, "2020 - 2026"], [undefined, undefined, "2015 - 2020"], [undefined, undefined, "5 - 3"], [true, undefined, "9:00 - 17:30"], [undefined, undefined, "120.50 - 80.00"], [true, "•", "עברית"], [true, "•", "English (C1)\u200e"], [true, "•", "Français"],
   ]);
   const mixed = anyLetters([[60, 60, 10, "Words that go from one language to another"], ...[`${turned("ספר")}: a book`, "table"].map((text, row): Parameters<typeof anyLetters>[0][number] => [60, 100 + 14 * row, 10, `• ${text}`])]);
   expect(paragraphsOf(readDocument(openPdf(mixed)).pages[0]!.blocks).slice(1).map((paragraph) => [paragraph.list?.marker, Math.round(paragraph.indent)])).toEqual([["•", -15], ["•", -15]]);
