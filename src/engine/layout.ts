@@ -184,17 +184,33 @@ export const UNKNOWN = /[\ue000-\uf8ff\ufffd]/g;
 const FIELD = "\ufdd0";
 const hasField = (piece: Piece): boolean => piece.glyphs.some((glyph) => glyph.text === FIELD);
 
-/** Whether a text without letters can only have been drawn from right to left: two years, two full dates or two hours with the later one first, or a telephone number that ends with its plus sign. Other numbers do not tell, like a score. */
-function isTurned(text: string): boolean {
-  if (/^\d[\d\s.-]*\+$/.test(text)) return text.match(/\d/g)!.length > 6;
+/** Whether two years, two full dates or two hours are drawn with the earlier one first, or the later one. Other numbers do not tell, like a score. */
+function rangeOf(text: string): "rising" | "falling" | undefined {
   const ends = /^([\d.:/]+)(?:\s+[-\u2212]\s+|\s*[\u2013\u2014]\s*)([\d.:/]+)$/.exec(text)?.slice(1);
   const kinds = [/^(1[5-9]|2[01])\d\d$/, /^\d{1,2}([./])\d{1,2}\1\d{4}$/, /^([01]?\d|2[0-3]):[0-5]\d$/];
-  if (!ends || !kinds.some((kind) => ends.every((end) => kind.test(end)))) return false;
+  if (!ends || !kinds.some((kind) => ends.every((end) => kind.test(end)))) return undefined;
   const [first, second] = ends.map((end) => {
     const parts = end.split(/[.:/]/).map((part) => part.padStart(4, "0"));
     return (parts.length === 3 ? parts.reverse() : parts).join();
   }) as [string, string];
-  return first > second;
+  return first === second ? undefined : first < second ? "rising" : "falling";
+}
+
+const drawnText = (glyphs: Glyph[]): string => glyphs.map((glyph) => glyph.text).join("").trim();
+
+/** Whether a text is a telephone number that ends with its plus sign: it is drawn from right to left. */
+const isTurnedPhone = (text: string): boolean => /^\d[\d\s.-]*\+$/.test(text) && text.match(/\d/g)!.length > 6;
+
+/** On a page read from the right, a table may be drawn from the left. The ranges with their earlier end first tell it, those of the same column before those of the others: the hours of a night stay as they are drawn. */
+function keepRanges(cells: { column: number; pieces: Piece[] }[]): void {
+  const texts = cells.flatMap(({ column, pieces }) => pieces.map(({ glyphs }) => ({ column, glyphs, text: drawnText(glyphs) })));
+  const count = (own: typeof texts, kind: "rising" | "falling"): number => own.filter(({ text }) => rangeOf(text) === kind).length;
+  const isFromLeft = (own: typeof texts): boolean => count(own, "rising") > 0 && count(own, "rising") >= count(own, "falling") && !own.some(({ text }) => isTurnedPhone(text));
+  for (const { column, glyphs, text } of texts) {
+    if (rangeOf(text) !== "falling") continue;
+    const own = texts.filter((other) => other.column === column);
+    if (isFromLeft(count(own, "rising") ? own : texts)) for (const glyph of glyphs) delete glyph.fromRight;
+  }
 }
 
 /** The place of the space before the bullet that ends a line as it is drawn, or -1. */
@@ -216,7 +232,7 @@ function read(glyphs: Glyph[], rtl: boolean): Glyph[] {
 function isRtl(glyphs: Glyph[]): boolean | undefined {
   const isMostly = isMostlyRtl(glyphs);
   if (isMostly || !glyphs.some((glyph) => glyph.fromRight)) return isMostly;
-  if (isMostly === undefined) return isTurned(glyphs.map((glyph) => glyph.text).join("").trim()) || undefined;
+  if (isMostly === undefined) return rangeOf(drawnText(glyphs)) === "falling" || isTurnedPhone(drawnText(glyphs)) || undefined;
   return bulletAtRight(glyphs) > 0 || RTL.test(glyphs.findLast((glyph) => /\p{L}/u.test(glyph.text))!.text);
 }
 
@@ -522,6 +538,7 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
     if ("grid" in container) {
       const textsIn = (box: Box): Piece[] => inside(box).pieces;
       const rowed = splitRows(container.grid, textsIn), { unsure } = rowed, grid = joinCrossed(splitColumns(rowed.grid, textsIn, panels), pieces, rules);
+      keepRanges(grid.cells.map(({ column, box }) => ({ column, pieces: textsIn(box) })));
       const cells: Cell[] = grid.cells.map((cell) => {
         const fill = panels.findLast((panel) => panel.fill && holds(grow(panel.box, 1), middle(cell.box)) && height(panel.box) < 1.5 * height(grid.box))?.fill;
         const blocks = region(inside(cell.box), cell.box, within), [only] = blocks;
@@ -1427,6 +1444,7 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
   const wide = known ? box : union([[edges[0]!, 0, edges.at(-1)!, 0], ...flat.filter((rule) => rule.from > edges[0]! - 30 && rule.to < edges.at(-1)! + 30).map((rule): Box => [rule.from, 0, rule.to, 0]), ...grounds.filter((panel) => panel.box[0] > edges[0]! - 30 && panel.box[2] < edges.at(-1)! + 30).map((panel): Box => [panel.box[0], 0, panel.box[2], 0])]);
   edges[0] = wide[0];
   edges[count] = wide[2];
+  keepRanges(rows.flatMap((row) => row.map((pieces, column) => ({ column, pieces }))));
   const cells = rows.flatMap((row, index) => row.map((own, column): Cell => {
     const place: Box = [edges[column]!, heights[index]!, edges[column + 1]!, heights[index + 1]!];
     const line = (at: number): Border | undefined => {

@@ -614,6 +614,19 @@ test("on a page of Hebrew, years are read from the right, and the bullets at the
   expect(paragraphsOf(readDocument(openPdf(mixed)).pages[0]!.blocks).slice(1).map((paragraph) => [paragraph.list?.marker, Math.round(paragraph.indent)])).toEqual([["•", -15], ["•", -15]]);
 });
 
+test.each<[what: string, shown: string[][], expected: string[][]]>([
+  ["the hours of a night, in a table drawn from the left", [["9:00 - 17:00"], ["22:00 - 6:00"], ["14:00 - 22:00"]], [["9:00 - 17:00"], ["22:00 - 6:00"], ["14:00 - 22:00"]]],
+  ["a night in a column of its own", [["9:00 - 17:00", "22:00 - 6:00"], ["8:00 - 16:00", "21:00 - 5:00"], ["12", "7"]], [["9:00 - 17:00", "22:00 - 6:00"], ["8:00 - 16:00", "21:00 - 5:00"], ["12", "7"]]],
+  ["a column from the right beside one from the left", [["2026 - 2020", "2020 - 2026"], ["2015 - 2012", "2012 - 2015"], ["17:00 - 9:00", "22:00 - 6:00"]], [["2020 - 2026", "2020 - 2026"], ["2012 - 2015", "2012 - 2015"], ["9:00 - 17:00", "22:00 - 6:00"]]],
+  ["a telephone that shows the direction", [["2026 - 2020"], ["2015 - 2019"], ["0170 555 3 972+"]], [["2020 - 2026"], ["2015 - 2019"], ["+972 3 555 0170"]]],
+])("the ranges of a page of Hebrew are read as the others of their table: %s", async (_, shown, expected) => {
+  const drawn = (right: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * 10, y, 10, /[\u0590-\u05ff]/.test(text) ? [...text].reverse().join("") : text];
+  const names = ["יום ראשון", "יום שני", "יום שלישי"], edges = [540, 440, 320, 200].slice(0, shown[0]!.length + 2), left = edges.at(-1)!;
+  const grid = [...[0, 1, 2, 3].map((row) => `${left} ${656 - 30 * row} m 540 ${656 - 30 * row} l S`), ...edges.map((x) => `${x} 656 m ${x} 566 l S`)].join(" ");
+  const bytes = anyLetters([drawn(535, 60, "השעות של כל אחד מימי השבוע"), ...shown.flatMap((texts, row) => [names[row]!, ...texts].map((text, column) => drawn(edges[column]! - 10, 205 + 30 * row, text)))], "Title", ` 0.5 w ${grid}`);
+  expect(inside((await convert("pdf-to-text", "hours", bytes)).files[0]!).trim().split("\n").slice(-3)).toEqual(expected.map((texts, row) => [names[row], ...texts].join("\t")));
+});
+
 /** What a page of Hebrew shows from left to right, what it says on a line of its own, after a text in Hebrew, and in a cell, where the direction is known only from the numbers. */
 const SHOWN: [what: string, shown: string, line: string, cell: string][] = [
   ["telephone", "0170 555 3 972+", "+972 3 555 0170", "+972 3 555 0170"], ["telephone of the country", "03-555-0170", "03-555-0170", "03-555-0170"],
