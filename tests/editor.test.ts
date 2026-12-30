@@ -364,6 +364,16 @@ test.each([["Ann", "Annabelle"], ["750", "1750"], ["5", "5"]])("“%s” leaves 
   expect(notes.join(" ")).not.toContain("Removed for good");
 });
 
+test.each([0, 3, 40])("a text that goes over others with its bar, %i points beside their line, loses only the word under it", async (beside) => {
+  const pdf = new EditDocument(written(line("wide old words that were here before", 500) + line("Ask Louis about it", 700, 57))), { found } = pdf.find(0, "Louis"), [id, block] = find(pdf, "Ask Louis"), zone: RedactObject = { kind: "redact", ...overAll(found), term: "Louis", texts: coveredIn(id, block, overAll(found).areas), under: "", pictures: [] };
+  const after = { ...block, baseline: block.baseline + 200 - beside }, { bytes, warnings, notes } = await save(pdf, { zone, [id]: after, ...withText({ ...pdf.page(0).objects, zone }, id, block, after, [], true) });
+  const left: string[] = [];
+  openPdf(bytes).loadPage(0).toStructuredText("").walk({ onChar: (letter) => { left.push(letter); } });
+  expect(left.join("").replaceAll(" ", "")).toContain("Askaboutit");
+  expect(warnings.join(" ")).not.toContain("no longer");
+  expect(notes[0]).toBe("Removed for good: “Louis”.");
+});
+
 test("a word with a raised number is still under its bar when another text moves", async () => {
   const pdf = new EditDocument(new Uint8Array(readFileSync("tests/fixtures/latex.pdf"))), { found } = pdf.find(0, "Razzhigaev1,"), [id, block] = find(pdf, "Psychometrics, the science");
   const { warnings } = await save(pdf, { zone: { kind: "redact", ...overAll(found), term: "Razzhigaev1,", texts: [], under: "", pictures: [] }, [id]: further(block, 3) });

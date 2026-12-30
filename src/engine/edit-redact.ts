@@ -112,9 +112,10 @@ function slippedFrom(document: Pdf, zones: Zone[]): { slipped: Slipped[]; cut: {
     slipped.push(...showing.filter(({ isGround }) => !isGround).map((picture) => ({ page: number, object, words: "", picture })));
     const words = object.under || object.term;
     if (!isShifted || !words || !object.areas.length) continue;
-    const page = document.loadPage(number), letters = inOrder(lettersOf(page)), areas = object.areas.map(toRect), gone = new Set(lettersUnder(letters, areas));
+    const page = document.loadPage(number), drawn = lettersOf(page), letters = inOrder(drawn), areas = object.areas.map(toRect), gone = new Set(lettersUnder(letters, areas));
     const values = page.getWidgets().filter((widget) => areas.some((area) => overlap(area, widget.getBounds()))).map((widget) => widget.getValue());
-    if (!hasWords([[...gone].map(({ text }) => text).join(""), ...values].join(" "), words)) {
+    // Words that went over others are read letter by letter with them: they are still whole in the order they are drawn in.
+    if (![[...gone].map(({ text }) => text).join(""), linesIn(drawn, areas).join(" ")].some((under) => hasWords([under, ...values].join(" "), words))) {
       slipped.push({ page: number, object, words, picture: null });
       const whole = [...Map.groupBy(letters, startOf()).values()].filter((word) => word.some((letter) => gone.has(letter) || (!object.term && areas.some((area) => overlap(area, boxOf(letter)))))).flat().filter(({ text }) => text.trim());
       if (whole.length) cut.push({ page: number, areas: zonesOn(page, letters)(whole), bars: barsOver(whole) });
