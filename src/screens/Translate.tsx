@@ -6,6 +6,9 @@ import { isForeign, languageName, mainLanguage } from "../smart/language";
 import { READ, translatorsFor, WRITTEN } from "../smart/models";
 import { hasWords, keepCodes, piecesOf, spansFrom, uncut } from "../smart/translate";
 import type { Tool } from "../types";
+import { known } from "../ui/Boundary";
+import { asTold } from "../ui/live";
+import { Problem } from "../ui/Problem";
 import { ResultView } from "../ui/ResultView";
 import { mayGoOn, startAgain, useResult } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
@@ -13,7 +16,7 @@ import { NoText } from "./Ask";
 import type { Editor } from "./editor/store";
 import { layOut, restyle, spansOf } from "./editor/text";
 import { WithModel, type Loaded } from "./Model";
-import { OnePdf } from "./shared";
+import { notSaved, OnePdf } from "./shared";
 import { SidePage } from "./SidePage";
 import { hasText, useTexts, useVersion, allTexts } from "./texts";
 
@@ -49,7 +52,7 @@ async function fit(editor: Editor, block: TextBlock, others: TextBlock[]): Promi
   return laid;
 }
 
-function Work({ editor, loaded: { api }, from, stopped, onDone }: { editor: Editor; loaded: Loaded; from: string; stopped: { current: boolean }; onDone: () => void }) {
+function Work({ editor, loaded: { api }, from, stopped, start, onDone, onFail }: { editor: Editor; loaded: Loaded; from: string; stopped: { current: boolean }; start: number; onDone: () => void; onFail: (error: Error) => void }) {
   const [done, setDone] = useState(0);
   const started = useRef(performance.now());
   const total = useMemo(() => allTexts(editor).filter((text) => !isForeign(text, from)).join("").length, []);
@@ -72,10 +75,10 @@ function Work({ editor, loaded: { api }, from, stopped, onDone }: { editor: Edit
   }
 
   useEffect(() => {
-    void (async () => {
-      for (let page = 0; page < editor.sizes.length && !stopped.current; page++) { editor.set({ page }); await translatePage(page); }
+    (async () => {
+      for (let page = start; page < editor.sizes.length && !stopped.current; page++) { editor.set({ page }); await translatePage(page); }
       onDone();
-    })();
+    })().catch(onFail);
   }, []);
 
   const share = Math.min(1, done / total), seconds = (performance.now() - started.current) / 1000, minutes = Math.ceil((seconds * (1 - share)) / share / 60);
@@ -95,8 +98,9 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
   const [from, setFrom] = useState(READ.includes(guessed) ? guessed : "en");
   const [to, setTo] = useState([mine, "en", "fr"].find((code) => WRITTEN.includes(code) && code !== guessed)!);
   const foreign = useMemo(() => allTexts(editor).filter((text) => isForeign(text, from)).length, [from]);
-  const [step, setStep] = useState<"choose" | "work" | "saving" | "done">("choose");
+  const [step, setStep] = useState<"choose" | "work" | "failed" | "saving" | "done">("choose");
   const [result, setResult] = useResult();
+  const [problem, setProblem] = useState({ text: "", isSave: false }), [start, setStart] = useState(0);
   const [page, setPage] = useState<number | null>(null);
   const [original, setOriginal] = useState(false);
   const stopped = useRef(false);
@@ -108,14 +112,24 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
     if (result || step !== "done") return;
     while (editor.canUndo) editor.undo();
     stopped.current = false;
+    setStart(0);
     setStep("choose");
   }, [result, step]);
 
+  /** What is translated stays: the person can go on from there, or save it. */
+  function fail(text: string, isSave: boolean, error: Error): void {
+    setProblem({ text, isSave });
+    setStart(editor.page);
+    setStep("failed");
+    if (known(error) === null) throw asTold(error);
+  }
   async function finish(): Promise<void> {
     setStep("saving");
-    const { bytes, notes } = await editor.save();
+    await editor.save().then(finished).catch((error: Error) => fail(notSaved(error), true, error));
+  }
+  function finished({ bytes, notes, warnings }: Awaited<ReturnType<Editor["save"]>>): void {
     if (stopped.current) notes.unshift(`You stopped the translation at page ${editor.page + 1}.`);
-    setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, `-${to}.pdf`), bytes, type: "application/pdf" }], notes: [...notes, "A model made this translation. Have it checked before you rely on it."] });
+    setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, `-${to}.pdf`), bytes, type: "application/pdf" }], notes: [...notes, "A model made this translation. Have it checked before you rely on it."], warnings });
     setStep("done");
   }
 
@@ -131,7 +145,11 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
             <button className="button primary large" disabled={from === to}><Languages aria-hidden /> Translate</button>
           </form>
         )}
-        {step === "work" && <WithModel models={models} load={(api, model, report) => api.loadTranslator(model, Comlink.proxy(report))}>{(loaded) => <Work editor={editor} loaded={loaded} from={from} stopped={stopped} onDone={() => void finish()} />}</WithModel>}
+        {step === "work" && <WithModel models={models} load={(api, model, report) => api.loadTranslator(model, Comlink.proxy(report))}>{(loaded) => <Work editor={editor} loaded={loaded} from={from} stopped={stopped} start={start} onDone={() => void finish()} onFail={(error) => fail(`The translation stopped at page ${editor.page + 1}: ${known(error) ?? error.message}`, false, error)} />}</WithModel>}
+        {step === "failed" && <Problem text={problem.text}>
+          <button type="button" className="button primary" onClick={() => { if (problem.isSave) void finish(); else setStep("work"); }}>Try again</button>
+          {!problem.isSave && <button type="button" className="button" onClick={() => { stopped.current = true; void finish(); }}>Save what is translated</button>}
+        </Problem>}
         {step === "saving" && <p role="status" className="muted">Saving the PDF</p>}
         {result && <ResultView result={result} onAgain={startAgain} />}
         {step !== "choose" && <div className="row center"><button type="button" className="button see-page" onClick={() => setPage(editor.page)}><Eye aria-hidden /> See the page</button><label className="ticked"><input type="checkbox" checked={original} onChange={(event) => setOriginal(event.target.checked)} /> Show the original</label></div>}

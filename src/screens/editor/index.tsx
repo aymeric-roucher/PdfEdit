@@ -4,9 +4,10 @@ import { engine, isUserError } from "../../engine/client";
 import type { Box } from "../../engine/edit-types";
 import type { Trace } from "../../engine/edit-traces";
 import type { Result, Tool } from "../../types";
+import { useFailure } from "../../ui/Boundary";
 import { DropZone } from "../../ui/DropZone";
 import { FileList } from "../../ui/FileList";
-import { say } from "../../ui/live";
+import { asTold, say } from "../../ui/live";
 import { ResultView } from "../../ui/ResultView";
 import { leaveUnsaved, mayGoOn, startAgain, useOwnStep, useResult, useShown, useUnsaved, whatIsAhead } from "../../ui/router";
 import { PageImage } from "../../ui/Thumbnail";
@@ -19,6 +20,7 @@ import { hasStops, isReachable, PageView, REACHABLE } from "./PageView";
 import { RedactReview } from "./RedactReview";
 import { SignDialog } from "./SignDialog";
 import { Editor, hasCopied, nameOfPlace } from "./store";
+import { notSaved } from "../shared";
 
 const FIRST: Record<string, Partial<Editor>> = {
   annotate: { tool: "highlight" }, text: { tool: "text" }, image: { tool: "image" }, whiteout: { tool: "cover" }, fill: { tool: "fill", filling: true }, form: { tool: "form-text" },
@@ -28,15 +30,15 @@ const FIRST: Record<string, Partial<Editor>> = {
 export default function EditorScreen({ tool }: { tool: Tool }) {
   const { files, setFiles, add, remove, unlock } = useFiles(), [file] = files;
   const [editor, setEditor] = useState<Editor | null>(null), [result, setResult] = useResult(), shown = useShown();
-  const ready = file?.state === "ready" ? file.key : "";
+  const ready = file?.state === "ready" ? file.key : "", fail = useFailure();
   useEffect(() => {
     if (!ready) return;
     let made: Editor | null = null, alive = true;
-    void engine().editOpen(ready, file!.bytes).then((sizes) => {
+    engine().editOpen(ready, file!.bytes).then((sizes) => {
       made = new Editor(ready, file!.name, file!.bytes, sizes, engine());
       Object.assign(made, FIRST[tool.mode ?? ""], { keys: keys.current });
       if (alive) setEditor(made); else made.close();
-    });
+    }).catch(fail);
     return () => { alive = false; made?.close(); setEditor(null); };
   }, [ready]);
 
@@ -112,19 +114,19 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
       onSaved({ files: [saved], ...told, page: editor.changedPage });
     }).catch((error: Error) => {
       if (editor.isClosed) return;
-      setProblem(`The PDF could not be saved: ${error.message}`);
-      if (!isUserError(error)) throw error;
+      setProblem(notSaved(error));
+      if (!isUserError(error)) throw asTold(error);
     }).finally(() => setSaving(false));
   }
 
-  // The focus is never nowhere: it goes to the pages, where the keys act on what is selected.
-  useEffect(() => { if (document.activeElement === document.body) scroller.current!.focus({ preventScroll: true }); }, [editor]);
   useEffect(() => {
     const again = () => void editor.retry();
     addEventListener("online", again);
     return () => removeEventListener("online", again);
   }, [editor]);
 
+  // The focus is never nowhere: it goes to the pages, where the keys act on what is selected.
+  useEffect(() => { if (document.activeElement === document.body) scroller.current!.focus({ preventScroll: true }); }, [editor]);
   useEffect(() => {
     if (!editor.keys || away) return;
     const later = setTimeout(() => { if (!editor.typing && document.activeElement === document.body) scroller.current!.focus({ preventScroll: true }); }); // not while it goes from one text to the next

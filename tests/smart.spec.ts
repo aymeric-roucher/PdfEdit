@@ -248,3 +248,65 @@ test("the editor recognizes the text of a scan, and keeps what was changed befor
   expect(text).toContain("Bonjour");
   expect(saved.getAnnotations().map((mark) => mark.getType()).sort()).toEqual(["Highlight", "StrikeOut"]);
 });
+
+for (const mode of ["404", "cut"] as const) test(`spelling: a dictionary or a save that fails is told, and can be tried again: ${mode}`, async ({ page }) => {
+  const buffer = await printed(page, "<p>Nous avons discutté du calendrier avec toute la maison, et nous sommes partis ensuite.</p>");
+  let isBack = false;
+  for (const pattern of [/\.dic/, /fonts\/[^/?]+\.(ttf|otf)$/]) await page.context().route(pattern, (route) => (isBack ? route.continue() : mode === "cut" ? route.abort() : route.fulfill({ status: 404 })));
+  await page.goto("/spellcheck-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "note.pdf", mimeType: "application/pdf", buffer });
+  const problem = page.getByRole("group", { name: "Problem" }), save = page.getByRole("button", { name: "Save PDF" });
+  await expect(problem).toContainText("The dictionary could not be loaded");
+  isBack = true;
+  await problem.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByText("1 word to check")).toBeVisible();
+  await expect(problem).toHaveCount(0);
+  isBack = false;
+  await page.getByLabel("Write discutté otherwise").fill("漢字");
+  await page.getByLabel("Write discutté otherwise").press("Enter");
+  await save.click();
+  await expect(problem).toContainText("The PDF could not be saved: “漢");
+  await expect(problem).toHaveCount(1);
+  isBack = true;
+  const download = page.waitForEvent("download");
+  await save.click();
+  expect(firstPage(readFileSync(await (await download).path())).toStructuredText("").asText()).toContain("漢字");
+});
+
+/** In the place of the model: it says each text again after a sign, and fails for one of them. */
+const withModel = (page: import("@playwright/test").Page, sign: string, failsAt: number) => page.addInitScript(({ sign, failsAt }) => {
+  let count = 0;
+  const RealWorker = Worker;
+  class Model extends EventTarget {
+    constructor() { super(); setTimeout(() => this.answer("ready")); }
+    answer(data: unknown): void { this.dispatchEvent(new MessageEvent("message", { data })); }
+    terminate(): void {}
+    postMessage({ id, path, argumentList }: { id: string; path?: string[]; argumentList?: { value: string }[] }): void {
+      const isText = path?.at(-1) === "translate", isWrong = isText && ++count === failsAt;
+      setTimeout(() => this.answer(isWrong ? { id, type: "HANDLER", name: "throw", value: { isError: true, value: { name: "Error", message: "device lost", stack: "" } } } : { id, type: "RAW", value: isText ? `${sign} ${argumentList![0]!.value}` : undefined }));
+    }
+  }
+  window.Worker = new Proxy(RealWorker, { construct: (real, [url, options]) => (Object.assign(window).isModel ? new Model() : new real(url, options)) });
+}, { sign, failsAt });
+
+for (const [name, sign, failsAt] of [["the model", "Voici", 2], ["the save", "漢", 0]] as const) test(`translation: when ${name} fails it is told, and goes on from there`, async ({ page }) => {
+  const buffer = await printed(page, "<p>The first paragraph is about the house and the garden.</p><p>The second paragraph is about the river and the bridge.</p>");
+  let isBack = false;
+  await withModel(page, sign, failsAt);
+  await page.context().route(/fonts\/[^/?]+\.(ttf|otf)$/, (route) => (isBack || name === "the model" ? route.continue() : route.fulfill({ status: 404 })));
+  await page.goto("/translate-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "note.pdf", mimeType: "application/pdf", buffer });
+  await page.getByRole("combobox", { name: /^To/ }).selectOption("fr");
+  await page.evaluate(() => Object.assign(window, { isModel: true }));
+  await page.getByRole("button", { name: "Translate", exact: true }).click();
+  await page.getByRole("button", { name: /^Download \(/ }).click();
+  const problem = page.getByRole("group", { name: "Problem" });
+  await expect(problem).toContainText(name === "the model" ? "The translation stopped at page 1: device lost" : "The PDF could not be saved: “漢");
+  await expect(problem).toHaveCount(1);
+  isBack = true;
+  const download = page.waitForEvent("download");
+  await problem.getByRole("button", { name: "Try again" }).click();
+  if (name === "the model") await page.getByRole("button", { name: /^Download \(/ }).click(); // the test keeps no model
+  const text = firstPage(readFileSync(await (await download).path())).toStructuredText("").asText().replace(/\s+/g, " ");
+  expect(text.split(`${sign} The`).length - 1).toBe(2);
+});

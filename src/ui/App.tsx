@@ -18,6 +18,7 @@ import { HOME_TITLE, pageTitle } from "./head";
 import { HeroPicture } from "./HeroPicture";
 import { Badge, Links, tint } from "./Links";
 import { focusOn, keepFocus, say } from "./live";
+import { ProblemNotice } from "./Problem";
 import { go, PageContext, useChosen, useHeld, usePages, useShown } from "./router";
 import { PdfImage } from "./Thumbnail";
 import { ToolSearch } from "./ToolSearch";
@@ -193,6 +194,7 @@ export function App({ initialPath }: { initialPath?: string }) {
         return <PageContext key={page.id} value={page}><Boundary at={page.path}>{page.path === "/" ? <Home /> : own ? <ToolPage key={entryOf.get(own.id)!.name} tool={own} entry={entryOf.get(own.id)!} /> : page.path === "/licenses" ? <Licenses /> : <NotFound />}</Boundary></PageContext>;
       })}
       <DownloadNotice />
+      <ProblemNotice />
       <footer className="bottom"><p>{SITE.name} works inside your browser: your files are never sent anywhere.</p><p><a href="/licenses">Licenses</a></p></footer>
     </>
   );

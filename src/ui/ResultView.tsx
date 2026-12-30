@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { TOOLS } from "../tools";
 import type { OutputFile, Result } from "../types";
 import { extension, formatSize, nameOfAll, save, zip } from "./files";
-import { inSentences, say, useSaid } from "./live";
+import { asTold, inSentences, say, useSaid } from "./live";
 import { go, useAsker, useHadPassword } from "./router";
 import { PdfImage } from "./Thumbnail";
 
@@ -44,7 +44,7 @@ export function ResultView({ result, before = 0, onAgain }: { result: Result; be
     if (packing) return;
     setPacking(true);
     setFailed(false);
-    save(await zip(name!, files).catch((error: Error) => { setFailed(true); throw error; }).finally(() => setPacking(false)));
+    save(await zip(name!, files).catch((error: Error) => { setFailed(true); throw asTold(error); }).finally(() => setPacking(false)));
   }
   const tell = () => say(inSentences(["Done", ...(name ? [`${name} sent to your downloads`, size] : []), ...(warnings?.length ? ["Check before you share", ...warnings] : []), ...notes, ...(quiet ?? [])]));
   // It follows a press on the main button. A browser can still refuse it or ask first, without telling the page.

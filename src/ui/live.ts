@@ -20,6 +20,14 @@ export function say(message: string): void {
 /** Tell a message that a screen shows, when it comes. */
 export const useSaid = (message: string | false | undefined): void => useEffect(() => { if (message) say(message); }, [message]);
 
+const told = new WeakSet<Error>();
+/** Marks an error that the screen shows: it goes on to the console, and the page does not tell it again. */
+export function asTold(error: Error): Error {
+  told.add(error);
+  return error;
+}
+export const isTold = (error: Error): boolean => told.has(error);
+
 let byPointer = false;
 
 /** Give the focus without showing it to those who use a mouse or a finger, nor moving their page. */

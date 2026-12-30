@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { engine, runTool } from "../engine/client";
 import type { Bookmark } from "../engine/views";
 import type { Tool } from "../types";
+import { useFailure } from "../ui/Boundary";
 import { useSaid } from "../ui/live";
 import type { OpenFile } from "../ui/useFiles";
 import { ActionBar, Done, LivePage, OnePdf, Pager, ToolButton, useRun, useWidth } from "./shared";
@@ -41,7 +42,8 @@ function Editor({ tool, file }: { tool: Tool; file: OpenFile }) {
   const [stage, width] = useWidth<HTMLDivElement>();
   const list = useRef<HTMLOListElement>(null);
   const run = useRun();
-  useEffect(() => { void engine().bookmarks(file.key).then((items) => setRows(flatten(items))); }, [file.key]);
+  const fail = useFailure();
+  useEffect(() => { engine().bookmarks(file.key).then((items) => setRows(flatten(items))).catch(fail); }, [file.key]);
 
   if (!rows) return <p className="muted center-text">Reading the bookmarks</p>;
   if (run.result) return <Done run={run} />;

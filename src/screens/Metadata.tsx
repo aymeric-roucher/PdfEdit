@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { engine, runTool } from "../engine/client";
 import type { Properties } from "../engine/views";
 import type { Tool } from "../types";
+import { useFailure } from "../ui/Boundary";
 import type { OpenFile } from "../ui/useFiles";
 import { ActionBar, Done, OnePdf, useRun } from "./shared";
 import { isoDate, updateXmp } from "./xmp";
@@ -27,7 +28,8 @@ function Form({ tool, file, close }: { tool: Tool; file: OpenFile; close: () => 
   const [properties, setProperties] = useState<Properties | null>(null);
   const [now, setNow] = useState(true);
   const run = useRun();
-  useEffect(() => { void engine().properties(file.key).then(setProperties); }, [file.key]);
+  const fail = useFailure();
+  useEffect(() => { engine().properties(file.key).then(setProperties, fail); }, [file.key]);
   if (!properties) return <p className="muted center-text">Reading the details</p>;
   if (run.result) return <Done run={run} />;
 

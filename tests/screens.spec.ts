@@ -651,3 +651,53 @@ for (const width of [390, 1280]) test(`home keeps the end of a long name at ${wi
   if (width === 390) expect(await start.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true); // it is cut once, by the styles
   await page.locator(".given").screenshot({ path: `tmp/editor/name-${width}.png` });
 });
+
+/** The engine fails when it is asked for this. */
+const failing = (page: Page, method: string) => page.addInitScript((method) => {
+  const send = Worker.prototype.postMessage;
+  Worker.prototype.postMessage = function (this: Worker, message: { id?: string; path?: string[] }, moved: StructuredSerializeOptions) {
+    if (message.path?.at(-1) !== method) return send.call(this, message, moved);
+    const value = { isError: true, value: { name: "Error", message: "no more memory", stack: "" } };
+    setTimeout(() => this.dispatchEvent(new MessageEvent("message", { data: { id: message.id, type: "HANDLER", name: "throw", value } })));
+  } as typeof send;
+}, method);
+const problem = (page: Page) => page.getByRole("group", { name: "Problem" });
+
+const stuck: [address: string, method: string, files: number][] = [
+  ["edit-pdf", "editOpen", 1], ["spellcheck-pdf", "editOpen", 1], ["translate-pdf", "editPage", 1], ["bookmarks", "bookmarks", 1], ["edit-metadata", "properties", 1], ["pdf-to-speech", "paragraphs", 1], ["compare-pdf", "compare", 2], ["chat-pdf", "text", 1],
+];
+for (const [address, method, count] of stuck) test(`${address} says that it cannot read a file, instead of waiting for ever`, async ({ page }) => {
+  await failing(page, method);
+  await page.goto(`/${address}`);
+  await give(page, ...Array.from({ length: count }, (_, index) => pdf(`${index}.pdf`, makePdf(2))));
+  if (address === "compare-pdf") await page.getByRole("button", { name: /^Compare/ }).click({ timeout: 3000 }).catch(() => {}); // it may start on its own
+  await expect(problem(page)).toContainText("no more memory");
+  await expect(problem(page)).toHaveCount(1);
+  await expect(page.locator("#said")).toContainText("no more memory");
+});
+
+test("what fails after a press is told once, and can be closed", async ({ page }) => {
+  await page.addInitScript(() => { navigator.clipboard.writeText = () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError")); });
+  await page.goto("/generate-password");
+  await press(page, "Copy");
+  await expect(problem(page)).toHaveText(/^Something went wrong: Write permission denied\./);
+  await page.evaluate(() => { // none of these is for the person
+    void Promise.reject(new DOMException("Stopped", "AbortError"));
+    void Promise.reject(Object.assign(new Error("of an extension"), { stack: "Error\n at chrome-extension://abc/page.js:1:1" }));
+    dispatchEvent(new ErrorEvent("error", { message: "ResizeObserver loop completed with undelivered notifications." }));
+  });
+  await page.waitForTimeout(300);
+  await expect(problem(page)).toContainText("Write permission denied.");
+  await problem(page).getByRole("button", { name: "Close" }).click();
+  await expect(problem(page)).toHaveCount(0);
+});
+
+test("a tool tells its problem in one place", async ({ page }) => {
+  await failing(page, "run");
+  await page.goto("/compress-pdf");
+  await give(page, pdf("a.pdf", makePdf(1)));
+  await page.getByRole("button", { name: /^Compress/ }).click();
+  await expect(problem(page)).toContainText("no more memory");
+  await page.waitForTimeout(300);
+  await expect(problem(page)).toHaveCount(1);
+});

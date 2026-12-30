@@ -13,7 +13,9 @@ import { keySentences, keyTerms, mapOf, quoteOf, quotesFor, type Idea, type Quot
 import { askMessages, summaryMessages } from "../smart/study";
 import type { Message } from "../smart/worker";
 import type { OutputFile, Tool } from "../types";
+import { useFailure } from "../ui/Boundary";
 import { save } from "../ui/files";
+import { asTold } from "../ui/live";
 import { go } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
 import { MindMap } from "./MindMap";
@@ -220,7 +222,8 @@ function Cards({ questions, onPage }: { questions: Question[]; onPage: (page: nu
 
 function Ideas({ desk: { file, sentences, name, onPage } }: { desk: Desk }) {
   const [map, setMap] = useState<Idea | null>(null);
-  useEffect(() => { void engine().headings(file.key).then((headings) => setMap(mapOf(headings, sentences, name))); }, [sentences]);
+  const fail = useFailure();
+  useEffect(() => { engine().headings(file.key).then((headings) => setMap(mapOf(headings, sentences, name))).catch(fail); }, [sentences]);
   if (!map) return <p role="status" className="muted">Reading the document</p>;
   if (!map.children.length) return <p className="muted">This document is too short for a map.</p>;
   return <section className="study"><small>The titles and key terms of the document. {PRESS} one to see its page.</small><MindMap map={map} name={name} onIdea={({ page, text }) => onPage(page, text)} /></section>;
@@ -255,7 +258,7 @@ function Work({ file, pages, start }: { file: OpenFile; pages: string[]; start: 
     work: (job) => {
       setBusy(true);
       setProblem("");
-      void job().catch((error: Error) => { setProblem(`The model stopped: ${error.message}`); throw error; }).finally(() => setBusy(false));
+      void job().catch((error: Error) => { setProblem(`The model stopped: ${error.message}`); throw asTold(error); }).finally(() => setBusy(false));
     },
     onPage: async (number, text) => {
       setPage(number - 1);
@@ -283,7 +286,8 @@ function Work({ file, pages, start }: { file: OpenFile; pages: string[]; start: 
 /** The text of a PDF, page by page. */
 export function usePages(file: OpenFile): string[] | null {
   const [pages, setPages] = useState<string[] | null>(null);
-  useEffect(() => { void (async () => { const all: string[] = []; for (const index of file.pages.keys()) all.push(await engine().text(file.key, index)); setPages(all); })(); }, [file.key]);
+  const fail = useFailure();
+  useEffect(() => { (async () => { const all: string[] = []; for (const index of file.pages.keys()) all.push(await engine().text(file.key, index)); setPages(all); })().catch(fail); }, [file.key]);
   return pages;
 }
 

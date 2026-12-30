@@ -63,7 +63,7 @@ function Print({ file, onDone }: { file: OpenFile; onDone: () => void }) {
   useEffect(() => {
     let alive = true;
     const made: string[] = [];
-    void (async () => {
+    (async () => {
       const canvas = document.createElement("canvas");
       for (let page = 0; page < count && alive; page++) {
         const bitmap = await engine().render(file.key, page, 150 / 72);
@@ -74,14 +74,14 @@ function Print({ file, onDone }: { file: OpenFile; onDone: () => void }) {
         made.push(URL.createObjectURL(blob!));
         if (alive) setUrls([...made]);
       }
-    })();
+    })().catch((error: Error) => { if (alive) onDone(); throw error; });
     return () => { alive = false; for (const url of made) URL.revokeObjectURL(url); };
   }, []);
   const images = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (urls.length < count) return;
     addEventListener("afterprint", onDone, { once: true });
-    void Promise.all([...images.current!.querySelectorAll("img")].map((image) => image.decode())).then(() => print());
+    void Promise.all([...images.current!.querySelectorAll("img")].map((image) => image.decode())).then(() => print()).catch((error: Error) => { onDone(); throw error; });
     return () => removeEventListener("afterprint", onDone);
   }, [urls.length]);
   const sizes = new Map(file.pages.map(({ width, height }) => [`p${Math.round(width)}x${Math.round(height)}`, { width, height }]));

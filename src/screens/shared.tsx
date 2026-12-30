@@ -5,7 +5,7 @@ import type { Result, Tool } from "../types";
 import { known } from "../ui/Boundary";
 import { DropZone } from "../ui/DropZone";
 import { Unlock } from "../ui/FileList";
-import { say, useSaid } from "../ui/live";
+import { asTold, say, useSaid } from "../ui/live";
 import { ResultView } from "../ui/ResultView";
 import { goOn, mayGoOn, startAgain, useResult, useShown } from "../ui/router";
 import { useFiles, type OpenFile } from "../ui/useFiles";
@@ -78,6 +78,9 @@ export function useWidth<T extends HTMLElement>() {
 
 type Report = (fraction: number, label?: string) => void;
 
+/** What to tell when a PDF is not made. */
+export const notSaved = (error: Error): string => `The PDF could not be saved: ${known(error) ?? error.message}`;
+
 /** Do the work of a screen, showing how far it is, what went wrong, or the result. */
 export function useRun() {
   const [progress, setProgress] = useState<{ fraction: number; label?: string } | null>(null);
@@ -102,7 +105,7 @@ export function useRun() {
       if (current.signal.aborted) { setStopped(true); return say("Stopped"); }
       const words = known(error);
       setProblem(words ?? `Something went wrong: ${(error as Error).message}`);
-      if (words === null) throw error;
+      if (words === null) throw asTold(error as Error);
     } finally {
       if (running.current === current) {
         running.current = null; // what the worker still had to say comes too late

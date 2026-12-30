@@ -9,7 +9,7 @@ import { defaults, Fields } from "./Fields";
 import { FileList } from "./FileList";
 import { canPreview, LivePreview } from "./LivePreview";
 import { accepts, arePictures, shorten } from "./files";
-import { say, useSaid } from "./live";
+import { asTold, say, useSaid } from "./live";
 import { ResultView } from "./ResultView";
 import { go, mayGoOn, startAgain, useAsker, useResult, useShown } from "./router";
 import { useFiles } from "./useFiles";
@@ -63,7 +63,7 @@ export function GenericTool({ tool }: { tool: Tool }) {
       if (current.signal.aborted) { setStopped(true); return say("Stopped"); }
       const words = known(error);
       setProblem(words ?? `Something went wrong with this file: ${(error as Error).message}`);
-      if (words === null) throw error;
+      if (words === null) throw asTold(error as Error);
     } finally {
       if (running.current === current) {
         running.current = null; // what the worker still had to say comes too late

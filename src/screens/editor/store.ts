@@ -6,7 +6,7 @@ import { coveredBy } from "../../engine/edit-shown";
 import { isUserError, runTool } from "../../engine/client";
 import { UserError } from "../../types";
 import { known } from "../../ui/Boundary";
-import { say } from "../../ui/live";
+import { asTold, say } from "../../ui/live";
 import type { Kind } from "../../engine/edit-kinds";
 import type { Trace } from "../../engine/edit-traces";
 import { canResize, frameOf, keepsShape, lettersOf, move, reframe } from "./objects";
@@ -163,7 +163,7 @@ export class Editor {
       if (stop.signal.aborted) return null;
       const words = known(error);
       this.set({ reading: null, message: words ?? `Something went wrong: ${error.message}` });
-      if (words === null) throw error;
+      if (words === null) throw asTold(error);
       return null;
     });
     if (stop.signal.aborted) this.set({ reading: null, message: "Stopped" });

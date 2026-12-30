@@ -5,13 +5,16 @@ import { textOf, type TextBlock } from "../engine/edit-types";
 import { isForeign, languageName, mainLanguage } from "../smart/language";
 import { around, DICTIONARIES, loadDictionary, mistakesIn } from "../smart/spelling";
 import type { Tool } from "../types";
+import { known } from "../ui/Boundary";
+import { asTold } from "../ui/live";
+import { Problem } from "../ui/Problem";
 import { ResultView } from "../ui/ResultView";
 import { mayGoOn, startAgain, useResult } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
 import { areasOf, replaceMatches } from "./editor/FindPanel";
 import type { Editor } from "./editor/store";
-import { OnePdf } from "./shared";
+import { notSaved, OnePdf } from "./shared";
 import { SidePage } from "./SidePage";
 import { hasText, useTexts, useVersion, allTexts } from "./texts";
 import "./Spellcheck.css";
@@ -54,6 +57,7 @@ function Row({ dictionary, item: { word, places }, isFixing, onSee, onIgnore, on
   );
 }
 
+const NO_DICTIONARY = "The dictionary could not be loaded. Check your connection, then try again.";
 const SHOWN = 60; // finding suggestions takes time
 
 function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
@@ -66,13 +70,15 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   const [ignored, setIgnored] = useState<Set<string>>(new Set());
   const [place, setPlace] = useState<Found | null>(null);
   const [page, setPage] = useState<number | null>(null);
+  const [problem, setProblem] = useState(""), [tries, setTries] = useState(0);
   const [saving, setSaving] = useState(false), [isFixing, setFixing] = useState(false), [result, setResult] = useResult();
   const dictionary = loaded?.language === language ? loaded.dictionary : null;
   useEffect(() => {
     let alive = true;
-    void loadDictionary(language).then((made) => { if (alive) setLoaded({ language, dictionary: made }); });
+    setProblem("");
+    loadDictionary(language).then((made) => { if (alive) setLoaded({ language, dictionary: made }); }, () => { if (alive) setProblem(NO_DICTIONARY); });
     return () => { alive = false; };
-  }, [language]);
+  }, [language, tries]);
   useEffect(() => () => loaded?.dictionary.dispose(), [loaded]);
 
   const { words, foreign } = useMemo(() => (dictionary ? wordsOf(editor, dictionary, language) : { words: [], foreign: 0 }), [dictionary, editor.changes]);
@@ -88,8 +94,13 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
   async function download(): Promise<void> {
     if (!mayGoOn()) return;
     setSaving(true);
-    const { bytes } = await editor.save().finally(() => setSaving(false));
-    setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, "-corrected.pdf"), bytes, type: "application/pdf" }], page: editor.changedPage });
+    setProblem("");
+    await editor.save().then(({ bytes, ...said }) => {
+      setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, "-corrected.pdf"), bytes, type: "application/pdf" }], ...said, page: editor.changedPage });
+    }).catch((error: Error) => {
+      setProblem(notSaved(error));
+      if (known(error) === null) throw asTold(error);
+    }).finally(() => setSaving(false));
   }
   const list = (items: Word[]) => <ul className="mistakes">{items.slice(0, SHOWN).map((item) => <Row key={item.word} dictionary={dictionary!} item={item} isFixing={isFixing} onSee={(seen) => { setPlace(seen); setPage(seen.page); }} onIgnore={() => setIgnored(new Set([...ignored, item.word]))} onReplace={(by) => void replace(item.places, by)} />)}</ul>;
   if (result) return <ResultView result={result} onAgain={startAgain} />;
@@ -98,7 +109,9 @@ function Checking({ file, editor }: { file: OpenFile; editor: Editor }) {
       <div className="ask">
         <div className="row"><label className="wanted">Language <select value={language} onChange={(event) => { setPlace(null); setLanguage(event.target.value); }}>{DICTIONARIES.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
           {editor.canUndo && <><button type="button" className="button" disabled={isFixing} onClick={() => editor.undo()}><Undo2 aria-hidden /> Undo</button><button type="button" className="button primary" disabled={saving || isFixing} onClick={() => void download()}><Download aria-hidden /> {saving ? "Saving" : "Save PDF"}</button></>}</div>
-        {!dictionary ? <p role="status" className="muted">Loading the dictionary</p> : <p role="status"><b>{sure.length ? `${sure.length} word${sure.length > 1 ? "s" : ""} to check` : "No spelling mistake found"}</b></p>}
+        {problem && <Problem text={problem}>{problem === NO_DICTIONARY && <button type="button" className="button" onClick={() => setTries(tries + 1)}>Try again</button>}</Problem>}
+        {!problem && editor.notice && <Problem text={editor.notice} />}
+        {problem === NO_DICTIONARY ? null : !dictionary ? <p role="status" className="muted">Loading the dictionary</p> : <p role="status"><b>{sure.length ? `${sure.length} word${sure.length > 1 ? "s" : ""} to check` : "No spelling mistake found"}</b></p>}
         {dictionary && list(sure)}
         {sure.length > SHOWN && <p className="muted">The first {SHOWN} are shown. The others follow as you go.</p>}
         {names.length > 0 && <details className="unknown-names"><summary>{names.length} unknown name{names.length > 1 ? "s" : ""}</summary>{list(names)}</details>}

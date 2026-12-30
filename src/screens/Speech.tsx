@@ -6,6 +6,7 @@ import { isForeign, languageName, languageOf, mainLanguage } from "../smart/lang
 import { READ } from "../smart/models";
 import { sentencesToSay, type Sentence } from "../smart/speech";
 import type { Tool } from "../types";
+import { useFailure } from "../ui/Boundary";
 import { useShown } from "../ui/router";
 import type { OpenFile } from "../ui/useFiles";
 import { NoText } from "./Ask";
@@ -105,7 +106,8 @@ function Player({ file, sentences }: { file: OpenFile; sentences: Sentence[] }) 
 
 function Reading({ file }: { file: OpenFile }) {
   const [sentences, setSentences] = useState<Sentence[] | null>(null);
-  useEffect(() => { void engine().paragraphs(file.key).then((paragraphs) => setSentences(sentencesToSay(paragraphs))); }, [file.key]);
+  const fail = useFailure();
+  useEffect(() => { engine().paragraphs(file.key).then((paragraphs) => setSentences(sentencesToSay(paragraphs))).catch(fail); }, [file.key]);
   if (!sentences) return <p role="status" className="muted center-text">Reading {file.name}</p>;
   return sentences.length ? <Player file={file} sentences={sentences} /> : <NoText file={file} />;
 }

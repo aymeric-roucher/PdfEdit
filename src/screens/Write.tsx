@@ -4,6 +4,7 @@ import { runTool } from "../engine/client";
 import type { Tool } from "../types";
 import { ActionBar, Done, ToolButton, useRun } from "./shared";
 import { keep, load } from "./storage";
+import { useFailure } from "../ui/Boundary";
 import "./Write.css";
 
 const BLOCKS = [["p", "Text"], ["h1", "Title"], ["h2", "Heading"], ["h3", "Small heading"], ["blockquote", "Quote"]] as const;
@@ -62,7 +63,8 @@ export default function Write({ tool }: { tool: Tool }) {
   const [empty, setEmpty] = useState(true);
   const run = useRun();
 
-  useEffect(() => { void load<Draft>("draft").then((draft) => { const found = draft ?? { title: "", html: "", paper: navigator.language === "en-US" ? "Letter" : "A4" }; setTitle(found.title); setPaper(found.paper); setReady(found); }); }, []);
+  const fail = useFailure();
+  useEffect(() => { load<Draft>("draft").then((draft) => { const found = draft ?? { title: "", html: "", paper: navigator.language === "en-US" ? "Letter" : "A4" }; setTitle(found.title); setPaper(found.paper); setReady(found); }).catch(fail); }, []);
   // Written once: afterwards the page belongs to the person typing.
   useEffect(() => {
     if (!ready || run.result) return;

@@ -79,9 +79,7 @@ function Finder({ count, onPhoto, onClose }: { count: number; onPhoto: (photo: H
       stream = opened;
       video.current!.srcObject = opened;
     }, (error: DOMException) => {
-      const problem = CAMERA_PROBLEMS[error.name];
-      if (!problem) throw error;
-      if (alive) onClose(problem);
+      if (alive) onClose(CAMERA_PROBLEMS[error.name] ?? `The camera did not start: ${error.message}`);
     });
     document.body.style.overflow = "hidden";
     return () => { alive = false; document.body.style.overflow = ""; stream?.getTracks().forEach((track) => track.stop()); };

@@ -1,5 +1,5 @@
 import { TriangleAlert } from "lucide-react";
-import { Component, type ReactNode } from "react";
+import { Component, useCallback, useState, type ReactNode } from "react";
 import { isUserError } from "../engine/client";
 import { say } from "./live";
 import { hasOthers, isCarrying } from "./router";
@@ -18,6 +18,12 @@ export const orReload = <T,>(load: () => Promise<T>) => (): Promise<T> => load()
   location.reload();
   return new Promise<T>(() => {}); // the page is going away
 });
+
+/** Gives an error to the boundary around, when a screen cannot do anything without what failed. Once the screen is gone, it does nothing. */
+export function useFailure(): (error: Error) => void {
+  const [, set] = useState();
+  return useCallback((error) => set(() => { throw error; }), []);
+}
 
 interface Props {
   at: string; // the address: another one gets another chance

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { startSmart, stopSmart } from "../smart/client";
 import { isHere, sizeForDevice, type Model, type Size } from "../smart/models";
 import type { SmartApi } from "../smart/worker";
+import { useFailure } from "../ui/Boundary";
 import { formatSize } from "../ui/files";
 import "./Model.css";
 
@@ -19,7 +20,7 @@ const gigabytes = (bytes: number): string => (bytes >= 1e9 ? `${(bytes / 1e9).to
 export function WithModel({ models, load, children }: { models: Record<Size, Model[]>; load: Load; children: (loaded: Loaded) => ReactNode }) {
   const [state, setState] = useState<State>({ step: "checking" });
   const [problem, setProblem] = useState("");
-  const alive = useRef(true);
+  const alive = useRef(true), fail = useFailure();
 
   async function start(size: Size, known: boolean): Promise<void> {
     setProblem("");
@@ -48,12 +49,12 @@ export function WithModel({ models, load, children }: { models: Record<Size, Mod
 
   useEffect(() => {
     alive.current = true;
-    void (async () => {
+    (async () => {
       const best = await sizeForDevice();
       const choices: Size[] = best === "large" ? ["large", "small"] : [best];
       for (const size of choices) if ((await Promise.all(models[size].map(isHere))).every(Boolean)) return attempt(size, true);
       await ask();
-    })();
+    })().catch(fail);
     return () => { alive.current = false; stopSmart(); };
   }, []);
 

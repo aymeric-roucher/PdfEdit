@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { engine } from "../engine/client";
 import type { Comparison } from "../engine/views";
 import type { Tool } from "../types";
+import { useFailure } from "../ui/Boundary";
 import { DropZone } from "../ui/DropZone";
 import { useSaid } from "../ui/live";
 import { useFiles, type OpenFile } from "../ui/useFiles";
@@ -111,7 +112,8 @@ function Changes({ before, after, onSwap, onClose }: { before: OpenFile; after: 
   const [listed, setListed] = useState(innerWidth > 860);
   const [shown, setShown] = useState(300);
   const controls = { before: useRef<((page: number, part: number) => void) | null>(null), after: useRef<((page: number, part: number) => void) | null>(null) };
-  useEffect(() => { void engine().compare(before.key, after.key).then(setComparison); }, [before.key, after.key]);
+  const fail = useFailure();
+  useEffect(() => { engine().compare(before.key, after.key).then(setComparison, fail); }, [before.key, after.key]);
   useEffect(() => { document.body.style.overflow = "hidden"; return () => { document.body.style.overflow = ""; }; }, []);
 
   const steps = useMemo(() => {

@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { runTool } from "../engine/client";
 import { totals, UNITS, type Invoice, type Line, type NoTax, type Party } from "../ops/invoice-model";
 import type { InputFile, Tool } from "../types";
+import { useFailure } from "../ui/Boundary";
 import { readFiles } from "../ui/files";
 import { ActionBar, Done, useRun } from "./shared";
 import { forget, keep, load } from "./storage";
@@ -55,7 +56,8 @@ export default function InvoiceScreen({ tool }: { tool: Tool }) {
   const [kept, setKept] = useState<Kept | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const run = useRun();
-  useEffect(() => { void load<Kept>("invoice").then((found) => setKept(found ?? start())); }, []);
+  const fail = useFailure();
+  useEffect(() => { load<Kept>("invoice").then((found) => setKept(found ?? start())).catch(fail); }, []);
   useEffect(() => {
     if (!kept) return;
     const timer = setTimeout(() => void keep("invoice", kept), 400);

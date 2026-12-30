@@ -10,6 +10,8 @@ import { DropZone } from "../ui/DropZone";
 import { save } from "../ui/files";
 import { CopyButton, toPdf } from "./Ask";
 import { WithModel, type Loaded } from "./Model";
+import { asTold } from "../ui/live";
+import { Problem } from "../ui/Problem";
 import "./Transcribe.css";
 
 const LANGUAGES = ["en", "fr", "es", "de", "it", "pt", "nl", "sv", "pl", "cs", "ru", "uk", "tr", "ar", "hi", "zh", "ja", "ko"];
@@ -49,7 +51,7 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
   const [language, setLanguage] = useState("");
   const [share, setShare] = useState(0);
   const [length, setLength] = useState(0);
-  const [state, setState] = useState<"working" | "done" | "unreadable">("working");
+  const [state, setState] = useState<"working" | "done" | "unreadable">("working"), [problem, setProblem] = useState(""), [tries, setTries] = useState(0);
   const [url, setUrl] = useState("");
   const player = useRef<HTMLAudioElement>(null);
   const name = file.name.replace(/\.[^.]+$/, "");
@@ -62,8 +64,8 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
 
   useEffect(() => {
     let alive = true;
-    void (async () => {
-      setHeard([]); setShare(0); setState("working");
+    (async () => {
+      setProblem(""); setHeard([]); setShare(0); setState("working");
       const sound = await soundOf(file.bytes).catch((error: DOMException) => { if (error.name !== "EncodingError") throw error; return null; });
       if (!alive) return;
       if (!sound) { setState("unreadable"); return; }
@@ -79,9 +81,14 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
         setShare(end / sound.length);
       }
       setState("done");
-    })();
+    })().catch((error: Error) => {
+      if (!alive) return;
+      setProblem(`The transcription stopped: ${error.message}`);
+      setState("done");
+      throw asTold(error);
+    });
     return () => { alive = false; };
-  }, [file, asked]);
+  }, [file, asked, tries]);
 
   if (state === "unreadable") return <div className="model"><p role="alert" className="error">This browser cannot read the sound of {file.name}.</p><button type="button" className="button" onClick={onAgain}>Choose another file</button></div>;
   const paragraphs = paragraphsFrom(heard), text = paragraphs.map((one) => one.text).join("\n\n");
@@ -92,7 +99,8 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
       {url && <audio ref={player} controls src={url} />}
       <label className="wanted">Language <select value={asked} onChange={(event) => setAsked(event.target.value)}><option value="">{language && !asked ? `Found: ${languageName(language)}` : "Find it"}</option>{LANGUAGES.map((code) => <option key={code} value={code}>{languageName(code)}</option>)}</select></label>
       {state === "working" && <div className="progress" role="status"><progress value={share || undefined} max={1} /><span>{share ? `${shortClock(share * length)} of ${shortClock(length)}` : "Listening"}</span></div>}
-      {state === "done" && !heard.length && <p role="status" className="note">No words were heard in this recording.</p>}
+      {problem && <Problem text={problem}><button type="button" className="button" onClick={() => setTries(tries + 1)}>Try again</button></Problem>}
+      {state === "done" && !problem && !heard.length && <p role="status" className="note">No words were heard in this recording.</p>}
       {state === "done" && heard.length > 0 && (
         <div className="row">
           <CopyButton text={text} />
