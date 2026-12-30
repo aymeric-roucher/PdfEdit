@@ -648,13 +648,21 @@ test("numbers alone on a line and in the cells of a page of Hebrew are stored in
 });
 
 test.each([
-  ["an English page", ["Words and their scores in this team", "They won in the spring and in the autumn"], [["שלום", "5-3"], ["בית", "4-1"], ["open", "2-2"]], "שלום\t5-3\nבית\t4-1\nopen\t2-2"],
-  ["a Hebrew page", ["מתרגמת ועורכת מאז שנת אלפיים", "עבדה בבית הוצאה קטן ליד הים"], [["12.50", "Milk"], ["8.00", "Bread"], ["3.20", "Tea"]], "Milk\t12.50\nBread\t8.00\nTea\t3.20"],
-])("a table on %s has its columns in the direction of the page", async (_, texts, rows, expected) => {
+  ["an English page", ["Words and their scores in this team", "They won in the spring and in the autumn"], [["שלום", "5-3"], ["בית", "4-1"], ["open", "2-2"]], "שלום\t5-3\nבית\t4-1\nopen\t2-2", false, "שלום"],
+  ["a Hebrew page", ["מתרגמת ועורכת מאז שנת אלפיים", "עבדה בבית הוצאה קטן ליד הים"], [["12.50", "Milk"], ["8.00", "Bread"], ["3.20", "Tea"]], "Milk\t12.50\nBread\t8.00\nTea\t3.20", true, "Milk"],
+  ["a Hebrew page, all in English,", ["מתרגמת ועורכת מאז שנת אלפיים", "עבדה בבית הוצאה קטן ליד הים"], [["Milk", "white"], ["Bread", "brown"], ["Tea", "green"]], "Milk\twhite\nBread\tbrown\nTea\tgreen", false, "Milk"],
+])("a table on %s has its columns in the right direction, also in a sheet", async (_, texts, rows, expected, rtl, first) => {
   const drawn = (x: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [x, y, 10, /[\u0590-\u05ff]/.test(text) ? [...text].reverse().join("") : text];
   const grid = [...[0, 1, 2, 3].map((row) => `56 ${656 - 20 * row} m 300 ${656 - 20 * row} l S`), ...[56, 180, 300].map((x) => `${x} 656 m ${x} 596 l S`)].join(" ");
   const bytes = anyLetters([...texts.map((text, row) => drawn(60, 60 + 40 * row, text)), ...rows.flatMap((row, index) => row.map((text, column) => drawn([60, 220][column]!, 200 + 20 * index, text)))], "Title", ` 0.5 w ${grid}`);
   expect(inside((await convert("pdf-to-text", "scores", bytes)).files[0]!)).toContain(expected);
+  const { default: ExcelJS } = await import("exceljs"), book = new ExcelJS.Workbook();
+  const { bytes: xlsx } = (await convert("pdf-to-excel", "scores", bytes)).files[0]!;
+  await book.xlsx.load(xlsx as never);
+  const [sheet] = book.worksheets, column = (sheet!.getSheetValues() as unknown[][]).find((row) => row?.includes(first))!.indexOf(first);
+  expect([strFromU8(unzipSync(xlsx)["xl/worksheets/sheet1.xml"]!).includes('rightToLeft="1"'), column]).toEqual([rtl, 1]);
+  const [ods] = (await convert("pdf-to-ods", "scores", bytes)).files;
+  expect(strFromU8(unzipSync(ods!.bytes)["content.xml"]!)).toContain(`style:writing-mode="${rtl ? "rl" : "lr"}-tb"`);
 });
 
 test("dots of several colors one under the other keep them, bars beside cards and texts are kept, and a strip along the page is only drawn", async () => {

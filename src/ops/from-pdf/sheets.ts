@@ -1,6 +1,6 @@
 import { paragraphsOf, tablesOf, type Align, type Block, type Cell, type DocumentLayout, type PageLayout, type Table } from "../../engine/layout";
 import type { InputFile, Options } from "../../types";
-import { cellText, flowOf, isRtl, linesIn, readable, sameTable, withoutLines } from "./shared";
+import { cellText, flowOf, fromRight, isRtl, linesIn, readable, sameTable, withoutLines } from "./shared";
 import { conventionsOf, readDate, readNumber, type DateValue, type Value } from "./values";
 
 export interface SheetCell {
@@ -50,7 +50,8 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
   const conventions = conventionsOf(every, layout.language);
 
   const sheet = (name: string, pages: PageLayout[]): Sheet => {
-    const blocks = flowOf(pages, file, notes);
+    const blocks = flowOf(pages, file, notes), tables = tablesOf(blocks);
+    const rtl = tables.length ? tables.filter((table) => table.rtl).length > tables.length / 2 : isRtl(blocks);
     const widths: number[] = [];
     const rows: Sheet["rows"] = [];
     const text = (block: Block, more: Partial<SheetCell>, content: string): SheetCell => {
@@ -70,21 +71,23 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
         } else if (block.kind === "table" && block.frame) {
           add(block.cells[0]!.blocks, block.cells[0]!.fill);
         } else if (block.kind === "table") {
+          // All the columns of a sheet go in one direction: a table in the other one stands as on its page.
+          const table = block.rtl === rtl ? block : fromRight(block);
           // The totals right under a table are in its last columns.
-          const isTotal = last && block.box[1] - last.box[3] < 20 && Math.abs(block.box[2] - last.box[2]) < 8 && block.columns.length < last.columns.length && block.box[0] > last.columns[1]!;
-          const shift = isTotal ? last!.columns.length - block.columns.length : 0;
+          const isTotal = last && table.box[1] - last.box[3] < 20 && Math.abs(table.box[2] - last.box[2]) < 8 && table.columns.length < last.columns.length && table.box[0] > last.columns[1]!;
+          const shift = isTotal ? last!.columns.length - table.columns.length : 0;
           if (isTotal) rows.pop();
-          else last = block;
+          else last = table;
           if (rows.length && !isTotal) rows.push({ height: 12, cells: [] });
-          for (const [index, edge] of block.columns.slice(1).entries()) widths[index + shift] = Math.max(widths[index + shift] ?? 0, edge - block.columns[index]!);
-          for (const [row, bottom] of block.rows.slice(1).entries()) {
+          for (const [index, edge] of table.columns.slice(1).entries()) widths[index + shift] = Math.max(widths[index + shift] ?? 0, edge - table.columns[index]!);
+          for (const [row, bottom] of table.rows.slice(1).entries()) {
             rows.push({
-              height: bottom - block.rows[row]!,
-              cells: block.cells.filter((cell) => cell.row === row).map((cell) => {
+              height: bottom - table.rows[row]!,
+              cells: table.cells.filter((cell) => cell.row === row).map((cell) => {
                 const content = cellText(cell);
                 const [first] = paragraphsOf(cell.blocks);
                 const shape = { column: cell.column + shift, rowSpan: cell.rowSpan, columnSpan: cell.columnSpan, fill: cell.fill, borders: cell.borders };
-                return first ? { ...text(first, shape, content), align: first.align, angle: first.angle, value: readNumber(content, conventions), date: readDate(content, conventions) } : text(block.cells[0]!.blocks[0] ?? block, { ...shape, bold: false }, "");
+                return first ? { ...text(first, shape, content), align: first.align, angle: first.angle, value: readNumber(content, conventions), date: readDate(content, conventions) } : text(table.cells[0]!.blocks[0] ?? table, { ...shape, bold: false }, "");
               }),
             });
           }
@@ -110,7 +113,7 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
       }
     }
     while (rows.length && !rows.at(-1)!.cells.length) rows.pop();
-    return { name, widths, rows, rtl: isRtl(blocks) };
+    return { name, widths, rows, rtl };
   };
 
   if (options.sheets === "one") return [sheet("PDF", layout.pages)];
