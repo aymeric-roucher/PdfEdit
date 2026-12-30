@@ -14,6 +14,7 @@ export interface SheetCell {
   italic: boolean;
   size: number;
   color: string;
+  state?: string; // the color of the dot that it starts with
   font: string;
   align: Align;
   angle: number; // of its writing direction, 0 for usual text
@@ -54,8 +55,9 @@ export function sheetsOf(layout: DocumentLayout, options: Options, file: InputFi
     const rows: Sheet["rows"] = [];
     const text = (block: Block, more: Partial<SheetCell>, content: string): SheetCell => {
       const paragraph = paragraphsOf([block])[0];
-      const style = paragraph?.runs[0]!.style;
-      return { text: content, column: 0, rowSpan: 1, columnSpan: 1, bold: paragraph?.runs.every((run) => run.style.bold || !run.text.trim()) ?? false, italic: style?.italic ?? false, size: style?.size ?? layout.bodySize, color: style?.color ?? "#000000", font: style?.font ?? layout.bodyFont, align: "left", angle: 0, borders: {}, ...more };
+      const hasState = content.startsWith("● ") && paragraph!.runs.length > 1;
+      const style = paragraph?.runs[hasState ? 1 : 0]!.style;
+      return { state: hasState ? paragraph!.runs[0]!.style.color : undefined, text: content, column: 0, rowSpan: 1, columnSpan: 1, bold: paragraph?.runs.every((run) => run.style.bold || !run.text.trim()) ?? false, italic: style?.italic ?? false, size: style?.size ?? layout.bodySize, color: style?.color ?? "#000000", font: style?.font ?? layout.bodyFont, align: "left", angle: 0, borders: {}, ...more };
     };
     let last: Table | undefined;
     const add = (all: Block[], fill?: string): void => {

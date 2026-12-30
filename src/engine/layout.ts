@@ -1,5 +1,5 @@
 /** Reads a page as a person does: paragraphs, headings, lists, tables, columns and pictures, in reading order. A PDF only knows letters and lines at given places. */
-import { asDrawn, FORMS, inOrder, isRtl, RTL } from "./right-to-left";
+import { asDrawn, FORMS, inOrder, isRtl as isMostlyRtl, RTL } from "./right-to-left";
 import { safeAddress } from "./address";
 import { findCharts } from "./charts";
 import { mupdf, type Pdf } from "./pdf";
@@ -148,6 +148,8 @@ interface Glyph {
   right: number;
   style: Style;
   drop: number; // how far it is under the baseline of its line
+  fromRight?: true; // on a page of Arabic or Hebrew
+  isState?: true; // a dot whose color says something
 }
 
 /** Letters on one baseline, without a wide gap. */
@@ -180,6 +182,13 @@ export const UNKNOWN = /[\ue000-\uf8ff\ufffd]/g;
 /** A line to write on, after its label. It becomes a tab with a line under it. */
 const FIELD = "\ufdd0";
 const hasField = (piece: Piece): boolean => piece.glyphs.some((glyph) => glyph.text === FIELD);
+
+/** Whether a line is read from right to left. On a page that is, so is one with more Latin letters, when it starts at the right with Arabic or Hebrew. */
+function isRtl(glyphs: Glyph[]): boolean | undefined {
+  const isMostly = isMostlyRtl(glyphs);
+  if (isMostly !== false || !glyphs.some((glyph) => glyph.fromRight)) return isMostly;
+  return RTL.test(glyphs.findLast((glyph) => /\p{L}/u.test(glyph.text))!.text);
+}
 
 const textOf = (piece: Piece): string => (piece.read ? piece.glyphs : inOrder(piece.glyphs, isRtl(piece.glyphs) === true)).map((glyph) => glyph.text).join("");
 export const plain = (paragraph: { runs: Run[] }): string => paragraph.runs.map((run) => run.text).join("");
@@ -251,6 +260,19 @@ function joinSentences(pieces: Piece[]): Piece[] {
 }
 
 /** The letters of a page, line by line. `beyond` gives the characters that MuPDF cuts in half, like emoji, and `faded` the colors of those that let the page show through, by their place. */
+/** Some fonts have small raised digits of their own, for the numbers of notes. The file gives them as the others, only narrower: at the end of a word, or before the first one of a line. */
+function raiseSmallDigits(pieces: Piece[]): void {
+  const widest = new Map<string, number>();
+  const keyOf = ({ text, style }: Glyph): string => `${style.font} ${style.bold} ${style.italic} ${text}`, share = ({ left, right, style }: Glyph): number => (right - left) / style.size;
+  for (const { glyphs } of pieces) for (const glyph of glyphs) if (/\d/.test(glyph.text)) widest.set(keyOf(glyph), Math.max(widest.get(keyOf(glyph)) ?? 0, share(glyph)));
+  const isNarrow = (glyph: Glyph): boolean => /\d/.test(glyph.text) && share(glyph) < 0.72 * widest.get(keyOf(glyph))!;
+  for (const { glyphs } of pieces) for (const [index, glyph] of glyphs.entries()) {
+    const before = glyphs[index - 1], after = glyphs[index + 1];
+    const isNote = before ? (/[\p{L}.,;:!?)»”"]/u.test(before.text) || before.style.rise > 0) && (!after || !after.text.trim() || isNarrow(after)) : after && /\p{L}/u.test(after.text);
+    if (isNarrow(glyph) && !glyph.style.rise && isNote) glyph.style = { ...glyph.style, rise: 1 };
+  }
+}
+
 function readLetters(page: mupdf.PDFPage, rules: Rule[], { beyond, faded }: Drawings): RawPage & { used: Set<Rule> } {
   const links = page.getLinks().filter((link) => link.isExternal()).map((link) => ({ box: link.getBounds() as Box, uri: safeAddress(link.getURI()) })).filter(({ uri }) => uri);
   const styles = new Map<string, Style>();
@@ -310,7 +332,9 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], { beyond, faded }: Draw
       }
       // Word writes the hollow bullets of its lists with the letter "o" of another font.
       if (first!.text === "o" && second && !second.text.trim() && visible[1] && visible[1].style.font !== first!.style.font) first!.text = "◦";
-      const main = visible.reduce((best, glyph) => (glyph.style.size > best.style.size ? glyph : best));
+      // The mark of a list may be larger than its text.
+      const marked = visible.findIndex((glyph) => glyphs[glyphs.indexOf(glyph) + 1]?.text.trim() === ""), isMarked = marked >= 0 && marked < visible.length - 1 && [BULLET, NUMBERED].some((mark) => mark.test(textIn(visible.slice(0, marked + 1))));
+      const main = (isMarked ? visible.slice(marked + 1) : visible).reduce((best, glyph) => (glyph.style.size > best.style.size ? glyph : best));
       const size = main.style.size;
       if (angle) {
         const runs = [{ text: glyphs.map((glyph) => glyph.text).join("").trim(), style: main.style }];
@@ -366,6 +390,8 @@ function readLetters(page: mupdf.PDFPage, rules: Rule[], { beyond, faded }: Draw
     });
     pieces.push(...cut(spaced, baseline, size, (gap, _, right) => gap > (bare.has(right) ? 0.6 : 1.3) * size));
   }
+  if (isMostlyRtl(pieces.flatMap((piece) => piece.glyphs))) for (const { glyphs } of pieces) for (const glyph of glyphs) glyph.fromRight = true;
+  raiseSmallDigits(pieces);
   return { pieces: joinSentences(pieces), turned, letters, used };
 }
 
@@ -479,7 +505,9 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
       const side = panel.border;
       // A thick line of another color along its left side.
       const bar = panels.find((other) => isBar(other) && near(other.box[1], box[1], 2) && near(other.box[3], box[3], 2) && other.box[2] > box[0] - 2 && other.box[0] < box[0] + 2);
-      const cell: Cell = { row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, fill: panel.fill, borders: { ...(side && { top: side, right: side, bottom: side, left: side }), ...(bar && { left: { color: bar.fill!, width: width(bar.box), dotted: false } }) }, blocks: region(inside(box, false), box, within) };
+      const line = rules.find((rule) => isEdge(rule, box));
+      const left: Border | undefined = bar ? { color: bar.fill!, width: width(bar.box), dotted: false } : line && { color: line.color, width: line.width, dotted: line.dotted };
+      const cell: Cell = { row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, fill: panel.fill, borders: { ...(side && { top: side, right: side, bottom: side, left: side }), ...(left && { left }) }, blocks: region(inside(box, false), box, within) };
       items.push({ kind: "table", box, columns: [box[0], box[2]], rows: [box[1], box[3]], cells: [cell], frame: true, radius: panel.radius, order: context.order.get(panel.box) });
     }
     take(container.box);
@@ -622,6 +650,8 @@ function sideBySideFrames(items: Block[]): Block[] {
 }
 
 /** Whether a color is only a thick line. */
+/** Whether a line is thick and goes along the whole left side of a box. */
+const isEdge = (rule: Rule, box: Box): boolean => !rule.flat && rule.width >= 1.5 && near(rule.at, box[0], 3) && near(rule.from, box[1], 2) && near(rule.to, box[3], 2);
 const isBar = ({ box, fill }: Panel): boolean => fill !== undefined && width(box) < 8 && height(box) > 2 * width(box);
 
 /** Whether an outlined box is empty, to be filled in or for a signature. */
@@ -1011,7 +1041,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
   const taken = new Set<Item>();
   const between = (row: Item[]): [number, number][] => gaps(row.map((item) => item.box), 0);
   const baseline = (row: Item[]): number => row[0]!.piece!.baseline;
-  const hasKey = (row: Item[]): boolean => row.some((item) => isKey(item.piece!));
+  const hasKey = (row: Item[]): boolean => row.some((item) => isKey(item.piece!) && !item.piece!.glyphs.some((glyph) => glyph.isState));
   const boxes = (row: Item[]): Box[] => row.flatMap((item) => (hasField(item.piece!) ? [item.box] : words(item.piece!).map((word) => word.box)));
   /** Whether a row is too far below the last one of a group, or beyond something else. */
   const isApart = (row: Item[], above: Item[], pitches: number[], covered: Box[]): boolean => {
@@ -1027,6 +1057,11 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
     for (const item of group.flat()) taken.add(item);
   };
   let index = 0;
+  // The lines of a table can be drawn cell by cell.
+  const lines = context.rules.filter((rule) => rule.flat).map((rule) => {
+    const beside = context.rules.filter((other) => other.flat && near(other.at, rule.at, 0.5)), [from, to] = [Math.min(...beside.map((other) => other.from)), Math.max(...beside.map((other) => other.to))];
+    return beside.reduce((sum, other) => sum + other.to - other.from, 0) > to - from - 2 ? { at: rule.at, from, to } : rule;
+  });
   const further = context.previous && goesOn(context.previous);
   if (further) {
     keep(further.group, further.table);
@@ -1057,11 +1092,6 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       const clear = (row: Item[]): boolean => boxes(row).every((box) => box[2] <= from + 0.1 || box[0] >= to - 0.1);
       let [top, bottom] = [first, first + group.length];
       while (top > 0 && !taken.has(rows[top - 1]![0]!) && clear(rows[top - 1]!) && !isApart(rows[top]!, rows[top - 1]!, [], boxes(rows[top]!))) top--;
-  // The lines of a table can be drawn cell by cell.
-  const lines = context.rules.filter((rule) => rule.flat).map((rule) => {
-    const beside = context.rules.filter((other) => other.flat && near(other.at, rule.at, 0.5)), [from, to] = [Math.min(...beside.map((other) => other.from)), Math.max(...beside.map((other) => other.to))];
-    return beside.reduce((sum, other) => sum + other.to - other.from, 0) > to - from - 2 ? { at: rule.at, from, to } : rule;
-  });
       while (bottom < rows.length && clear(rows[bottom]!) && !isApart(rows[bottom]!, rows[bottom - 1]!, [], boxes(rows[bottom]!))) bottom++;
       const inside = rows.slice(top, bottom).flat();
       const columns = [inside.filter((item) => item.box[2] <= from + 0.1), inside.filter((item) => item.box[0] >= to - 0.1)].map((own) => {
@@ -1472,7 +1502,7 @@ function paragraphsIn(lines: Piece[], blocks: Block[], area: Box, context: Conte
 /** Whether a text starts with the sign of a color key: its color says something, so it is no mark of a list. */
 function isKey({ glyphs }: Piece): boolean {
   const first = glyphs.findIndex((glyph) => glyph.text.trim());
-  return glyphs[first]!.text === "■" && glyphs.slice(first + 1).some((glyph) => glyph.text.trim() && glyph.style.color !== glyphs[first]!.style.color);
+  return (glyphs[first]!.text === "■" || glyphs[first]!.isState === true) && glyphs.slice(first + 1).some((glyph) => glyph.text.trim() && glyph.style.color !== glyphs[first]!.style.color);
 }
 
 /** The marker at the start of a list item, and how many glyphs it takes with the space after it. */
@@ -1552,7 +1582,8 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
   // A line is full when the first word of the next one would not have fitted.
   const full = group.slice(1).map((line, index) => lengths[index]! + 0.25 * line.size + widthOfFirst(line) > longest);
   // Lines that each start anew and end with a number, like the hours of a shop, are a list.
-  const isList = group.every((line) => /^[\p{Lu}\d].*\d$/u.test(textOf(line)));
+  // So are lines that each start with their name.
+  const isList = [/^[\p{Lu}\d].*\d$/u, /^\p{L}+( \p{L}+)?: \S/u].some((kind) => group.every((line) => kind.test(textOf(line))));
   const proven = !isList && full.some((soft, index) => {
     const above = textOf(group[index]!), text = textOf(group[index + 1]!);
     if (!soft || (!flush && above.split(" ").length < 4)) return false;
@@ -1577,8 +1608,9 @@ function alignment(group: Piece[], wraps: boolean, lines: Piece[], area: Box): A
     if (!wraps && spread(group.map((line) => line.box[0])) > group[0]!.size && spread(group.map((line) => line.box[2])) < slack) return "right";
     if (flushLeft(group) || markerOf(group[0]!) || number !== undefined) {
       const rights = group.slice(0, -1).map((line) => line.box[2]);
-      const even = group.length > 2 ? spread(rights) < (group.length > 3 ? slack * 1.5 : 0.5) : near(rights[0]!, group[1]!.box[2], 0.5);
-      return wraps && even ? "justify" : "left";
+      const even = group.length > 2 ? spread(rights) < (group.length > 3 ? Math.min(slack, 3) * 1.5 : 0.5) : near(rights[0]!, group[1]!.box[2], 0.5);
+      // The lines of a large title can end at one place by chance.
+      return wraps && even && width(group[0]!.box) > 12 * group[0]!.size ? "justify" : "left";
     }
     if (spread(group.map((line) => line.box[2])) < slack) return "right";
     return spread(group.map((line) => middle(line.box)[0])) < slack ? "center" : "left";
@@ -2033,6 +2065,16 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     const isCell = !isSentence && drawings.panels.some((other) => other.fill && near(other.box[1], box[1], 1) && near(other.box[3], box[3], 1) && [[box[2], other.box[0]], [other.box[2], box[0]]].some(([from, to]) => near(from!, to!, 6) && spaces.some(([start, end]) => start < to! && end > from!)));
     if (isCell || !marked.some((glyph) => glyph.text.trim()) || line!.glyphs.every((glyph) => behind(glyph) || !glyph.text.trim())) return false;
     for (const glyph of marked) glyph.style = { ...glyph.style, highlight: fill };
+    // A badge is wider than its word: a space at each side keeps its color, and another one stands before the text.
+    const glyphs = line!.glyphs, [first, last] = [marked.find((glyph) => glyph.text.trim())!, marked.at(-1)!], enough = 0.25 * line!.size;
+    if (first.left - box[0] > enough && box[2] - last.right > enough) {
+      const end = glyphs.indexOf(last) + 1, next = glyphs.findIndex((glyph, index) => index >= end && glyph.text.trim());
+      const space = (left: number, right: number, style: Style): Glyph => ({ text: " ", left, right, style, drop: 0 });
+      glyphs.splice(end, Math.max(0, next - end), space(last.right, box[2], last.style), ...(next < 0 ? [] : [space(box[2], glyphs[next]!.left, glyphs[next]!.style)]));
+      const start = glyphs.indexOf(first), before = glyphs.slice(0, start).findLastIndex((glyph) => glyph.text.trim());
+      glyphs.splice(before + 1, start - before - 1, ...(before < 0 ? [] : [space(glyphs[before]!.right, box[0], glyphs[before]!.style)]), space(box[0], first.left, first.style));
+      line!.box = [Math.min(line!.box[0], box[0]), line!.box[1], Math.max(line!.box[2], next < 0 ? box[2] : 0), line!.box[3]];
+    }
     return true;
   }
 
@@ -2073,16 +2115,6 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const gauges = thin.filter(({ box }) => {
     const column = thin.filter((other) => near(other.box[0], box[0], 1) && near(height(other.box), height(box), 0.5));
     // Grounds of cells are all as wide as their column.
-    // A badge is wider than its word: a space at each side keeps its color, and another one stands before the text.
-    const glyphs = line!.glyphs, [first, last] = [marked.find((glyph) => glyph.text.trim())!, marked.at(-1)!], enough = 0.25 * line!.size;
-    if (first.left - box[0] > enough && box[2] - last.right > enough) {
-      const end = glyphs.indexOf(last) + 1, next = glyphs.findIndex((glyph, index) => index >= end && glyph.text.trim());
-      const space = (left: number, right: number, style: Style): Glyph => ({ text: " ", left, right, style, drop: 0 });
-      glyphs.splice(end, Math.max(0, next - end), space(last.right, box[2], last.style), ...(next < 0 ? [] : [space(box[2], glyphs[next]!.left, glyphs[next]!.style)]));
-      const start = glyphs.indexOf(first), before = glyphs.slice(0, start).findLastIndex((glyph) => glyph.text.trim());
-      glyphs.splice(before + 1, start - before - 1, ...(before < 0 ? [] : [space(glyphs[before]!.right, box[0], glyphs[before]!.style)]), space(box[0], first.left, first.style));
-      line!.box = [Math.min(line!.box[0], box[0]), line!.box[1], Math.max(line!.box[2], next < 0 ? box[2] : 0), line!.box[3]];
-    }
     return column.some((other) => other.box[1] > box[3] || other.box[3] < box[1]) && spread(column.map((other) => width(other.box))) > 1 && column.some((other) => width(other.box) > 4 * height(box));
   });
 
@@ -2101,14 +2133,21 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     name.box = [box[0], name.box[1], name.box[2], name.box[3]];
   }
   const squares = panels.filter(({ box, fill }) => fill && width(box) < 6 && near(width(box), height(box), 0.5));
-  for (const art of [...drawings.arts, ...squares.map(({ box, fill }) => ({ box, filled: true, color: fill! }))]) {
+  const marksOf = (art: Pick<Drawings["arts"][number], "box">): Piece | undefined => {
     const [x, y] = middle(art.box);
-    const piece = pieces.find((other) => x < other.box[0] && other.box[0] - x < 2.5 * other.size && y < other.baseline && y > other.baseline - 0.7 * other.size && height(art.box) < 0.75 * other.size && width(art.box) < 0.75 * other.size && height(art.box) > 0.15 * other.size);
+    return pieces.find((other) => x < other.box[0] && other.box[0] - x < 2.5 * other.size && y < other.baseline && y > other.baseline - 0.7 * other.size && height(art.box) < 0.75 * other.size && width(art.box) < 0.75 * other.size && height(art.box) > 0.15 * other.size);
+  };
+  // Dots of several colors, one under the other, say a state: they keep their colors.
+  const dots = drawings.arts.filter((art) => art.filled && marksOf(art) && near(width(art.box), height(art.box), 1) && !inChart(art.box));
+  const states = new Set(dots.filter((art) => dots.some((other) => near(other.box[0], art.box[0], 1) && other.color !== art.color)).map((art) => art.box));
+  for (const art of [...drawings.arts, ...squares.map(({ box, fill }) => ({ box, filled: true, color: fill! }))]) {
+    const piece = marksOf(art);
     if (!piece || !near(width(art.box), height(art.box), 1) || inChart(art.box) || (squares.some((square) => square.box === art.box) && art.color !== piece.glyphs[0]!.style.color)) continue;
     bullets.add(art.box);
-    const style = { ...piece.glyphs[0]!.style, bold: false, italic: false, link: "", underline: false };
-    piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style, drop: 0 }, { text: "\t", left: art.box[2], right: piece.box[0], style, drop: 0 });
-    piece.tabs = [{ from: art.box[2], at: piece.box[0], align: "left" }];
+    const isState = states.has(art.box), style = { ...piece.glyphs[0]!.style, bold: false, italic: false, link: "", underline: false, ...(isState && { color: art.color }) };
+    if (isState) piece.glyphs.unshift({ text: "●", left: art.box[0], right: art.box[2], style, drop: 0, isState }, { text: " ", left: art.box[2], right: piece.box[0], style, drop: 0 });
+    else piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style, drop: 0 }, { text: "\t", left: art.box[2], right: piece.box[0], style, drop: 0 });
+    if (!isState) piece.tabs = [{ from: art.box[2], at: piece.box[0], align: "left" }];
     piece.box = [art.box[0], piece.box[1], piece.box[2], piece.box[3]];
   }
 
@@ -2131,9 +2170,11 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   });
   const inTable = (box: Box): boolean => grids.some((grid) => !drawnGrids.includes(grid) && !inChart(grid.box) && holds(grid.box, middle(box)) && hasText(grid.box));
   const plainPanels = panels.filter((panel) => panel.fill && !bullets.has(panel.box) && !gauges.includes(panel) && !hasText(panel.box) && !inTable(panel.box) && height(panel.box) > 3 && !panels.some((other) => other !== panel && near(other.box[1], panel.box[1], 1) && near(other.box[3], panel.box[3], 1) && hasText(other.box) && Math.min(Math.abs(other.box[0] - panel.box[2]), Math.abs(panel.box[0] - other.box[2])) < 6));
+  // A strip along a side of the page, beside all its texts, is only drawn.
+  const strips = plainPanels.filter(({ box }) => (box[0] < x0 + 2 || box[2] > x1 - 2) && width(box) < 0.15 * (x1 - x0) && height(box) > 0.5 * (y1 - y0));
   // The colors behind some words of a line stay behind them.
   const marks = plainPanels.filter(({ box }) => pieces.some((piece) => height(box) < 2.5 * piece.size && words(piece).some((word) => holds(box, middle(word.box)))));
-  const seeds = [...drawings.arts.filter((art) => !bullets.has(art.box)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...wholes.map((chart) => chart.box), ...plainPanels.filter((panel) => !marks.includes(panel)).map((panel) => panel.box)];
+  const seeds = [...drawings.arts.filter((art) => !bullets.has(art.box)).map((art) => art.box), ...drawings.images, ...drawnGrids.map((grid) => grid.box), ...wholes.map((chart) => chart.box), ...plainPanels.filter((panel) => !marks.includes(panel) && !strips.includes(panel)).map((panel) => panel.box)];
   // A watermark that goes from a chart to the texts around it is not a part of the chart.
   const isBehind = (box: Box): boolean => charts.some((chart) => meet(chart.box, box) && !holds(chart.box, middle(box)) && pieces.some((piece) => holds(box, middle(piece.box)) && !inChart(piece.box)));
   // A page of charts, with no more than their titles and their names, is one picture.
@@ -2143,7 +2184,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   // Dozens of drawings and no letters: the words are drawn as shapes.
   const outlined = raw.pieces.length === 0 && drawn.length > 40;
   const clusters = isChart ? [] : outlined ? [union(drawn)] : drawn;
-  const backdrop: Picture[] = [...gauges, ...marks].map(({ box, fill, radius }) => ({ ...pictureOf(box, false), shape: { fill: fill!, radius }, order: drawings.order.get(box) }));
+  const backdrop: Picture[] = [...gauges, ...marks, ...strips].map(({ box, fill, radius }) => ({ ...pictureOf(box, false), shape: { fill: fill!, radius }, order: drawings.order.get(box) }));
   backdrop.push(...around.map(({ box, color }) => ({ ...pictureOf(box, false), shape: { fill: color, radius: 0 } })));
   const pictures: Picture[] = [];
   if (isChart) {
@@ -2219,7 +2260,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   }
   // An upright line goes with the columns that it stands between, or is only drawn.
   const beside = columnsIn(blocks);
-  for (const { at, from, to, width: thick, color, dotted } of rules.filter((rule) => !rule.flat && rule.to - rule.from > 60 && !drawnOver(rule))) {
+  for (const { at, from, to, width: thick, color, dotted } of rules.filter((rule) => !rule.flat && rule.to - rule.from > (rule.width < 1.5 ? 60 : 8) && !drawnOver(rule) && !panels.some((panel) => panel.fill && isEdge(rule, panel.box)))) {
     const box: Box = [at - thick / 2, from, at + thick / 2, to];
     if (tablesOf(blocks).some((block) => meet(grow(block.box, 5), box)) || pieces.some((piece) => meet(piece.box, box))) continue;
     const owner = beside.find((block) => from < block.box[3] && to > block.box[1] && block.columns.some((column, index) => index && at > block.columns[index - 1]!.box[2] - 2 && at < column.box[0] + 2));

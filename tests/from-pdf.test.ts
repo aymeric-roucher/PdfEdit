@@ -587,6 +587,47 @@ test("in Markdown, the bars beside a table leave no empty column, and two lines 
   expect(text).toMatch(/^\| Metal \| Found \|\n[^]*\| Sodium \| 141 \|\n\n---\n\nFor the mine/);
 });
 
+test("on a page of Hebrew, a line with more Latin letters is read from the right too, and lines that start with their names are apart", async () => {
+  const drawn = (right: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * 11, y, 11, text];
+  const turned = (text: string): string => [...text].reverse().join("");
+  const lines = [turned("הספרייה תהיה סגורה ביום ראשון בגלל עבודות"), `)Whole wheat( ${turned("קמח מלא")}`, `www.example.org !${turned("תודה רבה")}`];
+  const names = [`14 ,${turned("רחוב הירקון")} :${turned("לכבוד")}`, `14.01.2027 :${turned("תאריך")}`];
+  const bytes = anyLetters([...lines.map((text, row) => drawn(535, 100 + 40 * row, text)), ...names.map((text, row) => drawn(535, 300 + 14 * row, text)), drawn(300, 400, "Thank you for all")]);
+  expect(paragraphsOf(readDocument(openPdf(bytes)).pages[0]!.blocks).map((paragraph) => [paragraph.rtl, plain(paragraph)])).toEqual([
+    [true, "הספרייה תהיה סגורה ביום ראשון בגלל עבודות"], [true, "קמח מלא (Whole wheat)"], [true, "תודה רבה! www.example.org"], [true, "לכבוד: רחוב הירקון, 14\nתאריך: 14.01.2027"], [undefined, "Thank you for all"],
+  ]);
+});
+
+test("dots of several colors one under the other keep them, bars beside cards and texts are kept, and a strip along the page is only drawn", async () => {
+  const round = (x: number, y: number): string => `${x} ${y + 3} m ${x} ${y + 6} ${x + 6} ${y + 6} ${x + 6} ${y + 3} c ${x + 6} ${y} ${x} ${y} ${x} ${y + 3} c f`;
+  const states = [["Gym", "high", "0.8 0.1 0.1"], ["House", "fair", "0.9 0.6 0"], ["Shed", "good", "0.1 0.7 0.3"]];
+  const drawn = ["0.4 0.1 0.2 rg 0 100 10 742 re f 0.9 0.95 1 rg 60 760 160 40 re f", "0.1 0.5 0.7 RG 3 w 60 760 m 60 800 l S 2 w 60 500 m 60 512 l S", write(70, 776, "38 tons"), write(68, 503, "The cheapest is the one that you do not use."),
+    "0.8 G 0.5 w", ...states.flatMap(([name, state, color], row) => [write(64, 700 - 20 * row, name!), write(300, 700 - 20 * row, state!), `${color} rg ${round(286, 700 - 20 * row)}`, `60 ${694 - 20 * row} m 400 ${694 - 20 * row} l S`])];
+  const layout = readDocument(openPdf(drawnPages(drawn))), [page] = layout.pages;
+  expect(paragraphsOf(page!.blocks).flatMap(({ list, runs }) => (runs[0]!.text.startsWith("●") ? [[list, runs[0]!.style.color]] : []))).toEqual([[undefined, "#cc1a1a"], [undefined, "#e59900"], [undefined, "#1ab24d"]]);
+  const { default: ExcelJS } = await import("exceljs"), book = new ExcelJS.Workbook(), colored: unknown[] = [];
+  await book.xlsx.load((await convert("pdf-to-excel", "states", drawnPages(drawn))).files[0]!.bytes as never);
+  book.worksheets[0]!.eachRow((row) => row.eachCell(({ value }) => {
+    if (value && typeof value === "object" && "richText" in value) colored.push(value.richText.map(({ text, font }) => [text, font?.color?.argb]));
+  }));
+  expect(colored).toEqual([["high", "FFCC1A1A"], ["fair", "FFE59900"], ["good", "FF1AB24D"]].map(([name, color]) => [["● ", color], [name, "FF000000"]]));
+  expect(page!.blocks.flatMap((block) => (block.kind === "table" && block.frame ? [block.cells[0]!.borders.left?.color] : []))).toEqual(["#1a80b2"]);
+  expect(page!.backdrop.map(({ box }) => Math.round(box[2] - box[0])).toSorted((a, b) => a - b)).toEqual([2, 10]);
+  expect(page!.blocks.some((block) => block.kind === "columns" || block.kind === "picture")).toBe(false);
+});
+
+test("a mark larger than its item raises no text, and the small digits that a font has for notes are raised", () => {
+  const [page] = readDocument(openPdf(drawnPages(["BT /F 12 Tf 60 700 Td (\\(i\\)) Tj /F 10 Tf ( ) Tj 18 2 Td (lights off at ten) Tj ET", write(60, 660, "On the 11 of May we counted 31 lamps."), "BT /F 10 Tf 60 620 Td (See the plan.) Tj 45 Tz (1) Tj ET"]))).pages;
+  const paragraphs = paragraphsOf(page!.blocks);
+  expect(paragraphs.map(({ runs }) => runs.map((run) => run.style.rise))).toEqual([[0], [0], [0, 1]]);
+  expect(paragraphs[0]!.list?.marker).toBe("(i)");
+});
+
+test("the lines of a large title that end at one place by chance are not spread out", () => {
+  const bytes = drawnPages(["BT /F 84 Tf 60 700 Td (garden tools) Tj 0 -88 Td (garden tools) Tj ET", write(60, 500, "How to look after them")]);
+  expect(paragraphsOf(readDocument(openPdf(bytes)).pages[0]!.blocks)[0]!.align).toBe("left");
+});
+
 test("the answer of round buttons is the text of the choice, to a list and back", async () => {
   const pdf = await PDFDocument.create();
   const page = pdf.addPage([400, 400]), group = pdf.getForm().createRadioGroup("choice");
@@ -688,6 +729,7 @@ test.each<[kind: string, drawn: string[], words: string]>([
   ["bars beside their names, over an axis of powers", ["0.6 w 150 520 250 100 re S", ...[["All of them", 230], ["Forest", 140], ["Linear", 20]].map(([name, long], row) => `${write(143 - 5 * String(name).length, 597 - 30 * row, String(name))} 0.3 0.4 0.7 rg 150 ${590 - 30 * row} ${long} 20 re f`), ...[0, 1, 2].map((power) => `${write(170 + 90 * power, 506, "10")} BT /F 6 Tf ${181 + 90 * power} 510 Td (${power}) Tj ET`), write(230, 492, "Time to train")], "All of them Forest Linear 100 101 102 Time to train"],
   ["the fractions of a formula", ["0.5 w", write(200, 500, "s ="), write(224, 507, "n + 1"), "222 503 m 252 503 l S", write(234, 493, "2"), write(256, 500, ", t ="), write(284, 507, "1"), "282 503 m 292 503 l S", write(284, 493, "3")], "s = n + 1 2 , t = 1 3"],
   ["a fraction under a line and a sum after it", ["0.5 w", write(200, 500, "x ="), write(226, 507, "1"), "224 503 m 234 503 l S", write(226, 493, "n S"), write(250, 500, "y"), write(500, 500, "\\(1\\)")], "x = 1 n S y"],
+  ["a matrix, with its lines between large brackets", [write(200, 500, "M = \\("), write(224, 507, "2     1"), write(224, 494, "1     3"), write(248, 500, "\\)"), write(262, 500, "det M = 5")], "M = (2 1 1 3) det M = 5"],
   ["shapes on squared paper", ["0.8 G 0.4 w", ...Array.from({ length: 21 }, (_, at) => `100 ${400 + 10 * at} m 400 ${400 + 10 * at} l S`), ...Array.from({ length: 31 }, (_, at) => `${100 + 10 * at} 400 m ${100 + 10 * at} 600 l S`), "0 G 1 w 120 440 80 60 re S 240 440 m 290 560 l 340 440 l h S", write(155, 466, "A"), write(286, 466, "B")], "A B"],
   ["a picture of colors between two axes", [`q 280 0 0 180 100 420 cm BI /W 2 /H 2 /BPC 8 /CS /RGB /F /AHx ID ff0000 00ff00 0000ff ffff00> EI Q`, ...["Mon", "Tue", "Wed"].map((day, row) => write(74, 567 - 60 * row, day)), ...[0, 6, 12, 18].map((hour, index) => write(130 + 70 * index, 405, hour))], "Mon Tue Wed 0 6 12 18"],
   ["parts of a circle and a legend", [`0 0 1 rg 200 500 m 300 500 l 300 600 200 600 200 600 c h f 1 0 0 rg 200 500 m 200 600 l 100 600 100 500 100 500 c h f 0 0 1 rg 340 550 7 7 re f ${write(351, 550, "Site")} 1 0 0 rg 340 530 7 7 re f ${write(351, 530, "Shop")}`], "Site Shop"],
@@ -729,7 +771,6 @@ test("a large word across a page is apart from the texts over it, and alone in i
 });
 
 test.each<[kind: string, drawn: string[], texts: string[]]>([
-  ["a matrix, with its lines between large brackets", [write(200, 500, "M = \\("), write(224, 507, "2     1"), write(224, 494, "1     3"), write(248, 500, "\\)"), write(262, 500, "det M = 5")], "M = (2 1 1 3) det M = 5"],
   ["a table with colors", ["Lyon", "Nantes", "Lille", "Paris"].flatMap((name, row) => [write(70, 560 - 20 * row, name), ...[5, 4, 3].map((value, column) => `0.${7 + (row + column) % 3} 1 0.8 rg ${200 + 80 * column} ${554 - 20 * row} 80 20 re f ${write(230 + 80 * column, 560 - 20 * row, 10 * (value - row))}`)]), ["Nantes", "40", "30", "20"]],
   ["a table with colors in one column", ["Baker", "Mill", "Orchard", "Vale"].flatMap((name, row) => [
     ...(row % 2 ? [] : [`1 0.8 0.5 rg 200 ${554 - 20 * row} 80 20 re f`]), write(70, 560 - 20 * row, name), write(150, 560 - 20 * row, 340 + row), write(255, 560 - 20 * row, 12 + row),
@@ -884,6 +925,8 @@ test.each<[what: string, drawn: string[], tables: [frame: boolean, cells: number
   ["a small table with a title above and under it is a table", ["0.5 w", write(56, 700, "In short"), ...[["At the start", "2,310.55"], ["Added", "5,550.00"], ["Taken", "2,204.18"], ["Fees", "0.00"]].flatMap(([name, value], row) => [write(62, 682 - 18 * row, name!), write(255, 682 - 18 * row, value!), `56 ${677 - 18 * row} m 306 ${677 - 18 * row} l S`]), write(56, 593, "In detail"), ...["Tea", "Milk", "Bread"].flatMap((name, row) => [write(56, 576 - 18 * row, `0${row + 1}/02`), write(116, 576 - 18 * row, name), write(420, 576 - 18 * row, `${row + 3}.50`), write(523, 576 - 18 * row, `${90 - row}.10`)])], [[false, 8], [false, 12]], 0],
   ["a title with a line under it that goes further than the table above ends this table", ["0.5 w", ...["Work", "Studies"].flatMap((title, part) => [write(60, 700 - 100 * part, title), `60 ${695 - 100 * part} m 520 ${695 - 100 * part} l S`,
     ...["Baker", "Cook", "Driver"].flatMap((name, row) => [write(60, 680 - 100 * part - 20 * row, 2020 - 4 * part - row), write(160, 680 - 100 * part - 20 * row, `${name} in Bergen`)])])], [[false, 6], [false, 6]], 0],
+  ["a larger title under the last line of a table whose lines are drawn cell by cell ends this table", ["0.8 G 0.8 w", ...[["Milk", "2", "3.10"], ["Bread", "1", "2.40"], ["Total", "3", "5.50"]].flatMap((row, index) => [
+    ...row.map((text, column) => write([60, 330, 460][column]!, 700 - 23 * index, text)), ...[[450, 540], [320, 450], [56, 320]].map(([from, to]) => `0.6 g ${from} ${693 - 23 * index} ${to! - from!} 0.8 re f 0 g`)]), "BT /F 16 Tf 460 620 Td (To pay) Tj ET", write(460, 600, "In 30 days")], [[false, 9]], 0],
   ["words in round outlines side by side are a box each", ["0.6 G 0.75 w", ...["Timber", "Drawing", "First aid"].flatMap((name, index) => {
     const [x, wide] = [60 + 64 * index, 60];
     return [`${x + 6} 600 m ${x + wide - 6} 600 l ${x + wide} 600 ${x + wide} 606 ${x + wide} 606 c ${x + wide} 608 l ${x + wide} 614 ${x + wide - 6} 614 ${x + wide - 6} 614 c ${x + 6} 614 l ${x} 614 ${x} 608 ${x} 608 c ${x} 606 l ${x} 600 ${x + 6} 600 ${x + 6} 600 c h S`, write(x + 8, 604, name)];
@@ -925,8 +968,6 @@ test.each<[what: string, drawn: string, panels: object[], rules: [at: number, fr
 });
 
 const NUMBERS = [["Hall", 1], ["Garden", 2], ["Tower", 3], ["Library", 4]] as const;
-  ["a larger title under the last line of a table whose lines are drawn cell by cell ends this table", ["0.8 G 0.8 w", ...[["Milk", "2", "3.10"], ["Bread", "1", "2.40"], ["Total", "3", "5.50"]].flatMap((row, index) => [
-    ...row.map((text, column) => write([60, 330, 460][column]!, 700 - 23 * index, text)), ...[[450, 540], [320, 450], [56, 320]].map(([from, to]) => `0.6 g ${from} ${693 - 23 * index} ${to! - from!} 0.8 re f 0 g`)]), "BT /F 16 Tf 460 620 Td (To pay) Tj ET", write(460, 600, "In 30 days")], [[false, 9]], 0],
 test.each<[what: string, pages: string[][], grounds: [fill: string, text: string][]]>([
   ["a box whose lines are painted apart from its ground keeps it", [["1 0.9 0.6 rg 60 600 300 60 re f", "0.4 w", "59.8 599 m 59.8 661 l S 360.2 599 m 360.2 661 l S 59 660.2 m 361 660.2 l S 59 599.8 m 361 599.8 l S", write(75, 626, "Close the lid before you start.")]], [["#ffe599", "Close the lid before you start."]]],
   ["a thick line under white letters is their ground", [["0 0.4 0.6 RG 16 w 60 704 m 150 704 l S 1 g BT /F 10 Tf 66 700 Td (KEY FIGURES) Tj ET", write(60, 600, "What the year has shown")]], [["#006699", "KEY FIGURES"]]],

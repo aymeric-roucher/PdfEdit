@@ -33,7 +33,7 @@ export const ods = documentOp({ extension: "ods", type: "application/vnd.oasis.o
         return xml("table:table-cell", {
           "table:style-name": style, "table:number-columns-spanned": cell.columnSpan > 1 ? cell.columnSpan : undefined, "table:number-rows-spanned": cell.rowSpan > 1 ? cell.rowSpan : undefined,
           ...(value ? { "office:value-type": value.kind === "percent" ? "percentage" : "float", "office:value": value.number } : date ? { "office:value-type": "date", "office:date-value": date.date.toISOString().slice(0, 10) } : cell.text ? { "office:value-type": "string" } : {}),
-        }, cell.text ? paragraphs(cell.text) : "");
+        }, cell.state ? xml("text:p", {}, xml("text:span", { "text:style-name": file.style("text", xml("style:text-properties", { "fo:color": cell.state })) }, "● ") + escapeXml(cell.text.slice(2))) : cell.text ? paragraphs(cell.text) : "");
       });
       return xml("table:table-row", { "table:style-name": file.style("table-row", xml("style:table-row-properties", { "style:row-height": pt(Math.max(12, row.height)), "style:use-optimal-row-height": "false" })) }, cells.join(""));
     });

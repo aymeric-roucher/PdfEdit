@@ -25,6 +25,7 @@ export const excel = documentOp({ extension: "xlsx", type: "application/vnd.open
         if (value) target.numFmt = numberFormat(value);
         if (date) target.numFmt = dateFormat(date);
         target.font = { name: cell.font, size: cell.size, bold: cell.bold, italic: cell.italic, color: argb(cell.color) };
+        if (cell.state) target.value = { richText: [{ text: "● ", font: { ...target.font, color: argb(cell.state) } }, { text: cell.text.slice(2), font: target.font }] };
         target.alignment = { textRotation: -cell.angle, vertical: "middle", horizontal: cell.align === "justify" ? "left" : cell.align, wrapText: isLong(cell) };
         if (cell.fill) target.fill = { type: "pattern", pattern: "solid", fgColor: argb(cell.fill) };
         const { top, right, bottom, left } = cell.borders;
