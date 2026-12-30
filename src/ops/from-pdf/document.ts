@@ -273,6 +273,14 @@ export interface Part {
   groups: { blocks: Block[]; place: Place; break?: "page" | "column" }[];
 }
 
+/** A last line far below the others, at the end of a page, leaves some of the space above it, so that it does not go to the next page when the texts take a little more. */
+function withRoom({ blocks, backdrop }: PageLayout, bottom: number): Block[] {
+  const last = blocks.at(-1), end = Math.max(0, ...blocks.slice(0, -1).map((block) => block.box[3]));
+  if (last?.kind !== "paragraph" || !end || last.box[1] - end < 60 || last.box[3] < bottom - 20 || backdrop.some((picture) => picture.box[3] > last.box[1] - 20)) return blocks;
+  const [left, top, right, low] = last.box, up = Math.min(12, (top - end) / 8);
+  return [...blocks.slice(0, -1), { ...last, box: [left, top - up, right, low - up] }];
+}
+
 /** Cut the pages where the number of columns changes, and join what a page or a column has cut. */
 export function partsOf(pages: PageLayout[], file: InputFile, notes: string[]): Part[] {
   const sameSize = (a: PageLayout, b: PageLayout): boolean => Math.abs(a.width - b.width) < 2 && Math.abs(a.height - b.height) < 2;
@@ -283,7 +291,7 @@ export function partsOf(pages: PageLayout[], file: InputFile, notes: string[]): 
     const start = Math.min(page.height, ...page.blocks.map((block) => Math.min(block.box[1] - 4, block.kind === "paragraph" ? topOf(block) : Infinity)));
     const frame = { ...shared, top: start < page.height / 2 && start > shared.top + 24 ? start : shared.top };
     const own: { columns?: Columns; blocks: Block[] }[] = [];
-    for (const block of page.blocks) {
+    for (const block of withRoom(page, frame.bottom)) {
       if (block.kind === "columns" && block.flowing) own.push({ columns: block, blocks: [] });
       else if (own.length && !own.at(-1)!.columns) own.at(-1)!.blocks.push(block);
       else own.push({ blocks: [block] });

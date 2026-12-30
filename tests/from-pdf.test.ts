@@ -1056,6 +1056,14 @@ test("a text beside another one has a column and a row of its size in Excel", as
   expect(sheet!.getRow(1).height * width! * 5.2).toBeGreaterThan(text.length * 0.47 * 10 * 13); // the room for its lines
 });
 
+test("a last line far below the others leaves some room in Word, so that it stays on its page", async () => {
+  const bytes = drawnPages([write(60, 700, "Explain the difference."), write(400, 40, "Total: 12 / 15")]);
+  const [first, last] = readDocument(openPdf(bytes)).pages[0]!.blocks as [Paragraph, Paragraph];
+  const document = strFromU8(unzipSync((await convert("pdf-to-word", "test", bytes)).files[0]!.bytes)["word/document.xml"]!);
+  const above = Math.max(...Array.from(document.matchAll(/w:before="(\d+)"/g), ([, space]) => Number(space) / 20));
+  expect(last.box[1] - first.box[3] - above).toBeGreaterThan(8);
+});
+
 test("turned names stand over the colors of their cells in Word", async () => {
   const cells = ["Main Street", "Twin Hill Mall"].map((name, index) => `0.1 0.3 0.7 rg ${100 + 60 * index} 600 60 100 re f 1 g BT /F 10 Tf 0 1 -1 0 ${134 + 60 * index} 612 Tm (${name}) Tj ET`);
   const times = [0, 1, 2].map((row) => [0, 1].map((index) => write(116 + 60 * index, 584 - 18 * row, `${6 + row}:${15 + index}`)).join(" "));
