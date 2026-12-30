@@ -269,12 +269,14 @@ export interface Part {
   groups: { blocks: Block[]; place: Place; break?: "page" | "column" }[];
 }
 
-/** A last line far below the others, at the end of a page, leaves some of the space above it, so that it does not go to the next page when the texts take a little more. */
+/** A last line far below the others, or the notes under a line at the foot of a page, leave some of the space above them, so that they do not go to the next page when the texts take a little more. */
 function withRoom({ blocks, backdrop }: PageLayout, bottom: number): Block[] {
-  const last = blocks.at(-1), end = Math.max(0, ...blocks.slice(0, -1).map((block) => block.box[3]));
-  if (last?.kind !== "paragraph" || !end || last.box[1] - end < 60 || last.box[3] < bottom - 20 || backdrop.some((picture) => picture.box[3] > last.box[1] - 20)) return blocks;
-  const [left, top, right, low] = last.box, up = Math.min(12, (top - end) / 8);
-  return [...blocks.slice(0, -1), { ...last, box: [left, top - up, right, low - up] }];
+  const last = blocks.at(-1), rule = blocks.findLastIndex((block) => block.kind === "separator");
+  const from = rule > 0 && blocks.slice(rule + 1).every((block) => block.kind === "paragraph") && blocks[rule]!.box[1] - blocks[rule - 1]!.box[3] >= 60 ? rule : blocks.length - 1;
+  const end = Math.max(0, ...blocks.slice(0, from).map((block) => block.box[3])), start = blocks[from]?.box[1] ?? 0;
+  if (last?.kind !== "paragraph" || !end || start - end < 60 || last.box[3] < bottom - 20 || backdrop.some((picture) => picture.box[3] > start - 20)) return blocks;
+  const up = Math.min(12, (start - end) / 8);
+  return blocks.map((block, index) => (index < from ? block : { ...block, box: [block.box[0], block.box[1] - up, block.box[2], block.box[3] - up] }));
 }
 
 /** Cut the pages where the number of columns changes, and join what a page or a column has cut. */

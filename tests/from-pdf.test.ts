@@ -1092,8 +1092,11 @@ test("a text beside another one has a column and a row of its size in Excel", as
   expect(sheet!.getRow(1).height * width! * 5.2).toBeGreaterThan(text.length * 0.47 * 10 * 13); // the room for its lines
 });
 
-test("a last line far below the others leaves some room in Word, so that it stays on its page", async () => {
-  const bytes = drawnPages([write(60, 700, "Explain the difference."), write(400, 40, "Total: 12 / 15")]);
+test.each([
+  ["a last line far below the others leaves", [write(400, 40, "Total: 12 / 15")]],
+  ["notes under a line at the foot of a page leave", ["0.5 w 60 64 m 200 64 l S", write(70, 52, "* Or the one on your phone."), write(70, 40, "** Without the holidays.")]],
+])("%s some room in Word, so as to stay on the page", async (_, foot) => {
+  const bytes = drawnPages([write(60, 700, "Explain the difference."), ...foot]);
   const [first, last] = readDocument(openPdf(bytes)).pages[0]!.blocks as [Paragraph, Paragraph];
   const document = strFromU8(unzipSync((await convert("pdf-to-word", "test", bytes)).files[0]!.bytes)["word/document.xml"]!);
   const above = Math.max(...Array.from(document.matchAll(/w:before="(\d+)"/g), ([, space]) => Number(space) / 20));
