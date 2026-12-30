@@ -1012,6 +1012,7 @@ test.each<[what: string, drawn: string[], expected: [cell: string, value: string
     write(230, 688, "Age of the gardener"), ...["Under 30", "30 to 39", "40 to 49"].map((title, column) => write(160 + 100 * column, 674, title)),
     ...["Too much work", "Moved away", "Health", "Other"].flatMap((name, row) => [write(44, 656 - 14 * row, name), ...[0, 1, 2].map((column) => write(180 + 100 * column, 656 - 14 * row, `${row + 1}${column}.5`))]),
   ], [["C1", "Age of the gardener"], ["B2", "Under 30"], ["C2", "30 to 39"], ["D2", "40 to 49"], ["A3", "Too much work"], ["D3", 12.5]]],
+  ["the numbers of a list are Roman or letters as their neighbors say", ["\\(i\\) one report", "\\(ii\\) one plan", "\\(iii\\) one key", "h\\) one lamp", "i\\) one bench", "j\\) one gate"].map((text, row) => write(74, 700 - 15 * row - (row > 2 ? 40 : 0), text)), [...Array<string>(3).fill("romanLcParenBoth").flatMap((kind, row) => [new RegExp(`type="${kind}" startAt="1"/>(?:(?!<a:t>)[^])*<a:t>${["one report", "one plan", "one key"][row]}<`)]), /type="alphaLcParenR" startAt="8"\/>(?:(?!<a:t>)[^])*<a:t>one bench</]],
 ])("in Excel, %s", async (_, drawn, expected) => {
   const book = new ExcelJS.Workbook();
   await book.xlsx.load((await convert("pdf-to-excel", "goods", drawnPages(drawn))).files[0]!.bytes as never);

@@ -1,5 +1,5 @@
 import { height, inOrderOf, paragraphsOf, union, width, type Block, type Border, type Box, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Table } from "../../engine/layout";
-import { isUsual, linesIn, picturesOf } from "./shared";
+import { isRoman, isUsual, linesIn, picturesOf, romanValue } from "./shared";
 
 /** Something at its place on a slide, in points, from back to front. */
 export type Item =
@@ -191,14 +191,17 @@ export function textBox({ box, paragraphs }: { box: Box; paragraphs: Paragraph[]
 }
 
 /** The number of an item that a program can count: its kind, what is around it, and the first number of its list, when the items above in the same text go before it. */
-export interface Numbered { kind: "1" | "a" | "A"; before: string; after: string; value: number; start: number }
+export interface Numbered { kind: "1" | "a" | "A" | "i"; before: string; after: string; value: number; start: number }
 export function numbersOf(paragraphs: Paragraph[]): (Numbered | undefined)[] {
   const open = new Map<number, Numbered>();
-  return paragraphs.map(({ list }) => {
-    const [, before, sign, after] = (list?.ordered && /^(\(?)(\d+|[a-zA-Z])([.)]*)$/.exec(list.marker)) || [];
+  return paragraphs.map(({ list }, index) => {
+    const [, before, sign, after] = (list?.ordered && /^(\(?)(\d+|[a-zA-Z]|[ivx]+)([.)]*)$/.exec(list.marker)) || [];
     if (!list || !sign) { if (!list) open.clear(); return undefined; }
-    const kind = /\d/.test(sign) ? "1" : /[a-z]/.test(sign) ? "a" : "A", value = kind === "1" ? Number(sign) : sign.toLowerCase().charCodeAt(0) - 96;
-    const known = open.get(list.level), goesOn = known && known.kind === kind && known.after === after && known.value + 1 === value;
+    const known = open.get(list.level), next = paragraphs[index + 1]?.list;
+    const isLetter = next?.level === list.level && next.marker === `${before}${String.fromCharCode(sign.charCodeAt(0) + 1)}${after}`; // i before j
+    const kind = /\d/.test(sign) ? "1" : /[A-Z]/.test(sign) ? "A" : isRoman(sign, known?.kind === "a" ? String.fromCharCode(96 + known.value) : undefined) && !isLetter ? "i" : "a";
+    const value = kind === "1" ? Number(sign) : kind === "i" ? romanValue(sign) : sign.toLowerCase().charCodeAt(0) - 96;
+    const goesOn = known && known.kind === kind && known.after === after && known.value + 1 === value;
     const own: Numbered = { kind, before: before!, after: after!, value, start: goesOn ? known.start : value };
     for (const deeper of open.keys()) if (deeper > list.level) open.delete(deeper);
     open.set(list.level, own);

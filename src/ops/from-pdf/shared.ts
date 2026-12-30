@@ -283,3 +283,11 @@ export function pixels({ bytes, type }: Pick<Picture, "bytes" | "type">): [numbe
   while (view.getUint8(at + 1) < 0xc0 || view.getUint8(at + 1) > 0xc2) at += 2 + view.getUint16(at + 2);
   return [view.getUint16(at + 7), view.getUint16(at + 5)];
 }
+
+/** Whether the number of an item is a Roman one. One letter is, unless it follows the letter above it, like i after h. */
+export const isRoman = (number: string, above: string | undefined): boolean => /^[ivx]+$/.test(number) && (number.length > 1 || above === undefined || above.length > 1 || above.charCodeAt(0) + 1 !== number.charCodeAt(0));
+
+export function romanValue(text: string): number {
+  const values = [...text].map((letter) => ({ i: 1, v: 5, x: 10 })[letter] ?? 0);
+  return values.reduce((sum, value, index) => sum + (value < (values[index + 1] ?? 0) ? -value : value), 0);
+}

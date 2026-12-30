@@ -105,7 +105,7 @@ function runsOf(paragraphs: Paragraph[], scale: number, left: number): PptxGenJS
     const { list, leading, lines, indent, tabs } = paragraph;
     const ordered = numbers[index];
     const bullet: PptxGenJS.TextPropsOptions["bullet"] = !list ? undefined : ordered
-      ? { type: "number", style: `${{ 1: "arabic", a: "alphaLc", A: "alphaUc" }[ordered.kind]}${ordered.after !== ")" ? "Period" : ordered.before ? "ParenBoth" : "ParenR"}`, numberStartAt: ordered.start, indent: Math.max(9, -indent * scale) }
+      ? { type: "number", style: `${{ 1: "arabic", a: "alphaLc", A: "alphaUc", i: "romanLc" }[ordered.kind]}${ordered.after !== ")" ? "Period" : ordered.before ? "ParenBoth" : "ParenR"}`, numberStartAt: ordered.start, indent: Math.max(9, -indent * scale) }
       : list.ordered ? undefined : { characterCode: list.marker.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"), indent: Math.max(9, -indent * scale) };
     const shared: PptxGenJS.TextPropsOptions = {
       align: paragraph.align, rtlMode: paragraph.rtl, bullet, indentLevel: list?.level || undefined,

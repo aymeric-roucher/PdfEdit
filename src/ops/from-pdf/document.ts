@@ -1,7 +1,7 @@
 /** What the Word, RTF and OpenDocument texts have in common: where everything goes on their pages. */
 import { height, holds, middle, paragraphsOf, plain, width, type Align, type Block, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { mupdf } from "../../engine/pdf";
-import { goesOn, isUsual, joinParagraphs, joinTables, linesIn, sameTable } from "./shared";
+import { goesOn, isRoman, isUsual, joinParagraphs, joinTables, linesIn, romanValue, sameTable } from "./shared";
 import type { InputFile } from "../../types";
 
 const TALL = /[\u0590-\u109f]/; // the letters from Hebrew to Burmese, with signs above and below them
@@ -107,7 +107,7 @@ export class Lists {
     const number = ordered ? /\d+|[a-z]+/i.exec(marker)![0] : "";
     const [before, after] = ordered ? [marker.slice(0, marker.indexOf(number)), marker.slice(marker.indexOf(number) + number.length)] : ["", ""];
     const known = this.open.get(level), { color } = paragraph.runs[0]!.style;
-    const roman = /^[ivx]+$/.test(number) && (number === "i" || known?.level.format === "roman");
+    const roman = isRoman(number, known?.level.format === "letter" ? String.fromCharCode(95 + known.next) : undefined);
     const format = !ordered ? "bullet" : /\d/.test(number) ? "decimal" : roman ? "roman" : "letter";
     const left = (paragraph.rtl ? place.right - paragraph.box[2] : paragraph.box[0] - place.left) - paragraph.indent;
     const value = format === "decimal" ? Number(number) : format === "roman" ? romanValue(number) : format === "letter" ? number.toLowerCase().charCodeAt(0) - 96 : 1;
@@ -124,11 +124,6 @@ export class Lists {
     for (const deeper of this.open.keys()) if (deeper > level) this.open.delete(deeper);
     return { list: this.open.get(level)!.list, level };
   }
-}
-
-function romanValue(text: string): number {
-  const values = [...text].map((letter) => ({ i: 1, v: 5, x: 10 })[letter] ?? 0);
-  return values.reduce((sum, value, index) => sum + (value < (values[index + 1] ?? 0) ? -value : value), 0);
 }
 
 const edgeText = ({ header, footer }: PageLayout): string => paragraphsOf([...header, ...footer]).map(plain).join("\n");
