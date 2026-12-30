@@ -155,8 +155,10 @@ class Writer {
     const padding = Math.min(Math.max(0, Math.min(5.4, ...offsets)), 20);
     const edges = edgesOf(table, place), total = edges.at(-1)! - edges[0]!;
     const after = Math.max(0, Math.min(padding, ...table.cells.flatMap((cell) => cell.blocks.map((block) => cell.box[2] - block.box[2] - 0.5))));
+    // The lines around the rows take some of their height. Colors without lines are as high as they are drawn, for what is drawn below them.
+    const lined = table.cells.every((cell) => !cell.fill) || table.cells.some(({ borders }) => borders.top || borders.bottom), slack = lined ? 0.5 : 0;
     const rows = table.rows.slice(1).map((edge, row) => new TableRow({
-      height: { value: twips((table.frame ? place.tight : 1) * (edge - table.rows[row]! - 0.5)), rule: HeightRule.ATLEAST },
+      height: { value: twips((table.frame ? place.tight : 1) * (edge - table.rows[row]! - slack)), rule: HeightRule.ATLEAST },
       cantSplit: !table.frame || undefined,
       tableHeader: (!table.frame && row === 0 && table.rows.length > 3 && hasTitles(table)) || undefined,
       children: table.cells.filter((cell) => cell.row === row).map((cell) => {

@@ -742,6 +742,7 @@ test("the columns of colored cells are as wide as their colors, with the numbers
   const drawn = ["Q1", "Q2", "Q3"].map((title, column) => write(170 + 68 * column, 700, title)).concat(["North", "South", "East"].flatMap((name, row) => [write(85, 680 - 20 * row, name), ...[0, 1, 2].flatMap((column) => [`0.${5 + column} 0.9 0.${6 + row} rg ${142 + 68 * column} ${673 - 20 * row} 68 20 re f`, write(170.5 + 68 * column, 680 - 20 * row, 10 * row + 41 + column)])]));
   const [table] = tablesOf(readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks);
   expect(table!.columns.slice(1)).toEqual([142, 210, 278, 346]);
+  expect(table!.rows.at(-1)).toBe(842 - 633);
   expect(new Set(table!.cells.filter((cell) => cell.column).flatMap((cell) => paragraphsOf(cell.blocks)).map((paragraph) => paragraph.align))).toEqual(new Set(["center"]));
 });
 

@@ -136,7 +136,7 @@ function itemsOf(blocks: Block[]): Item[] {
 /** The last column of a table without lines ends with its longest text: letters a little wider have room after it. */
 function withRoom({ columns, cells }: Table): number[] {
   const last = cells.filter((cell) => cell.column + cell.columnSpan === columns.length - 1), texts = last.flatMap((cell) => paragraphsOf(cell.blocks));
-  const isOpen = texts.length > 0 && last.every(({ fill, borders }) => !fill && !borders.top && !borders.right && !borders.bottom) && texts.every((text) => text.align === "left");
+  const isOpen = texts.length > 0 && last.every(({ fill, borders }) => !fill && !borders.top && !borders.right && !borders.bottom) && texts.every((text) => text.align === "left" && !text.rtl);
   return isOpen ? [...columns.slice(0, -1), Math.max(columns.at(-1)!, ...texts.map(({ box }) => box[0] + 1.08 * width(box) + 4))] : columns;
 }
 

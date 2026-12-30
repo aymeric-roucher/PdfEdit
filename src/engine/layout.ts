@@ -1328,7 +1328,7 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
   const heights = [
     flat.find((rule) => rule.at < spans[0]![1] + 1)?.at ?? box[1],
     ...spans.slice(1).map((span, index) => edgeOf(spans[index]![3], span[1])),
-    flat.find((rule) => rule.at > spans.at(-1)![3] - 2)?.at ?? box[3],
+    flat.find((rule) => rule.at > spans.at(-1)![3] - 2)?.at ?? Math.max(box[3], ...grounds.map((panel) => panel.box[3]).filter((bottom) => bottom < box[3] + 6)),
   ];
   const wide = known ? box : union([[edges[0]!, 0, edges.at(-1)!, 0], ...flat.filter((rule) => rule.from > edges[0]! - 30 && rule.to < edges.at(-1)! + 30).map((rule): Box => [rule.from, 0, rule.to, 0]), ...grounds.filter((panel) => panel.box[0] > edges[0]! - 30 && panel.box[2] < edges.at(-1)! + 30).map((panel): Box => [panel.box[0], 0, panel.box[2], 0])]);
   edges[0] = wide[0];
