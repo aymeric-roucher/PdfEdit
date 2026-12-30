@@ -341,7 +341,7 @@ export function docx(file: InputFile): Flow {
     const depthOf = outline !== undefined ? Number(outline) + 1 : number(/^heading (\d)/.exec(styles.get(id ?? "")?.name ?? "")?.[1]);
     const tag = depthOf >= 1 && depthOf <= 6 && !story.header ? `h${depthOf}` : "div";
     if (line.before) css.push("position:relative");
-    return `<${tag} class="p" style="${css.join(";")}"${stops}>${line.before}${html.replace(/<span id="[^"]*"><\/span>/g, "").trim() ? html : `${html}<br>`}</${tag}>`;
+    return `<${tag} class="p${spacing.line && spacing.lineRule === "exact" ? " exact" : ""}" style="${css.join(";")}"${stops}>${line.before}${html.replace(/<span id="[^"]*"><\/span>/g, "").trim() ? html : `${html}<br>`}</${tag}>`;
   }
 
   // Drawings

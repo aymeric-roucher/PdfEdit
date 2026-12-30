@@ -200,8 +200,20 @@ function settleTexts(slide: HTMLElement, asked: Map<string, Asked>, notes: Set<s
   for (const paragraph of slide.querySelectorAll<HTMLElement>('div[style*="overflow-wrap"]')) {
     const { paddingLeft, textAlign } = paragraph.style;
     // Each line is as high as its own letters, not as those of the first line.
-    const sizes = [...paragraph.querySelectorAll<HTMLElement>("span")].filter(({ textContent, style }) => textContent!.trim() && style.fontSize).map(({ style }) => Number.parseFloat(style.fontSize));
+    const spans = [...paragraph.querySelectorAll<HTMLElement>("span")];
+    const texts = spans.filter(({ textContent, style }) => textContent!.trim() && style.fontSize);
+    const sizes = texts.map(({ style }) => Number.parseFloat(style.fontSize));
     if (sizes.length) paragraph.style.fontSize = `${Math.min(...sizes)}pt`;
+    // Lines of a given height take it whatever they hold, and stand where most of their letters do.
+    if (texts.length && paragraph.style.lineHeight.endsWith("pt")) {
+      const { fontFamily, fontSize } = texts.reduce((most, one) => (one.textContent!.length > most.textContent!.length ? one : most)).style;
+      Object.assign(paragraph.style, { fontFamily, fontSize });
+      for (const span of spans) {
+        const raised = /^(-?[\d.]+)%$/.exec(span.style.verticalAlign)?.[1]; // a share of its line, which has no height any more
+        span.style.lineHeight = "0";
+        if (raised) span.style.verticalAlign = `${(Number(raised) / 100) * Number.parseFloat(fontSize)}pt`;
+      }
+    }
     for (const line of paragraph.children) if (line instanceof HTMLDivElement) Object.assign(line.style, { minHeight: line.style.height, height: "auto" }); // it may go over several lines
     // A number stands on the line of its text, and pushes it when it is wider than the indent.
     const [bullet, words] = paragraph.children;

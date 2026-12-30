@@ -113,6 +113,15 @@ async function gridded(): Promise<Uint8Array> {
   const xml = strFromU8(parts["ppt/slides/slide1.xml"]!).replace(/<a:tblPr\b[^>]*?(\/>|>.*?<\/a:tblPr>)/gs, () => { const id = styles.shift()!; return `<a:tblPr firstRow="1" bandRow="1"${styles.length ? "" : ' firstCol="1" lastRow="1"'}><a:tableStyleId>${id}</a:tableStyleId></a:tblPr>`; }).replace(/<a:tcPr\b[^>]*?(\/>|>.*?<\/a:tcPr>)/gs, "<a:tcPr/>");
   return zipSync({ ...parts, "ppt/slides/slide1.xml": strToU8(xml) });
 }
+/** Lines asked 17 points high, that hold a power (^), larger letters (_) and letters of another font (*). */
+const EXACT = [["One"], ["Two", "^2", " up"], ["Three ", "*Ω≤", " x"], ["Four ", "_big"], ["Five"]];
+async function exact(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  const run = (text: string) => ({ text: text.replace(/^[\^*_]/, ""), options: { fontSize: text.startsWith("_") ? 24 : 15, fontFace: text.startsWith("*") ? "Cambria" : "Arial", superscript: text.startsWith("^") } });
+  slide.addText(EXACT.flatMap((line) => line.map((text, at) => ({ ...run(text), options: { ...run(text).options, breakLine: at === line.length - 1 } }))), { x: 1, y: 1, w: 4, h: 2, margin: 0, valign: "top", lineSpacing: 17 });
+  return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+}
 /** Rules one point thick, across and down, as those under the titles of slides. */
 async function thin(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
@@ -302,7 +311,7 @@ function traps(): Uint8Array {
   return zipSync(parts);
 }
 /** An OpenDocument text with a table style that says no width. */
-const openText = (body: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles><style:style style:name="T" style:family="table"><style:table-properties table:align="center"/></style:style></office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document>`;
+const openText = (body: string, styles = ""): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" office:mimetype="application/vnd.oasis.opendocument.text"><office:automatic-styles>${styles}<style:style style:name="T" style:family="table"><style:table-properties table:align="center"/></style:style></office:automatic-styles><office:body><office:text>${body}</office:text></office:body></office:document>`;
 /** An OpenDocument sheet with these rows. */
 const openSheet = (rows: string): string => `<office:document xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" office:mimetype="application/vnd.oasis.opendocument.spreadsheet"><office:body><office:spreadsheet><table:table table:name="A">${rows}</table:table></office:spreadsheet></office:body></office:document>`;
 /** A Word document with these paragraphs and tables. */
@@ -418,7 +427,7 @@ function colorOf(pdf: mupdf.PDFDocument, at: string | [x: number, y: number]): s
   pdf.loadPage(0).toStructuredText("").walk({ onChar: (letter, _origin, _font, _size, _quad, color) => { text += letter; colors.push(hex(color.map((part) => part * 255))); } });
   return colors[text.indexOf(at)]!;
 }
-interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number]; colors?: [at: string | [x: number, y: number], color: string][]; lefts?: Record<string, number>; within?: number }
+interface Case { tool: string; name: string; content: string | Uint8Array; pages: RegExp[]; links?: string[]; outline?: string[]; note?: RegExp; refused?: RegExp; others?: Record<string, string | Uint8Array>; size?: [number, number]; colors?: [at: string | [x: number, y: number], color: string][]; lefts?: Record<string, number>; within?: number; apart?: number }
 
 const cases: Case[] = [
   {
@@ -501,6 +510,10 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
   { tool: "powerpoint-to-pdf", name: "gridded.pptx", content: await gridded(), pages: [/^Head x Body x Foot x Head x Body x Foot x$/], colors: [[[200, 85], "fff"], [[300, 200], "e73"], [[300, 230], "eee"], [[200, 230], "e73"], [[200, 270], "fff"]] },
   { tool: "powerpoint-to-pdf", name: "lettered.pptx", content: await lettered(), pages: [/^aa\. x bb\. x \(a\) x \(b\) x \(A\) x \(B\) x \(i\) x \(ii\) x i\) x ii\) x \(I\) x \(II\) x I\) x II\) x ① x ② x \(1\) x \(2\) x$/] },
+  { tool: "powerpoint-to-pdf", name: "exact.pptx", content: await exact(), pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
+  { tool: "word-to-pdf", name: "exact.docx", content: word(EXACT.map((line) => `<w:p><w:pPr><w:spacing w:line="340" w:lineRule="exact"/></w:pPr>${line.map((text) => { const font = text.startsWith("*") ? "Cambria" : "Arial"; return `<w:r><w:rPr><w:rFonts w:ascii="${font}" w:hAnsi="${font}"/><w:sz w:val="${text.startsWith("_") ? 48 : 30}"/>${text.startsWith("^") ? '<w:vertAlign w:val="superscript"/>' : ""}</w:rPr><w:t>${text.replace(/^[\^*_]/, "")}</w:t></w:r>`; }).join("")}</w:p>`).join("")), pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
+  { tool: "odt-to-pdf", name: "exact.fodt", content: openText(EXACT.map((line) => `<text:p text:style-name="exact">${line.map((text) => `<text:span text:style-name="${{ "^": "up", _: "big", "*": "other" }[text[0]!] ?? ""}">${text.replace(/^[\^*_]/, "")}</text:span>`).join("")}</text:p>`).join(""), `<style:style style:name="exact" style:family="paragraph"><style:paragraph-properties fo:line-height="17pt"/><style:text-properties fo:font-family="Arial" fo:font-size="15pt"/></style:style>${[["up", 'style:text-position="super 58%"'], ["big", 'fo:font-size="24pt"'], ["other", 'fo:font-family="Cambria"']].map(([name, look]) => `<style:style style:name="${name}" style:family="text"><style:text-properties ${look}/></style:style>`).join("")}`), pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
+  { tool: "rtf-to-pdf", name: "exact.rtf", content: `{\\rtf1{\\fonttbl{\\f0 Arial;}{\\f1 Cambria;}}\\sl-340\\slmult0\\f0\\fs30 One\\par Two{\\super 2} up\\par Three {\\f1\\u937 ?\\u8804 ?} x\\par Four {\\fs48 big}\\par Five\\par}`, pages: [/^One Two2 up Three Ω≤ x Four big Five$/], apart: 17 },
   { tool: "powerpoint-to-pdf", name: "thin.pptx", content: await thin(), pages: [/^$/], colors: [[[74, 72], "f11"], [[570, 72], "f11"], [[72, 146], "11f"], [[72, 355], "11f"], [[74, 75], "fff"]] },
   { tool: "word-to-pdf", name: "thin.docx", content: word(ruling(100, 1, `<p:prstGeom prst="rect"/>${INK}`) + ruling(200, 0, `<p:prstGeom prst="line"/><p:ln w="25400">${INK}</p:ln>`)), pages: [/^$/], colors: [[[75, 100], "f11"], [[465, 100], "f11"], [[75, 103], "fff"], [[75, 200], "f11"], [[465, 200], "f11"]] },
   { tool: "convert-to-pdf", name: "thin.fodp", content: DRAWN_LINE, pages: [/^$/], colors: [[[75, 100], "f11"], [[465, 100], "f11"]] },
@@ -540,7 +553,7 @@ const cases: Case[] = [
 
 test("every kind of file becomes a PDF with its text", async ({ page }) => {
   test.slow(); // one page for each format
-  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size, colors = [], lefts = {}, within = Infinity } of cases) await test.step(`${tool} ${name}`, async () => {
+  for (const { tool, name, content, pages, links, outline, note, refused, others = {}, size, colors = [], lefts = {}, within = Infinity, apart } of cases) await test.step(`${tool} ${name}`, async () => {
     await page.goto(`/${tool}`);
     await page.getByTestId("file-input").setInputFiles(Object.entries({ [name]: content, ...others }).map(([name, bytes]) => ({ name, mimeType: "application/octet-stream", buffer: Buffer.from(bytes) })));
     await page.getByRole("button", { name: "Convert to PDF" }).click();
@@ -552,7 +565,13 @@ test("every kind of file becomes a PDF with its text", async ({ page }) => {
     expect(pdf.countPages()).toBe(pages.length);
     expect(colors.map(([at]) => [at, colorOf(pdf, at)])).toEqual(colors);
     for (const [index, words] of pages.entries()) expect(textOf(pdf, index).trim()).toMatch(words);
-    const lines = pages.flatMap((_, index) => (JSON.parse(pdf.loadPage(index).toStructuredText("").asJSON()) as { blocks: { lines: { text: string; bbox: { x: number; w: number } }[] }[] }).blocks.flatMap(({ lines }) => lines));
+    const lines = pages.flatMap((_, index) => (JSON.parse(pdf.loadPage(index).toStructuredText("").asJSON()) as { blocks: { lines: { text: string; y: number; bbox: { x: number; w: number } }[] }[] }).blocks.flatMap(({ lines }) => lines));
+    if (apart) {
+      for (const [index, { text, y }] of lines.entries()) expect(Math.abs(y - lines[0]!.y - index * apart), text).toBeLessThanOrEqual(1);
+      let power = 0;
+      pdf.loadPage(0).toStructuredText("").walk({ onChar: (letter, [, y]) => { if (letter === "2") power = y; } });
+      expect(lines[1]!.y - power).toBeGreaterThan(2);
+    }
     for (const [word, left] of Object.entries(lefts)) expect(lines.find(({ text }) => text.startsWith(word))!.bbox.x).toBeCloseTo(left, -1);
     expect(Math.max(0, ...lines.map(({ bbox }) => bbox.x + bbox.w))).toBeLessThan(within);
     if (links) expect(pdf.loadPage(0).getLinks().map((link) => link.getURI())).toEqual(expect.arrayContaining(links.map((link) => expect.stringContaining(link))));

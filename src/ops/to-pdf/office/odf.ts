@@ -233,7 +233,7 @@ class Reader {
     const underlined = /text-decoration:[^;]*/.exec(this.textCss(text))?.[0];
     let html = this.inline(element, extra.page);
     // Lines are as high as the letters they have, not as those of the paragraph, when none are in it.
-    const size = /<span style="[^"]*font-size:([\d.]+)pt/.exec(html)?.[1];
+    const size = /font-size:([\d.]+)pt/.exec(/<span style="([^"]*)">[^<]/.exec(html)?.[1] ?? "")?.[1];
     const bare = [...element.childNodes].some((node) => node.nodeType === 3 && node.textContent!.trim());
     if (size && !bare) css.push(`font-size:${size}pt`);
     if (least > 1.2 * (size && !bare ? Number(size) : length(text["font-size"] ?? "12pt"))) css.push(`line-height:${least}pt`);
@@ -249,7 +249,7 @@ class Reader {
     }
     const level = element.localName === "h" && !this.inMaster ? Math.min(6, number(attr(element, "outline-level")) || 1) : 0;
     const tag = level ? `h${level}` : "div";
-    return `<${tag} class="p" style="${escape(css.join(";"))}"${stops}>${extra.prefix ?? ""}${html.replace(/<[^>]*>/g, "").trim() || /<(img|svg|br|div)/.test(html) ? html : `${html}<br>`}</${tag}>`;
+    return `<${tag} class="p${/^[\d.]+[a-z]/.test(high ?? "") ? " exact" : ""}" style="${escape(css.join(";"))}"${stops}>${extra.prefix ?? ""}${html.replace(/<[^>]*>/g, "").trim() || /<(img|svg|br|div)/.test(html) ? html : `${html}<br>`}</${tag}>`;
   }
 
   /** The number or sign of a list item, and the CSS of its place. */

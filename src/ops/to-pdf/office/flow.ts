@@ -26,6 +26,7 @@ const STYLE = `
   .p { white-space: pre-wrap; } h1, h2, h3, h4, h5, h6 { margin: 0; font-size: inherit; font-weight: inherit; white-space: pre-wrap; }
   table { border-collapse: collapse; border-spacing: 0; } td { padding: 0; vertical-align: top; text-align: start; font-weight: normal; }
   a { color: inherit; text-decoration: none; } img, svg { max-width: none; } sup, sub { line-height: 0; }
+  .exact > * { line-height: 0; } .exact .p { line-height: normal; } /* lines of a given height take it whatever they hold */
   .pdf-tab { display: inline-block; white-space: pre; height: 1em; line-height: 1em; vertical-align: baseline; }`;
 
 /** Texts that follow each other with the same look become one: letters that change with those beside them need it. */

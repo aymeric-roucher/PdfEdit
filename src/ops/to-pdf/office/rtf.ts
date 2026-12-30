@@ -114,7 +114,7 @@ export function rtf(file: InputFile): Flow {
     const stops = [...state.stops, ...(first < 0 ? [`${left},left,`] : [])].sort((one, other) => Number.parseFloat(one) - Number.parseFloat(other)).join(";");
     const level = paragraph.outlinelevel ?? outlines.get(paragraph.s ?? -1);
     const tag = level !== undefined && level < 6 && state.into === "body" ? `h${level + 1}` : "div";
-    const html = `<${tag} class="p" style="${escape(css.join(";"))}"${target.tabs ? ` data-stops="${stops}|${twips(document.deftab ?? 720)}"` : ""}>${target.line}${/<(img|br)|pdf-tab/.test(inLine(target.line)) || inLine(target.line).replace(/<[^>]*>/g, "") ? "" : "<br>"}</${tag}>`;
+    const html = `<${tag} class="p${paragraph.sl && paragraph.sl < -1 && !paragraph.slmult ? " exact" : ""}" style="${escape(css.join(";"))}"${target.tabs ? ` data-stops="${stops}|${twips(document.deftab ?? 720)}"` : ""}>${target.line}${/<(img|br)|pdf-tab/.test(inLine(target.line)) || inLine(target.line).replace(/<[^>]*>/g, "") ? "" : "<br>"}</${tag}>`;
     Object.assign(target, { line: "", break: false, tabs: false });
     return html;
   }
