@@ -292,13 +292,13 @@ function arabic(): Uint8Array {
 }
 
 /** Any letters at their places, with the font of each text. F800 is a sign that the font does not identify, and control characters are said of a letter as InDesign does. */
-function anyLetters(texts: [x: number, y: number, size: number, text: string, font?: string][], title = "Title"): Uint8Array {
+function anyLetters(texts: [x: number, y: number, size: number, text: string, font?: string][], title = "Title", drawn = ""): Uint8Array {
   const code = (text: string): string => Array.from({ length: text.length }, (_, at) => text.charCodeAt(at).toString(16).padStart(4, "0")).join("");
   const fonts = [...new Set(texts.map(([, , , , font = "Plain"]) => font))];
   return writePdf({
     1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>",
     3: `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<<${fonts.map((_, index) => `/F${index} ${10 + 3 * index} 0 R`).join("")}>>>>/Contents 4 0 R>>`,
-    4: ["", texts.map(([x, y, size, text, font = "Plain"]) => `BT /F${fonts.indexOf(font)} ${size} Tf ${x} ${842 - y} Td ${text.split(/([\u0000-\u0008])/).map((part) => (/^[\u0000-\u0008]$/.test(part) ? `/Span<</ActualText<feff${code(part)}>>>BDC <0041> Tj EMC` : `<${code(part)}> Tj`)).join(" ")} ET`).join("\n")],
+    4: ["", texts.map(([x, y, size, text, font = "Plain"]) => `BT /F${fonts.indexOf(font)} ${size} Tf ${x} ${842 - y} Td ${text.split(/([\u0000-\u0008])/).map((part) => (/^[\u0000-\u0008]$/.test(part) ? `/Span<</ActualText<feff${code(part)}>>>BDC <0041> Tj EMC` : `<${code(part)}> Tj`)).join(" ")} ET`).join("\n") + drawn],
     5: ["", "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /A def /CMapType 2 def 1 begincodespacerange <0000> <ffff> endcodespacerange 3 beginbfrange <0000> <f7ff> <0000> <f900> <ffff> <f900> <f800> <f800> <fffd> endbfrange endcmap end end"],
     6: `<</Title<feff${code(title)}>>>`,
     ...Object.fromEntries(fonts.flatMap((font, index) => [
@@ -598,6 +598,20 @@ test("on a page of Hebrew, a line with more Latin letters is read from the right
   ]);
 });
 
+test("on a page of Hebrew, years are read from the right, and the bullets at the right of a list, or before a Hebrew word, are kept", () => {
+  const turned = (text: string): string => [...text].reverse().join("");
+  const at = (right: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * 10, y, 10, text];
+  const items = [turned("עברית"), "English (C1)", "Français"], y = (row: number): number => 842 - 297 - 14 * row;
+  const dots = items.map((_, row) => ` 520 ${y(row)} m 520 ${y(row) + 2.7} 525 ${y(row) + 2.7} 525 ${y(row)} c 525 ${y(row) - 2.7} 520 ${y(row) - 2.7} 520 ${y(row)} c f`).join("");
+  const bytes = anyLetters([at(535, 100, turned("מתרגמת ועורכת מאז שנת אלפיים וחמש עשרה")), at(535, 140, "2026 - 2020"), at(535, 180, "2015 - 2020"), ...items.map((text, row) => at(510, 300 + 14 * row, text))], "Title", dots);
+  const paragraphs = paragraphsOf(readDocument(openPdf(bytes)).pages[0]!.blocks);
+  expect(paragraphs.slice(1).map((paragraph) => [paragraph.rtl, paragraph.list?.marker, plain(paragraph)])).toEqual([
+    [true, undefined, "2020 - 2026"], [undefined, undefined, "2015 - 2020"], [true, "•", "עברית"], [true, "•", "English (C1)\u200e"], [true, "•", "Français"],
+  ]);
+  const mixed = anyLetters([[60, 60, 10, "Words that go from one language to another"], ...[`${turned("ספר")}: a book`, "table"].map((text, row): Parameters<typeof anyLetters>[0][number] => [60, 100 + 14 * row, 10, `• ${text}`])]);
+  expect(paragraphsOf(readDocument(openPdf(mixed)).pages[0]!.blocks).slice(1).map((paragraph) => [paragraph.list?.marker, Math.round(paragraph.indent)])).toEqual([["•", -15], ["•", -15]]);
+});
+
 test("dots of several colors one under the other keep them, bars beside cards and texts are kept, and a strip along the page is only drawn", async () => {
   const round = (x: number, y: number): string => `${x} ${y + 3} m ${x} ${y + 6} ${x + 6} ${y + 6} ${x + 6} ${y + 3} c ${x + 6} ${y} ${x} ${y} ${x} ${y + 3} c f`;
   const states = [["Gym", "high", "0.8 0.1 0.1"], ["House", "fair", "0.9 0.6 0"], ["Shed", "good", "0.1 0.7 0.3"]];
@@ -626,6 +640,8 @@ test("a mark larger than its item raises no text, and the small digits that a fo
 test("the lines of a large title that end at one place by chance are not spread out", () => {
   const bytes = drawnPages(["BT /F 84 Tf 60 700 Td (garden tools) Tj 0 -88 Td (garden tools) Tj ET", write(60, 500, "How to look after them")]);
   expect(paragraphsOf(readDocument(openPdf(bytes)).pages[0]!.blocks)[0]!.align).toBe("left");
+  const mixed = anyLetters([[40, 100, 60, "Garden tools"], [40, 170, 60, "Tools: 手册册"], [40, 300, 10, "2026"]]);
+  expect(paragraphsOf(readDocument(openPdf(mixed)).pages[0]!.blocks)[0]).toMatchObject({ wraps: false, align: "left" });
 });
 
 test("the answer of round buttons is the text of the choice, to a list and back", async () => {
@@ -840,7 +856,7 @@ test("three lines that end at one place stay at the right, a bar beside a text i
   const paragraphs = paragraphsOf(page!.blocks);
   expect(paragraphs.find((paragraph) => plain(paragraph).startsWith("OFFER"))!.align).toBe("right");
   expect(page!.backdrop.map(({ box }) => box.map(Math.round))).toEqual([[55, 120, 58, 162]]);
-  expect(paragraphs.at(-1)!.runs.map(({ text, style }) => [text, style.highlight])).toEqual([[" NEW ", "#1a334d"], [" A corner to sew in", undefined]]);
+  expect(paragraphs.at(-1)!.runs.map(({ text, style }) => [text, style.highlight])).toEqual([[" NEW  ", "#1a334d"], [" A corner to sew in", undefined]]);
 });
 
 test("a small square of the color of the text before it is the mark of a list", () => {
@@ -1155,7 +1171,7 @@ test("turned names stand over the colors of their cells in Word", async () => {
   expect(over.length + document.split("<w:textDirection").length - 1).toBe(2); // none is under the color
 });
 
-test.each([["Haifa", 400, [60, 90]], ["חיפה", 400, [60, 95.3]], ["חיפה", 94, [60, 94]]])("a cell just as wide as %s, in a place that ends at %d, goes %j", (word, right, expected) => {
+test.each([["Haifa", 400, [60, 90]], ["חיפה", 400, [60, 96.9]], ["חיפה", 94, [60, 94]]])("a cell just as wide as %s, in a place that ends at %d, goes %j", (word, right, expected) => {
   const [paragraph] = paragraphsOf(readDocument(openPdf(drawnPages([write(61, 700, "Haifa")]))).pages[0]!.blocks) as [Paragraph];
   const box: [number, number, number, number] = [60, 690, 90, 710];
   const table: Table = { kind: "table", box, frame: false, radius: 0, columns: [60, 90], rows: [690, 710], cells: [{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, borders: {}, blocks: [{ ...paragraph, box: [61, 692, 89.1, 706], runs: [{ ...paragraph.runs[0]!, text: word }] }] }] };
@@ -1170,6 +1186,10 @@ test("the lines of a full page are closer when its font is replaced by a wider o
   for (const paragraph of paragraphsOf(pages[0]!.blocks)) for (const { style } of paragraph.runs) style.font = "Calluna";
   expect(tight()).toBeGreaterThanOrEqual(0.85);
   expect(tight()).toBeLessThan(1);
+  // A large title may use the margin, so it keeps its place on a cover.
+  const cover = readDocument(openPdf(drawnPages(["BT /F 84 Tf 50 200 Td (Garden tools) Tj ET", write(50, 40, "2026")])));
+  for (const { runs } of paragraphsOf(cover.pages[0]!.blocks)) for (const run of runs) run.style = { ...run.style, bold: true, font: "Calluna" };
+  expect(partsOf(cover.pages, file, [])[0]!.groups[0]!.place.tight).toBe(1);
 });
 
 test.each([["right above another one", 12, 9.3, 10.9], ["with room under it", 60, 11, 11]])("a text of a slide %s has letters of a size that can be read when its font is replaced by a wider one", (_, below, least, most) => {

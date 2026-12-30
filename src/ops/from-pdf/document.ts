@@ -19,6 +19,9 @@ export interface Place {
 /** The top of the first line of a paragraph, with the space above its letters. */
 const topOf = ({ box, lines, leading }: Paragraph): number => box[1] + lines[0]!.size - (lines.length === 1 ? NATURAL * lines[0]!.size : leading);
 
+/** How far a line may go over the side of its place, that it ends before. */
+const beyond = (box: Box, space: number, spare: number): number => Math.max(0, Math.min(Math.max(spare, 4 - space), 0.12 * width(box) + 4 - space));
+
 /** The space around a paragraph, in points. The place moves below it. */
 export function settle(paragraph: Paragraph, place: Place): { before: number; left: number; right: number; first: number; line: number; exact: boolean } {
   const { box, lines, align, wraps, indent, rtl } = paragraph;
@@ -32,7 +35,7 @@ export function settle(paragraph: Paragraph, place: Place): { before: number; le
   const [start, end] = rtl ? [place.right - box[2], box[0] - place.left - 0.5 * size] : [box[0] - place.left, place.right - paragraph.right];
   const away = align === (rtl ? "left" : "right");
   // Lines that end where they were cut may use the margin on their free side, instead of becoming two.
-  const over = (space: number): number => (!wraps ? -Math.max(0, Math.min(Math.max(place.spare, 4 - space), 0.12 * width(box) + 4 - space)) : 0);
+  const over = (space: number): number => (!wraps ? -beyond(box, space, place.spare) : 0);
   // The middle of a text can be beside the one of its column.
   const shift = align === "center" && !wraps ? box[0] + box[2] - place.left - place.right : 0, beside = Math.abs(shift) > 8 ? shift : 0;
   const spaces = [beside > 0 ? beside : away ? over(start) : align === "center" && !wraps ? 0 : notable(start - Math.min(0, indent)), beside < 0 ? -beside : wraps ? notable(end) : away ? notable(end) : align === "center" ? 0 : over(end)] as const;
@@ -50,7 +53,9 @@ export const alignOf = ({ align, rtl }: Paragraph): Align => (!rtl || align === 
 /** The edges of the columns of a table. Words of Hebrew, Arabic or Thai are wider in another font, so their columns grow when the page has room. */
 export function edgesOf({ columns, cells, box }: Table, place: Place): number[] {
   const own = columns.slice(1).map((edge, index) => edge - columns[index]!);
-  const more = own.map((wide, column) => Math.max(0, ...cells.filter((cell) => cell.column === column && cell.columnSpan === 1).flatMap((cell) => paragraphsOf(cell.blocks)).filter((paragraph) => !paragraph.wraps && TALL.test(plain(paragraph))).map((paragraph) => 1.15 * width(paragraph.box) + 3 - wide)));
+  /** The text of a cell in a wider font, with the space at both of its sides. */
+  const needed = ({ box }: Paragraph, cell: Box): number => 1.25 * width(box) + 2 * Math.max(0, Math.min(5.4, box[0] - cell[0], cell[2] - box[2]));
+  const more = own.map((wide, column) => Math.max(0, ...cells.filter((cell) => cell.column === column && cell.columnSpan === 1).flatMap((cell) => paragraphsOf(cell.blocks).filter((paragraph) => !paragraph.wraps && TALL.test(plain(paragraph))).map((paragraph) => needed(paragraph, cell.box) - wide))));
   const wanted = more.reduce((sum, one) => sum + one, 0), room = Math.max(0, place.right - place.left - width(box));
   const given = wanted ? Math.min(1, room / wanted) : 0;
   const edges = [Math.min(columns[0]!, Math.max(place.left, place.right - width(box) - given * wanted))];
@@ -229,26 +234,26 @@ function frameOf(pages: PageLayout[]): Frame {
 }
 
 /** How many lines a paragraph takes when its font is replaced by the usual one. */
-function linesOf(paragraph: Paragraph, limit: number): number {
+function linesOf(paragraph: Paragraph, limit: number, spare: number): number {
   const { runs, lines, box, right, wraps } = paragraph;
   if (isUsual(paragraph)) return lines.length;
-  const room = (wraps ? Math.min(right, limit) : Math.max(right, limit)) - box[0];
+  const room = (wraps ? Math.min(right, limit) : Math.max(right, limit + (paragraph.align === "left" ? beyond(box, limit - right, spare) : 0))) - box[0];
   return Math.max(linesIn(runs.map(({ text, style }) => ({ text, size: style.size, bold: style.bold })), room), lines.length);
 }
 
 /** How much lower the end of some blocks goes when their fonts are replaced. */
-const growth = (blocks: Block[], limit: number): number => blocks.reduce((sum, block) => {
-  if (block.kind === "paragraph") return sum + (linesOf(block, limit) - block.lines.length) * block.leading;
+const growth = (blocks: Block[], limit: number, spare: number): number => blocks.reduce((sum, block) => {
+  if (block.kind === "paragraph") return sum + (linesOf(block, limit, spare) - block.lines.length) * block.leading;
   if (block.kind === "table") return sum + block.rows.slice(1).reduce((all, _, row) => all + Math.max(0, ...block.cells.filter((cell) => cell.row === row && cell.blocks.length).map((cell) => {
     const free = height(cell.box) - Math.max(...cell.blocks.map((own) => own.box[3])) + Math.min(...cell.blocks.map((own) => own.box[1]));
-    return growth(cell.blocks, cell.box[2]) - (block.frame ? 0 : free);
+    return growth(cell.blocks, cell.box[2], 0) - (block.frame ? 0 : free);
   })), 0);
-  return block.kind === "columns" ? sum + Math.max(...block.columns.map((column) => growth(column.blocks, column.box[2]))) : sum;
+  return block.kind === "columns" ? sum + Math.max(...block.columns.map((column) => growth(column.blocks, column.box[2], 0))) : sum;
 }, 0);
 
 /** The lines of a page are closer to each other when it would not hold them all with another font. */
-function tightnessOf({ blocks }: PageLayout, { top, bottom, right }: Frame): number {
-  const more = growth(blocks, right), room = bottom - top - 14, // a line that breaks elsewhere than expected must fit too
+function tightnessOf({ blocks, width: wide }: PageLayout, { top, bottom, right }: Frame): number {
+  const more = growth(blocks, right, Math.max(0, wide - right - 4)), room = bottom - top - 14, // a line that breaks elsewhere than expected must fit too
     needed = Math.max(...blocks.map((block) => block.box[3])) - top + more;
   // The tables in a box each take a hair more than on the page.
   const isNested = blocks.some((block) => block.kind === "table" && block.frame && block.cells[0]!.blocks.filter((own) => own.kind === "table").length > 1);

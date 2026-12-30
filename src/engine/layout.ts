@@ -183,14 +183,39 @@ export const UNKNOWN = /[\ue000-\uf8ff\ufffd]/g;
 const FIELD = "\ufdd0";
 const hasField = (piece: Piece): boolean => piece.glyphs.some((glyph) => glyph.text === FIELD);
 
+/** Whether two years, days or hours are drawn with the later one first, as from right to left, or undefined for another text. */
+function isTurnedRange(text: string): boolean | undefined {
+  const ends = /^([\d.:/]+)(?:\s+-\s+|\s*[\u2013\u2014]\s*)([\d.:/]+)$/.exec(text)?.slice(1).map((end) => {
+    const parts = end.split(/[.:/]/).map((part) => part.padStart(4, "0"));
+    return (/[.:/]\d{4}$/.test(end) ? parts.reverse() : parts).join();
+  });
+  return ends && ends[0] !== ends[1] ? ends[0]! > ends[1]! : undefined;
+}
+
+/** The place of the space before the bullet that ends a line as it is drawn, or -1. */
+const bulletAtRight = (glyphs: Glyph[]): number => {
+  const last = glyphs.findLastIndex((glyph) => glyph.text.trim());
+  return last > 1 && BULLET.test(glyphs[last]!.text) && !glyphs[last - 1]!.text.trim() ? last - 1 : -1;
+};
+
+/** The glyphs of a line in the order of reading. */
+function read(glyphs: Glyph[], rtl: boolean): Glyph[] {
+  const space = rtl ? bulletAtRight(glyphs) : -1, item = glyphs.slice(0, Math.max(0, space));
+  if (!item.length || isMostlyRtl(item) !== false || RTL.test(item.findLast((glyph) => /\p{L}/u.test(glyph.text))!.text)) return inOrder(glyphs, rtl);
+  // An item in Latin letters in a list that is read from the right: a sign without width keeps the bracket that ends it at its end.
+  const last = item.at(-1)!, mark: Glyph[] = /[\p{L}\d]$/u.test(last.text) ? [] : [{ ...last, text: "\u200e", left: last.right }];
+  return [glyphs[space + 1]!, glyphs[space]!, ...inOrder(item, false), ...mark];
+}
+
 /** Whether a line is read from right to left. On a page that is, so is one with more Latin letters, when it starts at the right with Arabic or Hebrew. */
 function isRtl(glyphs: Glyph[]): boolean | undefined {
   const isMostly = isMostlyRtl(glyphs);
-  if (isMostly !== false || !glyphs.some((glyph) => glyph.fromRight)) return isMostly;
-  return RTL.test(glyphs.findLast((glyph) => /\p{L}/u.test(glyph.text))!.text);
+  if (isMostly || !glyphs.some((glyph) => glyph.fromRight)) return isMostly;
+  if (isMostly === undefined) return isTurnedRange(glyphs.map((glyph) => glyph.text).join("").trim());
+  return bulletAtRight(glyphs) > 0 || RTL.test(glyphs.findLast((glyph) => /\p{L}/u.test(glyph.text))!.text);
 }
 
-const textOf = (piece: Piece): string => (piece.read ? piece.glyphs : inOrder(piece.glyphs, isRtl(piece.glyphs) === true)).map((glyph) => glyph.text).join("");
+const textOf = (piece: Piece): string => (piece.read ? piece.glyphs : read(piece.glyphs, isRtl(piece.glyphs) === true)).map((glyph) => glyph.text).join("");
 export const plain = (paragraph: { runs: Run[] }): string => paragraph.runs.map((run) => run.text).join("");
 export const width = (box: Box): number => box[2] - box[0];
 export const height = (box: Box): number => box[3] - box[1];
@@ -1469,7 +1494,7 @@ function stack(items: Item[], area: Box, context: Context): Block[] {
   const paragraphs = runs.flatMap((run) => {
     if (!run.rtl) return paragraphsIn(run.lines.map((line) => ({ ...line, glyphs: inOrder(line.glyphs, false), read: true })), blocks, area, context);
     const mirrored = run.lines.map((line): Piece => {
-      const glyphs = inOrder(line.glyphs, true).map((glyph) => ({ ...glyph, left: area[0] + area[2] - glyph.right, right: area[0] + area[2] - glyph.left }));
+      const glyphs = read(line.glyphs, true).map((glyph) => ({ ...glyph, left: area[0] + area[2] - glyph.right, right: area[0] + area[2] - glyph.left }));
       return { ...line, glyphs, read: true, box: turn(line.box), tabs: glyphs.flatMap((glyph) => (glyph.text === "\t" ? [{ from: glyph.left, at: glyph.right, align: "left" }] : [])) };
     });
     return paragraphsIn(mirrored, blocks, turn(area), context).map((paragraph): Paragraph => ({
@@ -1588,7 +1613,7 @@ function split(group: Piece[], area: Box, context: Context): [Piece[], boolean][
     const above = textOf(group[index]!), text = textOf(group[index + 1]!);
     if (!soft || (!flush && above.split(" ").length < 4)) return false;
     if (/^\S*[@/]|^www\./.test(text) && above.split(" ").length < 8) return false;
-    return /^\p{Ll}/u.test(text) || CJK.test(text) || RTL.test(text[0]!) || (!isCode && (flush || titled) && !/[.:!?;]$/.test(above) && above.split(" ").length > 5 && lengths[index]! > 0.6 * width(area));
+    return /^\p{Ll}/u.test(text) || CJK.test(text[0]!) || CJK.test(above) || RTL.test(text[0]!) || (!isCode && (flush || titled) && !/[.:!?;]$/.test(above) && above.split(" ").length > 5 && lengths[index]! > 0.6 * width(area));
   });
   if (!proven) return [[group, false]];
   const parts: Piece[][] = [[group[0]!]];
@@ -1665,7 +1690,7 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
   }
   const box = union(group.map((line) => line.box));
   if (first.tabs.length && group.length === 1 && !isForm && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { from: first.tabs.at(-1)!.from, at: box[2], align: "right" }];
-  const left = marker ? first.glyphs[0]!.left : startOf(group);
+  const left = marker ? Math.min(...first.glyphs.map((glyph) => glyph.left)) : startOf(group);
   // The lines end somewhere between the longest one and the place where one more word would have fitted.
   const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + widthOfFirst(line))) : box[2];
   const paragraph: Paragraph = {
@@ -2070,9 +2095,10 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (first.left - box[0] > enough && box[2] - last.right > enough) {
       const end = glyphs.indexOf(last) + 1, next = glyphs.findIndex((glyph, index) => index >= end && glyph.text.trim());
       const space = (left: number, right: number, style: Style): Glyph => ({ text: " ", left, right, style, drop: 0 });
-      glyphs.splice(end, Math.max(0, next - end), space(last.right, box[2], last.style), ...(next < 0 ? [] : [space(box[2], glyphs[next]!.left, glyphs[next]!.style)]));
+      const side = (left: number, right: number, style: Style): Glyph => ({ ...space(left, right, style), text: " ".repeat(Math.min(4, Math.max(1, Math.round((right - left) / (0.27 * style.size))))) });
+      glyphs.splice(end, Math.max(0, next - end), side(last.right, box[2], last.style), ...(next < 0 ? [] : [space(box[2], glyphs[next]!.left, glyphs[next]!.style)]));
       const start = glyphs.indexOf(first), before = glyphs.slice(0, start).findLastIndex((glyph) => glyph.text.trim());
-      glyphs.splice(before + 1, start - before - 1, ...(before < 0 ? [] : [space(glyphs[before]!.right, box[0], glyphs[before]!.style)]), space(box[0], first.left, first.style));
+      glyphs.splice(before + 1, start - before - 1, ...(before < 0 ? [] : [space(glyphs[before]!.right, box[0], glyphs[before]!.style)]), side(box[0], first.left, first.style));
       line!.box = [Math.min(line!.box[0], box[0]), line!.box[1], Math.max(line!.box[2], next < 0 ? box[2] : 0), line!.box[3]];
     }
     return true;
@@ -2135,7 +2161,8 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const squares = panels.filter(({ box, fill }) => fill && width(box) < 6 && near(width(box), height(box), 0.5));
   const marksOf = (art: Pick<Drawings["arts"][number], "box">): Piece | undefined => {
     const [x, y] = middle(art.box);
-    return pieces.find((other) => x < other.box[0] && other.box[0] - x < 2.5 * other.size && y < other.baseline && y > other.baseline - 0.7 * other.size && height(art.box) < 0.75 * other.size && width(art.box) < 0.75 * other.size && height(art.box) > 0.15 * other.size);
+    const gap = ({ box, glyphs }: Piece): number => (x > box[2] && glyphs[0]!.fromRight ? x - box[2] : box[0] - x); // from the side where its line starts
+    return pieces.toSorted((a, b) => Math.abs(gap(a)) - Math.abs(gap(b))).find((other) => gap(other) > 0 && gap(other) < 2.5 * other.size && y < other.baseline && y > other.baseline - 0.7 * other.size && height(art.box) < 0.75 * other.size && width(art.box) < 0.75 * other.size && height(art.box) > 0.15 * other.size);
   };
   // Dots of several colors, one under the other, say a state: they keep their colors.
   const dots = drawings.arts.filter((art) => art.filled && marksOf(art) && near(width(art.box), height(art.box), 1) && !inChart(art.box));
@@ -2145,10 +2172,13 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (!piece || !near(width(art.box), height(art.box), 1) || inChart(art.box) || (squares.some((square) => square.box === art.box) && art.color !== piece.glyphs[0]!.style.color)) continue;
     bullets.add(art.box);
     const isState = states.has(art.box), style = { ...piece.glyphs[0]!.style, bold: false, italic: false, link: "", underline: false, ...(isState && { color: art.color }) };
-    if (isState) piece.glyphs.unshift({ text: "●", left: art.box[0], right: art.box[2], style, drop: 0, isState }, { text: " ", left: art.box[2], right: piece.box[0], style, drop: 0 });
-    else piece.glyphs.unshift({ text: art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style, drop: 0 }, { text: "\t", left: art.box[2], right: piece.box[0], style, drop: 0 });
-    if (!isState) piece.tabs = [{ from: art.box[2], at: piece.box[0], align: "left" }];
-    piece.box = [art.box[0], piece.box[1], piece.box[2], piece.box[3]];
+    const atRight = art.box[0] > piece.box[2], [from, to] = atRight ? [piece.box[2], art.box[0]] : [art.box[2], piece.box[0]];
+    const mark: Glyph = { text: isState ? "●" : art.filled ? "•" : "◦", left: art.box[0], right: art.box[2], style, drop: 0, ...(isState && { isState }), ...(atRight && { fromRight: true }) };
+    const space: Glyph = { text: isState ? " " : "\t", left: from, right: to, style, drop: 0 };
+    if (atRight) piece.glyphs.push(space, mark);
+    else piece.glyphs.unshift(mark, space);
+    if (!isState) piece.tabs = [{ from, at: to, align: "left" }];
+    piece.box = [Math.min(art.box[0], piece.box[0]), piece.box[1], Math.max(art.box[2], piece.box[2]), piece.box[3]];
   }
 
   // Drawings and pictures that touch each other are one picture, with the short texts on it.
