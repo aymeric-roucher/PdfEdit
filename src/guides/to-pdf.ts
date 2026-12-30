@@ -213,7 +213,7 @@ export const TO_PDF: Record<string, Guide> = {
     title: "Markdown to PDF converter, clean and free",
     description: "Convert Markdown (.md) to a well laid out PDF with headings, tables, code blocks, links and footnotes. Headings become bookmarks. Free and online.",
     steps: ["Choose your .md files.", "Choose the paper.", "Press Convert to PDF."],
-    facts: ["Tables, quotes, code and footnotes written as [^1] are supported.", "The settings between --- lines at the top of the file are left out.", "Pictures that are on the web or in another folder are not included."],
+    facts: ["Tables, quotes, code and footnotes written as [^1] are supported.", "Formulas between $ signs, such as $a^2+b^2$, are drawn. One that holds a rare sign is shown as it is written, and the result says so.", "The settings between --- lines at the top of the file are left out.", "Pictures that are on the web or in another folder are not included."],
     questions: [
       ["Can I change the style?", "Not here. Convert your Markdown to HTML with your own CSS, then use HTML to PDF."],
       ["Does it work with notes from other apps?", "Yes, when they can be exported as .md. Links between notes are not followed."],

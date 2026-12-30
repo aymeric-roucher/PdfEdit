@@ -2,6 +2,7 @@ import { decodeText, encodingOf, readText } from "../../engine/decode";
 import { PAPERS, type Paper } from "../../engine/html";
 import { UserError, type InputFile, type Options } from "../../types";
 import { extension } from "../../ui/files";
+import { texEquation } from "./office/equations";
 import { unzip } from "./unzip";
 
 /** A file told as web pages, for the browser to lay out. Each one starts on a new sheet. */
@@ -188,17 +189,32 @@ export async function markdown(file: InputFile, options: Options): Promise<Web> 
   const source = read.text.replace(/\r\n?/g, "\n").replace(/^---\n[\s\S]*?\n---\n/, ""); // the settings that some programs put first
   const { text, notes } = footnotes(source);
   const called: string[] = [];
+  const unknown = new Set<string>();
+  const formula = (raw: string | undefined, tex: string | undefined, isAlone: boolean): { type: string; raw: string; html: string } | undefined => {
+    if (!raw || !tex?.trim() || /\p{L}{2,}\s+\p{L}{2,}/u.test(tex.replace(/\\[a-zA-Z]+\s*(\{[^}]*\})?/g, ""))) return undefined; // two sums of money, with words between them
+    const html = texEquation(tex, isAlone);
+    if (html === undefined) unknown.add("A formula that holds a sign not known here is shown as it is written.");
+    return html === undefined ? undefined : { type: isAlone ? "formulas" : "formula", raw, html: isAlone ? `<p style="text-align:center">${html}</p>` : `<span style="white-space:nowrap">${html}</span>` };
+  };
   const marked = new Marked({ extensions: [{
     name: "footnote", level: "inline", start: (rest) => rest.indexOf("[^"),
     tokenizer(rest) { const [raw, name] = /^\[\^([^\]\s]+)\]/.exec(rest) ?? []; return raw && notes.has(name!) ? { type: "footnote", raw, name } : undefined; },
     renderer({ name }) { if (!called.includes(name as string)) called.push(name as string); const number = called.indexOf(name as string) + 1; return `<sup><a href="#note-${number}">${number}</a></sup>`; },
+  }, {
+    name: "formulas", level: "block", start: (rest) => /(?<=^|\n)\$\$/.exec(rest)?.index,
+    tokenizer(rest) { const [raw, tex] = /^\$\$((?:\\[^]|[^\\$])+)\$\$[ \t]*(?:\n|$)/.exec(rest) ?? []; return formula(raw, tex, true); },
+    renderer: ({ html }) => html as string,
+  }, {
+    name: "formula", level: "inline", start: (rest) => rest.indexOf("$"),
+    tokenizer(rest) { const [raw, , tex] = /^(\$\$?)(?![\s$])((?:\\.|[^\\$\n])*(?:\\.|[^\\$\s]))\1(?!\d)/.exec(rest) ?? []; return formula(raw, tex, false); },
+    renderer: ({ html }) => html as string,
   }] });
   let html = await marked.parse(text);
   let list = "";
   for (let at = 0; at < called.length; at++) list += `<li id="note-${at + 1}">${await marked.parseInline(notes.get(called[at]!)!)}</li>`; // a note can call another one
   if (list) html += `<hr><ol style="font-size:9pt">${list}</ol>`;
   const document = await embed(page(html), LOCAL, () => undefined);
-  return { pages: [{ html: written(document) }], paper: paperOf(options, 57), notes: [...read.notes, ...missingNotes(document)] };
+  return { pages: [{ html: written(document) }], paper: paperOf(options, 57), notes: [...read.notes, ...unknown, ...missingNotes(document)] };
 }
 
 export async function text(file: InputFile, options: Options): Promise<Web> {

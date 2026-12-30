@@ -573,6 +573,7 @@ export function doc(file: InputFile): Flow {
             else if (!field?.reading) put(inlineXml(u32(place, 0)));
             break;
           case "\x02": put("<footnoteRef/>"); break;
+          case "\ufffc": notes.add("A picture that is not inside the file is not shown."); break; // the sign that other programs leave in its place
           case "\x08": put(placedXml(cp, header)); break;
           case "\t": put(field?.reading ? "" : "<tab/>"); break;
           case "\x0b": put("<br/>"); break;

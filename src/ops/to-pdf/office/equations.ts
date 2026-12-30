@@ -14,7 +14,7 @@ const raised = (html: string, isOverHigh = false): string => span(`font-size:.7e
 const large = (sign: string): string => span("font-size:1.5em;line-height:0;vertical-align:-.15em", escape(sign));
 const lowered = (html: string): string => span("font-size:.7em;vertical-align:-.25em;line-height:0", html);
 const scripts = (base: string, below: string, above: string): string => base + (below && above ? column("middle", row(span("font-size:.7em", above)) + row(span("font-size:.7em", below))) : below ? lowered(below) : above ? raised(above, isHigh(base)) : "");
-const stacked = (base: string, below: string, above: string): string => column("middle", (above && row(above, "font-size:.7em")) + row(base) + (below && row(below, "font-size:.7em")));
+const stacked = (base: string, below: string, above: string): string => column("middle", (above && row(above, "font-size:.7em")) + row(base) + (below && row(below, "font-size:.7em;padding-top:.25em")));
 const fenced = (open: string, inner: string, close: string): string => beside(open, inner) + inner + beside(close, inner);
 const table = (rows: string[][]): string => `<table style="display:inline-table;vertical-align:middle;border-collapse:collapse;text-indent:0">${rows.map((cells) => `<tr>${cells.map((cell) => `<td style="padding:0 .4em;text-align:center">${cell}</td>`).join("")}</tr>`).join("")}</table>`;
 
@@ -80,4 +80,87 @@ export function mathEquation(element: Element): string {
       return parts.map((part, index) => (part.localName === "mo" && /^[()[\]{}|]$/.test(part.textContent!.trim()) ? beside(part.textContent!.trim(), whole) : inner[index])).join("");
     }
   }
+}
+
+const GREEK = "alpha α beta β gamma γ delta δ epsilon ϵ varepsilon ε zeta ζ eta η theta θ vartheta ϑ iota ι kappa κ lambda λ mu μ nu ν xi ξ pi π rho ρ sigma σ varsigma ς tau τ upsilon υ phi ϕ varphi φ chi χ psi ψ omega ω Gamma Γ Delta Δ Theta Θ Lambda Λ Xi Ξ Pi Π Sigma Σ Upsilon Υ Phi Φ Psi Ψ Omega Ω";
+const SIGNS = "times × div ÷ pm ± mp ∓ cdot ⋅ ast ∗ circ ∘ leq ≤ le ≤ geq ≥ ge ≥ neq ≠ ne ≠ approx ≈ equiv ≡ sim ∼ simeq ≃ propto ∝ ll ≪ gg ≫ in ∈ notin ∉ subset ⊂ subseteq ⊆ supset ⊃ cup ∪ cap ∩ setminus ∖ emptyset ∅ forall ∀ exists ∃ neg ¬ land ∧ wedge ∧ lor ∨ vee ∨ oplus ⊕ otimes ⊗ to → rightarrow → leftarrow ← leftrightarrow ↔ Rightarrow ⇒ Leftarrow ⇐ Leftrightarrow ⇔ implies ⇒ iff ⇔ mapsto ↦ infty ∞ partial ∂ nabla ∇ hbar ℏ ell ℓ Re ℜ Im ℑ ldots … dots … cdots ⋯ vdots ⋮ ddots ⋱ prime ′ perp ⊥ parallel ∥ mid ∣ angle ∠ degree ° langle ⟨ rangle ⟩ lfloor ⌊ rfloor ⌋ lceil ⌈ rceil ⌉ vert | lvert | rvert | quad \u2003 qquad \u2003\u2003";
+const LARGE = "sum ∑ prod ∏ int ∫ iint ∬ iiint ∭ oint ∮ bigcup ⋃ bigcap ⋂";
+const ACCENTS = "hat \u0302 widehat \u0302 bar \u0304 tilde \u0303 dot \u0307 ddot \u0308";
+const pairs = (words: string): Map<string, string> => new Map(words.match(/\S+ [^ ]+/g)!.map((pair) => pair.split(" ") as [string, string]));
+const [greek, signs, largeOnes, accents] = [GREEK, SIGNS, LARGE, ACCENTS].map(pairs) as [Map<string, string>, Map<string, string>, Map<string, string>, Map<string, string>];
+const NAMES = /^(sin|cos|tan|cot|sec|csc|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|lg|exp|lim|max|min|sup|inf|det|dim|ker|gcd|deg|arg|Pr)$/;
+const BLANKS: Record<string, string> = { "\\,": "\u2009", "\\:": "\u2005", "\\;": "\u2005", "\\!": "", "\\ ": " ", "~": "\u00a0" };
+
+/** An equation in the language of TeX, on its own line or in the text, or nothing when it holds something not known here. */
+export function texEquation(source: string, isAlone: boolean): string | undefined {
+  const marks = source.match(/\\[a-zA-Z]+|\\[^]|\s+|\d+(?:[.,]\d+)*|[^]/gu) ?? [];
+  let at = 0;
+  let isKnown = true;
+  const skip = (): void => { while (/^\s/.test(marks[at] ?? "")) at++; };
+  /** The words in braces as they are written, for a name or a text. */
+  const words = (): string => {
+    skip();
+    if (marks[at++] !== "{") { isKnown = false; return ""; }
+    const from = at;
+    while (at < marks.length && marks[at] !== "}") at++;
+    const said = marks.slice(from, at++).join("");
+    if (/[\\{$]/.test(said)) isKnown = false;
+    return escape(said);
+  };
+  const delimiter = (): string => { skip(); const mark = marks[at++] ?? ""; return mark === "." ? "" : signs.get(mark.slice(1)) ?? mark.replace(/^\\(?=[{}|])/, ""); };
+  function one(hasLeft: boolean): string {
+    skip();
+    const mark = marks[at++];
+    if (mark === undefined || mark === "}" || mark === "&" || mark === "%" || mark === "#") { isKnown = false; return ""; }
+    if (mark === "{") { const inner = several("}"); at++; return inner; }
+    if (BLANKS[mark] !== undefined) return BLANKS[mark];
+    if (mark === "'") return "′";
+    if (mark === ",") return ",\u2009";
+    if (/^\\[{}%$&#_]$/.test(mark)) return escape(mark[1]!);
+    const name = mark.startsWith("\\") ? mark.slice(1) : undefined;
+    const sign = name ? signs.get(name) : mark === "-" ? "−" : /^\p{L}/u.test(mark) ? undefined : mark;
+    if (sign) return hasLeft ? letters(sign, false) : escape(sign);
+    if (!name) return letters(mark, true);
+    if (greek.has(name)) return letters(greek.get(name)!, /^[a-z]/.test(name));
+    if (largeOnes.has(name)) return large(largeOnes.get(name)!);
+    if (accents.has(name)) return one(false).replace(/(?=(?:<\/\w+>)*$)/, accents.get(name)!);
+    if (NAMES.test(name)) return `${name}\u2009`;
+    if (/^[dt]?frac$/.test(name)) { const top = one(false); return fraction(top, one(false)); }
+    if (name === "sqrt") {
+      skip();
+      const degree = marks[at] === "[" ? (at++, several("]")) : "";
+      if (degree) at++;
+      return root(one(false), degree);
+    }
+    if (name === "vec") return span("position:relative", one(false) + span("position:absolute;left:0;top:-.9em;font-size:.7em", "→"));
+    if (name === "overline") return span("text-decoration:overline", one(false));
+    if (/^(text|mathrm|operatorname)$/.test(name)) return words();
+    if (/^(mathbf|textbf|boldsymbol)$/.test(name)) return span("font-weight:700", words());
+    if (name === "left") {
+      const open = delimiter();
+      const inner = several("\\right");
+      at++;
+      return fenced(open, inner, delimiter());
+    }
+    isKnown = false;
+    return "";
+  }
+  /** What stands before a mark, which is not taken. */
+  function several(end: string | undefined): string {
+    let made = "";
+    let hasLeft = false;
+    for (skip(); isKnown && at < marks.length && marks[at] !== end; skip()) {
+      const start = marks[at]!;
+      const base = /^[_^]$/.test(start) ? "" : one(hasLeft);
+      const around: Record<string, string> = { _: "", "^": "" };
+      for (skip(); /^[_^]$/.test(marks[at] ?? ""); skip()) { const place = marks[at++]!; around[place] += one(false); }
+      const isStacked = isAlone && /^\\(sum|prod|bigcup|bigcap|lim|max|min|sup|inf)$/.test(start);
+      made += isStacked && (around._ || around["^"]) ? `${stacked(base, around._!, around["^"]!)}\u2009` : scripts(base, around._!, around["^"]!);
+      hasLeft = !/^([=<>+\-(,[]|\\(times|pm|leq?|geq?|neq?|approx|cdot|to|in))$/.test(start);
+    }
+    if (end !== undefined && marks[at] !== end) isKnown = false;
+    return made;
+  }
+  const made = several(undefined);
+  return isKnown ? made : undefined;
 }

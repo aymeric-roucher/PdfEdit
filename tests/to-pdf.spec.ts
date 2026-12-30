@@ -314,6 +314,12 @@ const word = (body: string, more: Zippable = {}): Uint8Array => zipSync({
 /** An animated picture: a red point, then a blue one. */
 const TWO_FRAMES = Buffer.from("R0lGODlhAQABAIAAAP8AAAAA/yH5BAAKAAAALAAAAAABAAEAAAICRAEAIfkEAAoAAAAsAAAAAAEAAQAAAgJMAQA7", "base64");
 
+/** The sign that some programs leave where a picture was. */
+function withoutPicture(file: Buffer): Uint8Array {
+  const words = file.indexOf("appears here", 0, "utf16le");
+  file.writeUInt16LE(0xfffc, words + 2 * "appears".length);
+  return new Uint8Array(file);
+}
 /** The first bytes of a Word document: its version, and whether it has a password. */
 function oldWord(version: number, flags: number): Uint8Array {
   const box = CFB.utils.cfb_new();
@@ -441,6 +447,7 @@ const cases: Case[] = [
     tool: "word-to-pdf", name: "old.doc", content: readFileSync("tests/fixtures/word.doc"), links: ["http://tika.apache.org/"],
     pages: [/^This is the header text\..*Footnote appears here1 .*• Bullet 1 .*2\) Number bullet 2 .*Row 1 Col 1 Row 1 Col 2 Row 1 Col 3 Row 2 Col 1 .*1 This is a footnote\./, /^This is the header text\..*Row 2 column 2/],
   },
+  { tool: "word-to-pdf", name: "gone.doc", content: withoutPicture(readFileSync("tests/fixtures/word.doc")), pages: [/Footnote appearshere1 /, /./], note: /A picture that is not inside the file is not shown/ },
   { tool: "word-to-pdf", name: "word-95.doc", content: oldWord(104, 0), pages: [], refused: /older than Word 97.*save it as \.docx/ },
   { tool: "word-to-pdf", name: "locked.doc", content: oldWord(193, 0x100), pages: [], refused: /protected with a password/ },
   ...([["excel-to-pdf", "xls", "xls", /pictures and charts/], ["excel-to-pdf", "xlsx", "xlsx"], ["excel-to-pdf", "xltm", "xlsm", /macros are left out/], ["ods-to-pdf", "ods", "ods"], ["convert-to-pdf", "fods", "fods"], ["convert-to-pdf", "numbers", "numbers"]] as const).map(([tool, kind, format, note]): Case =>
@@ -466,6 +473,7 @@ const cases: Case[] = [
     content: '<style>@page { size: A4 landscape } .paper { display: none } @media print { .paper { display: block } } @media screen { .paper { color: red } }</style><p class="paper">Paper</p><p style="display:none">Screen</p><img src="plan.png">',
   },
   { tool: "markdown-to-pdf", name: "note.md", content: "A fact[^1].\n\n- [ ] later\n\n[^1]: Its source.", pages: [/A fact1 ?\. .*☐ later 1\. Its source\./] },
+  { tool: "markdown-to-pdf", name: "math.md", content: "So $a^2+b^2$, $\\frac{1}{x_1}$ and `$c$`, from $5 to $6, US$7 and CA$ or $\\foo$.\n\n$$\\sum_{i=1}^{n} \\sqrt{i} \\leq \\alpha\n$$", pages: [/^So a2 \+ b2, 1 x1 and \$c\$ , from \$5 to \$6, US\$7 and CA\$ or \$\\foo\$\. n ∑ i = 1 √i ≤ ?α$/], note: /A formula that holds a sign not known here/ },
   { tool: "csv-to-pdf", name: "long.csv", content: `Name;Price\n${"Pen;1,50\n".repeat(60)}`, pages: [/^Name Price/, /^Name Price/] },
   { tool: "text-to-pdf", name: "a.json", content: '{"a": 1}', pages: [/\{"a": 1\}/] },
   { tool: "zip-to-pdf", name: "a.zip", content: zipSync({ "10.pdf": makePdf(1, "Last"), "2.txt": strToU8("First"), "x.odd": strToU8("?") }), pages: [/^First/, /Last/], outline: ["2", "10"], note: /x\.odd/ },
