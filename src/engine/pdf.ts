@@ -40,8 +40,9 @@ const EXPLAINED: [RegExp, string][] = [
 export function explainDamage(error: unknown, isPdf = true): unknown {
   if (!(error instanceof Error) || error.name === "UserError") return error;
   const known = EXPLAINED.find(([says]) => says.test(error.message));
-  if (known) return damaged(error, known[1]);
-  return isFromEngine(error) ? damaged(error, isPdf ? DAMAGED : "This file is damaged and could not be read.") : error;
+  const words = known ? known[1] : isFromEngine(error) ? DAMAGED : null;
+  if (words === null) return error;
+  return damaged(error, words === DAMAGED && !isPdf ? "This file is damaged and could not be read." : words);
 }
 
 /** What pages inherit gets a number of its own. MuPDF gives it to each page as it is, and a list held in several places loses its references when the file is saved. */

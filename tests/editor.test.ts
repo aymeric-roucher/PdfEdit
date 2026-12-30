@@ -6,11 +6,12 @@ import { coveredBy } from "../src/engine/edit-shown";
 import type { Rect } from "../src/engine/edit-content";
 import { readFont, readMeanings, type FontFile } from "../src/engine/edit-outlines";
 import { shrink } from "../src/engine/edit-shrink";
-import { linesUnder } from "../src/engine/edit-redact";
+import { check, linesUnder, type Redaction } from "../src/engine/edit-redact";
 import { COMMON, search, wordsOf } from "../src/engine/edit-traces";
 import { pagesOf, countLines, type Box, extentOf, rotate, textOf, withLinks, type Changes, type EditorObject, type FieldObject, type InkObject, type Found, type Fragment, type PageChanges, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../src/engine/edit-types";
 import { leftIn, touchedOn } from "../src/engine/edit-proof";
-import { mupdf, openPdf, savePdf } from "../src/engine/pdf";
+import { explainDamage, mupdf, openPdf, savePdf } from "../src/engine/pdf";
+import { makePdf } from "./make-pdf";
 import { ocrLayer } from "../src/ops/ocr-layer";
 import { mayHold, selectText } from "../src/screens/editor/objects";
 
@@ -1214,4 +1215,11 @@ test.each([["the same words", "Margaret", true], ["other words", "NEIGHBOR", fal
   const textOf = (file: Uint8Array) => openPdf(file).loadPage(0).toStructuredText("").asText();
   expect([textOf(saved.bytes), saved.warnings, saved.notes]).toEqual([textOf(alone.bytes), alone.warnings, alone.notes]);
   expect(textOf(saved.bytes)).not.toContain(word);
+});
+
+test.each(["corrupt", "trailer"])("a refused save keeps its reason when the text left under a zone is '%s'", (word) => {
+  const zones = [{ page: 0, areas: [[0, 0, 2000, 2000]] }], refused = () => check(makePdf(1, word), { zones } as unknown as Redaction, [], []);
+  let said: unknown;
+  try { refused(); } catch (error) { said = explainDamage(error); }
+  expect(said).toMatchObject({ name: "UserError", message: expect.stringMatching(new RegExp(`^Some text is still under a zone of page 1: .*${word}`)) });
 });

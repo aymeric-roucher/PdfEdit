@@ -601,6 +601,12 @@ describe("files", () => {
     if (/circles/.test(_)) expect(open(only(await run("repair-pdf", [file(bytes)]))).countPages()).toBe(1);
   });
 
+  test.each(["photo-collage", "merge-pdf"])("%s does not call a picture a PDF when it cannot be read", async (tool) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const bad = ["a.jpg", "b.png"].map((name, index) => file(new Uint8Array([...(index ? [0x89, 0x50, 0x4e, 0x47] : [0xff, 0xd8, 0xff]), 1, 2, 3, 4, 5]), name));
+    for (const files of [bad, bad.toReversed()]) await expect(run(tool, files)).rejects.toMatchObject({ name: "UserError", message: "This file is damaged and could not be read." });
+  });
+
   test("optimize for web", async () => {
     const bytes = only(await run("web-optimize", [file(makePdf(20))]));
     writeFileSync(`${FOLDER}/web.pdf`, bytes);

@@ -1,5 +1,6 @@
 import { boundsOf, cornersOfBox, pagesOf, textOf, type Corners, type Objects, type PageChanges, type RedactObject, type Told } from "./edit-types";
 import { bytesOf, mupdf, openPdf, type Pdf } from "./pdf";
+import { UserError } from "../types";
 import { copyDictionary, erase, groupsAround, multiply, Name, numbers, parse, readContent, transformRect, type Mask, type Matrix, type Paint, type Rect, type Stream } from "./edit-content";
 import { toRect } from "./edit-draw";
 import { wordsUnder } from "./edit-follow";
@@ -419,11 +420,11 @@ export function check(bytes: Uint8Array, { words, listed: said, zones, bars, sli
   const count = objects.length, document = openPdf(bytes), drawings = new Set<Paint>(), shapes = new Set<Paint>();
   for (const { page: number, areas } of zones) {
     const page = document.loadPage(number), left = linesUnder(page, areas), transform = page.getTransform();
-    if (left.length) throw new Error(`Some text is still under a zone of page ${number + 1}: ${left.join(" ")}`);
+    if (left.length) throw new UserError(`Some text is still under a zone of page ${number + 1}: ${left.join(" ")}`);
     const annotations = page.getObject().get("Annots");
     if (annotations.isArray()) annotations.forEach((annotation) => {
       const rect = transformRect(transform, [0, 1, 2, 3].map((index) => annotation.get("Rect", index).asNumber()) as Rect);
-      if (areas.some((area) => overlap(area, rect))) throw new Error(`A comment, link or field is still under a zone of page ${number + 1}.`);
+      if (areas.some((area) => overlap(area, rect))) throw new UserError(`A comment, link or field is still under a zone of page ${number + 1}.`);
     });
     const here = (all: Zones): Rect[] => all.filter(({ page: other }) => other === number).flatMap(({ areas: more }) => more), covered = [...areas, ...here(ink)], black = [...covered, ...bars.filter(({ page: other }) => other === number).map(({ corners }) => toRect(boundsOf(corners)))];
     for (const paint of readContent(document, page).paints) {

@@ -1,4 +1,4 @@
-import { mupdf } from "../engine/pdf";
+import { explainDamage, mupdf } from "../engine/pdf";
 import { kindOf } from "../engine/kind";
 import { UserError, type InputFile } from "../types";
 import { printDocument, scaled } from "./documents";
@@ -59,7 +59,8 @@ function isCut(bytes: Uint8Array): boolean {
 }
 
 /** One page per picture, at its own size. JPEG files are kept as they are, turned upright if the camera says so. */
-export async function imageToPdf(file: InputFile): Promise<Uint8Array> {
+export const imageToPdf = (file: InputFile): Promise<Uint8Array> => toPages(file).catch((error: unknown) => { throw explainDamage(error, false); });
+async function toPages(file: InputFile): Promise<Uint8Array> {
   const kind = imageKind(file);
   if (kind === "svg") return (await import("../engine/svg")).svgToPdf(file.bytes);
   const native = NATIVE[kind];
