@@ -1578,6 +1578,9 @@ function continues(group: Piece[], line: Piece, below: Piece | undefined, above:
     if (marker) return !closerBelow && (near(line.box[0], start, 0.6 * line.size) || near(line.box[0], last.box[0], slack));
     return !closerBelow && (beside || near(line.box[0], last.box[0], 3 * line.size));
   }
+  // A paragraph starts under a short line, where its first word had room, when its own lines are closer to each other. Code keeps its lines.
+  const isCloser = below !== undefined && near(below.size, line.size, 0.1 * line.size) && !isRaised(line) && !isRaised(below) && 1.15 * (below.baseline - line.baseline) < gap;
+  if (isCloser && !line.glyphs.some((glyph) => glyph.style.mono) && near(line.box[0], last.box[0], slack) && last.box[2] + line.size + widthOfFirst(line) < line.box[2] && width(last.box) < 0.5 * width(line.box)) return false;
   if (!near(gap, last.baseline - group.at(-2)!.baseline, (isRaised(line) || isRaised(last) || isRaised(group.at(-2)!) ? 0.35 : 0.15) * gap)) return false;
   return near(line.box[0], group[1]!.box[0], slack) || (beside && !flushLeft(group));
 }

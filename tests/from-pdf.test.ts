@@ -623,6 +623,12 @@ test("on a page of Hebrew, a line under one without letters, or under the end of
   expect(inside((await convert("pdf-to-text", "lines", bytes)).files[0]!).trim().split(/\n+/)).toEqual([`${long} גם בערב.`, "054 555 0170 / 03 555 0170", "-45.00", "12", "התשובה של כולם היא כן.", "השאלה היא מתי.", "מחר."]);
 });
 
+test("short lines are not joined to the paragraph under them, whose lines are closer to each other", () => {
+  const lines = ["Wear old shoes.", "No bikes.", "Open - 9 to 6", "The mill behind the church opens at eight in the morning, and the last guests go out when", "the clock rings at five. Nobody has to pay, but a small box stands by the door for those who", "want to give something for the roof."];
+  const [page] = readDocument(openPdf(drawnPages([lines.map((line, index) => write(60, [700, 683, 666, 649, 637, 625][index]!, line)).join(" ")]))).pages;
+  expect(paragraphsOf(page!.blocks).map(plain)).toEqual([lines.slice(0, 3).join("\n"), lines.slice(3).join(" ")]);
+});
+
 test.each([
   ["days typed from the right", ["17:00 - 9:00", "20:00 - 8:00", "23:00 - 12:00"], ["9:00 - 17:00", "8:00 - 20:00", "12:00 - 23:00"]],
   ["days beside a night", ["20:00 - 8:00", "8:00 - 20:00", "6:00 - 22:00"], ["8:00 - 20:00", "8:00 - 20:00", "6:00 - 22:00"]],
