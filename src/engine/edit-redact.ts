@@ -76,7 +76,9 @@ function areIn(letters: Letter[], [x0, y0, x1, y1]: Rect): boolean[] {
   return inside;
 }
 
-const lettersUnder = (letters: Letter[], areas: Rect[]): Letter[] => { const inside = areas.map((area) => areIn(letters, area)); return letters.filter((_, index) => inside.some((one) => one[index])); };
+/** Whether each letter is under one of these zones. */
+function areUnder(letters: Letter[], areas: Rect[]): boolean[] { const inside = areas.map((area) => areIn(letters, area)); return letters.map((_, index) => inside.some((one) => one[index])); }
+const lettersUnder = (letters: Letter[], areas: Rect[]): Letter[] => { const inside = areUnder(letters, areas); return letters.filter((_, index) => inside[index]); };
 
 /** The lines of text whose middle is in one of these zones, as they are read, then as they are drawn when it is another order. */
 export function linesUnder(page: mupdf.PDFPage, areas: Rect[]): string[] {
@@ -95,15 +97,13 @@ function isDoubtfulUnder(page: mupdf.PDFPage, areas: Rect[]): boolean {
   return sorted(letters) !== sorted(lettersUnder(drawn, areas));
 }
 
-function linesIn(letters: Letter[], areas: Rect[]): string[] {
-  // Where a zone cuts a line, what follows is another line.
-  return areas.flatMap((area) => {
-    const inside = areIn(letters, area);
-    let found = "";
-    letters.forEach(({ text }, index) => { if (inside[index]) found += text; else if (text.trim() && !found.endsWith("\n")) found += "\n"; });
-    return found.split("\n");
-  }).filter((line) => line.trim());
+/** The chosen letters. Where a zone cuts a line, what follows is another line. */
+function linesOf(letters: Letter[], inside: boolean[]): string[] {
+  let found = "";
+  letters.forEach(({ text }, index) => { if (inside[index]) found += text; else if (text.trim() && !found.endsWith("\n")) found += "\n"; });
+  return found.split("\n").filter((line) => line.trim());
 }
+const linesIn = (letters: Letter[], areas: Rect[]): string[] => areas.flatMap((area) => linesOf(letters, areIn(letters, area)));
 
 /** The zones that a text left when it changed, after they were laid. The words that they now cut go away whole: a few letters would tell the others. */
 function slippedFrom(document: Pdf, zones: Zone[]): { slipped: Slipped[]; cut: { page: number; areas: Rect[]; bars: Corners[] }[] } {
@@ -114,8 +114,8 @@ function slippedFrom(document: Pdf, zones: Zone[]): { slipped: Slipped[]; cut: {
     if (!isShifted || !words || !object.areas.length) continue;
     const page = document.loadPage(number), drawn = lettersOf(page), letters = inOrder(drawn), areas = object.areas.map(toRect), gone = new Set(lettersUnder(letters, areas));
     const values = page.getWidgets().filter((widget) => areas.some((area) => overlap(area, widget.getBounds()))).map((widget) => widget.getValue());
-    // Words that went over others are read letter by letter with them: they are still whole in the order they are drawn in.
-    if (![[...gone].map(({ text }) => text).join(""), linesIn(drawn, areas).join(" ")].some((under) => hasWords([under, ...values].join(" "), words))) {
+    // Words that went over others are read letter by letter with them: they are still whole in the order they are drawn in. A turned word has a zone for each letter.
+    if (![[...gone].map(({ text }) => text).join(""), linesOf(drawn, areUnder(drawn, areas)).join(" ")].some((under) => hasWords([under, ...values].join(" "), words))) {
       slipped.push({ page: number, object, words, picture: null });
       const whole = [...Map.groupBy(letters, startOf()).values()].filter((word) => word.some((letter) => gone.has(letter) || (!object.term && areas.some((area) => overlap(area, boxOf(letter)))))).flat().filter(({ text }) => text.trim());
       if (whole.length) cut.push({ page: number, areas: zonesOn(page, letters)(whole), bars: barsOver(whole) });
