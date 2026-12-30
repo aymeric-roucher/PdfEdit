@@ -7,7 +7,7 @@ import { READ, translatorsFor, WRITTEN } from "../smart/models";
 import { hasWords, keepCodes, piecesOf, spansFrom, uncut } from "../smart/translate";
 import type { Tool } from "../types";
 import { known } from "../ui/Boundary";
-import { asTold } from "../ui/live";
+import { asTold, say } from "../ui/live";
 import { Problem } from "../ui/Problem";
 import { ResultView } from "../ui/ResultView";
 import { mayGoOn, startAgain, useResult } from "../ui/router";
@@ -103,7 +103,7 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
   const [problem, setProblem] = useState({ text: "", isSave: false }), [start, setStart] = useState(0);
   const [page, setPage] = useState<number | null>(null);
   const [original, setOriginal] = useState(false);
-  const stopped = useRef(false);
+  const stopped = useRef(false), isCut = useRef(false); // stopped by the person, or by the model
   useEffect(() => { if (step === "work" && page !== null) setPage(editor.page); }, [editor.page]);
   const models = useMemo(() => { const all = from === to ? [] : translatorsFor(from, to); return { large: all, small: all }; }, [from, to]);
 
@@ -111,7 +111,7 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
   useEffect(() => {
     if (result || step !== "done") return;
     while (editor.canUndo) editor.undo();
-    stopped.current = false;
+    stopped.current = isCut.current = false;
     setStart(0);
     setStep("choose");
   }, [result, step]);
@@ -124,11 +124,17 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
     if (known(error) === null) throw asTold(error);
   }
   async function finish(): Promise<void> {
+    if (stopped.current && !editor.canUndo) { // nothing is translated
+      stopped.current = false;
+      say("Stopped");
+      return setStep("choose");
+    }
     setStep("saving");
     await editor.save().then(finished).catch((error: Error) => fail(notSaved(error), true, error));
   }
   function finished({ bytes, notes, warnings }: Awaited<ReturnType<Editor["save"]>>): void {
-    if (stopped.current) notes.unshift(`You stopped the translation at page ${editor.page + 1}.`);
+    if (isCut.current) warnings.unshift(`The translation stopped at page ${editor.page + 1}. That page ${editor.page + 1 < editor.sizes.length ? "and the next ones " : ""}may still be in the original language.`);
+    else if (stopped.current) notes.unshift(`You stopped the translation at page ${editor.page + 1}.`);
     setResult({ files: [{ name: file.name.replace(/(\.pdf)?$/i, `-${to}.pdf`), bytes, type: "application/pdf" }], notes: [...notes, "A model made this translation. Have it checked before you rely on it."], warnings });
     setStep("done");
   }
@@ -148,7 +154,7 @@ function Translation({ file, editor }: { file: OpenFile; editor: Editor }) {
         {step === "work" && <WithModel models={models} load={(api, model, report) => api.loadTranslator(model, Comlink.proxy(report))}>{(loaded) => <Work editor={editor} loaded={loaded} from={from} stopped={stopped} start={start} onDone={() => void finish()} onFail={(error) => fail(`The translation stopped at page ${editor.page + 1}: ${known(error) ?? error.message}`, false, error)} />}</WithModel>}
         {step === "failed" && <Problem text={problem.text}>
           <button type="button" className="button primary" onClick={() => { if (problem.isSave) void finish(); else setStep("work"); }}>Try again</button>
-          {!problem.isSave && <button type="button" className="button" onClick={() => { stopped.current = true; void finish(); }}>Save what is translated</button>}
+          {!problem.isSave && editor.canUndo && <button type="button" className="button" onClick={() => { isCut.current = true; void finish(); }}>Save what is translated</button>}
         </Problem>}
         {step === "saving" && <p role="status" className="muted">Saving the PDF</p>}
         {result && <ResultView result={result} onAgain={startAgain} />}

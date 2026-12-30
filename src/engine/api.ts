@@ -102,7 +102,7 @@ const api = {
     return text;
   },
   /** Turn a file into PDF. The ones that the browser lays out come as scenes instead. */
-  toPdf: async (file: InputFile, options: Options): Promise<{ bytes: Uint8Array; notes: string[] }> => (await import("../ops/to-pdf/files")).fileToPdf(file, options).catch((error: unknown) => { throw explainDamage(error); }),
+  toPdf: async (file: InputFile, options: Options): Promise<{ bytes: Uint8Array; notes: string[] }> => (await import("../ops/to-pdf/files")).fileToPdf(file, options).catch((error: unknown) => { throw explainDamage(error, /\.pdf$/i.test(file.name)); }),
   drawScenes: async (scenes: Scene[]): Promise<Drawn> => (await import("../ops/draw")).drawScenes(scenes),
   unpack: async (file: InputFile): Promise<InputFile[]> => (await import("./unpack")).unpack(file),
   async run(tool: string, files: InputFile[], options: Options, progress: (fraction: number, label?: string) => void): Promise<Result> {
@@ -114,6 +114,6 @@ const api = {
 };
 
 export type EngineApi = typeof api;
-/** Every answer is checked: MuPDF goes on without a font that did not come. */
-const checked = Object.entries(api).map(([name, work]) => [name, (...given: unknown[]) => Promise.resolve().then(() => (work as (...given: unknown[]) => unknown)(...given)).finally(checkLetters)]);
+/** Every answer is checked: MuPDF goes on without a font that did not come. Every error is put in plain words. */
+const checked = Object.entries(api).map(([name, work]) => [name, (...given: unknown[]) => Promise.resolve().then(() => (work as (...given: unknown[]) => unknown)(...given)).catch((error: unknown) => { throw explainDamage(error); }).finally(checkLetters)]);
 Comlink.expose(Object.fromEntries(checked));

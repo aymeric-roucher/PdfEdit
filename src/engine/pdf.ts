@@ -17,19 +17,31 @@ const NO_MEMORY = "This PDF needs more memory than the browser gives. Split it, 
 /** Whether an explained error says that the memory was not enough. */
 export const lacksMemory = (error: unknown): boolean => error instanceof UserError && error.message === NO_MEMORY;
 
+const DAMAGED = "This PDF is damaged and could not be read. Repair PDF may recover it.";
+/** Whether an explained error says that the file is damaged. */
+export const isDamage = (error: unknown): boolean => error instanceof UserError && error.message === DAMAGED;
+/** For an engine that cannot read a PDF: plain words for the person, and its own in the console. */
+export function damaged(cause: Error, words = DAMAGED): UserError {
+  console.error(cause);
+  return new UserError(words, { cause });
+}
+/** Whether an error comes from inside MuPDF, which throws them all from its compiled part. */
+const isFromEngine = (error: Error): boolean => error.constructor === Error && /wasm-function/.test(error.stack ?? "");
+
 /** What MuPDF and the browser say of files that they cannot read, and what it means. */
 const EXPLAINED: [RegExp, string][] = [
-  [/no objects found|cycle in|page tree|cannot find (page|object|startxref|version)|not in xref|object out of range|invalid (number of )?page|expected (object|'obj')|trailer|corrupt/i, "This PDF is damaged, so it cannot be used as it is. Repair PDF may recover it."],
+  [/no objects found|cycle in|page tree|cannot find (page|object|startxref|version)|not in xref|object out of range|invalid (number of )?page|expected (object|'obj')|trailer|corrupt/i, DAMAGED],
   [/maximum call stack|too much recursion|too many nested|nested too deep|stack overflow/i, "This PDF is made of too many parts inside one another, so it cannot be read. It is damaged, or it was made to block readers."],
   [/overly (large|wide|tall)|(image|pixmap|bitmap|dimensions?) too large|too large (image|pixmap)/i, "A page or a picture of this PDF is too large to be drawn. Resize the pages first, or choose a lower quality."],
   [/(malloc|calloc|realloc|allocation|memory).*(failed|out of|exceed|access)|out of memory/i, NO_MEMORY],
 ];
 
 /** An error that comes from the file, in words that help. Any other error stays as it is. */
-export function explainDamage(error: unknown): unknown {
+export function explainDamage(error: unknown, isPdf = true): unknown {
   if (!(error instanceof Error) || error.name === "UserError") return error;
   const known = EXPLAINED.find(([says]) => says.test(error.message));
-  return known ? new UserError(known[1], { cause: error }) : error;
+  if (known) return damaged(error, known[1]);
+  return isFromEngine(error) ? damaged(error, isPdf ? DAMAGED : "This file is damaged and could not be read.") : error;
 }
 
 /** What pages inherit gets a number of its own. MuPDF gives it to each page as it is, and a list held in several places loses its references when the file is saved. */
@@ -54,7 +66,7 @@ export function openPdf(bytes: Uint8Array, asWritten = false): Pdf {
     const document = mupdf.Document.openDocument(bytes, "application/pdf").asPDF();
     if (!document) throw new UserError("This file is not a PDF.");
     if (document.needsPassword()) return document;
-    document.countPages();
+    if (!document.countPages()) throw damaged(new Error("No page was found"));
     if (!asWritten) numberInherited(document);
     return document;
   } catch (error) {

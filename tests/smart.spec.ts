@@ -274,7 +274,7 @@ for (const mode of ["404", "cut"] as const) test(`spelling: a dictionary or a sa
 });
 
 /** In the place of the model: it says each text again after a sign, and fails for one of them. */
-const withModel = (page: import("@playwright/test").Page, sign: string, failsAt: number) => page.addInitScript(({ sign, failsAt }) => {
+const withModel = (page: import("@playwright/test").Page, sign: string, failsAt: number, wait = 0) => page.addInitScript(({ sign, failsAt, wait }) => {
   let count = 0;
   const RealWorker = Worker;
   class Model extends EventTarget {
@@ -282,12 +282,13 @@ const withModel = (page: import("@playwright/test").Page, sign: string, failsAt:
     answer(data: unknown): void { this.dispatchEvent(new MessageEvent("message", { data })); }
     terminate(): void {}
     postMessage({ id, path, argumentList }: { id: string; path?: string[]; argumentList?: { value: string }[] }): void {
-      const isText = path?.at(-1) === "translate", isWrong = isText && ++count === failsAt;
-      setTimeout(() => this.answer(isWrong ? { id, type: "HANDLER", name: "throw", value: { isError: true, value: { name: "Error", message: "device lost", stack: "" } } } : { id, type: "RAW", value: isText ? `${sign} ${argumentList![0]!.value}` : undefined }));
+      const asked = path?.at(-1), isText = asked === "translate", isWrong = (isText || asked === "hear") && ++count === failsAt;
+      const value = isText ? `${sign} ${argumentList![0]!.value}` : asked === "hearLanguage" ? "en" : asked === "hear" ? [{ from: 0, to: 2, text: "Heard words." }] : undefined;
+      setTimeout(() => this.answer(isWrong ? { id, type: "HANDLER", name: "throw", value: { isError: true, value: { name: "Error", message: "device lost", stack: "" } } } : { id, type: "RAW", value }), isText ? wait : 0);
     }
   }
   window.Worker = new Proxy(RealWorker, { construct: (real, [url, options]) => (Object.assign(window).isModel ? new Model() : new real(url, options)) });
-}, { sign, failsAt });
+}, { sign, failsAt, wait });
 
 for (const [name, sign, failsAt] of [["the model", "Voici", 2], ["the save", "漢", 0]] as const) test(`translation: when ${name} fails it is told, and goes on from there`, async ({ page }) => {
   const buffer = await printed(page, "<p>The first paragraph is about the house and the garden.</p><p>The second paragraph is about the river and the bridge.</p>");
@@ -303,10 +304,51 @@ for (const [name, sign, failsAt] of [["the model", "Voici", 2], ["the save", "�
   const problem = page.getByRole("group", { name: "Problem" });
   await expect(problem).toContainText(name === "the model" ? "The translation stopped at page 1: device lost" : "The PDF could not be saved: “漢");
   await expect(problem).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Save what is translated" })).toHaveCount(0); // nothing is yet, or all of it
   isBack = true;
   const download = page.waitForEvent("download");
   await problem.getByRole("button", { name: "Try again" }).click();
   if (name === "the model") await page.getByRole("button", { name: /^Download \(/ }).click(); // the test keeps no model
   const text = firstPage(readFileSync(await (await download).path())).toStructuredText("").asText().replace(/\s+/g, " ");
   expect(text.split(`${sign} The`).length - 1).toBe(2);
+});
+
+for (const [who, failsAt, stops] of [["the model fails", 2, 2], ["the person stops", 0, 2], ["the person stops at once", 0, 1]] as const) test(`translation: the result says that it is not whole when ${who}`, async ({ page }) => {
+  const buffer = await printed(page, "<p>The first page is about the house and the garden.</p><p style='break-before: page'>The second page is about the river and the bridge.</p>");
+  await withModel(page, "Voici", failsAt, 500);
+  await page.goto("/translate-pdf");
+  await page.getByTestId("file-input").setInputFiles({ name: "note.pdf", mimeType: "application/pdf", buffer });
+  await page.getByRole("combobox", { name: /^To/ }).selectOption("fr");
+  await page.evaluate(() => Object.assign(window, { isModel: true }));
+  await page.getByRole("button", { name: "Translate", exact: true }).click();
+  await page.getByRole("button", { name: /^Download \(/ }).click();
+  const result = page.locator(".result"), yours = "You stopped the translation at page 2.", failed = "The translation stopped at page 2. That page may still be in the original language.";
+  if (failsAt) await page.getByRole("button", { name: "Save what is translated" }).click();
+  else { await expect(page.getByText(`Translating page ${stops} of 2`)).toBeVisible(); await page.getByRole("button", { name: "Stop here" }).click(); }
+  if (stops === 1) { // nothing is translated: there is nothing to give
+    await expect(page.getByRole("button", { name: "Translate", exact: true })).toBeVisible();
+    return expect(result).toHaveCount(0);
+  }
+  await expect(result).toContainText(failsAt ? failed : yours);
+  await expect(result).not.toContainText(failsAt ? "You stopped" : "The translation stopped");
+  await expect(result.locator(".warning")).toHaveCount(failsAt ? 1 : 0);
+});
+
+for (const failsAt of [1, 2]) test(`transcription: when the model fails at part ${failsAt}, only what was heard can be saved`, async ({ page }) => {
+  const seconds = 60, rate = 16000, sound = Buffer.alloc(44 + 2 * seconds * rate);
+  sound.write("RIFF", 0); sound.writeUInt32LE(sound.length - 8, 4); sound.write("WAVEfmt ", 8); sound.writeUInt32LE(16, 16); sound.writeUInt16LE(1, 20); sound.writeUInt16LE(1, 22);
+  sound.writeUInt32LE(rate, 24); sound.writeUInt32LE(2 * rate, 28); sound.writeUInt16LE(2, 32); sound.writeUInt16LE(16, 34); sound.write("data", 36); sound.writeUInt32LE(sound.length - 44, 40);
+  for (let at = 0; at < seconds * rate; at++) sound.writeInt16LE(Math.round(12000 * Math.sin(at / 8)), 44 + 2 * at);
+  await withModel(page, "", failsAt);
+  await page.goto("/speech-to-text");
+  await page.evaluate(() => Object.assign(window, { isModel: true }));
+  await page.getByTestId("file-input").setInputFiles({ name: "note.wav", mimeType: "audio/wav", buffer: sound });
+  await page.getByRole("button", { name: /^Download \(/ }).click();
+  const problem = page.getByRole("group", { name: "Problem" }), text = page.getByRole("button", { name: "Text", exact: true });
+  await expect(problem).toContainText(failsAt === 1 ? "The transcription stopped: device lost" : /The transcription stopped at \d\d:\d\d: device lost\. What comes after is missing below\./);
+  await expect(text).toHaveCount(failsAt === 1 ? 0 : 1);
+  await expect(page.getByText("No words were heard")).toHaveCount(0);
+  await problem.getByRole("button", { name: "Try again" }).click();
+  await expect(problem).toHaveCount(0);
+  await expect(text).toBeVisible();
 });

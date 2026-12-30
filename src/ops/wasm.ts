@@ -1,6 +1,6 @@
 import ghostscriptUrl from "@jspawn/ghostscript-wasm/gs.wasm?url";
 import qpdfUrl from "@neslinesli93/qpdf-wasm/dist/qpdf.wasm?url";
-import { UserError } from "../types";
+import { damaged } from "../engine/pdf";
 
 interface CommandLine {
   callMain(args: string[]): number;
@@ -44,6 +44,6 @@ export async function qpdf(input: Uint8Array, args: string[]): Promise<Uint8Arra
   });
   program.FS.writeFile("/input", input);
   const code = program.callMain([...args, "/input", "/output"]);
-  if (code !== 0 && code !== 3) throw new UserError(`This PDF cannot be processed: ${log.at(-1) ?? `code ${code}`}`);
+  if (code !== 0 && code !== 3) throw damaged(new Error(`qpdf stopped with code ${code}: ${log.slice(-5).join(" ")}`));
   return program.FS.readFile("/output");
 }

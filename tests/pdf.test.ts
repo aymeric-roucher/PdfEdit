@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 import * as mupdf from "mupdf";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { OPS } from "../src/ops/index";
 import { copier, destinations } from "../src/ops/objects";
 import { toolById } from "../src/tools";
@@ -572,6 +572,9 @@ describe("compress", () => {
   });
 });
 
+/** A PDF with a part written wrongly. */
+const spoiled = (part: RegExp, by: string): Uint8Array => new Uint8Array(Buffer.from(Buffer.from(makePdf(2)).toString("latin1").replace(part, by), "latin1"));
+
 describe("files", () => {
   test("repair a file cut in the middle and one without its index", async () => {
     const whole = makePdf(5);
@@ -585,12 +588,16 @@ describe("files", () => {
   test.each<[string, Uint8Array, RegExp]>([
     ["a list of pages that goes in circles", writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R 2 0 R]/Count 5>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]>>" }), /damaged.*Repair PDF/],
     ["nothing after the first line", new TextEncoder().encode("%PDF-1.4 nothing here"), /damaged.*Repair PDF/],
+    ["a file whose pages are not found", spoiled(/\/Root \d+ 0 R/g, "/Root 9999 0 R"), /damaged and could not be read/],
+    ["what the engine calls 'array not closed'", spoiled(/\/Kids\s*\[[^\]]*\][^]*/, "/Kids[3 0 R"), /damaged and could not be read/],
+    ["a file without its first part", spoiled(/\/Root/g, "/Zzzz"), /damaged and could not be read/],
     ["a drawing inside too many others", writePdf({ 1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Kids[3 0 R]/Count 1>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Contents 4 0 R>>", 4: ["", "[".repeat(100000)] }), /too many parts/],
     ["another kind of file", new TextEncoder().encode("hello"), /not a PDF/],
     ["an empty file", new Uint8Array(), /empty/],
   ])("%s is refused in words that help", async (_, bytes, words) => {
-    const problem = await run("compress-pdf", [file(bytes)]).catch((error: unknown) => error);
+    const said = vi.spyOn(console, "error").mockImplementation(() => {}), problem = await run("compress-pdf", [file(bytes)]).catch((error: unknown) => error);
     expect(problem).toMatchObject({ name: "UserError", message: expect.stringMatching(words) });
+    if (/could not/.test(words.source)) expect(said).toHaveBeenCalledWith(expect.objectContaining({ message: expect.not.stringContaining("damaged") })); // for us, in the console
     if (/circles/.test(_)) expect(open(only(await run("repair-pdf", [file(bytes)]))).countPages()).toBe(1);
   });
 

@@ -63,7 +63,7 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
   }, [file]);
 
   useEffect(() => {
-    let alive = true;
+    let alive = true, until = 0;
     (async () => {
       setProblem(""); setHeard([]); setShare(0); setState("working");
       const sound = await soundOf(file.bytes).catch((error: DOMException) => { if (error.name !== "EncodingError") throw error; return null; });
@@ -79,11 +79,12 @@ function Hearing({ file, loaded: { api }, onAgain }: { file: InputFile; loaded: 
         if (!alive) return;
         setHeard((all) => [...all, ...found.map(({ from, to, text }) => ({ text, from: from + start / RATE, to: to + start / RATE }))]);
         setShare(end / sound.length);
+        until = end / RATE;
       }
       setState("done");
     })().catch((error: Error) => {
       if (!alive) return;
-      setProblem(`The transcription stopped: ${error.message}`);
+      setProblem(until ? `The transcription stopped at ${shortClock(until)}: ${error.message}. What comes after is missing below.` : `The transcription stopped: ${error.message}`);
       setState("done");
       throw asTold(error);
     });

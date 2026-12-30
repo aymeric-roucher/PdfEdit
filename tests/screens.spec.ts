@@ -701,3 +701,14 @@ test("a tool tells its problem in one place", async ({ page }) => {
   await page.waitForTimeout(300);
   await expect(problem(page)).toHaveCount(1);
 });
+
+for (const [address, action] of [["compress-pdf", "Compress"], ["edit-pdf", ""], ["pdf-to-word", "Convert"], ["organize-pdf", ""]] as const) test(`${address} says in plain words that a PDF is damaged`, async ({ page }) => {
+  const said: string[] = [], bytes = Buffer.from(Buffer.from(makePdf(2)).toString("latin1").replace(/\/Root \d+ 0 R/g, "/Root 9999 0 R"), "latin1");
+  page.on("console", (message) => said.push(message.text()));
+  await page.goto(`/${address}`);
+  await give(page, pdf("a.pdf", bytes));
+  if (action) await page.getByRole("button", { name: new RegExp(`^${action}`) }).last().click();
+  await expect(page.getByText(/(This PDF|a\.pdf) is damaged and/).first()).toBeVisible();
+  await expect(page.getByText(/not a dict|is a scan|Something went wrong/)).toHaveCount(0);
+  expect(said.join()).toContain("No page was found"); // for us
+});
