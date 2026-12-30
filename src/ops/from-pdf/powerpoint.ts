@@ -51,6 +51,7 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
     const paragraphs = items.flatMap((item) => (item.kind === "text" ? item.paragraphs.map((paragraph) => ({ paragraph, left: textBox(item).box[0] })) : item.kind === "table" ? item.table.cells.flatMap((cell) => paragraphsOf(cell.blocks).map((paragraph, _, all) => ({ paragraph, left: Math.min(...all.map(({ box }) => box[0])) }))) : []));
     change(`ppt/slides/slide${index + 1}.xml`, (slide) => slide
       .replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3')
+      .replaceAll('<a:buFont typeface="+mj-lt"/>', "<a:buFontTx/>")
       .replace(/typeface="([^"]+)" pitchFamily="34"/g, (font, name: string) => (serifs.has(name) ? `typeface="${name}" pitchFamily="18"` : font))
       .replace(/<a:p>[^]*?<\/a:p>/g, (written) => {
         const own = describedOnce(written);

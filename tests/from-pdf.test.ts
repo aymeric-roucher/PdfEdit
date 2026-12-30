@@ -749,11 +749,19 @@ const things = ["Organ", "Choir", "Dance"], hours = ["11:00", "15:00", "20:00"];
 test.each<[string, string[], number[], number]>([
   ["lines drawn cell by cell give the columns, to the end of the lines", things.flatMap((thing, row) => [write(51, 700 - 24 * row, hours[row]!), write(148, 700 - 24 * row, thing), `0.5 w 43 ${692 - 24 * row} m 139 ${692 - 24 * row} l S 139 ${692 - 24 * row} m 540 ${692 - 24 * row} l S`]), [43, 139, 540], 3],
   ["a color behind the first column, with lines that go on beside it, is no frame", ["0.95 g 60 640 200 72 re f 0 g", ...things.flatMap((thing, row) => [write(66, 700 - 24 * row, thing), write(350, 700 - 24 * row, `${row + 4}.50`), `0.5 w 60 ${688 - 24 * row} m 380 ${688 - 24 * row} l S`])], [60, 260, 380], 3],
+  ["a first column with its texts in the middle, beside colors, is as wide on both sides of them", ["District", "North", "Isle"].flatMap((thing, row) => ["0 g", write([83.7, 86.8, 91.2][row]!, 700 - 20 * row, thing), ...[0, 1].flatMap((column) => [`0.${5 + column} 0.9 0.${6 + row} rg ${140 + 60 * column} ${693 - 20 * row} 60 20 re f 0 g`, write(164 + 60 * column, 700 - 20 * row, 10 * row + 41 + column)])]), [58, 140, 200, 260], 3],
   ["a sentence in the middle under a list of prices is not in it", things.flatMap((thing, row) => [write(20, 700 - 14 * row, `${thing} with a coffee`), write(180, 700 - 14 * row, `${row + 4}.50`)]).concat(write(50, 648, "Thank you all for your visit!"), write(54, 636, "Keep this for the returns")), [], 3],
 ])("%s", (_, drawn, columns, rows) => {
   const [page] = readDocument(openPdf(drawnPages(drawn))).pages, [table] = tablesOf(page!.blocks);
   expect(table!.rows).toHaveLength(rows + 1);
   if (columns.length) expect(table!.columns.map(Math.round)).toEqual(columns);
+});
+
+test("a small picture before a name is beside it", () => {
+  const drawn = ["0.2 0.4 0.3 rg 60 694 22 22 re f 0.9 0.4 0.3 rg 66 700 8 8 re f 0 g", write(90, 702, "Elm Street Clinic"), ...["7 Elm Street, Dover", "01304 555 019", "www.example.org"].map((text, row) => write(430, 714 - 12 * row, text)), write(60, 640, "Your appointment on 9 March")];
+  const [columns] = readDocument(openPdf(drawnPages(drawn))).pages[0]!.blocks as Columns[];
+  const [logo] = columns!.columns[0]!.blocks as Columns[];
+  expect(logo!.columns.map((column) => column.blocks.map((block) => (block.kind === "paragraph" ? plain(block) : block.kind)))).toEqual([["picture"], ["Elm Street Clinic"]]);
 });
 
 test("lines at both sides of a title are only drawn, at their place", () => {
@@ -967,7 +975,7 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
   ["the first line of a paragraph starts further, and a tab goes to its place", [
     write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
   ], [/marL="0" indent="254000"/, /<a:tab pos="1270000" algn="l"\/>/]],
-  ["the items under an item of a list start further, with their letters", [["1. A ball falls from a tower.", 60], ["a\\) How long does it take?", 74], ["b\\) What is its speed?", 74], ["2. Complete the table.", 60]].map(([text, x], row) => write(Number(x), 700 - 15 * row, text!)), [/<a:buAutoNum type="arabicPeriod" startAt="1"\/>/, /marL="(2[5-9]|3\d)\d{4}"[^>]*>(?:(?!<a:t>)[^])*<a:buAutoNum type="alphaLcParenR" startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>How long[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>What is[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>Complete/]],
+  ["the items under an item of a list start further, with their letters", [["1. A ball falls from a tower.", 60], ["a\\) How long does it take?", 74], ["b\\) What is its speed?", 74], ["2. Complete the table.", 60]].map(([text, x], row) => write(Number(x), 700 - 15 * row, text!)), [/<a:buFontTx\/><a:buAutoNum type="arabicPeriod" startAt="1"\/>/, /marL="(2[5-9]|3\d)\d{4}"[^>]*>(?:(?!<a:t>)[^])*<a:buAutoNum type="alphaLcParenR" startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>How long[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>What is[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>Complete/]],
   ["a bar over its ground is two shapes", ["0.3 0.4 0.5 rg 60 600 200 6 re f 0.9 0.5 0.2 rg 60 600 120 6 re f", write(60, 620, "Spreadsheets")], [/cx="2540000"[^]*4D6680[^]*cx="1524000"[^]*E58033/]],
   ["letters far apart are as far from each other", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`], [/spc="200"[^>]*>(?:(?!<a:t>)[^])*<a:t>DATA ANALYST</]],
   ["an empty cell is no taller than its row", ["0.5 w", ...[0, 1, 2, 3, 4].map((row) => `60 ${702 - 12 * row} m 480 ${702 - 12 * row} l S`), ...[60, 200, 340, 480].map((x) => `${x} 702 m ${x} 654 l S`), ...[0, 1, 2, 3].flatMap((row) => [write(64, 693 - 12 * row, `Name ${row}`), ...(row ? [] : [write(204, 693, "Paid"), write(344, 693, "Due")])])], [/<a:tc>(?:(?!<\/a:tc>)[^])*?<a:p><a:pPr>(?:(?!<a:r>)[^])*?<a:endParaRPr[^>]* sz="[1-9]\d\d"/, /^(?![^]*<a:endParaRPr(?![^>]* sz="[1-9]\d\d"))/]],

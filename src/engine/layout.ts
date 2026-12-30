@@ -700,7 +700,17 @@ function flow(items: Item[], area: Box, context: FlowContext): Block[] {
     blocks.push(columnsOf(inside, gutters, area, (own, place) => flow(own, place, below)));
   }
   flush();
-  return blocks;
+  return blocks.reduce(besidePicture, blocks);
+}
+
+/** The texts just after a small picture, as high as it, like a name after its logo, are beside it. */
+function besidePicture(blocks: Block[], picture: Block): Block[] {
+  const [left, top, right, bottom] = picture.box;
+  if (picture.kind !== "picture" || right - left < 10 || right - left > 150 || bottom - top < 10 || bottom - top > 100) return blocks;
+  const level = blocks.filter((block) => block !== picture && block.box[1] < bottom - 1 && block.box[3] > top + 1);
+  if (!level.length || !level.every(({ kind, box }) => kind === "paragraph" && box[0] > right - 1 && box[0] < right + 40 && middle(box)[1] > top && middle(box)[1] < bottom)) return blocks;
+  const beside: Columns = { kind: "columns", box: union([picture, ...level].map((block) => block.box)), columns: [{ box: picture.box, blocks: [picture] }, { box: union(level.map((block) => block.box)), blocks: level }], lines: [], flowing: false };
+  return blocks.flatMap((block) => (block === picture ? [beside] : level.includes(block) ? [] : [block]));
 }
 
 /** The pictures on the left of a table, one beside each of some rows, are its first column. The lines between its rows may start under them. */
@@ -1244,6 +1254,9 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
     return joints.find((side, index) => side > left - 0.5 && side < right + 0.5 && joints.some((other, at) => at !== index && near(other, side, 1))) ?? sides.find((side) => side > left - 0.5 && side < right + 0.5 && (grounds.filter((panel) => near(panel.box[0], side, 1) || near(panel.box[2], side, 1)).length > 2 || grounds.some((panel) => near(panel.box[2], side, 1) && height(panel.box) > 0.8 * height(own))));
   };
   const edges = [box[0], ...gutters.map(([from, to]) => painted([from, to]) ?? (from + to) / 2), right];
+  // A first column with its texts in the middle is as wide on both sides of them.
+  const heads = group.flatMap((row) => row.filter((item) => item.box[2] < edges[1]!)), [centre] = heads.map((item) => middle(item.box)[0]);
+  if (!known && centre !== undefined && painted(gutters[0]!) !== undefined && heads.length > 2 && spread(heads.map((item) => middle(item.box)[0])) < 1 && spread(heads.map((item) => item.box[0])) > 2) edges[0] = Math.max(Math.min(box[0], 2 * centre - edges[1]!), box[0] - 40);
   // A text a little outside the table is in its first or its last column.
   const limits = [-Infinity, ...edges.slice(1, -1), Infinity];
   const split = group.map((row) => limits.slice(1).map((limit, column) => row.flatMap((item) => cutAt(item.piece!, [limits[column]!, -Infinity, limit, Infinity]))));
@@ -1582,9 +1595,7 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     } else add(joint(line.glyphs.at(-1)!.text, following.glyphs[0]!.text));
   }
   const box = union(group.map((line) => line.box));
-  // Texts that all end at one place, on several lines or at the side of the page, end at a tab there.
-  const isEnd = near(box[2], area[2], 3) || lines.filter((line) => line.tabs.length && near(line.box[2], box[2], 1)).length > lines.filter((line) => line.tabs.length && near(line.tabs.at(-1)!.at, first.tabs.at(-1)?.at ?? 0, 1)).length;
-  if (first.tabs.length && group.length === 1 && !isForm && isEnd) first.tabs = [...first.tabs.slice(0, -1), { from: first.tabs.at(-1)!.from, at: box[2], align: "right" }];
+  if (first.tabs.length && group.length === 1 && !isForm && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { from: first.tabs.at(-1)!.from, at: box[2], align: "right" }];
   const left = marker ? first.glyphs[0]!.left : startOf(group);
   // The lines end somewhere between the longest one and the place where one more word would have fitted.
   const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + widthOfFirst(line))) : box[2];
