@@ -647,6 +647,16 @@ test("numbers alone on a line and in the cells of a page of Hebrew are stored in
   expect(await wordOf(table)).toEqual(SHOWN.flatMap(([, , , cell], row) => [names[row], cell]));
 });
 
+test.each([
+  ["an English page", ["Words and their scores in this team", "They won in the spring and in the autumn"], [["שלום", "5-3"], ["בית", "4-1"], ["open", "2-2"]], "שלום\t5-3\nבית\t4-1\nopen\t2-2"],
+  ["a Hebrew page", ["מתרגמת ועורכת מאז שנת אלפיים", "עבדה בבית הוצאה קטן ליד הים"], [["12.50", "Milk"], ["8.00", "Bread"], ["3.20", "Tea"]], "Milk\t12.50\nBread\t8.00\nTea\t3.20"],
+])("a table on %s has its columns in the direction of the page", async (_, texts, rows, expected) => {
+  const drawn = (x: number, y: number, text: string): Parameters<typeof anyLetters>[0][number] => [x, y, 10, /[\u0590-\u05ff]/.test(text) ? [...text].reverse().join("") : text];
+  const grid = [...[0, 1, 2, 3].map((row) => `56 ${656 - 20 * row} m 300 ${656 - 20 * row} l S`), ...[56, 180, 300].map((x) => `${x} 656 m ${x} 596 l S`)].join(" ");
+  const bytes = anyLetters([...texts.map((text, row) => drawn(60, 60 + 40 * row, text)), ...rows.flatMap((row, index) => row.map((text, column) => drawn([60, 220][column]!, 200 + 20 * index, text)))], "Title", ` 0.5 w ${grid}`);
+  expect(inside((await convert("pdf-to-text", "scores", bytes)).files[0]!)).toContain(expected);
+});
+
 test("dots of several colors one under the other keep them, bars beside cards and texts are kept, and a strip along the page is only drawn", async () => {
   const round = (x: number, y: number): string => `${x} ${y + 3} m ${x} ${y + 6} ${x + 6} ${y + 6} ${x + 6} ${y + 3} c ${x + 6} ${y} ${x} ${y} ${x} ${y + 3} c f`;
   const states = [["Gym", "high", "0.8 0.1 0.1"], ["House", "fair", "0.9 0.6 0"], ["Shed", "good", "0.1 0.7 0.3"]];
@@ -1209,7 +1219,7 @@ test("turned names stand over the colors of their cells in Word", async () => {
 test.each([["Haifa", 400, [60, 90]], ["חיפה", 400, [60, 96.9]], ["חיפה", 94, [60, 94]]])("a cell just as wide as %s, in a place that ends at %d, goes %j", (word, right, expected) => {
   const [paragraph] = paragraphsOf(readDocument(openPdf(drawnPages([write(61, 700, "Haifa")]))).pages[0]!.blocks) as [Paragraph];
   const box: [number, number, number, number] = [60, 690, 90, 710];
-  const table: Table = { kind: "table", box, frame: false, radius: 0, columns: [60, 90], rows: [690, 710], cells: [{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, borders: {}, blocks: [{ ...paragraph, box: [61, 692, 89.1, 706], runs: [{ ...paragraph.runs[0]!, text: word }] }] }] };
+  const table: Table = { kind: "table", box, frame: false, rtl: false, radius: 0, columns: [60, 90], rows: [690, 710], cells: [{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, borders: {}, blocks: [{ ...paragraph, box: [61, 692, 89.1, 706], runs: [{ ...paragraph.runs[0]!, text: word }] }] }] };
   expect(edgesOf(table, { left: 60, right, y: 0, tight: 1, spare: 0 }).map((edge) => Math.round(10 * edge) / 10)).toEqual(expected);
 });
 

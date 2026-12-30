@@ -4,7 +4,7 @@ import { mupdf, openPdf, type Pdf } from "../../engine/pdf";
 import type { Op } from "../../types";
 import { pageSvg } from "./images";
 import { lineBefore } from "./document";
-import { base64, cellText, documentOp, encode, escapeXml, flowOf, isBold, isCode, isRtl } from "./shared";
+import { base64, cellText, documentOp, encode, escapeXml, flowOf, isBold, isCode } from "./shared";
 
 interface Target {
   source: (picture: Picture) => string; // the attributes that say where a picture is
@@ -106,7 +106,7 @@ export class HtmlWriter {
       });
       return `<tr>${cells.join("")}</tr>`;
     });
-    const written = `<table${isRtl([table]) ? ' dir="rtl"' : ""}${simple ? ' border="1" cellpadding="4"' : lined ? ' class="lined"' : ""}>${rows.join("\n")}</table>`;
+    const written = `<table${table.rtl ? ' dir="rtl"' : ""}${simple ? ' border="1" cellpadding="4"' : lined ? ' class="lined"' : ""}>${rows.join("\n")}</table>`;
     return simple ? written : `<div class="wide">${written}</div>`;
   }
 }

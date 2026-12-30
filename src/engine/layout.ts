@@ -79,6 +79,7 @@ export interface Table {
   rows: number[];
   cells: Cell[]; // row after row, without the places covered by a merged cell
   frame: boolean; // only a box around a text
+  rtl: boolean; // whether its first column is on the right
   radius: number;
   order?: number; // of the box, from back to front among the drawings
   unsure?: "columns" | "rows"; // no lines show them, and some of its texts do not stand clearly in one
@@ -528,7 +529,7 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
         if (blocks.length === 1 && only!.kind === "table" && only!.frame && !only!.cells[0]!.borders.top && width(only!.box) * height(only!.box) > 0.5 * width(cell.box) * height(cell.box)) return { ...cell, fill: only!.cells[0]!.fill, blocks: only!.cells[0]!.blocks };
         return { ...cell, fill, blocks };
       });
-      items.push({ kind: "table", box: grid.box, columns: grid.columns, rows: grid.rows, cells: alignCells(cells), frame: false, radius: 0, unsure });
+      items.push({ kind: "table", box: grid.box, columns: grid.columns, rows: grid.rows, cells: alignCells(cells), frame: false, rtl: false, radius: 0, unsure });
     } else {
       const { box, panel } = container;
       const side = panel.border;
@@ -537,7 +538,7 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
       const line = rules.find((rule) => isEdge(rule, box));
       const left: Border | undefined = bar ? { color: bar.fill!, width: width(bar.box), dotted: false } : line && { color: line.color, width: line.width, dotted: line.dotted };
       const cell: Cell = { row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, fill: panel.fill, borders: { ...(side && { top: side, right: side, bottom: side, left: side }), ...(left && { left }) }, blocks: region(inside(box, false), box, within) };
-      items.push({ kind: "table", box, columns: [box[0], box[2]], rows: [box[1], box[3]], cells: [cell], frame: true, radius: panel.radius, order: context.order.get(panel.box) });
+      items.push({ kind: "table", box, columns: [box[0], box[2]], rows: [box[1], box[3]], cells: [cell], frame: true, rtl: false, radius: panel.radius, order: context.order.get(panel.box) });
     }
     take(container.box);
   }
@@ -1440,7 +1441,7 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
       blocks: stack(own.map((piece) => ({ box: piece.box, piece })), place, context),
     };
   }));
-  return { kind: "table", box: [edges[0]!, heights[0]!, edges.at(-1)!, heights.at(-1)!], columns: edges, rows: heights, cells: alignCells(cells), frame: false, radius: 0, unsure: unsure ? "columns" : undefined };
+  return { kind: "table", box: [edges[0]!, heights[0]!, edges.at(-1)!, heights.at(-1)!], columns: edges, rows: heights, cells: alignCells(cells), frame: false, rtl: false, radius: 0, unsure: unsure ? "columns" : undefined };
 }
 
 /** The texts of a column of cells are above each other by their left, their right or their middle. */
@@ -2313,7 +2314,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     const grounds = bands.flatMap(({ box, fill, radius }): Block[] => {
       const inside = own.filter((piece) => holds(box, middle(piece.box)));
       own = own.filter((piece) => !inside.includes(piece));
-      return inside.length ? [{ kind: "table", box, columns: [box[0], box[2]], rows: [box[1], box[3]], cells: [{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, fill, borders: {}, blocks: rows(inside, body) }], frame: true, radius, order: drawings.order.get(box) }] : [];
+      return inside.length ? [{ kind: "table", box, columns: [box[0], box[2]], rows: [box[1], box[3]], cells: [{ row: 0, column: 0, rowSpan: 1, columnSpan: 1, box, fill, borders: {}, blocks: rows(inside, body) }], frame: true, rtl: false, radius, order: drawings.order.get(box) }] : [];
     });
     const found = [...rows(own, body), ...grounds].toSorted((a, b) => a.box[1] - b.box[1]);
     calm(found, true);
@@ -2388,6 +2389,7 @@ export function readDocument(document: Pdf, { pages, pictures = true, progress }
     progress?.((place + 1) / indexes.length);
     return layout;
   });
+  setDirections(read);
   return {
     title: cleaned(document.getMetaData("info:Title") ?? ""),
     author: cleaned(document.getMetaData("info:Author") ?? ""),
@@ -2398,6 +2400,28 @@ export function readDocument(document: Pdf, { pages, pictures = true, progress }
     pages: read,
   };
 }
+
+/** Tables go in the direction of the texts around them, on their page or else in the whole document, apart from those with several columns that are all in the other one. */
+function setDirections(pages: PageLayout[]): void {
+  const count = (paragraphs: Paragraph[], rtl: boolean): number => paragraphs.reduce((sum, paragraph) => sum + ((paragraph.rtl ?? false) === rtl ? (plain(paragraph).match(/\p{L}/gu)?.length ?? 0) : 0), 0);
+  const tables = pages.map((page) => gridsOf(page.blocks)), outside = pages.map((page, index) => {
+    const own = new Set(tables[index]!.flatMap((table) => paragraphsOf([table])));
+    return paragraphsOf(page.blocks).filter((paragraph) => !own.has(paragraph));
+  });
+  for (const [index, own] of tables.entries()) for (const table of own) {
+    const around = [outside[index]!, outside.flat()].find((texts) => count(texts, true) + count(texts, false) >= 20) ?? paragraphsOf([table]);
+    const rtl = count(around, true) > count(around, false);
+    const columns = table.columns.slice(1).map((_, column) => table.cells.filter((cell) => cell.column === column).flatMap((cell) => paragraphsOf(cell.blocks)));
+    const isOther = columns.every((texts) => !count(texts, rtl)) && columns.filter((texts) => count(texts, !rtl)).length > 1;
+    table.rtl = isOther ? !rtl : rtl;
+  }
+}
+
+/** The tables that are more than a box, also those in boxes and columns. */
+const gridsOf = (blocks: Block[]): Table[] => blocks.flatMap((block) => {
+  if (block.kind === "columns") return block.columns.flatMap((column) => gridsOf(column.blocks));
+  return block.kind === "table" ? [...(block.frame ? [] : [block]), ...block.cells.flatMap((cell) => gridsOf(cell.blocks))] : [];
+});
 
 /** Every paragraph in reading order, also those of tables and columns. */
 export function paragraphsOf(blocks: Block[]): Paragraph[] {

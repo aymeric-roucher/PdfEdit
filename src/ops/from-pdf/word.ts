@@ -6,7 +6,7 @@ import {
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { height, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
 import { colorPicture, drawnOn, edgesBeside, edgesOf, labelOf, lineBefore, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
-import { documentOp, fromRight, hasTitles, isRtl, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
+import { documentOp, fromRight, hasTitles, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
 const hex = (color: string): string => color.slice(1);
@@ -150,7 +150,7 @@ class Writer {
   }
 
   private table(drawn: Table, place: Place, page?: PageLayout): Grid {
-    const rtl = isRtl([drawn]), table = rtl ? fromRight(drawn) : drawn;
+    const { rtl } = drawn, table = rtl ? fromRight(drawn) : drawn;
     const offsets = table.cells.filter((cell) => cell.blocks.length).map((cell) => Math.min(...cell.blocks.map((block) => block.box[0])) - cell.box[0]);
     const padding = Math.min(Math.max(0, Math.min(5.4, ...offsets)), 20);
     const edges = edgesOf(table, place), total = edges.at(-1)! - edges[0]!;

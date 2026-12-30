@@ -227,7 +227,7 @@ const inOrder = (blocks: Block[]): Block[] => blocks.map((block): Block => {
   }
   if (block.kind !== "table") return block;
   const table = { ...block, cells: block.cells.map((cell) => ({ ...cell, blocks: inOrder(cell.blocks) })) };
-  return isRtl([block]) ? fromRight(table) : table;
+  return table.rtl ? fromRight(table) : table;
 });
 
 /** The turned texts of a page that stand in an empty cell of a table are in it. The others are apart. */
