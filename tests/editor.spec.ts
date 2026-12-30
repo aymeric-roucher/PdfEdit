@@ -1,5 +1,6 @@
 import { expect, test, type Download, type Locator, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
+import { makePdf } from "./make-pdf";
 import { EditDocument } from "../src/engine/edit-document";
 import { countLines, lineRight, textOf, type EditorObject, type FieldObject, type TextBlock } from "../src/engine/edit-types";
 import { inOrder, lettersOf } from "../src/engine/edit-traces";
@@ -1270,9 +1271,55 @@ for (const mode of ["404", "cut", "silent"] as const) test(`letters whose font d
   await page.getByRole("button", { name: /^Save/ }).click();
   await expect(message).toContainText("The PDF could not be saved: “漢” on page 1 cannot be written, because its font did not arrive.", { timeout: 25000 });
   await expect(box).toContainText("漢");
+  await expect(message).toContainText("Check your connection, then save again, or take these letters out.");
   set("ok");
   await page.waitForTimeout(500);
   expect(words(await save(page))).toContain("漢");
+  await page.getByRole("button", { name: "Change something" }).click();
+  await expect(box).toContainText("漢");
+  await expect(message).toHaveCount(0);
+});
+
+for (const [mode, way] of [["404", "a click"], ["cut", "the network"], ["silent", "a click"]] as const) test(`a page whose font did not come opens after ${way}, and says so until then: ${mode}`, async ({ page }) => {
+  const set = await network(page), message = page.locator(".editor-message"), late = "did not arrive. Check your connection, then try again.";
+  set(mode);
+  await page.goto("/edit-pdf");
+  await page.getByTestId("file-input").first().setInputFiles({ name: "plain.pdf", mimeType: "application/pdf", buffer: Buffer.from(makePdf(1)) });
+  const sheet = page.locator(".sheet").first();
+  if (mode === "silent") await expect(message).toContainText("The font of page 1 is on its way.");
+  await expect(message).toContainText(late, { timeout: 15000 });
+  await choose(page, "Text");
+  await expect(message).toContainText(late); // it is still true
+  await expect(sheet.locator(".text-box")).toHaveCount(0);
+  set("ok");
+  await page.waitForTimeout(500);
+  if (way === "the network") {
+    await page.evaluate(() => dispatchEvent(new Event("online")));
+    await expect(sheet.locator(".text-box").first()).toBeAttached();
+  }
+  await sheet.click({ position: { x: 90, y: 300 } });
+  await expect(message).toHaveCount(0);
+  await expect(sheet.locator(".text-box:focus")).toHaveCount(1); // the click that brings the font also does its work
+  await page.keyboard.type("New words");
+  const text = words(await save(page));
+  for (const each of ["Page", "New words"]) expect(text).toContain(each);
+});
+
+test("letters whose font is late are no longer told once they are taken out, or once it comes", async ({ page }) => {
+  const set = await network(page), sheet = await open(page, "/edit-pdf", sample("macos")), box = sheet.locator(".text-box").filter({ hasText: "Compte rendu" }).first(), message = page.locator(".editor-message");
+  await box.click();
+  await page.keyboard.press(END);
+  set("404");
+  await page.keyboard.type("漢");
+  await expect(message).toContainText("The font for “漢” did not arrive.");
+  await page.keyboard.press("Backspace");
+  await expect(message).toHaveCount(0);
+  await page.keyboard.type("字");
+  await expect(message).toContainText("The font for “字” did not arrive.");
+  set("ok");
+  await page.evaluate(() => dispatchEvent(new Event("online")));
+  await expect(message).toHaveCount(0);
+  expect(words(await save(page))).toContain("字");
 });
 
 test("a picture that cannot be read is told when it is added", async ({ page }) => {

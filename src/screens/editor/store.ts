@@ -37,6 +37,9 @@ const STANDARD: Style = { font: "site:LiberationSans-Regular", name: "Arial", si
 /** What one does on a form: these tools stay in the bar together. "fill" writes where one clicks, and fills the fields. */
 export const FILLING: ToolName[] = ["fill", "check", "cross", "dot", "date", "sign"];
 
+/** A font that did not arrive: what to say while it is true, and how to ask for it again. */
+interface Late { text: string; isTrue: () => boolean; again: () => Promise<void> }
+
 /** The document being edited: its changes, what is selected, and the tool in hand. */
 export class Editor {
   changes: Changes = { pages: {}, values: {} };
@@ -67,6 +70,7 @@ export class Editor {
   private readonly loading = new Map<number, Promise<PageContent>>();
   private readonly waiting = new Set<Promise<void>>();
   private readonly kept = new Map<string, { place: Place; problem: string }>(); // the texts whose new font did not arrive, by nameOfPlace
+  private readonly late = new Map<string, Late>(); // the pages and the texts that wait for a font
   isClosed = false;
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
   private readonly listeners = new Set<() => void>();
@@ -474,6 +478,32 @@ export class Editor {
     await change;
   }
 
+  /** Get the fonts of a page. While one does not come, the person is told, and it is asked for again by `retry`. */
+  async waitFor(page: number, work: () => Promise<void>): Promise<void> {
+    const key = `page ${page}`, change = this.during(() => work().then(() => this.isThere(key), (error: Error) => {
+      if (!isUserError(error)) throw error;
+      this.setLate(key, { text: error.message, isTrue: () => true, again: () => this.waitFor(page, work) });
+    }));
+    const slow = setTimeout(() => { if (!this.isLate(key)) this.setLate(key, { text: `The font of page ${page + 1} is on its way. Its texts can be changed once it is there.`, isTrue: () => true, again: () => change }); }, 1500);
+    await change.finally(() => clearTimeout(slow));
+  }
+  setLate(key: string, late: Late): void {
+    if (this.isClosed) return;
+    this.late.set(key, late);
+    this.notify();
+  }
+  isThere(key: string): void { if (this.late.delete(key)) this.notify(); }
+  isLate(key: string): boolean { return this.late.has(key); }
+  /** Ask again for the fonts that did not arrive. */
+  async retry(): Promise<void> { await Promise.all([...this.late.values()].map(({ again }) => again())); }
+
+  /** What the person is told now: the last thing that happened, then what is still true. */
+  get notice(): string { return [...new Set([this.message, ...[...this.late.values()].filter(({ isTrue }) => isTrue()).map(({ text }) => text)])].filter(Boolean).join(" "); }
+  closeNotice(): void {
+    this.late.forEach((late) => { late.text = ""; }); // still asked for again
+    this.set({ message: "" });
+  }
+
   /** Once every change is in. One that fails tells it where it was asked. */
   private async settled(): Promise<void> { while (this.waiting.size) await Promise.allSettled(this.waiting); }
 
@@ -492,7 +522,11 @@ export class Editor {
           });
           continue;
         }
-        for (const { place } of texts) this.kept.delete(nameOfPlace(place));
+        for (const { place } of texts) {
+          const kept = this.kept.get(nameOfPlace(place));
+          if (kept && this.message.startsWith(kept.problem)) this.message = "";
+          this.kept.delete(nameOfPlace(place));
+        }
         let changes = this.changes;
         texts.forEach(({ place, block }, index) => {
           const { page, id } = place, laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
@@ -684,6 +718,7 @@ export class Editor {
     const { changes, bytes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
     this.savedBytes = bytes;
+    for (const key of this.late.keys()) if (key.startsWith("text ")) this.late.delete(key); // the file has their letters
     this.notify();
     const kept = [...new Set([...this.kept.values()].filter(({ place }) => this.object(place)).map(({ place, problem }) => `${problem}, so a text of page ${place.page + 1} keeps the font it had. Check your connection, then choose the font again.`))];
     return { ...saved, warnings: [...saved.warnings, ...kept, ...this.unread.warnings], quiet: [...saved.quiet, ...this.unread.quiet] };

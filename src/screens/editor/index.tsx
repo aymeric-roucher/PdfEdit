@@ -78,7 +78,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
   const version = useSyncExternalStore(editor.subscribe, () => editor.version);
   const shell = useRef<HTMLDivElement>(null), scroller = useRef<HTMLDivElement>(null), anchor = useRef<{ x: number; y: number; sheet: Element; across: number; down: number } | null>(null), pageBox = useRef<HTMLInputElement>(null);
   const [near, setNear] = useState<Set<number>>(new Set([0])), [saving, setSaving] = useState(false), [problem, setProblem] = useState(""), [traces, setTraces] = useState<Trace[] | null>(null);
-  const { sizes, zoom, count, message } = editor, changed = count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "", open = editor.object(editor.selected ?? editor.typing);
+  const { sizes, zoom, count, notice } = editor, changed = count ? `${count} change${count > 1 ? "s" : ""}${editor.unsaved ? "" : ", saved"}` : "", open = editor.object(editor.selected ?? editor.typing);
 
   // The count of changes waits, and is not told over the name of the next text or field.
   useEffect(() => {
@@ -96,7 +96,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     if (object) { clearTimeout(moved.current); say(`${editor.signatures.has(place.id) ? "Signature" : nameOf(object, (box) => editor.wordsUnder(place.page, box))} removed`); }
     editor.remove();
   }
-  useTold(problem || message);
+  useTold(problem || notice);
 
   async function save(chosen?: string[]): Promise<void> {
     if (saving || !mayGoOn()) return;
@@ -119,6 +119,12 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
 
   // The focus is never nowhere: it goes to the pages, where the keys act on what is selected.
   useEffect(() => { if (document.activeElement === document.body) scroller.current!.focus({ preventScroll: true }); }, [editor]);
+  useEffect(() => {
+    const again = () => void editor.retry();
+    addEventListener("online", again);
+    return () => removeEventListener("online", again);
+  }, [editor]);
+
   useEffect(() => {
     if (!editor.keys || away) return;
     const later = setTimeout(() => { if (!editor.typing && document.activeElement === document.body) scroller.current!.focus({ preventScroll: true }); }); // not while it goes from one text to the next
@@ -427,7 +433,7 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
         <KeyHint editor={editor} isQuiet={saving || away} />
       </div>
       {sizes.length > 1 && <label className="page-number">Page <input ref={pageBox} type="number" min={1} max={sizes.length} defaultValue={1} aria-label="Go to page" onBlur={tellPage} onChange={(event) => { const page = Number(event.target.value) - 1; if (sizes[page]) goTo(page); }} /> of {sizes.length}</label>}
-      {(message || problem) && <p className={`editor-message ${problem ? "error" : ""}`}><span>{problem || message}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.set({ message: "" }); }}><X aria-hidden /></button></p>}
+      {(notice || problem) && <p className={`editor-message ${problem ? "error" : ""}`}><span>{problem || notice}</span><button type="button" className="icon" aria-label="Close this message" onClick={() => { setProblem(""); editor.closeNotice(); }}><X aria-hidden /></button></p>}
       {traces && <RedactReview traces={traces} onClose={() => setTraces(null)} onSave={(chosen) => void save(chosen)} />}
       {editor.panel === "sign" && <SignDialog editor={editor} />}
     </div>

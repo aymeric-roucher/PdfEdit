@@ -178,7 +178,7 @@ export class EditDocument {
     if (late.size) {
       const left = drawn.flatMap(({ number, fragments }) => { const letters = new Set(fragments.flatMap(({ text, style }) => { const none = late.get(style.font); return none === undefined ? [] : [...text].filter((letter) => none.includes(letter) && letter.trim()); })); return letters.size ? [`“${[...letters].slice(0, 20).join("")}” on page ${number + 1}`] : []; });
       document.destroy();
-      throw new UserError(`${left.join(", ")} cannot be written, because its font did not arrive. Check your connection, then save again. Your changes are still here.`);
+      throw new UserError(`${left.join(", ")} cannot be written, because its font did not arrive. Check your connection, then save again, or take these letters out. Your changes are still here.`);
     }
     const copied = new Map(pages.flatMap(({ objects }) => Object.values(objects).flatMap((object): [string, Picture][] => {
       const origin = object?.kind === "picture" && originOf(object.image);

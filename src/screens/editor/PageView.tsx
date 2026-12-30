@@ -130,14 +130,14 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
 
   /** Letters that the font does not have are drawn by the closest one. The person is told once for each font, if one can see it. */
   async function checkLetters(made: TextBoxElement): Promise<void> {
-    const messages: string[] = [], gone = new Set<string>();
+    const messages: string[] = [], gone = new Set<string>(), waited: string[] = [];
     let changed = false;
     for (const { text, style } of made.spans()) {
       const before = editor.fonts.ready.get(style.font), font = await editor.fonts.load(style.font, text);
       changed ||= before !== font;
       const letters = [...new Set(text)].filter((letter) => letter.trim() && !/\p{Cf}|\p{M}/u.test(letter)), lacking = letters.filter((letter) => !font.all.includes(letter)), late = lacking.filter((letter) => font.late.includes(letter)), none = lacking.filter((letter) => !late.includes(letter));
       if (none.length) { for (const letter of none) gone.add(letter); messages.push(`“${none.join("")}” cannot be written in a PDF.`); }
-      if (late.length) messages.push(`The font for “${late.join("")}” did not arrive. Check your connection: the file can be saved once it is there.`);
+      waited.push(...late);
       const missing = letters.filter((letter) => !font.own.includes(letter) && !lacking.includes(letter));
       if (!missing.length || font.isAlike || editor.told.has(style.font)) continue;
       editor.told.add(style.font);
@@ -145,6 +145,12 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
     }
     if (changed || gone.size) editor.settle(place, made, gone);
     if (messages.length) editor.set({ message: messages.join(" ") });
+    if (!waited.length) return editor.isThere(`text ${at}`);
+    editor.setLate(`text ${at}`, {
+      text: `The font for “${waited.join("")}” did not arrive. Check your connection: the file can be saved once it is there.`,
+      isTrue: () => { const now = editor.object(place); return now?.kind === "text" && waited.some((letter) => textOf(now).includes(letter)); },
+      again: () => editor.during(() => checkLetters(element.current ?? made)),
+    });
   }
 
   useEffect(() => { if (element.current) element.current.box.contentEditable = editable; }, [editable]);
@@ -342,11 +348,12 @@ export const PageView = memo(function PageView({ editor, page, near, zoom }: { e
   const [shown, setShown] = useState<Hidden>({ objects: [], lines: {} }), [draft, setDraft] = useState<Draft>(null), [ready, setReady] = useState(false);
   const { tool } = editor;
 
+  const late = `page ${page}`;
   useEffect(() => {
     if (!near) { setReady(false); return; }
     let alive = true;
-    void editor.load(page).then(() => editor.during(async () => { await editor.fonts.loadFor(editor.texts(page).map(([, block]) => block)); if (alive) setReady(true); }));
-    return () => { alive = false; };
+    void editor.load(page).then(() => { if (alive) return editor.waitFor(page, async () => { await editor.fonts.loadFor(editor.texts(page).map(([, block]) => block)); if (alive) setReady(true); }); });
+    return () => { alive = false; editor.isThere(late); };
   }, [near]);
 
   const point = (event: { clientX: number; clientY: number }): [number, number] => { const { left, top } = sheet.current!.getBoundingClientRect(); return [(event.clientX - left) / editor.zoom, (event.clientY - top) / editor.zoom]; };
@@ -420,6 +427,11 @@ export const PageView = memo(function PageView({ editor, page, near, zoom }: { e
 
   /** What a tool puts where one clicks. */
   function click(event: React.MouseEvent): void {
+    if (!ready && editor.isLate(late)) { // this click also asks again for the font of the page
+      const [x, y] = point(event);
+      void editor.retry().then(() => { if (!editor.isLate(late)) return editor.put(page, x, y); });
+      return;
+    }
     if ((!ready && tool !== "place") || isTaken.current || (tool !== "place" && (event.target as Element).closest("[data-frame], .field-box:not(:disabled), .text-box"))) return;
     const [x, y] = point(event);
     void editor.put(page, x, y);
