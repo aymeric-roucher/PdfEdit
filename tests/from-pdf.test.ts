@@ -687,7 +687,8 @@ test.each<[kind: string, drawn: string[], words: string]>([
   pdf.insertPage(-1, pdf.addPage([0, 0, 595, 842], 0, { Font: { F: pdf.addSimpleFont(new mupdf.Font("Helvetica"), "Latin") } }, `${drawn.join(" ")} BT /F 10 Tf 80 300 Td (The visits of each month of the last quarter of the year.) Tj ET`));
   const [page] = readDocument(pdf).pages;
   expect(tablesOf(page!.blocks)).toEqual([]);
-  expect(page!.blocks.flatMap((block) => (block.kind === "picture" ? [block.words] : []))).toEqual([words]);
+  ["a fraction under a line and a sum after it", ["0.5 w", write(200, 500, "x ="), write(226, 507, "1"), "224 503 m 234 503 l S", write(226, 493, "n S"), write(250, 500, "y"), write(500, 500, "\\(1\\)")], "x = 1 n S y"],
+  expect(picturesOf(page!.blocks).map((picture) => picture.words)).toEqual([words]);
 });
 
 test("a large word behind the texts of a slide is no wider than its place when its font is replaced by a wider one", () => {

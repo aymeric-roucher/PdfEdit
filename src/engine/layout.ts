@@ -1893,7 +1893,11 @@ function formulasOf(pieces: Piece[], rules: Rule[]): { box: Box; texts: { piece:
   for (const { flat, at, from, to } of rules) {
     if (!flat || to - from > 150 || found.some(({ box }) => holds(box, [(from + to) / 2, at]))) continue;
     const isShort = (piece: Piece): boolean => words(piece).length < 9;
-    const below = pieces.filter(({ box, size, baseline }) => box[1] > at - 0.2 * size && baseline < at + 1.6 * size && box[0] > from - 1 && box[2] < to + 1 && near(middle(box)[0], (from + to) / 2, 2));
+    // What is under it may be read with the sign after it.
+    const below = pieces.filter(({ size, baseline, glyphs }) => {
+      const own = glyphs.filter((glyph) => glyph.text.trim() && glyph.left > from - 1 && glyph.right < to + 1);
+      return own.length > 0 && own[0] === glyphs.find((glyph) => glyph.text.trim()) && baseline > at + 0.4 * size && baseline < at + 1.6 * size && near((own[0]!.left + own.at(-1)!.right) / 2, (from + to) / 2, 2);
+    });
     const above = pieces.filter(({ box, size, baseline, glyphs }) => box[1] < at - 0.5 * size && baseline > at - 0.8 * size && baseline < at + 0.5 * size && glyphs.some((glyph) => glyph.left > from - 1 && glyph.right < to + 1));
     if (!below.length || !above.length) continue;
     const own = [...above, ...below];
