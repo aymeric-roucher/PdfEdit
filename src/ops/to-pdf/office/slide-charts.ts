@@ -246,10 +246,10 @@ function settleLabels(series: Series, own: Element | undefined, across: boolean,
   });
 }
 
-/** A title goes over several lines when it is long, and pushes down the legend at the top. Gives where it ends. */
+/** A title, asked or taken from the only series, goes over several lines when it is long, and pushes down the legend at the top. Gives where it ends. */
 function settleTitle([title]: Title[], chart: HTMLElement, file: Document): number {
   const own = kid(file.documentElement, "chart", "title");
-  if (!title?.text || !own || kid(own, "layout", "manualLayout") || attr(kid(own, "overlay"), "val") === "1") return 0;
+  if (!title?.text || kid(own, "layout", "manualLayout") || attr(kid(own, "overlay"), "val") === "1") return 0;
   const { width } = chart.getBoundingClientRect();
   const { fontSize = 24, fontFamily = "sans-serif", fontWeight = "normal" } = title.textStyle ?? {};
   Object.assign(title, { top: 5, textStyle: { ...title.textStyle, width: 0.9 * width, overflow: "break" } });

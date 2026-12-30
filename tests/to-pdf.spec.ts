@@ -416,6 +416,14 @@ async function ringed(): Promise<Uint8Array> {
   slide.addChart("doughnut", [{ name: "a", labels: ["North", "South"], values: [3, 1] }], { x: 5, y: 1, w: 4, h: 4, showLegend: true, legendPos: "r", chartColors: ["FF0000", "0000FF"], showPercent: false, showLabel: false });
   return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
 }
+/** A ring that takes the name of its series as its title. */
+async function named(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  deck.addSlide().addChart("doughnut", [{ name: "Shares", labels: ["North", "South"], values: [1, 1] }], { x: 1, y: 1, w: 4, h: 3, chartColors: ["FF0000", "0000FF"], showPercent: false, showLabel: false });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  const path = Object.keys(parts).find((name) => /charts\/chart\d+\.xml$/.test(name))!;
+  return zipSync({ ...parts, [path]: strToU8(strFromU8(parts[path]!).replace(/<c:autoTitleDeleted val="1"\/>/, '<c:autoTitleDeleted val="0"/>').replace(/<c:layout>.*?<\/c:layout>|<c:txPr>.*?<\/c:txPr>/gs, "").replace("</c:chartSpace>", '<c:txPr><a:bodyPr/><a:p><a:pPr><a:defRPr sz="1800"/></a:pPr></a:p></c:txPr></c:chartSpace>')) });
+}
 /** The color of the page at a point, or the color of the letters of a word. */
 function colorOf(pdf: mupdf.PDFDocument, at: string | [x: number, y: number]): string {
   const hex = (color: number[]): string => color.map((part) => Math.round(part / 17).toString(16)).join("");
@@ -530,6 +538,7 @@ const cases: Case[] = [
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "ring.pptx", content: await ringed(), pages: [/^North South$/], colors: [[[610, 224], "00f"], [[150, 285], "f00"], [[150, 291], "f00"], [[76, 76], "fff"]] },
+  { tool: "powerpoint-to-pdf", name: "named.pptx", content: await named(), pages: [/^Shares$/], colors: [[[220, 107], "fff"], [[270, 200], "f00"]] },
   { tool: "excel-to-pdf", name: "debt.xlsx", content: sheet("xlsx"), pages: [/-5/, /^Second/], colors: [["-5", "f00"], ["1,234", "000"]] },
   { tool: "html-to-pdf", name: "joined.html", content: "<p>👩🏽‍💻 ❤️‍🔥 👨‍⚕️</p>", pages: [/^👩🏽‍💻 ❤‍🔥 👨‍⚕$/u] },
   { tool: "word-to-pdf", name: "parts.docx", content: word('<w:p><w:r><w:t>One</w:t></w:r></w:p><w:p><w:pPr><w:sectPr/></w:pPr></w:p><w:p><w:pPr><w:spacing w:before="480"/><w:pageBreakBefore/></w:pPr><w:r><w:t>Two</w:t></w:r></w:p>'), pages: [/^One$/, /^Two$/] },
