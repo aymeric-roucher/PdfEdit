@@ -1,6 +1,7 @@
 import type { Content } from "./edit-content";
 import { compose, readFont, readMeanings, type FontFile, type Source } from "./edit-outlines";
 import type { mupdf, Pdf } from "./pdf";
+import { UserError } from "../types";
 
 /** The fonts of a PDF, which only embeds the letters it uses and may not say which glyph is which, completed by the ones of the site. */
 
@@ -29,17 +30,44 @@ const SCRIPTS: [RegExp, string][] = [
 const range = (from: number, to: number): string[] => Array.from({ length: to - from }, (_, index) => String.fromCharCode(from + index));
 const LATIN = [...range(0x20, 0x7f), ...range(0xa0, 0xad), ...range(0xae, 0x180), ..."–\u2014‘’‚“”„†‡•…‰‹›€™−"];
 
+/** A font of the site that the network does not give now. */
+class LateFont extends UserError {}
+
+const PATIENCE = 10_000; // without any byte: a slow network goes on giving some
+let silent = -PATIENCE; // when the network last gave nothing for so long. The fonts asked just after are not waited for in turn.
+
+/** The bytes of a file, or `late` when the network does not give them. */
+async function download(address: string, late: LateFont): Promise<Uint8Array> {
+  const stop = new AbortController(), wait = () => setTimeout(() => { silent = performance.now(); stop.abort(); }, PATIENCE);
+  let timer = wait();
+  const read = async (): Promise<Uint8Array> => {
+    const response = await fetch(address, { signal: stop.signal }), parts: Uint8Array<ArrayBuffer>[] = [];
+    if (!response.ok) throw late;
+    for await (const part of partsOf(response.body!)) { clearTimeout(timer); timer = wait(); parts.push(part); }
+    return new Uint8Array(await new Blob(parts).arrayBuffer());
+  };
+  return read().catch(() => { throw late; }).finally(() => clearTimeout(timer));
+}
+
+async function* partsOf(body: ReadableStream<Uint8Array<ArrayBuffer>>): AsyncGenerator<Uint8Array<ArrayBuffer>> {
+  for (const reader = body.getReader(); ;) { const { done, value } = await reader.read(); if (done) return; yield value; }
+}
+
 const files = new Map<string, Promise<FontFile>>();
 
+/** A font of the site. One that did not come is asked for again the next time. */
 function siteFile(name: string): Promise<FontFile> {
-  const load = async () => {
-    const folder = FAMILIES[name.replace(/-.*/, "")]?.own ? "editor-fonts" : "fonts", response = await fetch(`/${folder}/${name}`);
-    if (!response.ok) throw new Error(`The font ${name} did not load`);
-    return readFont(new Uint8Array(await response.arrayBuffer()));
-  };
-  if (!files.has(name)) files.set(name, load());
-  return files.get(name)!;
+  const known = files.get(name), family = FAMILIES[name.replace(/-.*/, "")], late = new LateFont(`The font ${family?.label ?? name.replace(/-.*/, "")} did not arrive. Check your connection, then try again.`);
+  if (known) return known;
+  if (performance.now() - silent < 300) return Promise.reject(late);
+  const asked = download(`/${family?.own ? "editor-fonts" : "fonts"}/${name}`, late).then(readFont);
+  files.set(name, asked);
+  asked.catch(() => files.delete(name));
+  return asked;
 }
+
+/** What a font gives, or nothing when it is late. */
+const unlessLate = <T,>(source: Promise<T>): Promise<T | null> => source.catch((error: Error) => { if (error instanceof LateFont) return null; throw error; });
 
 async function siteSource(file: string): Promise<Source> {
   const font = await siteFile(file);
@@ -73,6 +101,7 @@ export interface BrowserFont extends FontInfo {
   bytes: Uint8Array;
   own: string; // the letters that it really has
   all: string; // the ones that can be drawn
+  late: string; // the ones that were asked, and whose font did not arrive
   substitute: string; // the font that draws most of the others
   isAlike: boolean; // whether it looks the same
 }
@@ -173,35 +202,41 @@ export class Fonts {
   }
 
   /** Where to take the letters of a font: in the PDF, then in the font that looks most like it. */
-  private async sources(id: string): Promise<{ own: Source[]; substitute: Source }> {
+  private async sources(id: string): Promise<{ own: Source[]; substitute: Source | null }> {
     if (id.startsWith("site:")) { const source = await siteSource(`${id.slice(5)}.ttf`); return { own: [source], substitute: source }; }
-    const own = this.font(id).objects.flatMap((number) => this.file(number) ?? []);
-    return { own, substitute: await siteSource(`${this.lookalike(id, own).slice(5)}.ttf`) };
+    const own = this.font(id).objects.flatMap((number) => this.file(number) ?? []), substitute = siteSource(`${this.lookalike(id, own).slice(5)}.ttf`);
+    return { own, substitute: own.length ? await unlessLate(substitute) : await substitute };
   }
 
-  private async complete(sources: Source[], characters: Iterable<string>): Promise<Source[]> {
-    const all = [...sources];
+  /** All that draws some letters, and those whose font is late. */
+  private async complete({ own, substitute }: { own: Source[]; substitute: Source | null }, characters: Iterable<string>): Promise<{ sources: Source[]; late: string }> {
+    const sources = substitute ? [...own, substitute] : [...own], has = (character: string) => sources.some((source) => source.glyph(character) !== undefined);
+    let isLate = !substitute, late = "";
     for (const character of characters) {
       for (const [script, file] of SCRIPTS) {
-        if (all.some((source) => source.glyph(character) !== undefined)) break;
-        if (script.test(character)) all.push(await siteSource(file));
+        if (has(character)) break;
+        if (!script.test(character)) continue;
+        const source = await unlessLate(siteSource(file));
+        if (source) sources.push(source); else isLate = true;
       }
+      if (isLate && !has(character) && /[^\s\p{Cf}\p{M}]/u.test(character)) late += character;
     }
-    return all;
+    return { sources, late };
   }
 
   /** The font for the browser, with the letters of the PDF, the ones of European languages, and others when they are typed. */
   async forBrowser(id: string, more: string): Promise<BrowserFont> {
-    const { own, substitute } = await this.sources(id);
-    const sources = await this.complete([...own, substitute], more), known = id.startsWith("doc:") ? this.font(id).objects.flatMap((number) => this.letters.get(number) ?? []) : [];
+    const found = await this.sources(id), { own } = found, { sources, late } = await this.complete(found, more), known = id.startsWith("doc:") ? this.font(id).objects.flatMap((number) => this.letters.get(number) ?? []) : [];
     const letters = [...new Set([...known.slice(0, 4000), ...LATIN, ...more])], has = (list: Source[]) => letters.filter((letter) => list.some((source) => source.glyph(letter) !== undefined)).join("");
-    return { ...this.info(id), bytes: compose("Font", sources, letters), own: has(own), all: has(sources), substitute: substitute.label, isAlike: id.startsWith("site:") || (this.twin(id) !== undefined && !/narrow|cond|black|light|thin/i.test(this.info(id).name)) };
+    return { ...this.info(id), bytes: compose("Font", sources, letters), own: has(own), all: has(sources), late, substitute: (found.substitute ?? sources.at(-1)!).label, isAlike: id.startsWith("site:") || (this.twin(id) !== undefined && !/narrow|cond|black|light|thin/i.test(this.info(id).name)) };
   }
 
-  /** The font to put in a saved PDF, with the letters it writes, and enough to edit this text again later. */
-  async forPage(id: string, used: Set<string>): Promise<{ name: string; bytes: Uint8Array }> {
-    const { own, substitute } = await this.sources(id), sources = await this.complete([...own, substitute], used);
-    const letters = new Set([...used, ...LATIN.filter((letter) => (own[0] ?? substitute).glyph(letter) !== undefined)]);
+  /** The font to put in a saved PDF, with the letters it writes, and enough to edit this text again later. Also the letters that it cannot write now: all of them when it is the one that is late. */
+  async forPage(id: string, used: Set<string>): Promise<{ name: string; bytes: Uint8Array } | { late: string }> {
+    const found = await unlessLate(this.sources(id));
+    if (!found) return { late: [...used].join("") };
+    const { sources, late } = await this.complete(found, used), letters = new Set([...used, ...LATIN.filter((letter) => sources[0]!.glyph(letter) !== undefined)]);
+    if (late) return { late };
     const tag = String.fromCharCode(...crypto.getRandomValues(new Uint8Array(6)).map((byte) => 65 + (byte % 26))); // the PDF may already have a font of this name
     const name = `${tag}+${id.startsWith("doc:") ? this.info(id).name : id.replace(/^site:/, "")}`;
     return { name, bytes: compose(name, sources, letters) };

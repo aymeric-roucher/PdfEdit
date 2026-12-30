@@ -133,7 +133,7 @@ function textParts(editor: Editor, block: TextBlock | null): Record<"size" | "we
   const fonts = () => [...editor.fonts.ready].filter(([id]) => id.startsWith("doc:"));
   const setFont = async (font: string) => {
     const info = editor.engine.editFontInfo(editor.key, font);
-    if (block) await editor.style(async (before) => ({ ...before, font, name: (await info).name })); else editor.setLook({ text: { ...editor.look.text, font, name: (await info).name } });
+    if (block) await editor.style(async (before) => ({ ...before, font, name: (await info).name })); else await editor.during(async () => { await editor.fonts.load(font); editor.setLook({ text: { ...editor.look.text, font, name: (await info).name } }); });
   };
   const variant = async (heavy: boolean, slanted: boolean) => {
     if (!block) { await setFont(await editor.engine.editVariant(editor.key, style.font, heavy, slanted)); return; }

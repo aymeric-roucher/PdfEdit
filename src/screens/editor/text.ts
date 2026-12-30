@@ -24,11 +24,11 @@ export class FontShelf {
     return [...new Set(letters)].filter((letter) => letter.trim() && letter !== SOFT_HYPHEN && !known?.asked.includes(letter) && !known?.all.includes(letter)).join("");
   }
 
-  /** A font with at least these letters, if any font has them. */
+  /** A font with at least these letters, if any font has them. The ones whose font did not arrive are asked for again. */
   load(id: string, letters = ""): Promise<LoadedFont> {
     const extend = async (): Promise<LoadedFont> => {
       const known = this.ready.get(id), missing = this.missing(id, letters);
-      if (known && !missing) return known;
+      if (known && !missing && ![...known.late].some((letter) => letters.includes(letter))) return known;
       const asked = (known?.asked ?? "") + missing, { bytes, ...info } = await this.engine.editFont(this.key, id, asked);
       const face = await new FontFace(this.css(id), bytes as Uint8Array<ArrayBuffer>).load(), before = this.faces.get(id);
       document.fonts.add(face);
@@ -38,7 +38,7 @@ export class FontShelf {
       this.ready.set(id, loaded);
       return loaded;
     };
-    const next = (this.loading.get(id) ?? Promise.resolve()).then(extend);
+    const next = (this.loading.get(id) ?? Promise.resolve()).then(extend, extend); // the last one may have failed
     this.loading.set(id, next);
     return next;
   }

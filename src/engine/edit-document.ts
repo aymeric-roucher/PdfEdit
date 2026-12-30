@@ -11,6 +11,7 @@ import { findOnPage, hiddenOn, lettersOf, plainOf, type Letter, type Trace } fro
 import { readParagraphs, type Paragraph } from "./edit-text";
 import { boxOf, contains, keptLines, rectangle, replacedLines, sample, smooth, stampText, symbolPath, type Box, type Changes, type EditorObject, type FieldObject, type Found, type Hidden, type LinkObject, type Objects, type PageChanges, type PageContent, type RedactObject, type StampObject, type TextBlock, type Told } from "./edit-types";
 import { dropUnlisted } from "./leftovers";
+import { UserError } from "../types";
 import { mupdf, openPdf, savePdf, type Pdf } from "./pdf";
 
 interface PageModel {
@@ -172,8 +173,13 @@ export class EditDocument {
     const document = openPdf(this.bytes), saved = new SavedFonts(document);
     const pages = Object.entries(changes.pages).map(([number, objects]) => ({ number: Number(number), objects })).filter(({ objects }) => Object.keys(objects).length);
     const models = new Map(pages.map(({ number }) => [number, readPage(document, this.fonts, number)]));
-    const drawn = pages.flatMap(({ number, objects }) => Object.entries(objects).flatMap(([id, object]) => (object?.kind === "text" ? toDraw(models.get(number)!, id, object) : object?.kind === "stamp" ? [stampText(object).fragments[0]!] : [])));
-    await saved.add(this.fonts, drawn);
+    const drawn = pages.map(({ number, objects }) => ({ number, fragments: Object.entries(objects).flatMap(([id, object]) => (object?.kind === "text" ? toDraw(models.get(number)!, id, object) : object?.kind === "stamp" ? [stampText(object).fragments[0]!] : [])) }));
+    const late = await saved.add(this.fonts, drawn.flatMap(({ fragments }) => fragments));
+    if (late.size) {
+      const left = drawn.flatMap(({ number, fragments }) => { const letters = new Set(fragments.flatMap(({ text, style }) => { const none = late.get(style.font); return none === undefined ? [] : [...text].filter((letter) => none.includes(letter) && letter.trim()); })); return letters.size ? [`“${[...letters].slice(0, 20).join("")}” on page ${number + 1}`] : []; });
+      document.destroy();
+      throw new UserError(`${left.join(", ")} cannot be written, because its font did not arrive. Check your connection, then save again. Your changes are still here.`);
+    }
     const copied = new Map(pages.flatMap(({ objects }) => Object.values(objects).flatMap((object): [string, Picture][] => {
       const origin = object?.kind === "picture" && originOf(object.image);
       if (!origin) return [];

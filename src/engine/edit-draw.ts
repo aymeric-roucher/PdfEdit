@@ -17,12 +17,16 @@ export class SavedFonts {
   private readonly ready = new Map<string, { font: mupdf.Font; object: mupdf.PDFObject }>();
   constructor(private readonly document: Pdf) {}
 
-  async add(fonts: Fonts, fragments: Fragment[]): Promise<void> {
-    for (const [id, group] of Map.groupBy(fragments, ({ style }) => style.font)) {
-      const { name, bytes } = await fonts.forPage(id, new Set(group.flatMap(({ text }) => [...text])));
-      const font = new mupdf.Font(name, bytes);
+  /** Gives the letters that cannot be written, because their font did not arrive, for each font. */
+  async add(fonts: Fonts, fragments: Fragment[]): Promise<Map<string, string>> {
+    const groups = [...Map.groupBy(fragments, ({ style }) => style.font)], late = new Map<string, string>();
+    const made = await Promise.all(groups.map(async ([id, group]) => ({ id, file: await fonts.forPage(id, new Set(group.flatMap(({ text }) => [...text]))) })));
+    for (const { id, file } of made) {
+      if ("late" in file) { late.set(id, file.late); continue; }
+      const font = new mupdf.Font(file.name, file.bytes);
       this.ready.set(id, { font, object: this.document.addFont(font) });
     }
+    return late;
   }
   get(id: string): { font: mupdf.Font; object: mupdf.PDFObject } {
     return this.ready.get(id)!;

@@ -1229,3 +1229,71 @@ test("a save waits for a font that is on its way", async ({ page, isMobile }) =>
   await page.getByLabel("Font", { exact: true }).first().selectOption({ label: "Courier" });
   expect(starting(await save(page), "Compte rendu").fragments[0]!.style.name).toContain("Mono");
 });
+
+/** The fonts of the site, as the network gives them: "ok", "404", "cut", or "silent", which never answers. */
+async function network(page: Page): Promise<(mode: "ok" | "404" | "cut" | "silent") => void> {
+  let mode = "ok";
+  await page.context().route(/\/(editor-)?fonts\/[^/]+\.(ttf|otf)$/, async (route) => { if (mode === "ok") await route.continue(); else if (mode === "404") await route.fulfill({ status: 404, body: "no" }); else if (mode === "cut") await route.abort("internetdisconnected"); });
+  return (next) => { mode = next; };
+}
+
+for (const mode of ["404", "cut", "silent"] as const) test(`a font that does not come never keeps from saving: ${mode}`, async ({ page, isMobile }) => {
+  test.skip(isMobile); // the font is in a menu there, and the rest is the same
+  const set = await network(page), sheet = await open(page, "/edit-pdf", sample("macos")), box = sheet.locator(".text-box").filter({ hasText: "Compte rendu" }).first(), fonts = page.getByLabel("Font", { exact: true }).first();
+  await box.click();
+  set(mode);
+  await fonts.selectOption({ label: "Courier" });
+  if (mode !== "silent") await expect(page.locator(".editor-message")).toContainText("The font Courier did not arrive.");
+  await box.click();
+  await page.keyboard.press(END);
+  await page.keyboard.type(" Zoé");
+  const after = await save(page);
+  expect(starting(after, "Compte rendu").fragments[0]!.style.name).not.toContain("Mono");
+  expect(words(after)).toContain("Zoé");
+  await expect(page.locator(".result")).toContainText("The font Courier did not arrive, so a text of page 1 keeps the font it had.");
+  await page.getByRole("button", { name: "Change something" }).click();
+  set("ok");
+  await page.waitForTimeout(500); // the fonts asked at once after a silence are not waited for
+  await sheet.locator(".text-box").filter({ hasText: "Compte rendu" }).first().click();
+  await fonts.selectOption({ label: "Courier" });
+  expect(starting(await save(page), "Compte rendu").fragments[0]!.style.name).toContain("Mono");
+  await expect(page.locator(".result")).not.toContainText("did not arrive");
+});
+
+for (const mode of ["404", "cut", "silent"] as const) test(`letters whose font does not come are told, and saved once it is there: ${mode}`, async ({ page }) => {
+  const set = await network(page), sheet = await open(page, "/edit-pdf", sample("macos")), box = sheet.locator(".text-box").filter({ hasText: "Compte rendu" }).first(), message = page.locator(".editor-message");
+  await box.click();
+  await page.keyboard.press(END);
+  set(mode);
+  await page.keyboard.type(" 漢");
+  if (mode !== "silent") await expect(message).toContainText("The font for “漢” did not arrive.");
+  await page.getByRole("button", { name: /^Save/ }).click();
+  await expect(message).toContainText("The PDF could not be saved: “漢” on page 1 cannot be written, because its font did not arrive.", { timeout: 25000 });
+  await expect(box).toContainText("漢");
+  set("ok");
+  await page.waitForTimeout(500);
+  expect(words(await save(page))).toContain("漢");
+});
+
+test("a picture that cannot be read is told when it is added", async ({ page }) => {
+  await open(page, "/edit-pdf", sample("macos"));
+  await choose(page, "Image");
+  for (const name of ["bad.png", "bad.webp"]) {
+    await page.getByTestId("picture-input").first().setInputFiles({ name, mimeType: "image/png", buffer: Buffer.from(name.endsWith("png") ? "\x89PNG no" : "no", "latin1") });
+    await expect(page.locator(".editor-message")).toContainText("This picture could not be read.");
+    await page.getByRole("button", { name: "Close this message" }).click();
+  }
+});
+
+test("the editor closes in silence while a font is on its way", async ({ page, isMobile }) => {
+  test.skip(isMobile);
+  const set = await network(page), sheet = await open(page, "/edit-pdf", sample("macos"));
+  await sheet.locator(".text-box").filter({ hasText: "Compte rendu" }).first().click();
+  set("silent");
+  await page.getByLabel("Font", { exact: true }).first().selectOption({ label: "Courier" });
+  await page.getByRole("button", { name: /^Save/ }).click();
+  page.on("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Close the editor" }).click();
+  await page.waitForTimeout(12000); // an error in the page fails the test
+  await expect(page.locator(".sheet, .result")).toHaveCount(0);
+});

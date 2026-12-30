@@ -135,9 +135,10 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
     for (const { text, style } of made.spans()) {
       const before = editor.fonts.ready.get(style.font), font = await editor.fonts.load(style.font, text);
       changed ||= before !== font;
-      const letters = [...new Set(text)].filter((letter) => letter.trim() && !/\p{Cf}|\p{M}/u.test(letter)), none = letters.filter((letter) => !font.all.includes(letter));
+      const letters = [...new Set(text)].filter((letter) => letter.trim() && !/\p{Cf}|\p{M}/u.test(letter)), lacking = letters.filter((letter) => !font.all.includes(letter)), late = lacking.filter((letter) => font.late.includes(letter)), none = lacking.filter((letter) => !late.includes(letter));
       if (none.length) { for (const letter of none) gone.add(letter); messages.push(`“${none.join("")}” cannot be written in a PDF.`); }
-      const missing = letters.filter((letter) => !font.own.includes(letter) && !none.includes(letter));
+      if (late.length) messages.push(`The font for “${late.join("")}” did not arrive. Check your connection: the file can be saved once it is there.`);
+      const missing = letters.filter((letter) => !font.own.includes(letter) && !lacking.includes(letter));
       if (!missing.length || font.isAlike || editor.told.has(style.font)) continue;
       editor.told.add(style.font);
       messages.push(`This PDF does not have all the letters of ${style.name}: ${font.substitute} draws “${missing.join("")}”, and the others that are missing.`);
@@ -344,7 +345,7 @@ export const PageView = memo(function PageView({ editor, page, near, zoom }: { e
   useEffect(() => {
     if (!near) { setReady(false); return; }
     let alive = true;
-    void editor.load(page).then(async () => { await editor.fonts.loadFor(editor.texts(page).map(([, block]) => block)); if (alive) setReady(true); });
+    void editor.load(page).then(() => editor.during(async () => { await editor.fonts.loadFor(editor.texts(page).map(([, block]) => block)); if (alive) setReady(true); }));
     return () => { alive = false; };
   }, [near]);
 

@@ -47,7 +47,7 @@ export function SignDialog({ editor }: { editor: Editor }) {
   const [strokes, setStrokes] = useState<[number, number][][]>([]), [color, setColor] = useState<string>(INKS[0][0]), [text, setText] = useState(""), [font, setFont] = useState<string>(HANDS[0][0]), [picture, setPicture] = useState(""), [problem, setProblem] = useState("");
   useEffect(() => { dialog.current!.showModal(); dialog.current!.focus(); }, []);
   useEffect(() => { if (fresh) dialog.current!.querySelector<HTMLElement>("[role=tab]")!.focus(); }, [fresh]);
-  useEffect(() => { if (way === "type") for (const [hand] of HANDS) void editor.fonts.load(`site:${hand}-Regular`).then(() => editor.notify()); }, [way]);
+  useEffect(() => { if (way === "type") for (const [hand] of HANDS) void editor.during(async () => { await editor.fonts.load(`site:${hand}-Regular`); editor.notify(); }); }, [way]);
   const store = (list: Saved[]) => { setSaved(list); if (list.length) localStorage.setItem(KEY, JSON.stringify(list)); else localStorage.removeItem(KEY); };
 
   const made: Saved | null = way === "draw" ? (strokes.length ? { kind: "drawn", strokes, color } : null) : way === "type" ? (text.trim() ? { kind: "typed", text: text.trim(), font, color } : null) : picture ? { kind: "picture", data: picture } : null;
@@ -59,8 +59,7 @@ export function SignDialog({ editor }: { editor: Editor }) {
     } else if (signature.kind === "typed") {
       const style = { ...editor.look.text, font: `site:${signature.font}-Regular`, name: signature.font, size: 30, color: signature.color };
       const block: TextBlock = { kind: "text", left: 0, right: 2000, baseline: 30, leading: 38, indent: 0, angle: 0, align: "left", wraps: false, fragments: [], endings: [""], spans: [{ text: signature.text, style, stretch: 0 }], background: "", locked: false };
-      const object = await layOut(editor.fonts, block);
-      editor.hold(() => ({ object, box: extentOf(object) }));
+      await editor.during(async () => { const object = await layOut(editor.fonts, block); editor.hold(() => ({ object, box: extentOf(object) })); });
     } else {
       const image = crypto.randomUUID(), bytes = new Uint8Array(await (await fetch(signature.data)).arrayBuffer()), { width, height } = await editor.keepPicture(image, bytes), scale = Math.min(WIDTH / width, 70 / height), box = { x: 0, y: 0, w: width * scale, h: height * scale };
       editor.hold(() => ({ object: { kind: "picture", box, image }, box }));
@@ -131,6 +130,6 @@ export function SignDialog({ editor }: { editor: Editor }) {
 }
 
 function Typed({ editor, text, font, color }: { editor: Editor; text: string; font: string; color: string }) {
-  useEffect(() => { void editor.fonts.load(`site:${font}-Regular`).then(() => editor.notify()); }, [font]);
+  useEffect(() => { void editor.during(async () => { await editor.fonts.load(`site:${font}-Regular`); editor.notify(); }); }, [font]);
   return <span style={{ fontFamily: `"${editor.fonts.css(`site:${font}-Regular`)}"`, color, fontSize: 28 }}>{text}</span>;
 }

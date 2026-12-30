@@ -1,6 +1,6 @@
 import { Minus, Plus, Redo2, Undo2, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { engine } from "../../engine/client";
+import { engine, isUserError } from "../../engine/client";
 import type { Box } from "../../engine/edit-types";
 import type { Trace } from "../../engine/edit-traces";
 import type { Result, Tool } from "../../types";
@@ -107,9 +107,14 @@ function Workspace({ editor, file, away, onClose, onSaved }: { editor: Editor; f
     await (chosen ? Promise.resolve([]) : editor.traces()).then(async (found) => {
       if (found.length) { setTraces(found); return; }
       const { bytes, ...told } = await editor.save(chosen);
+      if (editor.isClosed) return;
       const saved = { name: file.name.replace(/(\.pdf)?$/i, `${editor.suffix}.pdf`), bytes, type: "application/pdf" };
       onSaved({ files: [saved], ...told, page: editor.changedPage });
-    }, (error: Error) => { setProblem(`The PDF could not be saved: ${error.message}`); throw error; }).finally(() => setSaving(false));
+    }).catch((error: Error) => {
+      if (editor.isClosed) return;
+      setProblem(`The PDF could not be saved: ${error.message}`);
+      if (!isUserError(error)) throw error;
+    }).finally(() => setSaving(false));
   }
 
   // The focus is never nowhere: it goes to the pages, where the keys act on what is selected.

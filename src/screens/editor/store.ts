@@ -3,7 +3,8 @@ import type { EngineApi } from "../../engine/api";
 import { contains, countLines, extentOf, keptLines, redactionOver, replacedLines, STAMP_HEIGHT, textOf, touches, type Box, type Changes, type Corners, type EditorObject, type FieldObject, type FieldType, type Found, type Hidden, type HiddenLetter, type InkObject, type Objects, type PageChanges, type PageContent, type PictureObject, type RedactObject, type Style, type TextBlock, type Told } from "../../engine/edit-types";
 import { coveredIn, editOf, laidOver, lettersIn, withField, withText, type Edit } from "../../engine/edit-follow";
 import { coveredBy } from "../../engine/edit-shown";
-import { runTool } from "../../engine/client";
+import { isUserError, runTool } from "../../engine/client";
+import { UserError } from "../../types";
 import { known } from "../../ui/Boundary";
 import { say } from "../../ui/live";
 import type { Kind } from "../../engine/edit-kinds";
@@ -65,6 +66,8 @@ export class Editor {
   readonly told = new Set<string>(); // the fonts whose missing letters the person knows about
   private readonly loading = new Map<number, Promise<PageContent>>();
   private readonly waiting = new Set<Promise<void>>();
+  private readonly kept = new Map<string, { place: Place; problem: string }>(); // the texts whose new font did not arrive, by nameOfPlace
+  isClosed = false;
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
   private readonly listeners = new Set<() => void>();
   dragging = false; // an object follows the pointer: nothing else moves the view
@@ -386,7 +389,7 @@ export class Editor {
   async keepPicture(name: string, bytes: Uint8Array): Promise<Picture> {
     const url = URL.createObjectURL(new Blob([bytes as BlobPart])), image = new Image();
     image.src = url;
-    await image.decode();
+    await image.decode().catch((error: DOMException) => { URL.revokeObjectURL(url); throw unreadable(error); });
     return (this.pictures[name] = { bytes, url, width: image.naturalWidth, height: image.naturalHeight });
   }
 
@@ -461,7 +464,11 @@ export class Editor {
 
   /** A change that waits for a font, a picture or the engine. */
   async during(work: () => Promise<void>): Promise<void> {
-    const change = work(), end = () => { this.waiting.delete(change); };
+    const change = work().catch((error: Error) => {
+      if (this.isClosed) return; // nobody waits for it any more
+      if (!isUserError(error)) throw error;
+      this.set({ message: error.message });
+    }), end = () => { this.waiting.delete(change); };
     this.waiting.add(change);
     change.then(end, end);
     await change;
@@ -478,7 +485,14 @@ export class Editor {
         if (!this.fonts.hasAll(blocks)) { await this.fonts.loadFor(blocks); continue; }
         const made = texts.map(({ block, place }) => change(block, place)), waits = made.filter((one) => one instanceof Promise), next = made.filter((one): one is TextBlock => !(one instanceof Promise));
         if (waits.length) { await Promise.all(waits); continue; }
-        if (!this.fonts.hasAll(next)) { await this.fonts.loadFor(next); continue; }
+        if (!this.fonts.hasAll(next)) {
+          await this.fonts.loadFor(next).catch((error: Error) => {
+            if (isUserError(error)) for (const { place } of texts) this.kept.set(nameOfPlace(place), { place, problem: error.message.replace(/\..*/, "") });
+            throw error;
+          });
+          continue;
+        }
+        for (const { place } of texts) this.kept.delete(nameOfPlace(place));
         let changes = this.changes;
         texts.forEach(({ place, block }, index) => {
           const { page, id } = place, laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
@@ -671,10 +685,12 @@ export class Editor {
     this.savedAs = changes;
     this.savedBytes = bytes;
     this.notify();
-    return { ...saved, warnings: [...saved.warnings, ...this.unread.warnings], quiet: [...saved.quiet, ...this.unread.quiet] };
+    const kept = [...new Set([...this.kept.values()].filter(({ place }) => this.object(place)).map(({ place, problem }) => `${problem}, so a text of page ${place.page + 1} keeps the font it had. Check your connection, then choose the font again.`))];
+    return { ...saved, warnings: [...saved.warnings, ...kept, ...this.unread.warnings], quiet: [...saved.quiet, ...this.unread.quiet] };
   }
 
   close(): void {
+    this.isClosed = true;
     this.reading?.stop.abort();
     this.fonts.close();
     for (const { url } of Object.values(this.pictures)) URL.revokeObjectURL(url);
@@ -685,11 +701,14 @@ export class Editor {
 let copied: { object: EditorObject; editor: Editor } | null = null;
 export const hasCopied = (): boolean => copied !== null;
 
+/** What a browser says of a file that is not a picture, or not one that it knows. */
+const unreadable = (error: DOMException): Error => (error.name === "EncodingError" || error.name === "InvalidStateError" ? new UserError("This picture could not be read. Try another file, like a JPEG or a PNG.") : error);
+
 /** PDFs take JPEG and PNG. The browser turns the other pictures into PNG. */
 async function asPicture(file: Blob): Promise<Uint8Array> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if ((bytes[0] === 0xff && bytes[1] === 0xd8 && !turned(bytes)) || (bytes[0] === 0x89 && bytes[1] === 0x50)) return bytes;
-  const bitmap = await createImageBitmap(file), canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+  const bitmap = await createImageBitmap(file).catch((error: DOMException) => { throw unreadable(error); }), canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
   canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
   return new Uint8Array(await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer());
 }
