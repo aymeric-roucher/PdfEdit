@@ -115,7 +115,7 @@ const TextBox = memo(function TextBox({ editor, place, block, open, active, mark
     box.addEventListener("input", () => {
       made.settle();
       editor.typed(place, made);
-      void checkLetters(made);
+      void editor.during(() => checkLetters(made));
     });
   }
 

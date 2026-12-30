@@ -64,6 +64,7 @@ export class Editor {
   unread: Pick<Told, "warnings" | "quiet"> = { warnings: [], quiet: [] }; // what the last search could not read, told again once the file is saved
   readonly told = new Set<string>(); // the fonts whose missing letters the person knows about
   private readonly loading = new Map<number, Promise<PageContent>>();
+  private readonly waiting = new Set<Promise<void>>();
   private readonly plain = new Map<number, string | null>(); // the letters of the pages that were searched
   private readonly listeners = new Set<() => void>();
   dragging = false; // an object follows the pointer: nothing else moves the view
@@ -344,19 +345,21 @@ export class Editor {
     return object.kind === "redact" ? { ...object, pictures: [] } : object;
   }
 
-  async paste(): Promise<void> {
-    if (!copied) return;
-    const { editor } = copied, own = copied.object, object = own.kind === "picture" && editor !== this ? { ...own, image: `${editor.key} ${own.image}` } : own; // each file has a first picture on its first page
-    if (own.kind === "picture" && object.kind === "picture" && !this.pictures[object.image]) {
-      const known = editor.pictures[own.image], [page, id] = own.image.split(" ");
-      if (known) this.pictures[object.image] = known;
-      else await this.keepPicture(object.image, await editor.engine.editPicture(editor.key, Number(page), id!, 3));
-    }
-    const { width, height } = this.sizes[this.page]!, frame = frameOf(object), inside = frame.x + 12 < width && frame.y + 12 < height;
-    const place = { page: this.page, id: crypto.randomUUID() }, made = this.free(move(object, inside ? 12 : 0, inside ? 12 : 0), { page: this.page, id: "" }), copies = { [place.page]: { [place.id]: made.kind === "redact" ? this.held(this.page, made) : made } };
-    this.commit(copies);
-    copied = { object: made, editor: this };
-    this.set({ selected: place, typing: null, tool: "edit" });
+  paste(): Promise<void> {
+    return this.during(async () => {
+      if (!copied) return;
+      const { editor } = copied, own = copied.object, object = own.kind === "picture" && editor !== this ? { ...own, image: `${editor.key} ${own.image}` } : own; // each file has a first picture on its first page
+      if (own.kind === "picture" && object.kind === "picture" && !this.pictures[object.image]) {
+        const known = editor.pictures[own.image], [page, id] = own.image.split(" ");
+        if (known) this.pictures[object.image] = known;
+        else await this.keepPicture(object.image, await editor.engine.editPicture(editor.key, Number(page), id!, 3));
+      }
+      const { width, height } = this.sizes[this.page]!, frame = frameOf(object), inside = frame.x + 12 < width && frame.y + 12 < height;
+      const place = { page: this.page, id: crypto.randomUUID() }, made = this.free(move(object, inside ? 12 : 0, inside ? 12 : 0), { page: this.page, id: "" }), copies = { [place.page]: { [place.id]: made.kind === "redact" ? this.held(this.page, made) : made } };
+      this.commit(copies);
+      copied = { object: made, editor: this };
+      this.set({ selected: place, typing: null, tool: "edit" });
+    });
   }
 
   async duplicate(): Promise<void> {
@@ -364,16 +367,18 @@ export class Editor {
     await this.paste();
   }
 
-  async toEveryPage(): Promise<void> {
-    const place = this.selected!, { page, id } = place, name = `${page} ${id}`, before = this.object(place);
-    if (before?.kind === "picture" && !before.image && !this.pictures[name]) await this.keepPicture(name, await this.engine.editPicture(this.key, page, id, 3));
-    const now = this.object(place);
-    if (!now) return; // removed meanwhile
-    const object = this.free(now, place), { width, height } = this.sizes[page]!, frame = frameOf(object);
-    const copies: Record<number, PageChanges> = {};
-    this.sizes.forEach((size, other) => { if (other !== page) copies[other] = { [crypto.randomUUID()]: reframe(object, { ...frame, x: (frame.x * size.width) / width, y: (frame.y * size.height) / height }) }; });
-    this.commit(copies);
-    this.set({ message: `Added to the ${this.sizes.length - 1} other page${this.sizes.length > 2 ? "s" : ""}.` });
+  toEveryPage(): Promise<void> {
+    return this.during(async () => {
+      const place = this.selected!, { page, id } = place, name = `${page} ${id}`, before = this.object(place);
+      if (before?.kind === "picture" && !before.image && !this.pictures[name]) await this.keepPicture(name, await this.engine.editPicture(this.key, page, id, 3));
+      const now = this.object(place);
+      if (!now) return; // removed meanwhile
+      const object = this.free(now, place), { width, height } = this.sizes[page]!, frame = frameOf(object);
+      const copies: Record<number, PageChanges> = {};
+      this.sizes.forEach((size, other) => { if (other !== page) copies[other] = { [crypto.randomUUID()]: reframe(object, { ...frame, x: (frame.x * size.width) / width, y: (frame.y * size.height) / height }) }; });
+      this.commit(copies);
+      this.set({ message: `Added to the ${this.sizes.length - 1} other page${this.sizes.length > 2 ? "s" : ""}.` });
+    });
   }
 
   // Pictures
@@ -394,18 +399,22 @@ export class Editor {
   }
 
   /** Put a picture on what one sees of a page, or where it was dropped. */
-  async addPicture(file: Blob, page = this.page, at?: [number, number]): Promise<void> {
-    const name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), size = this.sizes[page]!, seen = this.visible(page);
-    const scale = Math.min((0.3 * size.width) / width, (0.25 * size.height) / height, (0.6 * seen.w) / width, (0.6 * seen.h) / height, 0.75), w = width * scale, h = height * scale;
-    const place = this.add(page, { kind: "picture", box: at ? { x: at[0] - w / 2, y: at[1] - h / 2, w, h } : this.freePlace(page, w, h), image: name });
-    this.set({ selected: place, tool: "edit" });
+  addPicture(file: Blob, page = this.page, at?: [number, number]): Promise<void> {
+    return this.during(async () => {
+      const name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), size = this.sizes[page]!, seen = this.visible(page);
+      const scale = Math.min((0.3 * size.width) / width, (0.25 * size.height) / height, (0.6 * seen.w) / width, (0.6 * seen.h) / height, 0.75), w = width * scale, h = height * scale;
+      const place = this.add(page, { kind: "picture", box: at ? { x: at[0] - w / 2, y: at[1] - h / 2, w, h } : this.freePlace(page, w, h), image: name });
+      this.set({ selected: place, tool: "edit" });
+    });
   }
 
-  async replacePicture(file: Blob): Promise<void> {
-    const place = this.selected!, name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), old = this.object(place);
-    if (old?.kind !== "picture") return; // removed meanwhile
-    const { box } = old, scale = Math.min(box.w / width, box.h / height), w = width * scale, h = height * scale; // inside the place of the old one
-    this.change(place, { kind: "picture", image: name, box: { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h } });
+  replacePicture(file: Blob): Promise<void> {
+    return this.during(async () => {
+      const place = this.selected!, name = crypto.randomUUID(), { width, height } = await this.keepPicture(name, await asPicture(file)), old = this.object(place);
+      if (old?.kind !== "picture") return; // removed meanwhile
+      const { box } = old, scale = Math.min(box.w / width, box.h / height), w = width * scale, h = height * scale; // inside the place of the old one
+      this.change(place, { kind: "picture", image: name, box: { x: box.x + (box.w - w) / 2, y: box.y + (box.h - h) / 2, w, h } });
+    });
   }
 
   // Texts
@@ -450,22 +459,35 @@ export class Editor {
     this.notify();
   }
 
+  /** A change that waits for a font, a picture or the engine. */
+  async during(work: () => Promise<void>): Promise<void> {
+    const change = work(), end = () => { this.waiting.delete(change); };
+    this.waiting.add(change);
+    change.then(end, end);
+    await change;
+  }
+
+  /** Once every change is in. One that fails tells it where it was asked. */
+  private async settled(): Promise<void> { while (this.waiting.size) await Promise.allSettled(this.waiting); }
+
   /** Change some texts in one step, once their fonts are there. Each wait is followed by another reading: what is typed meanwhile stays. `change` can also ask for a wait. */
-  async rework(places: Place[], change: (block: TextBlock, place: Place) => TextBlock | Promise<unknown>, edits: (place: Place) => Edit[] = () => []): Promise<void> {
-    for (;;) {
-      const texts = places.flatMap((place) => { const block = this.object(place); return block?.kind === "text" ? [{ place, block }] : []; }), blocks = texts.map(({ block }) => block);
-      if (!this.fonts.hasAll(blocks)) { await this.fonts.loadFor(blocks); continue; }
-      const made = texts.map(({ block, place }) => change(block, place)), waits = made.filter((one) => one instanceof Promise), next = made.filter((one): one is TextBlock => !(one instanceof Promise));
-      if (waits.length) { await Promise.all(waits); continue; }
-      if (!this.fonts.hasAll(next)) { await this.fonts.loadFor(next); continue; }
-      let changes = this.changes;
-      texts.forEach(({ place, block }, index) => {
-        const { page, id } = place, laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
-        changes = this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, block, after, edits(place), true) } }); // two texts can share a zone
-      });
-      if (texts.length) this.record(changes, "");
-      return;
-    }
+  rework(places: Place[], change: (block: TextBlock, place: Place) => TextBlock | Promise<unknown>, edits: (place: Place) => Edit[] = () => []): Promise<void> {
+    return this.during(async () => {
+      for (;;) {
+        const texts = places.flatMap((place) => { const block = this.object(place); return block?.kind === "text" ? [{ place, block }] : []; }), blocks = texts.map(({ block }) => block);
+        if (!this.fonts.hasAll(blocks)) { await this.fonts.loadFor(blocks); continue; }
+        const made = texts.map(({ block, place }) => change(block, place)), waits = made.filter((one) => one instanceof Promise), next = made.filter((one): one is TextBlock => !(one instanceof Promise));
+        if (waits.length) { await Promise.all(waits); continue; }
+        if (!this.fonts.hasAll(next)) { await this.fonts.loadFor(next); continue; }
+        let changes = this.changes;
+        texts.forEach(({ place, block }, index) => {
+          const { page, id } = place, laid = layOutNow(this.fonts, next[index]!), after = laid.fragments.length || !block.fragments.length ? laid : null; // a text that lost all its words goes away
+          changes = this.applied(changes, { [page]: { [id]: after, ...withText(this.objects(page, changes), id, block, after, edits(place), true) } }); // two texts can share a zone
+        });
+        if (texts.length) this.record(changes, "");
+        return;
+      }
+    });
   }
 
   /** Change the style of the selected characters, or of the whole text. */
@@ -526,27 +548,29 @@ export class Editor {
   get after(): ToolName { return this.filling ? "fill" : "edit"; }
 
   /** What a tool puts where one clicks. */
-  async put(page: number, x: number, y: number): Promise<void> {
-    const { tool, look } = this, { width, height } = this.sizes[page]!;
-    if (tool === "place" && this.pending) {
-      const place = this.add(page, this.pending(x, y, page));
-      this.signatures.add(place.id);
-      const message = matchMedia("(pointer: coarse)").matches ? "Drag it to move it, also to another page. Pull a corner to change its size." : "";
-      this.set({ selected: place, tool: "edit", pending: null, message });
-      if (message) setTimeout(() => { if (this.message === message) this.set({ message: "" }); }, 6000); // it hides the foot of the page
-    }
-    if (tool === "text" || (tool === "fill" && this.filling)) { const place = this.startText(page, x, y); this.set({ typing: place, selected: place }); } // at once: a phone shows its keyboard only during a tap
-    if (tool === "check" || tool === "cross" || tool === "dot") { const place = this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color }); if (this.keys) this.set({ selected: place }); }
-    if (tool === "note") this.set({ selected: this.add(page, { kind: "note", box: { x: Math.min(x - 10, width - 24), y: Math.min(y - 10, height - 24), w: 20, h: 20 }, text: "", color: look.note }) });
-    if (tool === "date") {
-      const today = new Date().toLocaleDateString();
-      await this.fonts.load(look.text.font, today);
-      this.set({ selected: this.startText(page, x, y, today, look.text), tool: this.after });
-    }
-    if (tool === "stamp") {
-      await this.fonts.load("site:LiberationSans-Bold", look.stamp);
-      this.set({ selected: this.add(page, this.stamp(look.stamp, look.shape, x, y, 18)), tool: "edit" });
-    }
+  put(page: number, x: number, y: number): Promise<void> {
+    return this.during(async () => {
+      const { tool, look } = this, { width, height } = this.sizes[page]!;
+      if (tool === "place" && this.pending) {
+        const place = this.add(page, this.pending(x, y, page));
+        this.signatures.add(place.id);
+        const message = matchMedia("(pointer: coarse)").matches ? "Drag it to move it, also to another page. Pull a corner to change its size." : "";
+        this.set({ selected: place, tool: "edit", pending: null, message });
+        if (message) setTimeout(() => { if (this.message === message) this.set({ message: "" }); }, 6000); // it hides the foot of the page
+      }
+      if (tool === "text" || (tool === "fill" && this.filling)) { const place = this.startText(page, x, y); this.set({ typing: place, selected: place }); } // at once: a phone shows its keyboard only during a tap
+      if (tool === "check" || tool === "cross" || tool === "dot") { const place = this.add(page, { kind: "symbol", symbol: tool, box: { x: x - 7, y: y - 7, w: 14, h: 14 }, color: look.text.color }); if (this.keys) this.set({ selected: place }); }
+      if (tool === "note") this.set({ selected: this.add(page, { kind: "note", box: { x: Math.min(x - 10, width - 24), y: Math.min(y - 10, height - 24), w: 20, h: 20 }, text: "", color: look.note }) });
+      if (tool === "date") {
+        const today = new Date().toLocaleDateString();
+        await this.fonts.load(look.text.font, today);
+        this.set({ selected: this.startText(page, x, y, today, look.text), tool: this.after });
+      }
+      if (tool === "stamp") {
+        await this.fonts.load("site:LiberationSans-Bold", look.stamp);
+        this.set({ selected: this.add(page, this.stamp(look.stamp, look.shape, x, y, 18)), tool: "edit" });
+      }
+    });
   }
 
   /** The same without a pointer: what would be drawn has a usual size. */
@@ -627,6 +651,7 @@ export class Editor {
 
   /** The other places of the file with the words that are redacted, for the person to decide. */
   async traces(): Promise<Trace[]> {
+    await this.settled();
     return Object.values(this.changes.pages).some((page) => Object.values(page).some((object) => object?.kind === "redact")) ? this.engine.editTraces(this.key, this.changes, this.images()) : [];
   }
 
@@ -641,6 +666,7 @@ export class Editor {
 
   /** `chosen` are the places where the redacted words go away too. */
   async save(chosen: string[] = []): Promise<{ bytes: Uint8Array } & Told> {
+    await this.settled();
     const { changes, bytes } = this, saved = await this.engine.editSave(this.key, changes, this.images(), chosen);
     this.savedAs = changes;
     this.savedBytes = bytes;

@@ -1215,3 +1215,17 @@ test("in a very small window the bars leave the room to the page", async ({ page
   await page.getByRole("button", { name: "More", exact: true }).focus();
   await expect(page.getByRole("button", { name: "More", exact: true })).toBeInViewport();
 });
+
+test("a save waits for a font that is on its way", async ({ page, isMobile }) => {
+  test.skip(isMobile); // the font is in a menu there, and the rest is the same
+  await page.addInitScript(() => { // the engine gives the fonts late
+    const send = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (this: Worker, message: { path?: string[] }, moved: StructuredSerializeOptions) { if (document.title === "late" && message.path?.at(-1) === "editFont") setTimeout(() => send.call(this, message, moved), 1500); else send.call(this, message, moved); } as typeof send;
+  });
+  const sheet = await open(page, "/edit-pdf", sample("macos"));
+  await sheet.locator(".text-box").filter({ hasText: "Compte rendu" }).first().click();
+  await expect(page.getByLabel("Font", { exact: true }).first()).toBeAttached();
+  await page.evaluate(() => { document.title = "late"; });
+  await page.getByLabel("Font", { exact: true }).first().selectOption({ label: "Courier" });
+  expect(starting(await save(page), "Compte rendu").fragments[0]!.style.name).toContain("Mono");
+});
