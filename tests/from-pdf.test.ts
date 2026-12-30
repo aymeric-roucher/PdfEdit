@@ -925,6 +925,8 @@ test.each<[what: string, drawn: string, panels: object[], rules: [at: number, fr
 });
 
 const NUMBERS = [["Hall", 1], ["Garden", 2], ["Tower", 3], ["Library", 4]] as const;
+  ["a larger title under the last line of a table whose lines are drawn cell by cell ends this table", ["0.8 G 0.8 w", ...[["Milk", "2", "3.10"], ["Bread", "1", "2.40"], ["Total", "3", "5.50"]].flatMap((row, index) => [
+    ...row.map((text, column) => write([60, 330, 460][column]!, 700 - 23 * index, text)), ...[[450, 540], [320, 450], [56, 320]].map(([from, to]) => `0.6 g ${from} ${693 - 23 * index} ${to! - from!} 0.8 re f 0 g`)]), "BT /F 16 Tf 460 620 Td (To pay) Tj ET", write(460, 600, "In 30 days")], [[false, 9]], 0],
 test.each<[what: string, pages: string[][], grounds: [fill: string, text: string][]]>([
   ["a box whose lines are painted apart from its ground keeps it", [["1 0.9 0.6 rg 60 600 300 60 re f", "0.4 w", "59.8 599 m 59.8 661 l S 360.2 599 m 360.2 661 l S 59 660.2 m 361 660.2 l S 59 599.8 m 361 599.8 l S", write(75, 626, "Close the lid before you start.")]], [["#ffe599", "Close the lid before you start."]]],
   ["a thick line under white letters is their ground", [["0 0.4 0.6 RG 16 w 60 704 m 150 704 l S 1 g BT /F 10 Tf 66 700 Td (KEY FIGURES) Tj ET", write(60, 600, "What the year has shown")]], [["#006699", "KEY FIGURES"]]],

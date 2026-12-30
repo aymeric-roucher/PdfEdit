@@ -1057,6 +1057,11 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       const clear = (row: Item[]): boolean => boxes(row).every((box) => box[2] <= from + 0.1 || box[0] >= to - 0.1);
       let [top, bottom] = [first, first + group.length];
       while (top > 0 && !taken.has(rows[top - 1]![0]!) && clear(rows[top - 1]!) && !isApart(rows[top]!, rows[top - 1]!, [], boxes(rows[top]!))) top--;
+  // The lines of a table can be drawn cell by cell.
+  const lines = context.rules.filter((rule) => rule.flat).map((rule) => {
+    const beside = context.rules.filter((other) => other.flat && near(other.at, rule.at, 0.5)), [from, to] = [Math.min(...beside.map((other) => other.from)), Math.max(...beside.map((other) => other.to))];
+    return beside.reduce((sum, other) => sum + other.to - other.from, 0) > to - from - 2 ? { at: rule.at, from, to } : rule;
+  });
       while (bottom < rows.length && clear(rows[bottom]!) && !isApart(rows[bottom]!, rows[bottom - 1]!, [], boxes(rows[bottom]!))) bottom++;
       const inside = rows.slice(top, bottom).flat();
       const columns = [inside.filter((item) => item.box[2] <= from + 0.1), inside.filter((item) => item.box[0] >= to - 0.1)].map((own) => {
@@ -1141,7 +1146,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       if (group.length > 2 && row.every((item) => item.piece!.size < 0.9 * least) && baseline(row) - above > 1.3 * median(pitches) && context.rules.some(({ from, to, at }) => at > above && at < baseline(row) && from < covered[0]![0] + 3 && to > gutters.at(-1)![1])) break;
       // A title of the page, larger than the rows above it, ends a table when it goes over the columns, has a line under it, or is below the last line of the table.
       const [title] = row;
-      const lined = context.rules.filter(({ from, to, at }) => gutters.length && from < covered[0]![0] + 3 && to > gutters.at(-1)![1] && at > baseline(group[0]!));
+      const lined = lines.filter(({ from, to, at }) => gutters.length && from < covered[0]![0] + 3 && to > gutters.at(-1)![1] && at > baseline(group[0]!));
       if (group.length > 1 && row.length === 1 && title!.piece!.size > 1.13 * Math.max(context.bodySize, ...group.flat().map((item) => item.piece!.size))
         && (gutters.some(([from, to]) => title!.box[0] < from && title!.box[2] > to) || context.rules.some(({ from, to, at }) => near(from, title!.box[0], 3) && to - from > 2 * width(title!.box) && at > baseline(row) && at < baseline(row) + title!.piece!.size) || (lined.length > 2 && lined.every(({ at }) => at < title!.box[1])))) break;
       // A title may be on the left of its column and the numbers on the right. A row with as many texts tells which is which.
