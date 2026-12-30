@@ -9,6 +9,7 @@ import { mathEquation } from "./equations";
 import { emfToSvg } from "./emf";
 import { numbered, pageOf, signs } from "./flow";
 import { settle, type Option } from "./slide-charts";
+import { DOUBLE, doubled, withKnownStyles } from "./slide-tables";
 
 const LARGEST = 300_000_000; // the side of a shape, about 8 meters in the units of PowerPoint: it makes none over 4 meters
 const EMPTY = 200; // the bytes of an old drawing that holds nothing
@@ -230,7 +231,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
   gather(pack, parts, "ppt/presentation.xml", new Set());
   parts.presentation = withSize(parts.presentation);
   const asked = new Map<string, Asked>();
-  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(asThick(withKind(counted(xml))))), asked));
+  for (const [name, xml] of parts.slides) parts.slides.set(name, askedOf(withPageColor(asLarge(asThick(withKind(counted(doubled(xml)))))), asked));
   for (const files of [parts.slideLayouts, parts.slideMasters]) for (const [name, xml] of files) files.set(name, withoutOtherStyle(asLarge(withKind(xml))));
   for (const [name, xml] of parts.charts) parts.charts.set(name, withNames(xml).replace(/formatCode(="[^"]*"|>[^<]*)/g, (format) => format.replace(/(&quot;|(?<=>.*)")-\1/g, "-"))); // the library drops the signs that stand in quotes
   // Drawings of Windows become drawings that the browser knows.
@@ -243,6 +244,7 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
     parts.media.set(name.replace(/\w+$/, "svg"), new TextEncoder().encode(drawing));
     for (const links of [parts.slideRels, parts.slideLayoutRels, parts.slideMasterRels]) for (const [from, xml] of links) links.set(from, xml.replaceAll(`/${file}"`, `/${file.replace(/\w+$/, "svg")}"`));
   }
+  parts.tableStyles = withKnownStyles(parts.tableStyles);
   const presentation = buildPresentation(parts);
   const usualFont = `"${/<a:minorFont>\s*<a:latin typeface="([^"]+)"/.exec([...parts.themes.values()][0] ?? "")?.[1] ?? "Calibri"}", sans-serif`;
   const drawn: string[] = []; // the files of the charts of a slide, in the order that the library asks for them
@@ -305,6 +307,8 @@ export async function slides(file: InputFile): Promise<{ scenes: Scene[]; notes:
       if (picture.type === "image/svg+xml") image.src = `data:image/svg+xml,${encodeURIComponent(await picture.text())}`;
     }
     settleTexts(handle.element, asked, notes);
+    for (const cell of handle.element.querySelectorAll<HTMLElement>("td")) for (const side of ["borderTop", "borderBottom", "borderLeft", "borderRight"] as const) cell.style[side] = cell.style[side].replace(DOUBLE, "$1 double");
+    for (const cell of handle.element.querySelectorAll<HTMLElement>("td")) if (cell.style.borderTopStyle === "double") for (const above of cell.parentElement!.previousElementSibling?.querySelectorAll("td") ?? []) above.style.borderBottom = "none"; // it would show between the two lines
     // The library frames what it does not find, with words of its own.
     for (const box of handle.element.querySelectorAll<HTMLElement>("div")) if (/^1px dashed rgb\((204, 204, 204|221, 221, 221)\)/.test(box.style.border) || (!box.children.length && box.textContent === "Chart render error")) {
       box.textContent = "";

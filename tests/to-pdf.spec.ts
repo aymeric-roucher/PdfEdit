@@ -103,6 +103,16 @@ async function lettered(): Promise<Uint8Array> {
   }
   return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
 }
+/** Tables whose style is only named: a grid, then Medium Style 3 with a first row, a first column and a last row. */
+async function gridded(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  for (const y of [0.5, 2.5]) slide.addTable(["Head", "Body", "Foot"].map((name) => [{ text: name }, { text: "x" }]), { x: 1, y, w: 4, h: 1.5, rowH: 0.5 });
+  const parts = unzipSync(new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer));
+  const styles = ["{5940675A-B579-460E-94D1-54222C63F5DA}", "{85BE263C-DBD7-4A20-BB59-AAB30ACAA65A}"];
+  const xml = strFromU8(parts["ppt/slides/slide1.xml"]!).replace(/<a:tblPr\b[^>]*?(\/>|>.*?<\/a:tblPr>)/gs, () => { const id = styles.shift()!; return `<a:tblPr firstRow="1" bandRow="1"${styles.length ? "" : ' firstCol="1" lastRow="1"'}><a:tableStyleId>${id}</a:tableStyleId></a:tblPr>`; }).replace(/<a:tcPr\b[^>]*?(\/>|>.*?<\/a:tcPr>)/gs, "<a:tcPr/>");
+  return zipSync({ ...parts, "ppt/slides/slide1.xml": strToU8(xml) });
+}
 /** Rules one point thick, across and down, as those under the titles of slides. */
 async function thin(): Promise<Uint8Array> {
   const deck = new PptxGenJS();
@@ -481,6 +491,7 @@ const cases: Case[] = [
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
   { tool: "excel-to-pdf", name: "dates.xlsx", content: dated(), pages: [new RegExp(`^${DATES.map(([, text]) => text.replace(/[.[\]]/g, "\\$&")).join(" ")}$`)] },
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
+  { tool: "powerpoint-to-pdf", name: "gridded.pptx", content: await gridded(), pages: [/^Head x Body x Foot x Head x Body x Foot x$/], colors: [[[200, 85], "fff"], [[300, 200], "e73"], [[300, 230], "eee"], [[200, 230], "e73"], [[200, 270], "fff"]] },
   { tool: "powerpoint-to-pdf", name: "lettered.pptx", content: await lettered(), pages: [/^aa\. x bb\. x \(a\) x \(b\) x \(A\) x \(B\) x \(i\) x \(ii\) x i\) x ii\) x \(I\) x \(II\) x I\) x II\) x ① x ② x \(1\) x \(2\) x$/] },
   { tool: "powerpoint-to-pdf", name: "thin.pptx", content: await thin(), pages: [/^$/], colors: [[[74, 72], "f11"], [[570, 72], "f11"], [[72, 146], "11f"], [[72, 355], "11f"], [[74, 75], "fff"]] },
   { tool: "word-to-pdf", name: "thin.docx", content: word(ruling(100, 1, `<p:prstGeom prst="rect"/>${INK}`) + ruling(200, 0, `<p:prstGeom prst="line"/><p:ln w="25400">${INK}</p:ln>`)), pages: [/^$/], colors: [[[75, 100], "f11"], [[465, 100], "f11"], [[75, 103], "fff"], [[75, 200], "f11"], [[465, 200], "f11"]] },
