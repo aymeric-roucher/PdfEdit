@@ -176,10 +176,11 @@ export function withoutEdges(layout: DocumentLayout): DocumentLayout {
       behind.push(color(block.box, cell.fill));
       return cell.blocks;
     };
+      if (isFooter && block === last) return [];
     const end = Math.max(...page.blocks.filter((block) => block.kind !== "picture").map((block) => block.box[3]), 0.85 * page.height);
     // A text on a color at the bottom of the page is its footer: after the others it would not stand on its color.
     const last = page.blocks.at(-1), isFooter = !page.footer.length && last?.kind === "table" && last.frame && last.box[3] > page.height - 2 && width(last.box) > page.width - 4 && height(last.box) < 0.1 * page.height;
-    const footer = isFooter ? last.cells[0]!.blocks : page.footer;
+    const footer = isFooter ? [last] : page.footer;
     const blocks = page.blocks.flatMap((block): Block[] => {
       const [left, top, right, bottom] = block.box, fill = block.kind === "table" && block.frame && !block.cells[0]!.borders.top ? block.cells[0]!.fill : undefined;
       if (block.kind === "picture" && (top > end || (page.footer.length && top > Math.max(...page.footer.map((side) => side.box[3]))))) {
@@ -188,7 +189,7 @@ export function withoutEdges(layout: DocumentLayout): DocumentLayout {
       }
       if ((block.kind !== "picture" && !fill) || left > 2 || right < page.width - 2 || (top > 2 && bottom < page.height - 2)) return withoutSides(block);
       behind.push(block.kind === "picture" ? block : color(block.box, fill!));
-      return block.kind === "table" && !(isFooter && block === last) ? block.cells[0]!.blocks : [];
+      return block.kind === "table" ? block.cells[0]!.blocks : [];
     });
     return { ...page, blocks, footer, backdrop: [...behind, ...page.backdrop] };
   }) };

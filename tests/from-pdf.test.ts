@@ -408,7 +408,7 @@ test.each([["to the sides of its page", 0], ["to its bottom", 36]])("a cover wit
 
 test("a text on a color at the bottom of a page is its footer in Word", async () => {
   const parts = unzipSync((await convert("pdf-to-word", "leaflet", drawnPages([write(60, 700, "Bring your toaster and your bike."), "0.1 0.2 0.3 rg 0 0 595 36 re f 1 g BT /F 9 Tf 60 14 Td (Old Fire Station) Tj ET"]))).files[0]!.bytes);
-  expect(["document", "footer1"].map((name) => strFromU8(parts[`word/${name}.xml`]!).includes("Old Fire Station"))).toEqual([false, true]);
+  expect(["document", "footer1"].map((name) => ["Old Fire Station", 'fill="1a334d"'].map((text) => strFromU8(parts[`word/${name}.xml`]!).includes(text)))).toEqual([[false, false], [true, true]]);
 });
 
 /** A table with a box in each cell: colored, outlined, or two in one. Under it a form, an outlined box whose lines inside do not go to its bottom, with texts across its edges. */
