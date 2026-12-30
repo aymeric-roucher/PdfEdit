@@ -887,6 +887,9 @@ test.each<[what: string, drawn: string, panels: object[], rules: [at: number, fr
   expect(found.panels.map(({ box, ...panel }) => ({ box: box.map(Math.round), ...panel }))).toEqual(panels.map((panel) => expect.objectContaining("border" in panel ? { ...panel, border: expect.objectContaining(panel.border) } : panel)));
   expect(found.rules.map(({ at, from, to, dotted }) => [...[at, from, to].map((value) => Math.round(10 * value) / 10), ...(dotted ? [1] : [])])).toEqual(rules);
 });
+  ["bars beside the rows of a table are its last column, and a sentence under it is no row", [...[["Iron", "14.2", "mg", "12 to 16"], ["Zinc", "11.8", "mg", "8 to 11"], ["Copper", "0.9", "mg", "1 to 2"], ["Sodium", "141", "mg", "135 to 145"]].flatMap((row, index) => [
+    ...row.map((text, column) => write([60, 160, 220, 280][column]!, 700 - 18 * index, text)), `0.8 0.9 0.8 rg 370 ${700 - 18 * index} 110 8 re f 0.8 0.2 0.2 rg ${390 + 20 * index} ${701 - 18 * index} 6 6 re f`]),
+    write(54, 622, "Remark. A number beside its red mark is higher than what is usual here. Speak with those who took it first.")], [[false, 20]], 4],
 
 const NUMBERS = [["Hall", 1], ["Garden", 2], ["Tower", 3], ["Library", 4]] as const;
 test.each<[what: string, pages: string[][], grounds: [fill: string, text: string][]]>([

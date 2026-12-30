@@ -671,8 +671,9 @@ function flow(items: Item[], area: Box, context: FlowContext): Block[] {
     return [...within(-Infinity, top), columnsOf(whole.filter(({ box }) => middle(box)[1] >= top && middle(box)[1] < bottom), gutters, area, (_, [left, , right]: Box, index) => within(top, bottom, index ? left - 1 : -Infinity, index < gutters.length ? right : Infinity)), ...within(bottom, Infinity)];
   }
   const { left: outside, tables: open } = openTables(joinLists(whole), context);
-  const tables = open.map((table) => (table.kind === "table" ? withPictures(table, outside.flatMap(({ block }) => block ?? []), context.rules) : table));
-  const left = outside.filter(({ box, block }) => !block || !tables.some((table) => holds(table.box, middle(box))));
+  const tables = open.map((table) => (table.kind === "table" ? withPictures(withDrawings(table, outside.flatMap(({ block }) => (block?.kind === "picture" ? [block] : []))), outside.flatMap(({ block }) => block ?? []), context.rules) : table));
+  const placed = new Set(tables.flatMap((table) => (table.kind === "table" ? table.cells.flatMap((cell) => cell.blocks) : [])));
+  const left = outside.filter(({ block }) => !block || !placed.has(block));
   let rest: Item[] = joinMarkers(left).concat(tables.map((block) => ({ box: block.box, block })));
   const separators = context.rules.filter((rule) => rule.to - rule.from > 30 && holds(grow(area, 1), [(rule.from + rule.to) / 2, rule.at]) && !tables.some((table) => holds(grow(table.box, 5), [(rule.from + rule.to) / 2, rule.at])));
   rest = rest.concat(separators.map((rule) => {
@@ -711,6 +712,30 @@ function besidePicture(blocks: Block[], picture: Block): Block[] {
   if (!level.length || !level.every(({ kind, box }) => kind === "paragraph" && box[0] > right - 1 && box[0] < right + 40 && middle(box)[1] > top && middle(box)[1] < bottom)) return blocks;
   const beside: Columns = { kind: "columns", box: union([picture, ...level].map((block) => block.box)), columns: [{ box: picture.box, blocks: [picture] }, { box: union(level.map((block) => block.box)), blocks: level }], lines: [], flowing: false };
   return blocks.flatMap((block) => (block === picture ? [beside] : level.includes(block) ? [] : [block]));
+}
+
+/** The drawings on a table are in its cells. Those after all the texts of a last column, like bars that show its numbers, have a column of their own. */
+function withDrawings(drawn: Table, pictures: Picture[]): Table {
+  // They may stand after its last column, one for each row.
+  const rowOf = ({ box }: Block): number => drawn.rows.findLastIndex((edge) => edge < middle(box)[1]);
+  const after = pictures.filter(({ box }) => box[0] > drawn.box[2] - 2 && box[0] < drawn.box[2] + 60 && middle(box)[1] > drawn.box[1] && middle(box)[1] < drawn.box[3]);
+  const goesOn = after.length > 1 && new Set(after.map(rowOf)).size === after.length && spread(after.map(({ box }) => box[0])) < 6;
+  const right = goesOn ? Math.max(...after.map(({ box }) => box[2])) + 3 : drawn.box[2], wide = (box: Box): Box => (near(box[2], drawn.box[2], 0.1) ? [box[0], box[1], right, box[3]] : box);
+  const table: Table = { ...drawn, box: wide(drawn.box), columns: [...drawn.columns.slice(0, -1), right], cells: drawn.cells.map((cell) => ({ ...cell, box: wide(cell.box) })) };
+  const inside = pictures.filter(({ box }) => holds(table.box, middle(box)));
+  if (!inside.length) return drawn;
+  const { columns } = table, last = columns.length - 2, texts = table.cells.filter((cell) => cell.column + cell.columnSpan - 1 === last).flatMap((cell) => cell.blocks.map((block) => block.box[2]));
+  const start = Math.min(...inside.map(({ box }) => box[0])), end = Math.max(columns[last]!, ...texts), isApart = start > end + 3;
+  const edges = isApart ? [...columns.slice(0, -1), (start + end) / 2, columns.at(-1)!] : columns;
+  const cells = table.cells.flatMap((cell): Cell[] => {
+    const isLast = isApart && cell.column + cell.columnSpan - 1 === last;
+    const own: Cell = isLast ? { ...cell, box: [cell.box[0], cell.box[1], edges.at(-2)!, cell.box[3]] } : cell;
+    return isLast ? [own, { ...cell, column: last + 1, columnSpan: 1, box: [edges.at(-2)!, cell.box[1], cell.box[2], cell.box[3]], blocks: [] }] : [own];
+  });
+  return { ...table, columns: edges, cells: cells.map((cell) => {
+    const own = inside.filter((picture) => holds(cell.box, middle(picture.box)));
+    return own.length ? { ...cell, blocks: [...cell.blocks, ...own].toSorted((a, b) => a.box[1] - b.box[1]) } : cell;
+  }) };
 }
 
 /** The pictures on the left of a table, one beside each of some rows, are its first column. The lines between its rows may start under them. */
@@ -1109,6 +1134,8 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       if (group.length > 2 && isTotal(row, gutters)) break;
       // Smaller letters below a line, further than the rows from each other, are a note.
       const least = Math.min(...group.flat().map((item) => item.piece!.size)), above = baseline(rows[next - 1]!);
+      // Nor is a sentence, whose words happen to end where the columns do.
+      if (group.length > 2 && row.length === 1 && words(row[0]!.piece!).length > 6 && gutters.filter(([from, to]) => row[0]!.box[0] < from && row[0]!.box[2] > to).length > 1 && gaps(boxes(row), 0).every(([from, to]) => to - from < 0.5 * row[0]!.piece!.size)) break;
       if (group.length > 2 && row.every((item) => item.piece!.size < 0.9 * least) && baseline(row) - above > 1.3 * median(pitches) && context.rules.some(({ from, to, at }) => at > above && at < baseline(row) && from < covered[0]![0] + 3 && to > gutters.at(-1)![1])) break;
       // A title of the page, larger than the rows above it, ends a table when it goes over the columns, has a line under it, or is below the last line of the table.
       const [title] = row;

@@ -19,7 +19,7 @@ export const documentOp = ({ extension, type, pictures = true, flowing = false, 
     for (const [index, file] of files.entries()) {
       const layout = readText(file, pictures, (fraction) => progress((index + 0.9 * fraction) / files.length), notes);
       sayMissing(layout, file, notes, { margins: flowing, words: !words, turned: drawsTurned });
-      if (!pictures && !words) dropPictures(layout.pages.flatMap((page) => tablesOf(page.blocks)));
+      if (!pictures) dropPictures(layout.pages.flatMap((page) => tablesOf(page.blocks)), words);
       made.push({ name: rename(file.name, "", extension), bytes: await make(layout, options, file, notes), type });
       progress((index + 1) / files.length);
     }
@@ -84,13 +84,13 @@ export const picturesOf = (blocks: Block[]): Picture[] => blocks.flatMap((block)
   return block.kind === "columns" ? block.columns.flatMap((column) => picturesOf(column.blocks)) : [];
 });
 
-/** A first column with only pictures says nothing in a table of texts. */
-export function dropPictures(tables: Table[]): void {
-  for (const table of tables) {
-    const own = table.cells.filter((cell) => cell.column === 0);
-    if (own.some((cell) => cell.columnSpan > 1 || cell.blocks.some((block) => block.kind !== "picture")) || !own.some((cell) => cell.blocks.length)) continue;
-    table.columns.shift();
-    table.cells = table.cells.filter((cell) => cell.column > 0).map((cell) => ({ ...cell, column: cell.column - 1 }));
+/** A first or a last column with only pictures says nothing in a table of texts, unless their words are kept. */
+export function dropPictures(tables: Table[], words: boolean): void {
+  for (const table of tables) for (const column of [table.columns.length - 2, 0]) {
+    const own = table.cells.filter((cell) => cell.column <= column && cell.column + cell.columnSpan > column);
+    if (own.some((cell) => cell.columnSpan > 1 || cell.blocks.some((block) => block.kind !== "picture" || (words && block.words))) || !own.some((cell) => cell.blocks.length)) continue;
+    table.columns.splice(column ? -1 : 0, 1);
+    table.cells = table.cells.filter((cell) => !own.includes(cell)).map((cell) => ({ ...cell, column: column ? cell.column : cell.column - 1 }));
   }
 }
 

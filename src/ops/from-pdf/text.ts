@@ -96,7 +96,7 @@ export const csv: Op = async (files, options, { progress }) => {
     const flow = flowOf(layout.pages, file, notes), tables = tablesOf(flow);
     if (!tables.length) throw new UserError(`No table was found in ${file.name}. Use "PDF to text" to get its text.`);
     sayMissing(layout, file, notes, { margins: true, words: true });
-    dropPictures(tables);
+    dropPictures(tables, false);
     const written = new Set(tables.flatMap((table) => paragraphsOf([table])));
     if (paragraphsOf(flow).some((paragraph) => !written.has(paragraph))) notes.push(`${file.name}: only the tables are in the result. "PDF to Excel" and "PDF to text" also keep the texts around them.`);
     for (const [number, table] of tables.entries()) {
