@@ -426,14 +426,14 @@ export function docx(file: InputFile): Flow {
         const ink = kid(border, "noFill") ? undefined : drawnColor(kid(border, "solidFill") ?? (number(attr(kid(style, "lnRef"), "idx")) ? kid(style, "lnRef") : undefined), theme);
         const thick = emus(attr(border, "w") ?? "9525");
         const turn = turned(kid(look, "xfrm"));
-        if (/line|connector/i.test(kind)) return `<svg style="${full}overflow:visible;${turn}" viewBox="0 0 ${width || 1} ${height || 1}" width="${width || 1}pt" height="${height || 1}pt"><line x1="0" y1="0" x2="${width}" y2="${height}" stroke="${ink ?? "#000"}" stroke-width="${thick}"/></svg>`;
+        if (/line|connector/i.test(kind)) return `<svg style="${full}min-width:1pt;min-height:1pt;overflow:visible;${turn}" viewBox="0 0 ${width || 1} ${height || 1}" width="${width || 1}pt" height="${height || 1}pt"><line x1="0" y1="0" x2="${width}" y2="${height}" stroke="${ink ?? "#000"}" stroke-width="${thick}"/></svg>`;
         const body = kid(element, "bodyPr");
         const inset = ["tIns", "rIns", "bIns", "lIns"].map((side, index) => `${emus(attr(body, side) ?? (index % 2 ? "91440" : "45720"))}pt`).join(" ");
         const at = { ctr: "center", b: "flex-end" }[attr(body, "anchor") ?? ""] ?? "flex-start";
         const text = kid(element, "txbx", "txbxContent");
         const color = drawnColor(kid(style, "fontRef"), theme);
         const grows = kid(body, "spAutoFit") ? `height:auto;min-height:${height}pt;` : "";
-        return `<div style="${full}${grows}${turn}${fill ? `background:${fill};` : ""}${ink ? `border:${thick}pt solid ${ink};` : ""}border-radius:${rounded(look, width, height)};padding:${inset};display:flex;flex-direction:column;justify-content:${at};${color ? `color:${color}` : ""}">${text ? `<div>${blocks([...text.children], { table: [], width: width - 14.4 })}</div>` : ""}</div>`;
+        return `<div style="${full}${grows}${turn}${fill ? `background:${fill};` : ""}${ink ? `border:${thick}pt solid ${ink};` : ""}border-radius:${rounded(look, width, height)};${text ? `padding:${inset};` : ""}display:flex;flex-direction:column;justify-content:${at};${color ? `color:${color}` : ""}">${text ? `<div>${blocks([...text.children], { table: [], width: width - 14.4 })}</div>` : ""}</div>`;
       }
       case "wgp": case "grpSp": {
         const frame = kid(element, "grpSpPr", "xfrm");

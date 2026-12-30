@@ -251,7 +251,7 @@ function readDrawings(pack: Package, name: string, theme: Theme, notes: Set<stri
       const [fill, line] = [drawnColor(kid(look, "solidFill"), theme), drawnColor(kid(look, "ln", "solidFill"), theme)];
       const words = kids(kid(shape, "txBody"), "p").map((paragraph) => `<div${attr(kid(paragraph, "pPr"), "algn") === "ctr" ? ` style="text-align:center"` : ""}>${kids(paragraph, "r").map((run) => { const own = kid(run, "rPr"); const color = drawnColor(kid(own, "solidFill"), theme); return `<span style="font-size:${(number(attr(own, "sz")) || 1100) / 100}pt;${attr(own, "b") === "1" ? "font-weight:700;" : ""}${attr(own, "i") === "1" ? "font-style:italic;" : ""}${color ? `color:${color}` : ""}">${escape(kid(run, "t")?.textContent ?? "")}</span>`; }).join("") || "<br>"}</div>`).join("");
       if (!/^(rect|roundRect|)$/.test(attr(kid(look, "prstGeom"), "prst") ?? "")) notes.add("Shapes drawn over the cells are shown as rectangles.");
-      return [{ html: `<div style="box-sizing:border-box;width:100%;height:100%;padding:3.6pt 7.2pt;font-family:Calibri;${fill ? `background:${fill};` : ""}${line ? `border:0.75pt solid ${line};` : ""}">${words}</div>`, ...place, ...end }];
+      return [{ html: `<div style="box-sizing:border-box;width:100%;height:100%;${kid(shape, "txBody")?.textContent?.trim() ? "padding:3.6pt 7.2pt;" : "font-size:0;"}font-family:Calibri;${fill ? `background:${fill};` : ""}${line ? `border:0.75pt solid ${line};` : ""}">${words}</div>`, ...place, ...end }];
     }
     if (holder.localName.endsWith("Anchor")) notes.add("Some shapes drawn over the cells are not shown.");
     return [];

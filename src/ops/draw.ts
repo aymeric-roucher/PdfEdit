@@ -5,7 +5,8 @@ import { locate } from "../engine/paginate";
 import { appendPages } from "../engine/append";
 import { subsetFonts } from "../engine/subset";
 import { mupdf, openPdf, savePdf } from "../engine/pdf";
-import { copier, pageDrawing } from "./objects";
+import { pageContent } from "./content";
+import { copier } from "./objects";
 
 interface Face {
   name: string;
@@ -299,11 +300,16 @@ async function finish(buffer: mupdf.Buffer, scene: Scene, faces: Face[], drawing
       const number = numberOf(document, picture);
       if (number === undefined || !drawings.has(number)) return; // a real picture
       if (!forms.has(number)) {
-        const drawing = drawings.get(number)!.loadPage(0);
-        const [left, up, right, down] = drawing.getBounds();
-        const form = pageDrawing(document, drawing, copier(document));
-        form.put("Matrix", mupdf.Matrix.concat(form.get("Matrix").asJS() as mupdf.Matrix, [1 / (right - left), 0, 0, 1 / (down - up), 0, 0])); // as large as a picture: 1 by 1
-        forms.set(number, form);
+        // Read from the page itself: MuPDF takes a page thinner than a point for a square of one point.
+        const drawing = drawings.get(number)!.findPage(0);
+        const box = drawing.get("MediaBox").asJS() as mupdf.Rect;
+        forms.set(number, document.addStream(pageContent(drawing), {
+          Type: document.newName("XObject"),
+          Subtype: document.newName("Form"),
+          BBox: box,
+          Matrix: [1 / box[2], 0, 0, 1 / box[3], 0, 0], // as large as a picture: 1 by 1
+          Resources: copier(document)(drawing.get("Resources")),
+        }));
       }
       pictures.put(name, forms.get(number)!);
     });

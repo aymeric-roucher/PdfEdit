@@ -94,6 +94,19 @@ async function hanging(): Promise<Uint8Array> {
   parts[path] = strToU8(strFromU8(parts[path]!).replace(/<a:p>.*?<\/a:p>/gs, () => `<a:p><a:pPr ${looks[at]} marL="457200" indent="-457200"><a:buNone/>${at === 2 ? "" : '<a:tabLst><a:tab pos="457200" algn="l"/></a:tabLst>'}</a:pPr><a:r><a:rPr lang="en-US" sz="1200"/><a:t>${++at}.1\t${"Hanging words ".repeat(8)}end</a:t></a:r></a:p>`));
   return zipSync(parts);
 }
+/** Rules one point thick, across and down, as those under the titles of slides. */
+async function thin(): Promise<Uint8Array> {
+  const deck = new PptxGenJS();
+  const slide = deck.addSlide();
+  slide.addShape("rect", { x: 1, y: 1, w: 7, h: 1 / 72, fill: { color: "FF0000" } });
+  slide.addShape("rect", { x: 1, y: 2, w: 1 / 72, h: 3, fill: { color: "0000FF" } });
+  return new Uint8Array((await deck.write({ outputType: "arraybuffer" })) as ArrayBuffer);
+}
+/** The same in a Word file: a filled shape, and a line that has no height. */
+const ruling = (y: number, height: number, look: string): string => `<w:p xmlns:p="p"><w:r><w:drawing><p:anchor><p:positionH relativeFrom="page"><p:posOffset>914400</p:posOffset></p:positionH><p:positionV relativeFrom="page"><p:posOffset>${y * 12700}</p:posOffset></p:positionV><p:extent cx="5080000" cy="${height * 12700}"/><p:wrapNone/><p:graphic><p:graphicData><p:wsp><p:spPr>${look}</p:spPr></p:wsp></p:graphicData></p:graphic></p:anchor></w:drawing></w:r></w:p>`;
+/** A line without height on a slide of OpenDocument. */
+const DRAWN_LINE = `<?xml version="1.0"?><office:document ${["office", "drawing", "style", "svg-compatible"].map((name) => `xmlns:${name === "drawing" ? "draw" : name.slice(0, name.startsWith("svg") ? 3 : 9)}="urn:oasis:names:tc:opendocument:xmlns:${name}:1.0"`).join(" ")} office:mimetype="application/vnd.oasis.opendocument.presentation"><office:automatic-styles><style:style style:name="g" style:family="graphic"><style:graphic-properties draw:stroke="solid" svg:stroke-color="#ff0000" svg:stroke-width="2pt"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page><draw:line draw:style-name="g" svg:x1="72pt" svg:y1="100pt" svg:x2="472pt" svg:y2="100pt"/></draw:page></office:presentation></office:body></office:document>`;
+const INK = '<p:solidFill><p:srgbClr val="FF0000"/></p:solidFill>';
 /** A Windows drawing (EMF) of 100 by 100 points, with a red rectangle on its right half. */
 function metafile(): Uint8Array {
   const record = (type: number, ...values: number[]): number[] => [type, 8 + 4 * values.length, ...values];
@@ -459,13 +472,18 @@ const cases: Case[] = [
   { tool: "html-to-pdf", name: "mac.zip", content: unmarked({ "page.html": strToU8('<p>Hi</p><img src="img/%C3%A9t%C3%A9%201.png"><img src="img/hiver%20gel%C3%A9.png">'), "img/été 1.png": Buffer.from(PIXEL, "base64") }), pages: [/^Hi$/], note: /^A picture is not in the file, and left out: img\/hiver gelé\.png\.$/ },
   { tool: "excel-to-pdf", name: "dates.xlsx", content: dated(), pages: [new RegExp(`^${DATES.map(([, text]) => text.replace(/[.[\]]/g, "\\$&")).join(" ")}$`)] },
   { tool: "powerpoint-to-pdf", name: "hanging.pptx", content: await hanging(), pages: [/^1\.1 (Hanging words ){8}end 2\.1 (Hanging words ){8}end 3\.1 (Hanging words ){8}end$/], lefts: { "1.1": 72, "2.1": 72, "3.1": 72, Hanging: 108 }, within: 361 },
+  { tool: "powerpoint-to-pdf", name: "thin.pptx", content: await thin(), pages: [/^$/], colors: [[[74, 72], "f11"], [[570, 72], "f11"], [[72, 146], "11f"], [[72, 355], "11f"], [[74, 75], "fff"]] },
+  { tool: "word-to-pdf", name: "thin.docx", content: word(ruling(100, 1, `<p:prstGeom prst="rect"/>${INK}`) + ruling(200, 0, `<p:prstGeom prst="line"/><p:ln w="25400">${INK}</p:ln>`)), pages: [/^$/], colors: [[[75, 100], "f11"], [[465, 100], "f11"], [[75, 103], "fff"], [[75, 200], "f11"], [[465, 200], "f11"]] },
+  { tool: "convert-to-pdf", name: "thin.fodp", content: DRAWN_LINE, pages: [/^$/], colors: [[[75, 100], "f11"], [[465, 100], "f11"]] },
+  { tool: "html-to-pdf", name: "thin.html", content: '<body style="margin:0"><svg width="400" height="1" style="display:block"><rect width="400" height="1" fill="#f00"/></svg>', pages: [/^$/], colors: [[[52, 51], "f44"], [[345, 51], "f44"]] },
+  { tool: "convert-to-pdf", name: "thin.svg", content: '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="1"><rect width="400" height="1" fill="#f00"/></svg>', pages: [/^$/], size: [300, 1], colors: [[[2, 0], "f33"], [[295, 0], "f33"]] },
   { tool: "powerpoint-to-pdf", name: "asked.pptx", content: await asked(), pages: [/Upward words/, /^Large words stay large Narrow \W*Marked 1. One 1. Two 2. Three ❖$/], lefts: { Large: 73, Narrow: 179 }, colors: [[[90, 108], "fff"], [[126, 108], "f00"], [[288, 90], "fff"], [[288, 160], "f00"], [[288, 190], "00f"], [[130, 280], "fff"], [[155, 280], "f00"]] },
   { tool: "powerpoint-to-pdf", name: "headed.pptx", content: await headed(), pages: [/ North South East A long title that goes over two lines Sales Costs North 34% South 52% East 14% North 33%/], colors: [] },
   { tool: "powerpoint-to-pdf", name: "counted.pptx", content: await counted(), pages: [/^Visits -6 -4 -2 0 2 4 6 8 10 -100% -50% 0% 50% 100% 52% 45% 3%$/], colors: [[[160, 80], "00f"], [[160, 150], "f00"], [[130, 290], "f00"], [[185, 290], "00f"], [[430, 260], "e73"], [[500, 130], "aaa"]] },
   { tool: "powerpoint-to-pdf", name: "elsewhere.pptx", content: await elsewhere(), pages: [/Open hours/], colors: [[[180, 250], "00f"], [[468, 108], "f88"]], lefts: { Open: 274 } },
   { tool: "powerpoint-to-pdf", name: "spread.pptx", content: await spread(), pages: [/^Performance( \w+ity){4} 5$/], within: 505 },
   { tool: "powerpoint-to-pdf", name: "columned.pptx", content: await columned(), pages: [/^(word ){60}1\) Wide for\s+plant$/i], lefts: { plant: 101 }, colors: [[[200, 362], "f00"], [[651, 120], "000"]], within: 500 },
-  { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End Name$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"], [[200, 397], "f00"], [[540, 382], "66f"]] },
+  { tool: "powerpoint-to-pdf", name: "crowded.pptx", content: await crowded(), pages: [/^End Name$/], colors: [[[79, 84], "00f"], [[94, 84], "f00"], [[280, 170], "00f"], [[295, 170], "f00"], [[641, 357], "f00"], [[200, 397], "f00"], [[540, 382], "44f"]] },
   { tool: "html-to-pdf", name: "strange.html", content: `<p>Before</p><img src="data:image/svg+xml;base64,${Buffer.from('\ufeff<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40"/></svg>', "utf16le").toString("base64")}"><img src="data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40">${Array.from({ length: 5000 }, (_, at) => `<clipPath id="c${at + 1}" clip-path="url(#c${at})"><path d="M0 0H9V9"/></clipPath>`).join("")}<rect width="9" height="9" clip-path="url(#c5000)"/></svg>`).toString("base64")}"><p>After</p>`, pages: [/^Before After$/], note: /2 drawings in it cannot be read, and are missing/ },
   { tool: "powerpoint-to-pdf", name: "spoken.pptx", content: await spoken(), pages: [/^Shown One Two Total$/], note: /The speaker notes are left out/ },
   { tool: "word-to-pdf", name: "shapes.docx", content: shaped(), pages: [/Text/], colors: [[[40, 40], "0f0"], [[15, 15], "f00"], [[150, 150], "00f"], [[23, 203], "00f"], [[371, 200], "f00"]] },

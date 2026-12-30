@@ -1,4 +1,5 @@
 import { UserError } from "../types";
+import { openPdf, savePdf } from "./pdf";
 import { fontsFor, loadFont } from "./fonts";
 import wasmUrl from "./svg2pdf.wasm?url";
 
@@ -50,5 +51,12 @@ export async function drawSvg(bytes: Uint8Array): Promise<Uint8Array | string> {
 export async function svgToPdf(bytes: Uint8Array): Promise<Uint8Array> {
   const drawn = await drawSvg(bytes);
   if (typeof drawn === "string") throw new UserError(`This SVG cannot be read: ${drawn}.`);
-  return drawn;
+  // No program shows a page thinner than a point: the drawing stays in the middle of one that is.
+  const document = openPdf(drawn);
+  const page = document.findPage(0);
+  const [, , width, height] = page.get("MediaBox").asJS() as [number, number, number, number];
+  if (width >= 1 && height >= 1) return drawn;
+  const [across, down] = [Math.max(0, 1 - width) / 2, Math.max(0, 1 - height) / 2];
+  page.put("MediaBox", [-across, -down, width + across, height + down]);
+  return savePdf(document);
 }

@@ -404,7 +404,7 @@ class Reader {
     const fill = this.fill(graphic);
     const pen = `stroke="${stroke}" stroke-width="${thick}"${graphic.stroke === "dash" ? ` stroke-dasharray="${thick * 4} ${thick * 2}"` : ""}`;
     const paint = fill.startsWith("#") ? fill : fill ? "url(#g)" : "none";
-    const [w, h] = [width || 0.01, height || 0.01];
+    const [w, h] = [width || 0.1, height || 0.1]; // the browser gives no place to less
     const kind = attr(kid(element, "enhanced-geometry"), "type") ?? "";
     if (kind && !/^(ooxml-)?(rect|rectangle|round-rectangle|roundRect|ellipse|circle|text-?box|mso-spt202)$/i.test(kind) && !SHAPES[kind.replace("ooxml-", "")]) this.notes.add("Some drawn shapes are shown as rectangles.");
     const polygon = (points: string): string => `<polygon points="${points.split(" ").map((point) => { const [px, py] = point.split(",").map(Number) as [number, number]; return `${(px * w) / 100},${(py * h) / 100}`; }).join(" ")}" fill="${paint}" ${pen}/>`;
@@ -415,7 +415,7 @@ class Reader {
       : /ellipse|circle/.test(element.localName + kind) ? `<ellipse cx="${w / 2}" cy="${h / 2}" rx="${w / 2}" ry="${h / 2}" fill="${paint}" ${pen}/>`
       : SHAPES[kind.replace("ooxml-", "")] ? polygon(SHAPES[kind.replace("ooxml-", "")]!)
       : `<rect width="${w}" height="${h}" rx="${/round/i.test(kind) ? Math.min(w, h) / 6 : length(attr(element, "corner-radius"))}" fill="${paint}" ${pen}/>`;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;left:0;top:0;overflow:visible" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}">${fill && !fill.startsWith("#") ? `<defs>${fill}</defs>` : ""}${drawn}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" style="position:absolute;left:0;top:0;overflow:visible" width="${w}pt" height="${h}pt" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${fill && !fill.startsWith("#") ? `<defs>${fill}</defs>` : ""}${drawn}</svg>`;
     const text = kids(element).filter(({ localName }) => /^(p|list|h)$/.test(localName));
     return `<span style="display:block;${at}">${svg}${text.some((one) => one.textContent!.trim()) ? this.box(text, { ...look, graphic: { ...graphic, fill: "none", stroke: "none", "textarea-vertical-align": graphic["textarea-vertical-align"] ?? "middle" } }, `position:absolute;left:0;top:0;width:${w}pt;height:${h}pt;`, family, page) : ""}</span>`;
   }
