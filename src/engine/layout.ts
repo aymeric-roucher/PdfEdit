@@ -90,6 +90,7 @@ export interface Picture {
   bytes: Uint8Array;
   type: "image/png" | "image/jpeg";
   shape?: { fill: string; radius: number }; // when it is only a plain rectangle
+  parts?: { box: Box; fill: string; radius: number }[]; // when it is only some of them, from back to front
   order?: number; // from back to front among the drawings
   words?: string; // the texts drawn on it, which are not among the paragraphs
 }
@@ -198,7 +199,7 @@ const near = (a: number, b: number, slack: number): boolean => Math.abs(a - b) <
 const FAMILIES: [RegExp, string][] = [
   [/^(times|nimbusrom|tex ?gyre ?termes|cm[a-z]*\d+$|sfrm|lmroman|computer ?modern|newcm)/i, "Times New Roman"],
   [/^(arial|nimbussan|liberation ?sans|tex ?gyre ?heros|type3)/i, "Arial"], [/^helvetica$/i, "Helvetica"],
-  [/^(courier|nimbusmon|liberation ?mono|cmtt|lmmono|sftt)/i, "Courier New"], [/^liberation ?serif/i, "Times New Roman"],
+  [/^(courier|nimbusmon|liberation ?mono|cmtt|lmmono|sftt)/i, "Courier New"], [/^(liberation|libertinus) ?serif/i, "Times New Roman"],
   [/^dejavu ?sans ?mono/i, "DejaVu Sans Mono"], [/^dejavu ?serif/i, "DejaVu Serif"], [/^dejavu/i, "DejaVu Sans"], [/^pingfang ?sc/i, "PingFang SC"], [/^stsongti/i, "Songti SC"],
   [/^hirakakupro/i, "Hiragino Kaku Gothic ProN"], [/^hiraminpro/i, "Hiragino Mincho ProN"], [/^hysmyeong/i, "Batang"], [/^heiseimin/i, "MS Mincho"],
 ];
@@ -454,7 +455,7 @@ function region(content: Content, area: Box, context: PageContext): Block[] {
 
   // Tables drawn with lines, from the largest: the others may be inside its cells.
   const grids = gridOf(rules).filter(({ box, cells }) => pieces.some((piece) => holds(box, middle(piece.box))) || cells.every(({ borders: { top, right, bottom, left } }) => top && right && bottom && left));
-  const frames = panels.filter((panel) => isFrame(panel, panels, pieces) || isBlank(panel, [...blocks, ...pieces].map(({ box }) => box).concat(context.cards))).map((panel) => ({ box: panel.box, panel }));
+  const frames = panels.filter((panel) => isFrame(panel, panels, pieces, rules) || isBlank(panel, [...blocks, ...pieces].map(({ box }) => box).concat(context.cards))).map((panel) => ({ box: panel.box, panel }));
   // A table goes before the box that is its outline.
   const sizeOf = (container: { box: Box; grid?: Grid }): number => width(container.box) * height(container.box) * (container.grid ? 1.02 : 1);
   const containers = [...grids.map((grid) => ({ box: grid.box, grid })), ...frames].toSorted((a, b) => sizeOf(b) - sizeOf(a));
@@ -627,7 +628,7 @@ const isBar = ({ box, fill }: Panel): boolean => fill !== undefined && width(box
 const isBlank = ({ box, fill, border }: Panel, others: Box[]): boolean => border !== undefined && !fill && width(box) > 20 && height(box) > 10 && !others.some((other) => meet(box, other));
 
 /** Whether a colored or outlined box surrounds a text, and is not the color of a table row. */
-function isFrame(panel: Panel, panels: Panel[], pieces: Piece[]): boolean {
+function isFrame(panel: Panel, panels: Panel[], pieces: Piece[], rules: Rule[]): boolean {
   const { box } = panel;
   const within = pieces.filter((piece) => holds(box, middle(piece.box)));
   if (!within.length || (panel.border && !panel.fill && height(box) < 8)) return false;
@@ -639,6 +640,8 @@ function isFrame(panel: Panel, panels: Panel[], pieces: Piece[]): boolean {
   // A title that goes across a table has the height and the sides of the colors of another row.
   const asTall = panels.filter((other) => other !== panel && other.fill && near(height(other.box), height(box), 2) && Math.abs(other.box[1] - box[1]) < 6 * height(box) && other.box[0] > box[0] - 1 && other.box[2] < box[2] + 1);
   if (oneRow && asTall.some((other) => near(other.box[0], box[0], 1) && other.box[2] < box[2] - 3 && asTall.some((end) => near(end.box[1], other.box[1], 1) && near(end.box[2], box[2], 1)))) return false;
+  // Lines from its texts to those beside it are between the rows of a table.
+  if (!panel.border && rules.filter(({ flat, at, from, to }) => flat && at > box[1] + 3 && at < box[3] - 3 && near(from, box[0], 3) && to > box[2] + 20 && pieces.some((piece) => piece.box[0] > box[2] && piece.box[2] < to + 1 && piece.baseline < at && at - piece.baseline < 2 * piece.size)).length > 1) return false;
   // Texts beside it and colors that touch it above or below, as wide as it is, tell a cell of a column.
   if (isSide(panel, pieces)) return true;
   const inRow = pieces.some((piece) => !holds(box, middle(piece.box)) && near(piece.baseline, within[0]!.baseline, 1));
@@ -968,7 +971,7 @@ function rowsOf(items: Item[]): Item[][] {
 /** Tables without lines: rows whose texts are above each other. Columns of the page that each hold a table are kept as columns. */
 function openTables(items: Item[], context: FlowContext): { left: Item[]; tables: Block[] } {
   const others = items.filter((item) => !isPiece(item));
-  const rows = rowsOf(items);
+  const rows = rowsOf(items), around = items.map((item) => item.box);
   const tables: Block[] = [];
   const taken = new Set<Item>();
   const between = (row: Item[]): [number, number][] => gaps(row.map((item) => item.box), 0);
@@ -1004,7 +1007,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       if (rows[next]!.length <= Math.max(...rows.slice(start, next).map((row) => row.length))) continue;
       const other = grown(next);
       if (other.gutters.length <= gutters.length || other.group.length < Math.max(3, 0.6 * (group.length - next + start))) continue;
-      const above = rows.slice(start, next), table = tableOf(above, between(above.reduce((a, b) => (b.length > a.length ? b : a))), context);
+      const above = rows.slice(start, next), table = tableOf(above, between(above.reduce((a, b) => (b.length > a.length ? b : a))), context, around);
       if (table && above.every((row) => row.length > 1)) keep(above, table);
       index = next;
       ({ group, gutters } = other);
@@ -1027,6 +1030,10 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       index = bottom;
       continue;
     }
+    // A sentence in the middle, over the space between the columns, is under the table.
+    const full = group.filter((row) => row.length > 1), texts = union(full.flat().map((item) => item.box)), empty = gaps(full.flatMap(boxes), 9);
+    const isUnder = ([item]: Item[]): boolean => near(middle(item!.box)[0], middle(texts)[0], 3) && item!.box[0] > texts[0] + 9 && empty.some(([from, to]) => item!.box[0] < from - 9 && item!.box[2] > (from + to) / 2);
+    while (full.length > 1 && group.at(-1)!.length === 1 && isUnder(group.at(-1)!)) group.pop();
     while (group.length && group.at(-1)!.length < 2 && !pitchIsTight(group) && !isCloseRow(group)) group.pop();
     // A text of several lines under a table, that starts before or goes over its columns, is not in it.
     const last = group.findLastIndex((row) => row.length > 1), after = group.slice(last + 1);
@@ -1043,7 +1050,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
     }
     // The meanings beside words are no numbers under titles.
     const titles = edges.length === 1 && isProse(group.flat().filter((item) => item.box[0] > edges[0]![0])) ? [] : titlesAbove(first, edges);
-    const table = tableOf([...titles, ...group], edges, context);
+    const table = tableOf([...titles, ...group], edges, context, around);
     if (!table) continue;
     index = first + group.length;
     // Titles with a line under them that goes much further than all the texts are apart, each before a table of its own.
@@ -1056,7 +1063,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
       else parts.at(-1)!.push(row);
     }
     if (parts.length < 2) keep([...titles, ...group], table);
-    else for (const part of parts.filter((rows) => rows.some((row) => row.length > 1))) keep(part, tableOf(part, edges, context, table.columns)!);
+    else for (const part of parts.filter((rows) => rows.some((row) => row.length > 1))) keep(part, tableOf(part, edges, context, around, table.columns)!);
   }
   return { left: items.filter((item) => !taken.has(item)), tables };
 
@@ -1074,7 +1081,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
     const pieces = group.flat();
     const aligned = pieces.filter(({ box }) => texts.some((text) => near(text[0], box[0], 1.5) || near(text[2], box[2], 1.5)));
     if (!group.some((row) => row.length > 1) || aligned.length < 0.7 * pieces.length) return undefined;
-    const table = tableOf(group, inner.map((edge) => [edge, edge]), context, edges);
+    const table = tableOf(group, inner.map((edge) => [edge, edge]), context, around, edges);
     return table && { group, table };
   }
 
@@ -1217,7 +1224,7 @@ function openTables(items: Item[], context: FlowContext): { left: Item[]; tables
 }
 
 /** `known` gives the edges of the columns of a table that goes on. */
-function tableOf(group: Item[][], gutters: [number, number][], context: FlowContext, known?: number[]): Table | undefined {
+function tableOf(group: Item[][], gutters: [number, number][], context: FlowContext, around: Box[], known?: number[]): Table | undefined {
   const count = gutters.length + 1;
   if ((group.length < 2 && !known) || count < 2) return undefined;
   const own = grow(union(group.flat().map((item) => item.box)), 3, 3);
@@ -1225,12 +1232,18 @@ function tableOf(group: Item[][], gutters: [number, number][], context: FlowCont
   // Cells with a color are as wide as it.
   const grounds = context.panels.filter((panel) => panel.fill && holds(grow(box, 30, 3), middle(panel.box)) && group.flat().some((item) => holds(panel.box, middle(item.box))));
   const sides = grounds.flatMap((panel) => [panel.box[0], panel.box[2]]);
+  // So are those with lines of their own, that meet between two columns and go further than the texts.
+  const drawn = context.rules.filter((rule) => rule.flat && rule.at > own[1] && rule.at < own[3] + 6);
+  const joints = drawn.filter((rule) => drawn.some((other) => near(other.at, rule.at, 1) && near(other.from, rule.to, 1) && other.to > rule.to)).map((rule) => rule.to);
+  const begun = drawn.filter((rule) => rule.from < own[0] + 6), ends = drawn.map((rule) => rule.to).filter((end, index, all) => end > own[2] && all.some((other, at) => at !== index && near(other, end, 1)));
+  const isAlone = !around.some((other) => other[0] > own[2] && other[1] < own[3] && other[3] > own[1]);
+  const right = !known && isAlone && begun.length > 1 ? Math.max(box[2], ...ends) : box[2];
   const painted = ([from, to]: [number, number]): number | undefined => {
     const texts = group.flat().map((item) => item.box);
     const [left, right] = [Math.max(...texts.filter((text) => text[2] < from + 0.1).map((text) => text[2])), Math.min(...texts.filter((text) => text[0] > to - 0.1).map((text) => text[0]))];
-    return sides.find((side) => side > left - 0.5 && side < right + 0.5 && grounds.filter((panel) => near(panel.box[0], side, 1) || near(panel.box[2], side, 1)).length > 2);
+    return joints.find((side, index) => side > left - 0.5 && side < right + 0.5 && joints.some((other, at) => at !== index && near(other, side, 1))) ?? sides.find((side) => side > left - 0.5 && side < right + 0.5 && (grounds.filter((panel) => near(panel.box[0], side, 1) || near(panel.box[2], side, 1)).length > 2 || grounds.some((panel) => near(panel.box[2], side, 1) && height(panel.box) > 0.8 * height(own))));
   };
-  const edges = [box[0], ...gutters.map(([from, to]) => painted([from, to]) ?? (from + to) / 2), box[2]];
+  const edges = [box[0], ...gutters.map(([from, to]) => painted([from, to]) ?? (from + to) / 2), right];
   // A text a little outside the table is in its first or its last column.
   const limits = [-Infinity, ...edges.slice(1, -1), Infinity];
   const split = group.map((row) => limits.slice(1).map((limit, column) => row.flatMap((item) => cutAt(item.piece!, [limits[column]!, -Infinity, limit, Infinity]))));
@@ -1335,9 +1348,9 @@ function alignCells(cells: Cell[]): Cell[] {
       if (block.kind !== "paragraph" || block.wraps) continue;
       const votes = spots.map((align) => others.filter((other) => near(place(other.box, align), place(block.box, align), 1)).length);
       const [before, after] = [block.box[0] - cell.box[0], cell.box[2] - block.box[2]];
-      const isCentered = near(before, after, 1.5) && before > 8 && votes[2]! >= votes[1]!;
+      const isCentered = near(before, after, 1.5) && before > 4 && votes[2]! >= votes[1]!;
       const isValue = !isCentered && VALUE.test(plain(block)) && votes[1]! > 1 && votes[1]! >= votes[0]!;
-      const alone: Align = isValue ? "right" : near(before, after, Math.max(2, 0.06 * width(cell.box))) && before > 8 ? "center" : after < 0.5 * before && before > 12 ? "right" : "left";
+      const alone: Align = isValue ? "right" : near(before, after, Math.max(2, 0.06 * width(cell.box))) && (before > 8 || (before > 4 && near(before, after, 1))) ? "center" : after < 0.5 * before && before > 12 ? "right" : "left";
       const best = Math.max(...votes);
       if (block.list) continue;
       const title = cell.row === 0 && alone === "center" && near(before, after, 1);
@@ -1569,7 +1582,9 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
     } else add(joint(line.glyphs.at(-1)!.text, following.glyphs[0]!.text));
   }
   const box = union(group.map((line) => line.box));
-  if (first.tabs.length && group.length === 1 && !isForm && near(box[2], area[2], 3)) first.tabs = [...first.tabs.slice(0, -1), { from: first.tabs.at(-1)!.from, at: box[2], align: "right" }];
+  // Texts that all end at one place, on several lines or at the side of the page, end at a tab there.
+  const isEnd = near(box[2], area[2], 3) || lines.filter((line) => line.tabs.length && near(line.box[2], box[2], 1)).length > lines.filter((line) => line.tabs.length && near(line.tabs.at(-1)!.at, first.tabs.at(-1)?.at ?? 0, 1)).length;
+  if (first.tabs.length && group.length === 1 && !isForm && isEnd) first.tabs = [...first.tabs.slice(0, -1), { from: first.tabs.at(-1)!.from, at: box[2], align: "right" }];
   const left = marker ? first.glyphs[0]!.left : startOf(group);
   // The lines end somewhere between the longest one and the place where one more word would have fitted.
   const needed = wraps && align !== "justify" ? Math.min(...group.slice(1).map((line, index) => group[index]!.box[2] + 0.25 * line.size + widthOfFirst(line))) : box[2];
@@ -1584,7 +1599,7 @@ function build(group: Piece[], wraps: boolean, lines: Piece[], area: Box, contex
   if (marker) paragraph.list = { marker: marker.text, ordered: !BULLET.test(marker.text), level: 0 };
   // A title with its page number, or a smaller text, on the other side of the page is no heading.
   const [begin, end] = [first.glyphs[0]!, first.glyphs.at(-1)!].map(({ style }) => style.size) as [number, number];
-  const isSpread = group.length === 1 && (/^\d+\t|\t\d+$/.test(textOf(first)) || !near(begin, end, 0.2 * begin)) && first.glyphs.some(({ text, left, right }) => text === "\t" && right - left > 10 * first.size);
+  const isSpread = group.length === 1 && (/^\d+\t|\t\d+$/.test(textOf(first)) || (!near(begin, end, 0.2 * begin) && /\t.*\d[^\t]*$/.test(textOf(first)))) && first.glyphs.some(({ text, left, right }) => text === "\t" && right - left > 10 * first.size);
   paragraph.level = isSpread || isForm ? 0 : headingLevel(paragraph, context);
   if (paragraph.level && paragraph.list?.ordered) {
     paragraph.runs = runsOf(parts.length === 1 ? group[0]!.glyphs : [...group[0]!.glyphs.slice(0, marker!.length), ...glyphs]);
@@ -1805,13 +1820,16 @@ function joinFields(texts: Piece[], rules: Rule[]): { fields: Rule[]; pieces: Pi
     const over = row.filter(({ box }) => box[2] > from + 1 && box[0] < to), [written] = over;
     const label = row.filter(({ box, size }) => box[0] < from && from - box[2] < 3 * size && from > box[2] - 1).toSorted((a, b) => b.box[2] - a.box[2])[0]
       ?? (written && written.box[0] < from - written.size ? written : undefined);
-    if (!label || over.length > 1 || to - from < 3 * label.size || touches(rule) || flat.some((other) => other !== rule && near(other.at, at, 1) && holds([other.from, 0, other.to, 2], [label.box[0] + 1, 1]))) return false;
+    // One between two texts may be short.
+    const isBetween = label && !written && from - label.box[2] < 0.55 * label.size && row.some(({ box, size }) => box[0] > to - 1 && box[0] - to < 0.55 * size);
+    if (!label || over.length > 1 || to - from < (isBetween ? 1.5 : 3) * label.size || touches(rule) || flat.some((other) => other !== rule && near(other.at, at, 1) && holds([other.from, 0, other.to, 2], [label.box[0] + 1, 1]))) return false;
     if (written && (to - written.box[2] < 2 * written.size || (written !== label && written.box[0] - from > 1.5 * written.size))) return false;
-    const line = written && written !== label ? joinRow([label, written]) : label, start = Math.max(from, line.box[2]);
+    const line = written && written !== label ? joinRow([label, written]) : label, isClose = rule.dotted && from > line.box[2] && from - line.box[2] < 2 * line.size;
+    const start = isClose ? line.box[2] + 0.25 * line.size : Math.max(from, line.box[2]);
     // Dots lead from a name to its price or its page, and a sentence may go on after a gap to fill in.
     const next = row.find(({ box, size }) => box[0] > to - 1 && box[0] - to < (rule.dotted ? 1 : 0.55) * size), end = line.glyphs.at(-1)!, last = rule.dotted ? next?.box[0] ?? to : to;
     const lined = (glyph: Glyph): Glyph => ({ ...glyph, style: { ...glyph.style, underline: rule.dotted ? "dotted" : true } });
-    const glyphs = [...line.glyphs.map((glyph) => (written && glyph.text !== "\t" && glyph.left > from - 1 ? lined(glyph) : glyph)), lined({ text: FIELD, left: start, right: last, style: { ...end.style, link: "" }, drop: 0 })];
+    const glyphs = [...line.glyphs.map((glyph) => (written && glyph.text !== "\t" && glyph.left > from - 1 ? lined(glyph) : glyph)), ...(isClose && line.glyphs.at(-1)!.text !== " " ? [{ ...line.glyphs.at(-1)!, text: " ", left: line.box[2], right: start }] : []), lined({ text: FIELD, left: start, right: last, style: { ...end.style, link: "" }, drop: 0 })];
     if (next && next.box[0] - last > 0.15 * next.size) glyphs.push({ text: " ", left: last, right: next.box[0], style: next.glyphs[0]!.style, drop: 0 });
     if (next) glyphs.push(...next.glyphs.slice(next.glyphs.findIndex((glyph) => glyph.text.trim())));
     pieces = pieces.flatMap((piece) => (piece === label ? [{ ...line, glyphs, box: [line.box[0], line.box[1], next ? next.box[2] : to, line.box[3]] }] : piece === written || piece === next ? [] : [piece]));
@@ -1846,7 +1864,7 @@ function formulasOf(pieces: Piece[], rules: Rule[]): { box: Box; texts: { piece:
       own.push(next);
       box = union([box, next.box]);
     }
-    if (own.every(isShort) && own.some((piece) => /[=≤≥≈]/.test(textOf(piece)))) found.push({ box: grow(box, 1), texts: pieces.filter((piece) => own.includes(piece)).map((piece) => ({ piece })) });
+    if (own.every(isShort) && own.some((piece) => /[=≤≥≈]/.test(textOf(piece)))) found.push({ box: grow(union([box, ...own.map(({ box: [left, top, right, bottom], glyphs }): Box => { const drops = [0, ...glyphs.map((glyph) => glyph.drop)]; return [left, top + Math.min(...drops), right, bottom + Math.max(...drops)]; })]), 1), texts: pieces.filter((piece) => own.includes(piece)).map((piece) => ({ piece })) });
   }
   return found;
 }
@@ -2094,7 +2112,9 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
     if (width(clipped) < 2 || height(clipped) < 2) continue;
     const panel = inside.length === 1 ? plainPanels.find((other) => other.box.every((edge, index) => near(edge, box[index]!, 0.5))) : undefined;
     const shape = panel && { fill: panel.fill!, radius: panel.radius };
-    const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape, order: Math.max(...seeds.filter((seed) => holds(box, middle(seed))).flatMap((seed) => drawings.order.get(seed) ?? [])), words: drawn && labels.length ? labels.map(textOf).join(" ") : undefined };
+    const painted = plainPanels.filter((other) => inside.includes(other.box)), isPainted = painted.length > 1 && painted.length === inside.length && !labels.length;
+    const parts = isPainted ? painted.toSorted((a, b) => drawings.order.get(a.box)! - drawings.order.get(b.box)!).map(({ box, fill, radius }) => ({ box, fill: fill!, radius })) : undefined;
+    const picture: Picture = { ...pictureOf(clipped, drawn && labels.length > 0), shape, parts, order: Math.max(...seeds.filter((seed) => holds(box, middle(seed))).flatMap((seed) => drawings.order.get(seed) ?? [])), words: drawn && labels.length ? labels.map(textOf).join(" ") : undefined };
     (drawn ? pictures : backdrop).push(picture);
   }
   /** The picture of a turned or a large text. Over other texts it is alone in it, and its letters may be taller than its size. */
@@ -2108,6 +2128,12 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   }
   const drawnOver = (rule: Rule): boolean => pictures.some((picture) => holds(grow(picture.box, 2), rule.flat ? [(rule.from + rule.to) / 2, rule.at] : [rule.at, (rule.from + rule.to) / 2]));
 
+  // Short lines at both sides of a title, as high as its middle, are only drawn.
+  const besideTitles = rules.filter((rule) => rule.flat && !drawnOver(rule) && pieces.some(({ box, baseline, size }) => {
+    if (rule.at > baseline - 0.1 * size || rule.at < baseline - 0.7 * size) return false;
+    const gap = Math.max(box[0] - rule.to, rule.from - box[2]), mirrored = box[0] + box[2] - rule.from;
+    return gap > 0 && gap < 3 * size && rules.some((other) => other.flat && near(other.at, rule.at, 1) && near(other.to, mirrored, 6) && near(other.to - other.from, rule.to - rule.from, 6));
+  }));
   const header = pieces.filter((piece) => margins.header.some((box) => holds(box, middle(piece.box))));
   const footer = pieces.filter((piece) => margins.footer.some((box) => holds(box, middle(piece.box))));
   // A color behind the header or the footer only goes with it.
@@ -2119,7 +2145,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   const textArea = pieces.length ? union(pieces.map((piece) => piece.box)) : area;
   const right = Math.max(textArea[2], ...pictures.map((picture) => picture.box[2]));
   const body: Box = [textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
-  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !bands.includes(panel) && !gauges.includes(panel) && !ticks.includes(panel.box) && !pictures.some((picture) => picture.words !== undefined && holds(picture.box, middle(panel.box)) && width(panel.box) < width(picture.box) + 4 && height(panel.box) < height(picture.box) + 4)), rules: rules.filter((rule) => !drawnOver(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
+  const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !bands.includes(panel) && !gauges.includes(panel) && !ticks.includes(panel.box) && !pictures.some((picture) => picture.words !== undefined && holds(picture.box, middle(panel.box)) && width(panel.box) < width(picture.box) + 4 && height(panel.box) < height(picture.box) + 4)), rules: rules.filter((rule) => !drawnOver(rule) && !besideTitles.includes(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
   // An upright line goes with the columns that it stands between, or is only drawn.
   const beside = columnsIn(blocks);
   for (const { at, from, to, width: thick, color, dotted } of rules.filter((rule) => !rule.flat && rule.to - rule.from > 60 && !drawnOver(rule))) {
@@ -2132,7 +2158,7 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   // A line above the first text or below the last one is only drawn: no text stands beside it.
   for (const rule of rules) {
     const place: [number, number] = [(rule.from + rule.to) / 2, rule.at];
-    if (!rule.flat || rule.to - rule.from <= 30 || holds(body, place) || drawnOver(rule) || blocks.some((block) => holds(grow(block.box, 5), place))) continue;
+    if (!besideTitles.includes(rule) && (!rule.flat || rule.to - rule.from <= 30 || holds(body, place) || drawnOver(rule) || blocks.some((block) => holds(grow(block.box, 5), place)))) continue;
     backdrop.push({ ...pictureOf([rule.from, rule.at - rule.width / 2, rule.to, rule.at + rule.width / 2], false), shape: { fill: rule.color, radius: 0 } });
   }
   const side = (pieces: Piece[]): Block[] => {

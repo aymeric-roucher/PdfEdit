@@ -2,7 +2,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type PptxGenJS from "pptxgenjs";
 import { height, paragraphsOf, width, type Border, type Box, type Paragraph, type Table } from "../../engine/layout";
 import { base64, documentOp, sizeOf } from "./shared";
-import { slidesOf, spaceAbove, textBox, type Item, type Slide } from "./slides";
+import { numbersOf, slidesOf, spaceAbove, textBox, type Item, type Slide } from "./slides";
 
 const hex = (color: string): string => color.slice(1).toUpperCase();
 const inches = (points: number): number => points / 72;
@@ -45,10 +45,13 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
   // The library moves a title to the place of its layout, so the title is named here and becomes one after, instead of the empty one that the library adds.
   const title = new RegExp(`(<p:cNvPr id="\\d+" name=")${named}(".*?<p:nvPr>)(</p:nvPr>)`, "s");
   const change = (name: string, work: (content: string) => string): void => { parts[name] = strToU8(work(strFromU8(parts[name]!))); };
+  // It says of every font that its letters have no serifs, so one that a computer does not have was replaced by such a one.
+  const serifs = new Set(slides.flatMap(({ items }) => items.flatMap((item) => (item.kind === "text" ? item.paragraphs : item.kind === "table" ? paragraphsOf([item.table]) : []))).flatMap(({ runs }) => runs.flatMap(({ style }) => (style.serif ? [style.font] : []))));
   for (const [index, { items, scale }] of slides.entries()) {
-    const paragraphs = items.flatMap((item) => (item.kind === "text" ? item.paragraphs : item.kind === "table" ? paragraphsOf([item.table]) : []));
+    const paragraphs = items.flatMap((item) => (item.kind === "text" ? item.paragraphs.map((paragraph) => ({ paragraph, left: textBox(item).box[0] })) : item.kind === "table" ? item.table.cells.flatMap((cell) => paragraphsOf(cell.blocks).map((paragraph, _, all) => ({ paragraph, left: Math.min(...all.map(({ box }) => box[0])) }))) : []));
     change(`ppt/slides/slide${index + 1}.xml`, (slide) => slide
       .replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3')
+      .replace(/typeface="([^"]+)" pitchFamily="34"/g, (font, name: string) => (serifs.has(name) ? `typeface="${name}" pitchFamily="18"` : font))
       .replace(/<a:p>[^]*?<\/a:p>/g, (written) => {
         const own = describedOnce(written);
         return written.includes("<a:r>") ? indented(own, paragraphs.shift()!, scale) : own;
@@ -79,10 +82,11 @@ function ended(row: string, tall: number): string {
   return row.replace(/<a:endParaRPr\b[^>]*\/>/g, end).replaceAll(`<a:p>${end}`, `<a:p><a:pPr><a:lnSpc><a:spcPts val="${Math.round(1.2 * size)}"/></a:lnSpc></a:pPr>${end}`);
 }
 
-/** The library knows no first line that starts further than the others, or before them. */
-function indented(written: string, { list, indent }: Paragraph, scale: number): string {
-  const first = Math.round(12700 * indent * scale);
-  return list || !first ? written : written.replace('indent="0" marL="0"', `marL="${Math.max(0, -first)}" indent="${first}"`);
+/** The library knows no first line that starts further than the others, or before them, nor a list that starts further than another in its text. */
+function indented(written: string, { paragraph: { list, indent, box }, left }: { paragraph: Paragraph; left: number }, scale: number): string {
+  const first = Math.round(12700 * indent * scale), start = box[0] - left > 1 ? box[0] - left : 0;
+  if (list) return written.replace(/marL="\d+" indent="-/, `marL="${Math.round(12700 * (start + Math.max(9, -indent)) * scale)}" indent="-`);
+  return !first ? written : written.replace('indent="0" marL="0"', `marL="${Math.max(0, -first)}" indent="${first}"`);
 }
 
 /** The largest title of a slide, which PowerPoint shows in its list of slides. */
@@ -95,11 +99,12 @@ const placeOf = ({ scale, left, top }: Slide, box: Box) => ({ x: inches(left + b
 const steps = (edges: number[], scale: number): number[] => edges.slice(1).map((edge, index) => inches((edge - edges[index]!) * scale));
 
 function runsOf(paragraphs: Paragraph[], scale: number, left: number): PptxGenJS.TextProps[] {
+  const numbers = numbersOf(paragraphs);
   return paragraphs.flatMap((paragraph, index) => {
     const { list, leading, lines, indent, tabs } = paragraph;
-    const ordered = list?.ordered ? /\d+/.exec(list.marker) : undefined;
+    const ordered = numbers[index];
     const bullet: PptxGenJS.TextPropsOptions["bullet"] = !list ? undefined : ordered
-      ? { type: "number", style: list.marker.endsWith(")") ? "arabicParenR" : "arabicPeriod", numberStartAt: Number(ordered[0]), indent: Math.max(9, -indent * scale) }
+      ? { type: "number", style: `${{ 1: "arabic", a: "alphaLc", A: "alphaUc" }[ordered.kind]}${ordered.after !== ")" ? "Period" : ordered.before ? "ParenBoth" : "ParenR"}`, numberStartAt: ordered.start, indent: Math.max(9, -indent * scale) }
       : list.ordered ? undefined : { characterCode: list.marker.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"), indent: Math.max(9, -indent * scale) };
     const shared: PptxGenJS.TextPropsOptions = {
       align: paragraph.align, rtlMode: paragraph.rtl, bullet, indentLevel: list?.level || undefined,

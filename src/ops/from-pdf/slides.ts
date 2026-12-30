@@ -27,7 +27,7 @@ export function slidesOf(layout: DocumentLayout): { width: number; height: numbe
       return {
         page, scale, left: (wide - page.width * scale) / 2, top: (tall - page.height * scale) / 2,
         items: inOrderOf(fitted([
-          ...page.backdrop.map(drawingOf),
+          ...page.backdrop.flatMap(drawingOf),
           ...turned(true),
           ...itemsOf([...page.header, ...page.blocks, ...page.footer]),
           ...turned(false),
@@ -86,7 +86,11 @@ function widened(drawn: Item & { kind: "text" }, right: number): Item {
   return { ...drawn, box: [drawn.box[0], drawn.box[1], Math.max(...drawn.paragraphs.map((paragraph) => paragraph.box[2]), Math.min(drawn.box[2] + more, right - 4)), drawn.box[3]] };
 }
 
-const drawingOf = (picture: Picture): Item => (picture.shape ? { kind: "shape", box: picture.box, order: picture.order, ...picture.shape } : { kind: "picture", box: picture.box, order: picture.order, picture });
+/** A drawing made of rectangles is as many shapes. */
+function drawingOf(picture: Picture): Item[] {
+  const { box, order, shape, parts = shape && [{ box, ...shape }] } = picture;
+  return parts ? parts.map((part) => ({ kind: "shape", order, ...part })) : [{ kind: "picture", box, order, picture }];
+}
 
 function itemsOf(blocks: Block[]): Item[] {
   const items: Item[] = [];
@@ -104,7 +108,7 @@ function itemsOf(blocks: Block[]): Item[] {
       continue;
     }
     close();
-    if (block.kind === "picture") items.push(drawingOf(block));
+    if (block.kind === "picture") items.push(...drawingOf(block));
     else if (block.kind === "separator") items.push(lineOf(block.box, block.border));
     else if (block.kind === "columns") items.push(...block.lines.map(({ box, border }) => lineOf(box, border)), ...block.columns.flatMap((column) => itemsOf(column.blocks)));
     else if (block.frame) {
@@ -120,13 +124,20 @@ function itemsOf(blocks: Block[]): Item[] {
         if (cell.fill) items.push({ kind: "shape", box: cell.box, fill: cell.fill, radius: 0 });
         items.push(...itemsOf(cell.blocks).filter((item) => item.kind === "shape").map((item) => ({ ...item, order: undefined })));
       }
-      const table = { ...block, cells: block.cells.map((cell) => ({ ...cell, fill: drawn.includes(cell) ? undefined : cell.fill, blocks: cell.blocks.map((own) => (own.kind === "paragraph" ? withoutLines(own) : own)) })) };
+      const table = { ...block, columns: withRoom(block), cells: block.cells.map((cell) => ({ ...cell, fill: drawn.includes(cell) ? undefined : cell.fill, blocks: cell.blocks.map((own) => (own.kind === "paragraph" ? withoutLines(own) : own)) })) };
       // The pictures of its cells and the lines to write on go over the table: its cells hold only texts.
-      items.push({ kind: "table", box: block.box, table }, ...picturesOf([block]).map((picture) => ({ ...drawingOf(picture), order: undefined })), ...paragraphsOf([block]).flatMap((paragraph) => linesOf(paragraph).flat()));
+      items.push({ kind: "table", box: [block.box[0], block.box[1], table.columns.at(-1)!, block.box[3]], table }, ...picturesOf([block]).flatMap(drawingOf).map((item) => ({ ...item, order: undefined })), ...paragraphsOf([block]).flatMap((paragraph) => linesOf(paragraph).flat()));
     }
   }
   close();
   return items;
+}
+
+/** The last column of a table without lines ends with its longest text: letters a little wider have room after it. */
+function withRoom({ columns, cells }: Table): number[] {
+  const last = cells.filter((cell) => cell.column + cell.columnSpan === columns.length - 1), texts = last.flatMap((cell) => paragraphsOf(cell.blocks));
+  const isOpen = texts.length > 0 && last.every(({ fill, borders }) => !fill && !borders.top && !borders.right && !borders.bottom) && texts.every((text) => text.align === "left");
+  return isOpen ? [...columns.slice(0, -1), Math.max(columns.at(-1)!, ...texts.map(({ box }) => box[0] + 1.08 * width(box) + 4))] : columns;
 }
 
 const lineOf = (box: Box, border: Border): Item => (border.dotted ? { kind: "shape", box: [box[0], box[1], box[2], box[1]], border, radius: 0 } : { kind: "shape", box, fill: border.color, radius: 0 });
@@ -177,6 +188,22 @@ export function textBox({ box, paragraphs }: { box: Box; paragraphs: Paragraph[]
   const { size } = paragraphs[0]!.lines[0]!;
   const up = paragraphs[0]!.lines.length > 1 ? 0.8 * paragraphs[0]!.leading - 0.78 * size : 0.14 * size;
   return { box: [box[0] - before, box[1] - up, box[2] + after, box[1] - up + height(box)], wraps };
+}
+
+/** The number of an item that a program can count: its kind, what is around it, and the first number of its list, when the items above in the same text go before it. */
+export interface Numbered { kind: "1" | "a" | "A"; before: string; after: string; value: number; start: number }
+export function numbersOf(paragraphs: Paragraph[]): (Numbered | undefined)[] {
+  const open = new Map<number, Numbered>();
+  return paragraphs.map(({ list }) => {
+    const [, before, sign, after] = (list?.ordered && /^(\(?)(\d+|[a-zA-Z])([.)]*)$/.exec(list.marker)) || [];
+    if (!list || !sign) { if (!list) open.clear(); return undefined; }
+    const kind = /\d/.test(sign) ? "1" : /[a-z]/.test(sign) ? "a" : "A", value = kind === "1" ? Number(sign) : sign.toLowerCase().charCodeAt(0) - 96;
+    const known = open.get(list.level), goesOn = known && known.kind === kind && known.after === after && known.value + 1 === value;
+    const own: Numbered = { kind, before: before!, after: after!, value, start: goesOn ? known.start : value };
+    for (const deeper of open.keys()) if (deeper > list.level) open.delete(deeper);
+    open.set(list.level, own);
+    return own;
+  });
 }
 
 /** The space above each paragraph of a text box after the first. */

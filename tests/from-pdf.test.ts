@@ -745,6 +745,22 @@ test("the columns of colored cells are as wide as their colors, with the numbers
   expect(new Set(table!.cells.filter((cell) => cell.column).flatMap((cell) => paragraphsOf(cell.blocks)).map((paragraph) => paragraph.align))).toEqual(new Set(["center"]));
 });
 
+const things = ["Organ", "Choir", "Dance"], hours = ["11:00", "15:00", "20:00"];
+test.each<[string, string[], number[], number]>([
+  ["lines drawn cell by cell give the columns, to the end of the lines", things.flatMap((thing, row) => [write(51, 700 - 24 * row, hours[row]!), write(148, 700 - 24 * row, thing), `0.5 w 43 ${692 - 24 * row} m 139 ${692 - 24 * row} l S 139 ${692 - 24 * row} m 540 ${692 - 24 * row} l S`]), [43, 139, 540], 3],
+  ["a color behind the first column, with lines that go on beside it, is no frame", ["0.95 g 60 640 200 72 re f 0 g", ...things.flatMap((thing, row) => [write(66, 700 - 24 * row, thing), write(350, 700 - 24 * row, `${row + 4}.50`), `0.5 w 60 ${688 - 24 * row} m 380 ${688 - 24 * row} l S`])], [60, 260, 380], 3],
+  ["a sentence in the middle under a list of prices is not in it", things.flatMap((thing, row) => [write(20, 700 - 14 * row, `${thing} with a coffee`), write(180, 700 - 14 * row, `${row + 4}.50`)]).concat(write(50, 648, "Thank you all for your visit!"), write(54, 636, "Keep this for the returns")), [], 3],
+])("%s", (_, drawn, columns, rows) => {
+  const [page] = readDocument(openPdf(drawnPages(drawn))).pages, [table] = tablesOf(page!.blocks);
+  expect(table!.rows).toHaveLength(rows + 1);
+  if (columns.length) expect(table!.columns.map(Math.round)).toEqual(columns);
+});
+
+test("lines at both sides of a title are only drawn, at their place", () => {
+  const [page] = readDocument(openPdf(drawnPages(["0.8 w 200 703 m 256 703 l S 349 703 m 405 703 l S", write(276, 700, "Main dishes"), write(60, 670, "Soup of the day")]))).pages;
+  expect([page!.blocks.map((block) => block.kind), page!.backdrop.map(({ box }) => Math.round(box[0]))]).toEqual([["paragraph", "paragraph"], [200, 349]]);
+});
+
 test("a small square of the color of the text before it is the mark of a list", () => {
   const pdf = new mupdf.PDFDocument();
   const items = ["two trips in January", "one trip in March"].map((text, row) => `0 g 60 ${702 - 16 * row} 4 4 re f ${write(74, 700 - 16 * row, text)}`);
@@ -798,9 +814,11 @@ test.each<[what: string, drawn: string[], paragraphs: string[]]>([
   ["the lines of a text beside a list of things go on", [...[["800 g", "leeks"], ["600 g", "potatoes"], ["2 l", "stock"], ["20 cl", "cream"]].flatMap((row, index) => row.map((text, column) => write(60 + 50 * column, 700 - 17 * index, text))), ...["Wash the leeks with care and cut them small. Let them soften in", "butter for ten minutes. Add the potatoes and the stock, and cook", "for twenty minutes. Stir in the cream off the fire."].map((text, row) => write(224, 700 - 17 * row, text))],
     ["800 g", "leeks", "600 g", "potatoes", "2 l", "stock", "20 cl", "cream", "Wash the leeks with care and cut them small. Let them soften in butter for ten minutes. Add the potatoes and the stock, and cook for twenty minutes. Stir in the cream off the fire."]],
   ["a word in bold letters is no end of the text that starts further, above it", ["Norwegian", "English"].flatMap((name, row) => [`0 g BT /B 10 Tf 60 ${700 - 32 * row} Td (${name}) Tj ET`, write(84, 684 - 32 * row, ["mother tongue", "fluent"][row]!)]), ["Norwegian", "mother tongue", "English", "fluent"]],
+  ["a short gap between two texts is a line to fill in", ["0.5 w", write(400, 700, "Total: "), "431 698 m 455 698 l S", write(458, 700, "/ 15")], ["Total:\t/ 15"]],
+  ["dots that start a little after a name follow it", ["0.8 w [0.8 1.6] 0 d", write(60, 700, "Pumpkin soup"), "131 698 m 380 698 l S [] 0 d", write(385, 700, "7.50")], ["Pumpkin soup \t7.50"]],
   ["letters far apart are words", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`, write(60, 670, "Eight years in transport")], ["DATA ANALYST", "Eight years in transport"]],
   ["hours and addresses keep their lines", ["April to June: 10:00 to 17:00", "July and August: 9:30 to 20:00", "September: 10:00 to 17:00"].map((text, row) => write(60, 700 - 12 * row, text)).concat(["+420 601 222 333", "lena@novak.example", "Brno, Czechia"].map((text, row) => write(60, 640 - 12 * row, text))), ["April to June: 10:00 to 17:00\nJuly and August: 9:30 to 20:00\nSeptember: 10:00 to 17:00", "+420 601 222 333\nlena@novak.example\nBrno, Czechia"]],
-  ["small squares between a name and its price are a dotted line", ["Lasagne", "Risotto"].flatMap((name, row) => [write(60, 700 - 30 * row, name), ...Array.from({ length: 90 }, (_, dot) => `${110 + 2 * dot} ${700 - 30 * row} 0.8 0.8 re f`), write(292, 700 - 30 * row, `1${row}.50`)]), ["Lasagne\t\t10.50", "Risotto\t\t11.50"]],
+  ["small squares between a name and its price are a dotted line", ["Lasagne", "Risotto"].flatMap((name, row) => [write(60, 700 - 30 * row, name), ...Array.from({ length: 90 }, (_, dot) => `${110 + 2 * dot} ${700 - 30 * row} 0.8 0.8 re f`), write(292, 700 - 30 * row, `1${row}.50`)]), ["Lasagne \t10.50", "Risotto \t11.50"]],
   ["a large first letter goes back to its word", ["0 g BT /F 26 Tf 60 688 Td (V) Tj ET", write(80, 700, "isitors do not walk through a museum as its plans expect"), write(80, 688, "them to, and the counts of a whole year show it for each"), write(60, 676, "of the eight rooms, whatever the season and the weather.")], ["Visitors do not walk through a museum as its plans expect them to, and the counts of a whole year show it for each of the eight rooms, whatever the season and the weather."]],
   ["dots with spaces between them lead to a page", ["A short history", "Bread for a crowd"].map((name, row) => write(60, 700 - 14 * row, `${name} ${". ".repeat(40)}${12 + row}`)), ["A short history \t12", "Bread for a crowd \t13"]],
   ["a bullet right before its text starts an item", ["\\225Late delivery of the chargers for the depot of the north", "\\225Drivers are hard to find in spring and in summer"].map((text, row) => write(60, 700 - 13 * row, text)), ["Late delivery of the chargers for the depot of the north", "Drivers are hard to find in spring and in summer"]],
@@ -949,6 +967,8 @@ test.each<[what: string, drawn: string[], expected: RegExp[]]>([
   ["the first line of a paragraph starts further, and a tab goes to its place", [
     write(80, 700, "The supplier carries out the services that are described in the"), write(60, 688, "schedule with all the care of a professional and with the means"), write(60, 676, "that are needed for them."), write(60, 640, "Reference"), write(160, 640, "The number of the order"),
   ], [/marL="0" indent="254000"/, /<a:tab pos="1270000" algn="l"\/>/]],
+  ["the items under an item of a list start further, with their letters", [["1. A ball falls from a tower.", 60], ["a\\) How long does it take?", 74], ["b\\) What is its speed?", 74], ["2. Complete the table.", 60]].map(([text, x], row) => write(Number(x), 700 - 15 * row, text!)), [/<a:buAutoNum type="arabicPeriod" startAt="1"\/>/, /marL="(2[5-9]|3\d)\d{4}"[^>]*>(?:(?!<a:t>)[^])*<a:buAutoNum type="alphaLcParenR" startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>How long[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>What is[^]*startAt="1"\/>(?:(?!<a:t>)[^])*<a:t>Complete/]],
+  ["a bar over its ground is two shapes", ["0.3 0.4 0.5 rg 60 600 200 6 re f 0.9 0.5 0.2 rg 60 600 120 6 re f", write(60, 620, "Spreadsheets")], [/cx="2540000"[^]*4D6680[^]*cx="1524000"[^]*E58033/]],
   ["letters far apart are as far from each other", [`2 Tc ${write(60, 700, "DATA ANALYST")} 0 Tc`], [/spc="200"[^>]*>(?:(?!<a:t>)[^])*<a:t>DATA ANALYST</]],
   ["an empty cell is no taller than its row", ["0.5 w", ...[0, 1, 2, 3, 4].map((row) => `60 ${702 - 12 * row} m 480 ${702 - 12 * row} l S`), ...[60, 200, 340, 480].map((x) => `${x} 702 m ${x} 654 l S`), ...[0, 1, 2, 3].flatMap((row) => [write(64, 693 - 12 * row, `Name ${row}`), ...(row ? [] : [write(204, 693, "Paid"), write(344, 693, "Due")])])], [/<a:tc>(?:(?!<\/a:tc>)[^])*?<a:p><a:pPr>(?:(?!<a:r>)[^])*?<a:endParaRPr[^>]* sz="[1-9]\d\d"/, /^(?![^]*<a:endParaRPr(?![^>]* sz="[1-9]\d\d"))/]],
 ])("in PowerPoint, %s", async (_, drawn, expected) => {
