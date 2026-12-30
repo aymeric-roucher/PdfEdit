@@ -1452,7 +1452,7 @@ function paragraphsIn(lines: Piece[], blocks: Block[], area: Box, context: Conte
   for (const [index, line] of lines.entries()) {
     const group = groups.at(-1);
     const apart = group && blocks.some((block) => block.box[1] > group.at(-1)!.baseline - 1 && block.box[1] < line.baseline);
-    if (group && !apart && !(isIndex && ends.has(group.at(-1)!)) && continues(group, line, lines[index + 1])) group.push(line);
+    if (group && !apart && !(isIndex && ends.has(group.at(-1)!)) && continues(group, line, lines[index + 1], lines[index - group.length - 1])) group.push(line);
     else groups.push([line]);
   }
   const paragraphs = groups.flatMap((group) => split(group, area, context)).map(([group, wraps]) => build(group, wraps, lines, area, context, isIndex));
@@ -1487,7 +1487,7 @@ const afterNumber = (piece: Piece): number | undefined => (piece.tabs.length ===
 const isBold = (piece: Piece): boolean => piece.glyphs.every((glyph) => glyph.style.bold || !glyph.text.trim());
 
 /** Whether a line goes on with the lines above it. */
-function continues(group: Piece[], line: Piece, below: Piece | undefined): boolean {
+function continues(group: Piece[], line: Piece, below: Piece | undefined, above: Piece | undefined): boolean {
   const last = group.at(-1)!, slack = 0.2 * line.size;
   const gap = line.baseline - last.baseline;
   const text = textOf(line);
@@ -1508,6 +1508,8 @@ function continues(group: Piece[], line: Piece, below: Piece | undefined): boole
     if (number !== undefined) return !closerBelow && near(line.box[0], start, 0.6 * line.size);
     if (marker) return !closerBelow && (near(line.box[0], start, 0.6 * line.size) || near(line.box[0], last.box[0], slack));
     return !closerBelow && (beside || near(line.box[0], last.box[0], 3 * line.size));
+    // The items of a list are not closer to each other than the lines of one.
+    if (marker && above && markerOf(above) && gap > 1.25 * (last.baseline - above.baseline)) return false;
   }
   if (!near(gap, last.baseline - group.at(-2)!.baseline, (isRaised(line) || isRaised(last) || isRaised(group.at(-2)!) ? 0.35 : 0.15) * gap)) return false;
   return near(line.box[0], group[1]!.box[0], slack) || (beside && !flushLeft(group));
@@ -2182,7 +2184,9 @@ function readPage(page: mupdf.PDFPage, number: number, context: Context, margins
   pieces = pieces.filter((piece) => !header.includes(piece) && !footer.includes(piece));
   const textArea = pieces.length ? union(pieces.map((piece) => piece.box)) : area;
   const right = Math.max(textArea[2], ...pictures.map((picture) => picture.box[2]));
-  const body: Box = [textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
+  // The free margin of a page is where its lines end: on the left when they are read from the right.
+  const isMirrored = 2 * pieces.filter((piece) => isRtl(piece.glyphs)).length > pieces.length;
+  const body: Box = [isMirrored ? Math.max(x0, Math.min(textArea[0], x0 + x1 - textArea[2])) : textArea[0], textArea[1], Math.min(x1, Math.max(right, x1 - (textArea[0] - x0))), textArea[3]];
   const blocks = region({ pieces, blocks: pictures, panels: panels.filter((panel) => !plainPanels.includes(panel) && !bands.includes(panel) && !gauges.includes(panel) && !ticks.includes(panel.box) && !pictures.some((picture) => picture.words !== undefined && holds(picture.box, middle(panel.box)) && width(panel.box) < width(picture.box) + 4 && height(panel.box) < height(picture.box) + 4)), rules: rules.filter((rule) => !drawnOver(rule) && !besideTitles.includes(rule)) }, body, { ...context, order: drawings.order, cards: backdrop.map((picture) => picture.box) });
   // An upright line goes with the columns that it stands between, or is only drawn.
   const beside = columnsIn(blocks);

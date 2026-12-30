@@ -5,7 +5,7 @@ import {
 } from "docx";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { height, width, type Block, type Border, type Box, type Columns, type DocumentLayout, type PageLayout, type Paragraph, type Picture, type Style, type Table } from "../../engine/layout";
-import { alignOf, colorPicture, drawnOn, edgesBeside, edgesOf, labelOf, lineBefore, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
+import { colorPicture, drawnOn, edgesBeside, edgesOf, labelOf, lineBefore, Lists, numbering, partsOf, settle, stylesOf, tabPlace, withoutEdges, type Place } from "./document";
 import { documentOp, fromRight, hasTitles, isRtl, localeOf, RTL, sizeOf, withPageNumber } from "./shared";
 
 const twips = (points: number): number => Math.round(points * 20);
@@ -81,7 +81,7 @@ class Writer {
     const own = item && right ? this.lists.found[item.list]!.find((other) => other.level === item.level)! : undefined;
     return new Text({
       heading: level ? HEADINGS[level - 1] : undefined,
-      alignment: ALIGN[alignOf(paragraph)],
+      alignment: ALIGN[paragraph.align], // the library turns the sides of a text that is read from the right
       pageBreakBefore: more.pageBreakBefore,
       bidirectional: rtl,
       numbering: item && { reference: `list-${item.list}`, level: item.level },

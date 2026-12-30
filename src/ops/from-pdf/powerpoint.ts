@@ -1,6 +1,6 @@
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import type PptxGenJS from "pptxgenjs";
-import { height, paragraphsOf, width, type Border, type Box, type Paragraph, type Table } from "../../engine/layout";
+import { height, paragraphsOf, union, width, type Border, type Box, type Paragraph, type Table } from "../../engine/layout";
 import { base64, documentOp, sizeOf } from "./shared";
 import { numbersOf, slidesOf, spaceAbove, textBox, type Item, type Slide } from "./slides";
 
@@ -48,7 +48,7 @@ export const powerpoint = documentOp({ extension: "pptx", type: "application/vnd
   // It says of every font that its letters have no serifs, so one that a computer does not have was replaced by such a one.
   const serifs = new Set(slides.flatMap(({ items }) => items.flatMap((item) => (item.kind === "text" ? item.paragraphs : item.kind === "table" ? paragraphsOf([item.table]) : []))).flatMap(({ runs }) => runs.flatMap(({ style }) => (style.serif ? [style.font] : []))));
   for (const [index, { items, scale }] of slides.entries()) {
-    const paragraphs = items.flatMap((item) => (item.kind === "text" ? item.paragraphs.map((paragraph) => ({ paragraph, left: textBox(item).box[0] })) : item.kind === "table" ? item.table.cells.flatMap((cell) => paragraphsOf(cell.blocks).map((paragraph, _, all) => ({ paragraph, left: Math.min(...all.map(({ box }) => box[0])) }))) : []));
+    const paragraphs = items.flatMap((item) => (item.kind === "text" ? item.paragraphs.map((paragraph) => ({ paragraph, within: textBox(item).box })) : item.kind === "table" ? item.table.cells.flatMap((cell) => paragraphsOf(cell.blocks).map((paragraph, _, all) => ({ paragraph, within: union(all.map(({ box }) => box)) }))) : []));
     change(`ppt/slides/slide${index + 1}.xml`, (slide) => slide
       .replace(/<p:sp>(?:(?!<\/p:sp>)[^])*?hasCustomPrompt(?:(?!<\/p:sp>)[^])*<\/p:sp>/, "").replace(title, '$1Title$2<p:ph type="title"/>$3')
       .replaceAll('<a:buFont typeface="+mj-lt"/>', "<a:buFontTx/>")
@@ -84,8 +84,8 @@ function ended(row: string, tall: number): string {
 }
 
 /** The library knows no first line that starts further than the others, or before them, nor a list that starts further than another in its text. */
-function indented(written: string, { paragraph: { list, indent, box }, left }: { paragraph: Paragraph; left: number }, scale: number): string {
-  const first = Math.round(12700 * indent * scale), start = box[0] - left > 1 ? box[0] - left : 0;
+function indented(written: string, { paragraph: { list, indent, box, rtl }, within }: { paragraph: Paragraph; within: Box }, scale: number): string {
+  const first = Math.round(12700 * indent * scale), before = rtl ? within[2] - box[2] : box[0] - within[0], start = before > 1 ? before : 0;
   if (list) return written.replace(/marL="\d+" indent="-/, `marL="${Math.round(12700 * (start + Math.max(9, -indent)) * scale)}" indent="-`);
   return !first ? written : written.replace('indent="0" marL="0"', `marL="${Math.max(0, -first)}" indent="${first}"`);
 }

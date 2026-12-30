@@ -1,4 +1,4 @@
-import { height, paragraphsOf, width, type Box, type Paragraph, type Table } from "../../engine/layout";
+import { height, paragraphsOf, union, width, type Box, type Paragraph, type Table } from "../../engine/layout";
 import { ALIGN, borderProperties, Package, pt, rowCells, xml } from "./opendocument";
 import { alignOf } from "./document";
 import { documentOp } from "./shared";
@@ -41,11 +41,11 @@ export const odp = documentOp({ extension: "odp", type: "application/vnd.oasis.o
 const placeOf = ({ scale, left, top }: Slide, box: Box) => ({ "svg:x": pt(left + box[0] * scale), "svg:y": pt(top + box[1] * scale), "svg:width": pt(width(box) * scale), "svg:height": pt(height(box) * scale) });
 
 function texts(file: Package, paragraphs: Paragraph[], scale: number): string {
-  const numbers = numbersOf(paragraphs), start = Math.min(...paragraphs.map((paragraph) => paragraph.box[0]));
+  const numbers = numbersOf(paragraphs), within = union(paragraphs.map((paragraph) => paragraph.box));
   return paragraphs.map((paragraph, index) => {
-    const { list, lines, leading, indent } = paragraph;
+    const { list, lines, leading, indent, rtl, box } = paragraph;
     const hanging = list ? Math.max(9, -indent) * scale : 0;
-    const left = hanging + (paragraph.box[0] - start) * scale;
+    const left = hanging + (rtl ? within[2] - box[2] : box[0] - within[0]) * scale;
     const style = file.style("paragraph", xml("style:paragraph-properties", {
       "fo:text-align": ALIGN[alignOf(paragraph)], "fo:margin-top": pt(index ? spaceAbove(paragraphs[index - 1]!, paragraph) * scale : 0), "fo:margin-bottom": "0pt", "fo:line-height": lines.length > 1 ? pt(leading * scale) : undefined,
       "fo:margin-left": list ? undefined : "0pt", "fo:text-indent": list ? undefined : pt(Math.max(0, indent) * scale), "style:writing-mode": paragraph.rtl ? "rl-tb" : undefined,

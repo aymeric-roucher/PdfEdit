@@ -554,6 +554,18 @@ test("Arabic is read from right to left, with its numbers, its brackets and its 
 
 /** "Hello", which the file says to read as "Bonjour". */
 const spoken = (): Uint8Array => writePdf({
+test("a text read from the right starts at the right in Word, a title is in the middle, a line far below a list is not in it, and the items start at one place in PowerPoint", async () => {
+  const at = (right: number, y: number, size: number, text: string): Parameters<typeof anyLetters>[0][number] => [right - [...text].reduce((sum, letter) => sum + (letter > "\u00ff" ? 1 : 0.5), 0) * size, y, size, [...text].reverse().join("")];
+  const items = ["הכניסה חופשית", "נא להביא כרטיס", "יש חניה ליד הבית"].map((text, row) => at(535, 200 + 16 * row, 11, `• ${text}`));
+  const texts = [at(389.5, 70, 16, "הודעה לשכנים"), at(535, 100, 11, "הספרייה תהיה סגורה ביום ראשון בגלל עבודות"), ...items, at(535, 262, 11, "לשאלות אפשר לפנות אלינו בכל יום")];
+  const document = strFromU8(unzipSync((await convert("pdf-to-word", "notice", anyLetters(texts))).files[0]!.bytes)["word/document.xml"]!);
+  const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "notice", anyLetters(texts))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
+  expect(new Set(Array.from(slide.matchAll(/<a:pPr rtl="1"[^>]* marL="(\d+)" indent="-\d+"[^>]*>(?:(?!<\/a:pPr>)[^])*<a:buChar/g), ([, inset]) => Math.round(Number(inset) / 12700))).size).toBe(1);
+  expect(document.match(/<w:p>.*?<\/w:p>/gs)!.map((paragraph) => [/<w:jc w:val="(\w+)"/.exec(paragraph)?.[1], /<w:numPr>/.test(paragraph), paragraph.replace(/<[^>]*>/g, "")])).toEqual([
+    ["center", false, "הודעה לשכנים"], ["left", false, "הספרייה תהיה סגורה ביום ראשון בגלל עבודות"], ["left", true, "הכניסה חופשית"], ["left", true, "נא להביא כרטיס"], ["left", true, "יש חניה ליד הבית"], ["left", false, "לשאלות אפשר לפנות אלינו בכל יום"],
+  ]);
+});
+
   1: "<</Type/Catalog/Pages 2 0 R>>", 2: "<</Type/Pages/Count 1/Kids[3 0 R]>>", 3: "<</Type/Page/Parent 2 0 R/MediaBox[0 0 400 600]/Resources<</Font<</F 5 0 R>>>>/Contents 4 0 R>>",
   4: ["", "/Span <</ActualText(Bonjour)>> BDC BT /F 20 Tf 20 500 Td (Hello) Tj ET EMC"], 5: "<</Type/Font/Subtype/Type1/BaseFont/Helvetica/Encoding/WinAnsiEncoding>>",
 });
