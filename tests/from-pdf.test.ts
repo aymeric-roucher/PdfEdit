@@ -560,7 +560,9 @@ test("a text read from the right starts at the right in Word, a title is in the 
   const texts = [at(389.5, 70, 16, "הודעה לשכנים"), at(535, 100, 11, "הספרייה תהיה סגורה ביום ראשון בגלל עבודות"), ...items, at(535, 262, 11, "לשאלות אפשר לפנות אלינו בכל יום")];
   const document = strFromU8(unzipSync((await convert("pdf-to-word", "notice", anyLetters(texts))).files[0]!.bytes)["word/document.xml"]!);
   const slide = strFromU8(unzipSync((await convert("pdf-to-powerpoint", "notice", anyLetters(texts))).files[0]!.bytes)["ppt/slides/slide1.xml"]!);
-  expect(new Set(Array.from(slide.matchAll(/<a:pPr rtl="1"[^>]* marL="(\d+)" indent="-\d+"[^>]*>(?:(?!<\/a:pPr>)[^])*<a:buChar/g), ([, inset]) => Math.round(Number(inset) / 12700))).size).toBe(1);
+  expect(new Set(Array.from(slide.matchAll(/<a:pPr rtl="1"[^>]* marL="(\d+)" indent="-(\d+)"[^>]*>(?:(?!<\/a:pPr>)[^])*<a:buChar/g), ([, inset, hanging]) => Math.round((Number(inset) - Number(hanging)) / 12700)))).toEqual(new Set([0]));
+  const list = /<a:off x="(\d+)"[^>]*><a:ext cx="(\d+)"(?:(?!<\/p:sp>)[^])*<a:buChar/.exec(slide.split("<p:sp>").find((shape) => shape.includes("<a:buChar"))!)!;
+  expect((Number(list[1]) + Number(list[2])) / 12700).toBeCloseTo(535, 0);
   expect(document.match(/<w:p>.*?<\/w:p>/gs)!.map((paragraph) => [/<w:jc w:val="(\w+)"/.exec(paragraph)?.[1], /<w:numPr>/.test(paragraph), paragraph.replace(/<[^>]*>/g, "")])).toEqual([
     ["center", false, "הודעה לשכנים"], ["left", false, "הספרייה תהיה סגורה ביום ראשון בגלל עבודות"], ["left", true, "הכניסה חופשית"], ["left", true, "נא להביא כרטיס"], ["left", true, "יש חניה ליד הבית"], ["left", false, "לשאלות אפשר לפנות אלינו בכל יום"],
   ]);

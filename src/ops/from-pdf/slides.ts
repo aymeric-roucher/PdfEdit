@@ -80,9 +80,10 @@ function fitted(items: Item[], right: number, tall: number): Item[] {
   });
 }
 
-/** The items of a list that take one line each have the room on their right. */
+/** The items of a list that take one line each have the room after them, on their left when they are read from the right: their signs stay at the side of the box. */
 function widened(drawn: Item & { kind: "text" }, right: number): Item {
   const more = drawn.paragraphs.every((paragraph) => paragraph.list && !paragraph.wraps) ? 0.15 * width(drawn.box) + 20 : 0;
+  if (more && drawn.paragraphs[0]!.rtl) return { ...drawn, box: [Math.min(drawn.box[0], Math.max(4, drawn.box[0] - more)), drawn.box[1], Math.max(...drawn.paragraphs.map((paragraph) => paragraph.box[2])), drawn.box[3]] };
   return { ...drawn, box: [drawn.box[0], drawn.box[1], Math.max(...drawn.paragraphs.map((paragraph) => paragraph.box[2]), Math.min(drawn.box[2] + more, right - 4)), drawn.box[3]] };
 }
 
